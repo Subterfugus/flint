@@ -422,6 +422,15 @@ check_finished_system() {
     [ -z "$found" ] || die "these apt pin files are not root-owned 0644:
 $found"
 
+    # Nothing in the system's own folders writable by everyone (sticky
+    # folders such as /var/tmp-style drop boxes excepted; links have no
+    # permissions of their own). Proton's apps ship such files;
+    # /usr/lib/flint/vendor-app-permissions fixes them in hooks/60-apps.sh.
+    found=$(find "$ROOTFS/usr" "$ROOTFS/opt" "$ROOTFS/etc" -xdev ! -type l -perm -0002 ! -perm -1000 -print \
+            | head -n 20)
+    [ -z "$found" ] || die "these files are writable by everyone:
+$(sed "s|^$ROOTFS|      |" <<<"$found")"
+
     # Dev-only files.
     for f in "${DEV_ONLY_FILES[@]}"; do
         if [ -e "$ROOTFS/$f" ] || [ -L "$ROOTFS/$f" ]; then
