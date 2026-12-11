@@ -366,7 +366,63 @@ to the last JSON write (below).
 
 ## Item 2: time, and whether the desktop stays usable (HO-1)
 
-ITEM2_PLACEHOLDER
+**Question (HO-1).** How long does S2 take on the shipped root (P4 7440 MiB,
+btrfs 7.25 GiB) on ordinary USB flash drives, including poor ones, and do the
+screens stay usable while it runs (decision 3: the wizard asks the personal
+questions during securing)?
+
+**What the sticks are like (sources).** Flint runs from an ordinary USB flash
+drive. Measured figures for common current sticks:
+
+| Stick | Sequential write | 4 KiB random write | Source |
+|---|---|---|---|
+| Samsung BAR Plus 128 GB (USB 3.1) | 66 MB/s (CrystalDiskMark SEQ1M), 35 MB/s for the 64 GB model | — | ssd-tester.com/samsung_bar_plus_128GB.html, …_64gb_usb_3_1.html |
+| SanDisk Extreme Pro 128 GB (USB 3.1) | 221 MB/s read (hdparm) | 11.5 MB/s | jeffgeerling.com/blog/2020/fastest-usb-storage-options-raspberry-pi |
+| Kingston DataTraveler Exodia (USB 3.2 Gen 1) | 20 MB/s (Kingston's figure); 14 MB/s measured (CrystalDiskMark) | 0.21 MB/s at QD1 (50 IOPS), 0.44 MB/s at QD32; 0.11 MB/s (AS SSD, 128 GB) | ssd-tester.com/kingston_datatraveler_exodia_256gb.html, …_128gb.html; izreview.com (Exodia 32 GB) |
+| SanDisk Ultra USB 3.0 16/32 GB | 19 MB/s; **sustained 15.9 / 23.4 MB/s** | **0.08 MB/s** (≈20 IOPS) | usb.userbenchmark.com (SanDisk Ultra USB 3.0 16 GB, 32 GB) |
+| SanDisk Ultra Flair 128 GB | — | 0.63 MB/s | goughlui.com 2018 review |
+| SanDisk Ultra Dual m3.0 128 GB | peak 22.5, **sustained 15–18 MB/s** | — | goughlui.com 2018 review |
+| SanDisk Cruzer Blade 32 GB on USB 2 | 27 MB/s read; 10.7 MB/s write (ATTO 64 MB); older 14–15 GB units 3–6 MB/s | — | hwpure.com (Cruzer Blade 32 GB); usbspeed.nirsoft.net |
+| SanDisk Ultra (USB 2 generation) | 31.7 MB/s read, **2.5 MB/s write** | — | cdrlabs.com review |
+
+Two things matter beyond the sequential speed. Cheap sticks write small random
+blocks at 0.1–0.6 MB/s (20–150 IOPS), and they slow down or pause during long
+writes (sustained well under peak; heat; garbage collection).
+
+**Profiles used** (`env.sh`, `hvm.sh`, `hctl.py`):
+
+| Profile | Stands for | Read | Write | Every write costs at least | 4 KiB random write this gives | Stalls |
+|---|---|---|---|---|---|---|
+| `flash-good` | a good USB 3 stick (BAR Plus class) | 150 MB/s | 60 MB/s | 1/457 s | 1.8 MB/s | none |
+| `flash-cheap` | a typical cheap USB 3 stick (Exodia, SanDisk Ultra) | 90 MB/s | 12 MB/s | 1/91 s | 0.37 MB/s | all I/O stops 2 s every 30 s |
+| `flash-cheap-usb2` | a cheap stick in a USB 2 port (Cruzer Blade, old Ultra) | 25 MB/s | 5 MB/s | 1/38 s | 0.15 MB/s | all I/O stops 4 s every 30 s |
+
+"Every write costs at least" is QEMU `iops-write` = write ÷ 128 KiB with
+`iops-size` = 128 KiB: a stream of 128 KiB or larger writes runs at the
+sequential speed, and a 4 KiB write costs as much as a 128 KiB one, which
+gives the random-write rates in the table. Stalls are applied from the host
+(`hctl.py stalls`: the throttle drops to 4 KiB/s for the stall). The guest
+sees the stick as SuperSpeed `usb-storage` (one command at a time, the way
+a USB stick without UAS works), `max_sectors_kb` 1024.
+
+*A first model was wrong and its runs are not used:* it charged every write
+under 1 MiB as a random write. S2 writes 128 KiB requests (the synthetic
+count below: 12,142 writes for 1,517 MiB), so it slowed S2 to 1.1 MB/s on
+the cheap-USB2 profile (a data pass of about 2 hours), which real sticks don't
+do for sequential writes. Only the slow-boot runs (Extra A) used it, as an
+upper bound.
+
+**Setup.** `t-reenc.sh NAME PROFILE RESIL`: boots `base.img` (one password
+slot, release command line) with the stick as usb-storage, applies the
+profile with its stalls, starts `guest/latency.sh` (every second: an uncached
+4 KiB read from the file set, and a 4 KiB write + `fdatasync` on the root;
+every fifth second an uncached read of a whole 1–8 MiB file, which is what
+starting a program or opening a document costs), runs S2 exactly as §4.4
+writes it, records the phases from `--progress-json`
+(`guest/progress-times.py`), takes screenshots, then `verify.sh`.
+`STOP_AT=N` stops a run at N % for rate samples (used for the mitigations).
+
+ITEM2_RESULTS
 
 ## Item 3: keyslots through re-encryption
 
@@ -606,8 +662,7 @@ write under 1 MiB charged as a random write), so they are an upper bound.
 ¹ Dominated by when the harness typed (it waits 40 s); the useful numbers are
 the two right-hand columns.
 
-The cache held one entry that opened the user's slot in all three runs; the
-remaining lifetime at the read was over a minute in every case.
+The cache held one entry that opened the user's slot in all three runs.
 
 **Verdict: CONFIRMED, with margin.** Even on the slowest stick the read comes
 55 s (session) after the unlock, under 40 % of the 150 s lifetime. The design
