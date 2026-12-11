@@ -25,8 +25,9 @@
 #
 #  Version numbers: BASE+gitN.gHASH, where N counts the git commits that
 #  changed that package's directory (or its "sources"). Every new commit to a
-#  package gives it a higher version, so apt sees it as an update. Uncommitted changes add
-#  ".dirtyTIMESTAMP", which sorts above the last commit and below the next one.
+#  package gives it a higher version, so apt sees it as an update. Uncommitted
+#  changes add ".dirtyTIMESTAMP", which sorts above the last commit and below
+#  the next one.
 # =============================================================================
 set -euo pipefail
 

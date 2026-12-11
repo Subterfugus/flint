@@ -10,7 +10,8 @@ Usage:
 Driving the VM's screen (for testing the desktop without a window):
   tools/vm-ctl.py MODE key COMBO...          press keys, e.g.  key meta  key alt-tab
                                              key ctrl-alt-t  key ret  (QEMU key names,
-                                             joined with "-" to press together)
+                                             joined with "-" to press together;
+                                             "alt-tab:3000" holds them for 3 s)
   tools/vm-ctl.py MODE type "TEXT"           type text (US keyboard layout)
   tools/vm-ctl.py MODE click X Y [right|double]  click at a screen position
   tools/vm-ctl.py MODE move X Y              move the mouse there
