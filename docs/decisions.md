@@ -1,9 +1,11 @@
 # Flint: every decision, in one place
 
-**Date:** 2026-12-11. **Status:** decided, except the seven owner-only items
-below. This file merges the open questions from the six design documents, two
-research notes, the consolidated audit (`docs/audit-2026-12.md`), the
-ease-of-use audit and the December wave reports. `SPEC.md` describes the
+**Date:** 2026-12-11, updated the same day after the start-up experiments
+(W0.2), the integrated build (W0.1) and the outside gap analysis (section R).
+**Status:** decided, except the seven owner-only items below. This file merges
+the open questions from the six design documents, two research notes, the
+consolidated audit (`docs/audit-2026-12.md`), the ease-of-use audit, the
+December wave reports and `docs/research/portable-os-gap-analysis.md`. `SPEC.md` describes the
 result. The design documents hold the exact mechanisms.
 
 **How to read an entry**
@@ -38,9 +40,9 @@ result. The design documents hold the exact mechanisms.
 | **O2** | Make and keep the repository signing key? | **Yes.** Make one ed25519 key with no expiry, using the commands in AR §1, on your PC in WSL. Keep its passphrase in Proton Pass, plus one backup on a USB stick in a drawer and one on paper. Never put it online. Use no `Valid-Until`, so a stick left in a drawer still updates. (AR §1, §6) | O1 |
 | **O3** | Make and keep the release-signing key for stick images? | **Yes.** Make one `ssh-keygen -t ed25519` key (namespace `flint-image`) and keep it the same way as O2. It is a separate key: a leaked image key must not let anyone sign packages. (UC §3) | Proving that an image file is a genuine Flint release |
 | **O4** | Where do finished images live? | **Your build PC, plus one copy off that PC** (an external drive, or a private Proton Drive folder you upload to by hand from Windows). Keep them private. Don't use GitHub Releases: there's a 2 GB file limit, and the image would become public. Use Cloudflare R2 only if you later want a private download link to give someone. (UC §4) | Nothing until you hand out a stick |
-| **O5** | Which sticks to buy? | **Two or three portable SSDs, or "SSD-type" USB sticks, of 64–128 GB with sustained 4K writes of at least 20 MB/s.** Examples: Samsung T7, SanDisk Extreme Pro USB 3.2 or Kingston DataTraveler Max. One is the main stick, one or two are backups. The minimum that works is 32 GB, but cheap thumb drives are slow and wear out. Real-hardware tests (milestone 7) qualify the exact models before you buy more. (UC §5, HW §5) | Milestone 7 testing; handing out a stick |
+| **O5** | Which sticks to buy? | **Two or three portable SSDs, or "SSD-type" USB sticks, of 64–128 GB with sustained 4K writes of at least 20 MB/s.** First candidate to test: a Samsung T7 Shield (short cable); cable-free alternatives: Transcend ESD310 or Kingston DataTraveler Max. Buy from the maker's shop or an authorised seller, never a marketplace. Buy **one** of a model first; task W5.2 qualifies it (full-capacity check, sustained small writes, 50 pulls) before you buy the rest. One is the main stick, one or two are backups. The minimum that works is 32 GB, but cheap thumb drives are slow and wear out. (UC §5, HW §5, gap analysis 4.2) | Milestone 7 testing; handing out a stick |
 | **O6** | Which languages do Flint's *own* screens get translated into? (Setup, Password, Back up Flint, notices and Help. The rest of the desktop and the apps already come in about 95 languages.) | **English only for v1, with every text written so it can be translated, plus the language of anyone you plan to hand a stick to.** Tell Claude which languages those are. Each language costs one translation pass and one review. Until a language is added, Flint's own screens are in English even when the rest of the desktop is in your language. App names stay translated (LA §7). | Nothing; can be added any time |
-| **O7** | Licence, and the maintainer name and address inside Flint's packages? | **Licence:** GPL-3.0-or-later for Flint's own code, which matches KDE. **Maintainer:** an address you're happy to have inside every package, for example a Proton alias. Matters only if Flint is ever published. (AR §8.5) | Nothing until you publish |
+| **O7** | Licence, and the maintainer name and address inside Flint's packages? And, only if Flint is ever given beyond family and friends, a licence review of the bundled apps? | **Licence:** GPL-3.0-or-later for Flint's own code, which matches KDE. **Maintainer:** an address you're happy to have inside every package, for example a Proton alias. **Bundled apps:** handing a stick you made to someone you know is fine; Flint installs each maker's own unmodified package from the maker's own repository. Brave Origin and the Proton apps publish no redistribution permission, so a public download would first need their permission, or would have to install those apps on first start instead (R12). Matters only if Flint is ever published. (AR §8.5, UC N8) | Nothing until you publish |
 
 You don't need to decide anything else. Every other question below is decided.
 If you disagree with one, say which, by number.
@@ -71,7 +73,12 @@ If you disagree with one, say which, by number.
       cheap stick it can damage the filesystem. That's why Back up Flint exists.
     - **A tampered or infected PC** can capture the password. So can someone
       who secretly changes the stick's unencrypted start-up files: the
-      start-up files aren't covered by Secure Boot's signature check.
+      start-up files aren't covered by Secure Boot's signature check. Flint
+      checks them at each start and warns if they changed (D8), but a skilled
+      attacker can fake that check; a check from the spare can't be faked
+      (F12).
+    - **Sleep** keeps the stick unlocked in the PC's memory; shut down when
+      you leave the PC somewhere you don't trust.
     - **A forgotten password**, with no recovery key, means the data is gone.
     - **Anonymity.** Tor is not part of Flint.
   - **Why:** the audit asked for honest claims (H-08), and so did the gap
@@ -79,10 +86,13 @@ If you disagree with one, say which, by number.
   - **You'll notice:** the help page and the SPEC say these things in plain words.
   - **Reverses old SPEC** ("no corruption", "at most ~10 s lost").
 - **A4. Q:** How long is Flint supported, and when does it move to the next Debian?
-  - **Decided:** v1 follows Debian 13 "trixie". Debian supports it with security
-    updates until about mid-2028, and with long-term support until about mid-2030.
-    Flint plans a move to Debian 14 within a year of its release. Sticks get the
-    move as a normal update, tested on a spare first.
+  - **Decided:** v1 follows Debian 13 "trixie". Debian gives it full security
+    support until **9 August 2028** and long-term support (LTS, fewer packages)
+    until **30 June 2030** ([Debian](https://www.debian.org/releases/trixie/)).
+    Flint moves to Debian 14 within a year of its release, and in any case
+    before 9 August 2028. Sticks get the move as a normal update, tried on a
+    spare first. App makers' apps and Flathub have their own lifetimes; E10
+    shows when any of them stops getting updates.
   - **Why:** the gap analysis pointed out there was no support end date.
   - **You'll notice:** nothing until 2028. The help page states the date.
 
@@ -151,7 +161,8 @@ If you disagree with one, say which, by number.
     as on Windows.
 - **B5. Q:** What happens if the password can't be typed at the check restart?
   - **Decided:** after 3 wrong tries at the check restart, the PC restarts by
-    itself back into setup. Setup then shows "That didn't work", with **Try
+    itself within seconds, back into setup (`tries=4` plus an initramfs
+    `FailureAction=reboot`; proven in W0.2, see D4). Setup then shows "That didn't work", with **Try
     again** and **Choose a different password**. The factory key still exists at
     that point, so nothing is lost. (HO §4.3, PW §12)
   - **Why:** this closes the lockout finding (H-05). The password is proven at
@@ -258,18 +269,28 @@ If you disagree with one, say which, by number.
     - The start-up keyboard you confirmed in setup is the one used at start-up.
     - It's passed on the start-up command line (`flint.kbd=`) and applied by
       Flint's own start-up module before the prompt appears.
+    - The prompt, graphical or text, reads the console keymap. Debian's own
+      `console-setup` start-up module is **left out** (`omit_dracutmodules+="
+      console-setup "`), because it loads a different keymap after Flint's and
+      would lock out every non-US user; on `us,ru` systems it also made
+      Alt+Shift switch the prompt to Cyrillic. A build check makes sure it
+      stays out. (W0.2, proven for de, fr, es, gb, pl, tr, us and `us,ru`.)
     - It changes only through Change password, which checks it.
-    - Copying `/etc/default/keyboard` into the start-up files, which the
-      integration merge already did, stays as a harmless default. (PW §4)
+    - The `install_items` line that copies `/etc/default/keyboard` into the
+      start-up files is **not** harmless while `console-setup` is in them; it
+      has no effect once it's left out, and W2.6 removes it. (PW §4)
   - **Why:** H-05. This needs no rebuild of the start-up files when the layout
     changes, and it works the same on spares.
-  - **You'll notice:** the prompt shows a small keyboard name, for example "FR",
-    and the hint after a wrong try names it.
+  - **You'll notice:** the prompt shows a small keyboard code, for example
+    "fr", and the hint after a wrong try names the keyboard in words.
 - **C5. Q:** What happens after a wrong password at a normal start?
   - **Decided:**
     - It simply asks again, without limit and without a timeout.
-    - After 3 wrong tries, a hint appears: "Check Caps Lock. Your start-up
-      keyboard is French (AZERTY)."
+    - After a wrong try, a hint appears: "That didn't work. Check Caps Lock,
+      and use the number keys above the letters." Later hints name the
+      start-up keyboard ("…your French keyboard"). Hints are a help only: in
+      3 of 13 test starts Plymouth showed its plain text prompt without them
+      (W1.8 investigates).
     - Other start-up failures restart the PC rather than drop to an expert
       screen.
     - Only the check restarts (B5, C7) restart after 3 wrong tries. (PW §11, M-22)
@@ -357,6 +378,15 @@ If you disagree with one, say which, by number.
   - **Why:** a laptop left open in a café.
   - **You'll notice:** Windows-like locking.
 
+- **C13. Q:** Who may read, and who removes, the typed password that systemd
+  leaves in the kernel keyring?
+  - **Decided:** only root services with `KeyringMode=shared` read it (the
+    default mode is refused even for root, W0.2). Nobody removes it; it
+    expires by itself about 2.5 minutes after the last typed attempt. Readers
+    test whether it can be read, not whether it is listed. (PW §3, §8.2; HO §4.3)
+  - **Why:** the handover removed it while the password sync still needed it.
+  - **You'll notice:** nothing.
+
 ## D. Start-up and the start-up menu
 
 - **D1. Q:** Which package owns the start-up code (the GRUB menu, the ESP, BIOS
@@ -402,12 +432,21 @@ If you disagree with one, say which, by number.
 
     `GRUB_DEFAULT=saved` is permanent. The password document's separate
     `flint_once` variable is dropped. (UP §7.3, PW §9.6, §12, HO §4.3)
+    - Nobody calls `grub-reboot` directly. `/usr/lib/flint/boot-once <id>`
+      first checks that `grub.cfg` has the entry (regenerating it once if
+      not) and refuses to restart otherwise, because `grub-reboot` with a
+      missing id silently starts the default. (UP §7.7; W0.2 found this.)
   - **Why:** two one-shot mechanisms on one GRUB environment block would fight.
+    W0.2 proved the mechanism in signed GRUB in all three modes, including
+    that a one-time entry is used up even after a power cut.
   - **You'll notice:** nothing.
 - **D4. Q:** What does a start-up that is asked to check a password do after 3
   wrong tries?
   - **Decided:** any start-up with `flint.proof=` restarts after 3 wrong tries,
-    back into the saved default:
+    back into the saved default. It uses `tries=4` (systemd's retry of the
+    cached password uses one try, so `tries=3` gave only 2 typed attempts) and
+    an initramfs drop-in `FailureAction=reboot` on `systemd-cryptsetup@`
+    (without it the restart came after ~200 s). Both proven in W0.2:
     - during setup, that's setup (B5)
     - after a password change, that's the normal entry, where the old password
       still works (C7)
@@ -452,6 +491,38 @@ If you disagree with one, say which, by number.
   - **Why:** a damaged ESP must never stop Flint from starting, and an unmounted
     ESP can't be damaged by a pull.
   - **You'll notice:** nothing.
+
+- **D8. Q:** Can the start-up files be protected by Secure Boot (a signed
+  "unified kernel image"), or at least checked?
+  - **Decided:** **not signed in v1; checked instead.**
+    - Debian 13 builds no signed unified kernel images; its wiki documents
+      making one yourself and signing it with your own key
+      ([Debian wiki](https://wiki.debian.org/UKI)). A PC trusts such a key
+      only after someone enrols it in that PC (a "MOK" or the firmware's own
+      list). A stick meant to start on any PC without changing the PC can't
+      ask that, so a Flint-signed image gains nothing on borrowed PCs.
+    - Instead Flint records a checksum of every start-up file it writes, and
+      `flint-boot-verify` compares them after each start. A change posts
+      "Flint's start-up files changed outside Flint" (UP §16.3). SPEC says
+      plainly that a skilled attacker could fake this check; the check run
+      from the spare (F12) can't be faked.
+    - Revisit when Debian ships signed unified kernel images.
+  - **Why:** the gap analysis found the initramfs outside the signature. The
+    honest statement plus a check is the most v1 can deliver without
+    touching the host PC.
+  - **You'll notice:** nothing, unless the start-up files are changed.
+- **D9. Q:** What if Plymouth shows its plain text prompt instead of the Flint
+  look, or crashes?
+  - **Decided:** nothing essential depends on the Flint look: the plain prompt
+    still takes the right keyboard and the password (W0.2: 3 of 13 test
+    starts, all unlocked). Task W1.8 owns Plymouth: it tries to reproduce the
+    plain prompt with `plymouth.debug`, checks whether waiting for the
+    graphics device fixes it, and chases two crashes (`plymouthd` crashed when
+    quitting after the unlock in W0.2, and once the desktop session ended about
+    95 seconds after login with a `plymouthd` crash in W0.1). A smoke check
+    then fails the build on any `plymouthd` crash. W3.3 repeats the count
+    once graphics drivers leave the start-up files (M3).
+  - **You'll notice:** at worst, a plainer password screen.
 
 ## E. Updates and recovery
 
@@ -509,14 +580,22 @@ If you disagree with one, say which, by number.
 - **E7. Q:** What about Secure Boot certificate changes (the Microsoft 2011 to
   2023 transition) and SBAT?
   - **Decided:**
-    - Flint ships Debian's shim that is signed by both the 2011 and 2023
-      Microsoft CAs.
-    - `install-bootloader` refuses to install a shim that isn't 2023-signed.
+    - Flint ships Debian 13's shim, which since Debian 13.6 is signed by both
+      the 2011 and 2023 Microsoft CAs (verified, UP §16.1). The build fails if
+      the removable shim lacks either signature.
+    - `install-bootloader` refuses to replace a 2023-signed shim with one that
+      isn't. When Debian ships a 2023-only shim, Flint takes it and says once
+      that very old, never-updated PCs may refuse it. Flint never writes a PC's
+      certificate lists.
+    - A VM experiment (W0.7) and a permanent test (UP-23) start the image with
+      2011+2023, 2011 only, 2023 only, Secure Boot off, and a revoked shim.
+      Milestone 7 repeats it on real firmware.
     - Help text covers "Security Policy Violation": update the stick on another
-      PC, or turn Secure Boot off for one start.
-    - Milestone 7 tests start-up on firmware with only the 2011 certificates and
-      on firmware with only the 2023 ones. (UP §9.4, gap analysis)
-  - **Why:** L-22, L-23. Old sticks can stop starting after firmware updates.
+      PC, or start from the spare. Turning Secure Boot off is the last resort,
+      on your own PC only, with a warning that Windows will then ask for its
+      BitLocker recovery key.
+  - **Why:** L-22, L-23. Old sticks can stop starting after firmware updates,
+    and new PCs may trust only the 2023 CA (Debian bug #1112197).
   - **You'll notice:** nothing, normally.
 - **E8. Q:** Does the App Store install new software immediately?
   - **Decided:**
@@ -526,6 +605,25 @@ If you disagree with one, say which, by number.
     - Flatpak apps update immediately, because each update installs as a
       separate copy and switches over atomically. (UP §3.7)
   - **You'll notice:** new apps appear straight away.
+
+- **E9. Q:** After an update's password-free restart, is the new kernel in use?
+  - **Decided:** not yet. Flint calls it **installed**, and **active** only
+    after a full start that counted as good. Until then the previous kernel and
+    the newest Undo snapshot are never deleted, and About this System says "A
+    new start-up version is installed. It will be used the next time you start
+    the PC." (UP §16.2)
+  - **Why:** the gap analysis: keep the way back until the new version has
+    really started.
+- **E10. Q:** How do you see that an app no longer gets updates?
+  - **Decided:**
+    - The daily check notices a maker's source that hasn't published anything
+      for 4 months (the date inside its signed index), Proton's apps the same
+      way, and Flatpak apps on a runtime that has reached its end of life. Each
+      posts one plain notice naming the app.
+    - Settings → About this System → **Software updates** lists every source
+      with its last check and its newest version.
+  - **Why:** an abandoned app keeps working but quietly stops getting security
+    fixes. (UP §16.5)
 
 ## F. Back up Flint
 
@@ -564,7 +662,11 @@ If you disagree with one, say which, by number.
       new, so both sticks can be plugged in at once. (BK decision 6, §11.4)
 - **F8. Q:** Should you test-start the spare?
   - **Decided:** yes. After the first backup to a stick, the app suggests "Try
-    starting from your spare once" and explains how. Not forced. (gap analysis)
+    starting from your spare once" and explains how. The spare records its own
+    first good start, and the app shows each spare as "Started OK on <date>" or
+    "Not yet tried", with a monthly reminder while one is untried. Not forced.
+    The app also says to keep the spare apart from the main stick. (BK, gap
+    analysis)
   - **Why:** a backup you've never started from is a hope, not a backup.
 - **F9. Q:** Which keys do backups use, and how do they know a password changed?
   - **Decided:**
@@ -583,6 +685,15 @@ If you disagree with one, say which, by number.
     inline `grub-install` lines are dropped. (UP §11.4)
 - **F11. Q:** Is cloud backup available?
   - **Decided:** no. This is your firm rule.
+
+- **F12. Q:** Is there a rescue path when the main stick won't start at all?
+  - **Decided:** yes, the spare. Started from a spare, Back up Flint offers
+    **Check or repair another Flint stick**: check its start-up files (a check
+    that can't be faked, because it runs on the spare), repair them from
+    inside that stick's own system, or **copy my files to this spare** when
+    the stick has read errors. (UP §16.4, BK "Changed after", task W4.4)
+  - **Why:** the gap analysis: Undo needs the stick's own start-up menu, which
+    may be what's broken.
 
 ## G. Clock, sleep and stick health
 
@@ -614,7 +725,9 @@ If you disagree with one, say which, by number.
 - **G4. Q:** How much is lost when the stick is pulled out?
   - **Decided:**
     - SPEC states it honestly: about 30 seconds of saved files, plus anything
-      not yet saved in an app.
+      not yet saved in an app, on a stick that writes in order. No stronger
+      promise is made anywhere: a cheap stick may not really finish writing
+      when asked (R22).
     - Settings: `commit=10`, and a cap on unsaved data in memory.
     - Cheap sticks can still lose the filesystem, hence backups and health
       warnings.
@@ -660,6 +773,12 @@ If you disagree with one, say which, by number.
     - `systemd-oomd` closes the browser before the desktop freezes.
     - A plain notice appears on PCs with under 4 GB, and when the stick is in a
       slow USB 2 port. (CK §7, L-41)
+
+- **G9. Q:** Does Flint warn when the stick's USB connection keeps dropping?
+  - **Decided:** yes, rate-limited: more than 5 resets of the stick's own USB
+    connection in 10 minutes, on two days within a week, posts "Your Flint
+    stick keeps losing its connection. Try a different USB port." It is
+    treated as a port or cable problem, not a failing stick. (CK H-9)
 
 ## H. Protecting the host PC
 
@@ -741,17 +860,34 @@ If you disagree with one, say which, by number.
   - **Decided:**
     - Crash dumps are not kept, and the crash reporter can't upload.
     - KDE telemetry is off.
-    - KDE Connect, exim, `cups-browsed` and popularity-contest are never
-      installed.
+    - KDE Connect, exim and every other mail program (`ssmtp` and `esmtp-run`
+      slipped in once and are now blocked, W0.1), `cups-browsed` and
+      popularity-contest are never installed.
 
     All of this is already built. (A3 report)
 - **I8. Q:** Is there a Tor switch, or any Tor routing?
   - **Decided:**
     - No, by your firm rule.
     - Brave Origin has no Tor window at all.
-    - Proton VPN's optional Tor servers stay as Proton ships them: off unless
-      you pick one inside Proton's app. Flint adds and promotes nothing.
+    - **Proton VPN (checked after the gap analysis):** Proton's Linux app lists
+      "Tor" servers (names ending in `-TOR`, an onion icon), for paid plans
+      only; they route traffic through Tor when you deliberately connect to one
+      ([Proton](https://protonvpn.com/support/tor-vpn)). The app has no setting
+      to hide them, and patching Proton's app would break its updates.
+      Decision: **keep Proton VPN unchanged.** Your rule is about Flint: Flint
+      has no Tor switch, never routes through Tor, and never picks, promotes or
+      mentions those servers. Picking a Tor server yourself inside Proton's
+      paid app is like visiting a website that offers Tor. Test PV-8 (W5.3,
+      with an account) confirms Proton's "Quick connect" never lands on a
+      `-TOR` server.
+    - If you ever want even that gone, the alternative is leaving Proton VPN
+      out of Flint; say so and it's a one-line change.
   - **Reverses old SPEC** (Brave's Tor window "stays available").
+
+- **I9. Q:** What if a hotel Wi-Fi sign-in page doesn't pop up?
+  - **Decided:** the Start menu gets **Wi-Fi sign-in page**, which opens
+    Debian's plain-HTTP check address in Brave Origin, so the hotel's page
+    appears. Help mentions it. (gap analysis 4.6, task W1.4)
 
 ## J. Apps and defaults
 
@@ -826,6 +962,23 @@ If you disagree with one, say which, by number.
 - **J8. Q:** Is it OK that Proton VPN's split tunnelling doesn't work?
   - **Decided:** it stays off. Its switch is hidden if Proton's settings allow
     that. Otherwise the help page says it isn't available on Flint. (L-44)
+- **J10. Q:** Element showed no window on Wayland. What now?
+  - **Decided:** Element runs through XWayland (`--ozone-platform=x11`,
+    written into Flint's renamed launcher, which a dpkg trigger keeps current),
+    as built in W0.1. It opened 4 of 4 times that way and 0 of 4 on Wayland.
+    W1.4 adds a check at 200 % scaling that the window is sharp and correctly
+    sized, and W5.1 repeats it on a real high-resolution screen. The flag is
+    dropped once an Element update opens reliably on Wayland (W1.4's check
+    tries both on each new Element version and reports).
+  - **You'll notice:** nothing; on fractional scaling Element may look a little
+    softer than other apps.
+- **J11. Q:** Proton Mail contacts `reports.proton.me`. Block it?
+  - **Decided:** use the app's own setting if it has one: W1.3 looks for a
+    crash-report or usage-data switch in Proton Mail's settings and pre-answers
+    it "off" for new users. If there is no switch, accept it and say so in
+    the privacy section of Help: it goes to Proton, which already holds the
+    account. Flint does not block Proton's addresses, because a blocked report
+    address can break an app in ways you'd never connect to it.
 - **J9. Q:** Which fonts are added for Office files?
   - **Decided:** Carlito, Caladea and Liberation 2, as already merged. Word and
     PowerPoint files in Calibri or Cambria then keep their layout. (ease-of-use M4)
@@ -878,6 +1031,18 @@ If you disagree with one, say which, by number.
     - Popups become opaque if the real-hardware test shows the see-through
       Start menu is hard to read.
     - No Trash icon on the desktop. (ease-of-use mi2–mi14)
+
+- **K8. Q:** What does Help add after the gap analysis?
+  - **Decided:** short sections on: the honest limits in plain words (from the
+    gap analysis' suggested wording: "When Flint is shut down, its encryption
+    protects your files from someone who finds the stick. Use it on computers
+    you trust. If someone may have altered the stick, leave it locked and use
+    your spare. Flint leaves the computer's drives alone; the computer, its
+    firmware and the network may still record that it was used."); sleep vs
+    shutting down; keeping the spare apart; **your accounts**: keep Proton's
+    recovery phrase and Element's security key off the stick, and how to
+    remove a lost stick from Signal's linked devices; the Wi-Fi sign-in entry;
+    what to do when stuck, including starting from the spare. (task W1.4)
 
 ## L. Languages and accessibility
 
@@ -946,7 +1111,19 @@ If you disagree with one, say which, by number.
 - **M6. Q:** What does someone need to know before starting a PC from the stick?
   - **Decided:** the "How to start Flint on a PC" guide (UC §8) and a printed
     card. They cover the boot-menu key, BitLocker and Fast Startup advice, and
-    what to do on "Security Policy Violation". (HW decision 11, UC §8)
+    what to do on "Security Policy Violation". After the gap analysis they
+    also: separate the four failure symptoms (stick not listed, security
+    message, Windows starts instead, black screen after the logo); say to have
+    the BitLocker recovery key on another device and never change the permanent
+    boot order; name a USB keyboard as the fallback at the password box; and
+    carry the trusted-PC, tampered-stick and lost-stick advice. (HW decision
+    11, UC §8 and "Changed after the gap analysis")
+- **M7. Q:** Which PCs does Flint promise to start on?
+  - **Decided:** none by blanket promise. SPEC says "aims to start on most
+    64-bit PCs from about the last 10 years", lists what can't work (Apple
+    silicon, ARM laptops, stock Chromebooks, 32-bit-UEFI tablets, T2 Macs), and
+    the milestone 7 campaign publishes the models actually tested in
+    `docs/hardware-tested.md`. (gap analysis 4.3, HW)
 
 ## N. Making sticks
 
@@ -979,8 +1156,22 @@ If you disagree with one, say which, by number.
     - Release builds (`FLINT_DEV=0`) fail on any dev-only file, user or test
       agent. (A1 report, M-12)
 - **N6. Q:** Is "Repair start-up files" from another PC included?
-  - **Decided:** not in v1. A spare stick (F8) and Undo (E4) are the rescue
-    paths. It can come later. (UP §11.4)
+  - **Decided:** not from Windows in v1. **Changed after the gap analysis:** it
+    is included from the spare: started from a spare, Back up Flint offers
+    "Check or repair another Flint stick" (F12). Undo (E4) covers a bad update
+    when the stick still starts. (UP §16.4)
+
+- **N7. Q:** What does the printed card say about trust and loss?
+  - **Decided:** "Use Flint on computers you trust. If someone may have
+    tampered with your stick, don't type your password into it: start from your
+    spare. If you lose your stick: remove it from Signal's linked devices on
+    your phone, sign out of other sessions in Proton, and make a new spare from
+    your remaining one." Kept off the stick, so it's there when the stick
+    isn't. (UC "Changed after", task W4.2)
+- **N8. Q:** Is there a list of exactly what's in an image?
+  - **Decided:** yes. Each release gets a bill of materials next to its
+    manifest: every package, its version, where it came from and its licence
+    field. For the owner's records; images stay private. (UC, task W4.2)
 
 ## P. Packaging and the Flint repository
 
@@ -1038,6 +1229,11 @@ If you disagree with one, say which, by number.
     - The post-build policy check from the audit's gap 7, as checks in
       `tools/test/checks/`.
     - A design test becomes an automatic check as soon as its feature is built.
+- **Q4. Q:** How are the first real-hardware starts kept safe?
+  - **Decided:** until HO-0 and HO-2 pass on a release (`FLINT_DEV=0`) image,
+    a stick used on real hardware holds no real passwords, accounts or files,
+    and starts on the owner's own PC first, from a port on the PC itself
+    (W5.1, W5.2). (gap analysis "Safe first-use boundary")
 - **Q3. Q:** What must be tested first, before building on it?
   - **Decided:** the risky assumptions listed in SPEC "Milestones" and
     `docs/build-plan.md` §1, run as VM experiments before the feature work that
@@ -1045,28 +1241,79 @@ If you disagree with one, say which, by number.
 
 ---
 
+## R. The outside gap analysis: verdict on every item
+
+An independent researcher compared Flint with Tails, Windows To Go, ChromeOS
+Flex, image-based systems and others
+(`docs/research/portable-os-gap-analysis.md`). Every gap it lists is decided
+here. **Adopt** means it's in the design now; **Later** names the milestone;
+**Reject** says why. Claims that mattered were checked on the web on
+2026-12-11 (links in the entries named).
+
+| # | Gap | Verdict | Why, in one line | Where it went |
+|---|---|---|---|---|
+| R1 | Safe first use: unique key before any personal data; interrupted steps resume | **Adopt** (already designed) | Setup already secures first (B1) and scrubs after an interrupted re-encryption; added: no real data on hardware until HO-0/HO-2 pass on a release image | B1, Q4; HO §4.4; W2.3, W5.1 |
+| R2 | Checksum re-encryption needs atomic sector writes; 4 KiB sectors on 512-byte sticks | **Adopt the guard, keep the method** | btrfs checksums catch a torn block, and setup scrubs after every interruption; if HO-3 shows any `damaged` result in its 10 cuts, setup switches to `--resilience journal` | HO §4.4, HO-3; W2.3 |
+| R3 | Host isolation, BitLocker recovery prompts | **Adopt** | Verified: boot-order changes (TPM 1.2) and Secure Boot changes trigger recovery; the guide says use the one-time menu and have the key ready | M6; UC "Changed after"; UP §10.3; W4.2, UC-9 in W5.1 |
+| R4 | Qualify exact stick models (full capacity, sustained small writes, power cuts) | **Adopt** | A USB 3 label says nothing about running a computer | O5; W5.2 |
+| R5 | Secure Boot CA changeover and SBAT | **Adopt** | Verified: Debian 13.6 shim is dual-signed; future shims are 2023-only; some new PCs trust only 2023 | E7; UP §16.1; W0.7, W2.1, UP-23, W5.1 |
+| R6 | Rescue path outside the stick's own start-up menu | **Adopt** | The spare is an independent start-up chain; it now checks and repairs the main stick | F12, N6; W4.4 |
+| R7 | Prove the spare by starting it; keep it apart | **Adopt** | A never-started backup is a hope | F8; W4.1 |
+| R8 | "Installed" vs "active"; keep the last good version until a full start | **Adopt** | The soft restart leaves the old kernel running | E9; UP §16.2; W3.2 |
+| R9 | Show which apps stopped getting updates | **Adopt** | Abandoned sources fail silently | E10; UP §16.5; W3.2 |
+| R10 | Catch-up tests for a stick left in a drawer across key changes and revocations | **Adopt** | Exactly the case that strands a user | UP-27; W3.2 |
+| R11 | Replace "boots almost anywhere" with tested models and distinct symptoms | **Adopt** | A list of what was tested is honest; a broad claim isn't | M6, M7; W4.2, W5.1 |
+| R12 | Redistribution rights and a bill of materials | **Adopt the list; review only if published** | Images are private and installed from each maker's own repository; Brave Origin and Proton publish no redistribution permission, so a public release would need a review or first-start installs | N8, O7; W4.2 |
+| R13 | Support end date and the move to Debian 14 | **Adopt** | Verified dates: full support to 9 Aug 2028, LTS to 30 Jun 2030 | A4; daily check (W3.2) |
+| R14 | Tor features in the browser and VPN | **Decided: keep Proton VPN unchanged** | Brave Origin has none; Proton's paid Tor servers can't be hidden without patching its app; Flint itself offers no Tor | I8; PV-8 in W5.3 |
+| R15 | Trust, tampering and loss instructions off the stick; app recovery codes | **Adopt** | They're needed exactly when the stick isn't usable | K8, N7; W1.4, W4.2 |
+| R16 | Accessible unlock; USB keyboard fallback | **Adopt partly** | The card names a USB keyboard; speech at the password prompt stays a stated v1 limit (L3) | M6, L3; W4.2, W5.1 |
+| R17 | Signed unified kernel image (UKI) for the start-up files | **Reject for v1** | Debian ships no signed UKIs, and a Flint key would need enrolling on every PC, which breaks "start on any PC without changing it"; a check plus honest wording instead | D8, A3; W3.1 |
+| R18 | Image-based "A/B" system generations (OSTree, ABRoot style) | **Reject for v1; reconsider at the Debian 14 move** | Snapshot Undo plus the spare gives the same user-facing result without rebuilding Flint around a new update system | E4 |
+| R19 | Warn about repeated USB resets; local hardware report | **Adopt** | Cheap early warning of a bad port; the report exists (M5) | G9; W1.2 |
+| R20 | Call pull-to-shutdown a failsafe, not data protection | **Adopt** (already) | It saves nothing and clears no memory | G6, SPEC limits |
+| R21 | Discard (TRIM) on unqualified sticks | **Keep on, with a per-model opt-out** | Turning TRIM off for everyone slows every stick; qualification catches bad models | CK "Changed after"; W5.2 |
+| R22 | No time-bound "your saves are safe" promise | **Adopt** | A save, a commit and a real flush differ on cheap sticks | G4; CK H-8 |
+| R23 | Sleep, cold-boot and DMA attacks | **Adopt as wording** | Sleep keeps the key in memory; Help says shut down when leaving the PC; IOMMU protection stays as the kernel and firmware set it | A3, K8 |
+| R24 | Header copies and old passwords; lost spares | **Adopt as wording** (mechanism already decided) | A lost spare opens with the password it had at its last backup | C9, C10; BK "Changed after" |
+| R25 | Lowest RAM and argon2id cost | **Adopt** (already) | Measured in W0.2: 0.8–1.5 s, fine at 1.5 GB; slow real PCs in W5.1 | C3; PW §6.2 |
+| R26 | Plain wording for the limits | **Adopt** | Its suggested sentences are clear and honest | SPEC limits; K8 |
+| R27 | Undo and app data moved forward by a newer app | **Adopt as a test** | Undo restores the system, not your files; an app may need to reset its settings | UP-28; W3.2 |
+| R28 | `/boot` sized from measured files | **Adopt** (already) | D6's 2 GiB is checked by UP-5 during a real kernel update | D6; W3.3 |
+| R29 | Everyday tasks: printing, scanning, hotel Wi-Fi, file types, docks, HiDPI, Bluetooth calls, phone transfers, Office files, input methods | **Adopt as tests, plus one fix** | They're where newcomers get stuck; the fix is the Wi-Fi sign-in entry | I9; W1.4, W5.1, W5.3 |
+| R30 | Hardware classes: Macs, Surface, Chromebooks, 32-bit UEFI, ARM | **Adopt** | Say plainly what can't work | M7; SPEC non-goals; W4.2 |
+| R31 | A newcomer test without coaching, including next-day recovery | **Adopt** | The real measure of "as easy as Windows" | UC-10; W5.4 |
+| R32 | Recovering a working identity (Signal, Element, Proton), not just files | **Adopt** | Loss drill in W5.4; Help "your accounts" | K8, N7; W5.4 |
+| R33 | EU Accessibility Act and Cyber Resilience Act | **Reject** | Flint is private and not placed on the market; reconsider only with O7 | O7 |
+| R34 | Timed hot re-insert window (Windows To Go's 60 s freeze) | **Reject** | The key would stay in memory while the stick is gone, and resuming on a possibly different stick needs its own safety proof; Flint powers off at once | G6 |
+| R35 | Live-image persistence, Ventoy, remastering | **Nothing to adopt** | Flint is a normal install on the stick and needs no host key enrolment; Ventoy stays a technician's tool | — |
+
+---
+
 ## Count
 
-- **Owner-only:** 7 (O1–O7).
-- **Decided:** 116 (117 entries; L8 points to O6), as follows.
+- **Owner-only:** 7 (O1–O7; O5 and O7 extended after the gap analysis).
+- **Decided:** 131 (132 entries; L8 points to O6), plus the 35 gap-analysis
+  verdicts in section R, as follows.
 
 | Group | Topic | Count |
 |---|---|---|
 | A | What Flint is | 4 |
 | B | First setup | 11 |
-| C | Password and unlocking | 12 |
-| D | Start-up and the start-up menu | 7 |
-| E | Updates and recovery | 8 |
-| F | Back up Flint | 11 |
-| G | Clock, sleep and stick health | 8 |
+| C | Password and unlocking | 13 |
+| D | Start-up and the start-up menu | 9 |
+| E | Updates and recovery | 10 |
+| F | Back up Flint | 12 |
+| G | Clock, sleep and stick health | 9 |
 | H | Protecting the host PC | 4 |
-| I | Network and privacy | 8 |
-| J | Apps and defaults | 9 |
-| K | Desktop | 7 |
+| I | Network and privacy | 9 |
+| J | Apps and defaults | 11 |
+| K | Desktop | 8 |
 | L | Languages and accessibility | 8 |
-| M | Hardware | 6 |
-| N | Making sticks | 6 |
+| M | Hardware | 7 |
+| N | Making sticks | 8 |
 | P | Packaging and the Flint repository | 5 |
-| Q | Build and test | 3 |
+| Q | Build and test | 4 |
+| R | Gap analysis verdicts | 35 |
 
 L8 points to O6. Several entries bundle a document's sub-decisions.

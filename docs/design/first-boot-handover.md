@@ -505,6 +505,9 @@ looks up active <device> dm mapping… online reencryption takes place").
 - **`--resilience checksum`** follows decision 2. `journal` is the other option.
   The man page says checksum "requires that the device sector write is atomic".
   The design copes with a torn sector through check S4 below.
+  *Gap analysis (R2):* if HO-3 records any `damaged` result in its 10 checksum
+  cuts, W2.3 switches setup to `--resilience journal` (slower, safe without
+  atomic sector writes) and records why in this section.
 - **Progress.** The helper parses each `--progress-json` line (`device_bytes`,
   `device_size`, `eta_ms`) and emits the D-Bus `Progress` signal.
 

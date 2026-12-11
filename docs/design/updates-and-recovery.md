@@ -56,7 +56,7 @@ versions listed in section 13. Anything not confirmed from a source is marked
 > PW-G1, HW-T3 passed as prototypes); the Secure Boot CA facts in §9.4 are
 > verified; a new kernel counts as *installed* after the soft restart and
 > *active* only after a full start (§16.2); a start-up file check (§16.3);
-> per-app update freshness (§16.5); new tests UP-23 to UP-27.
+> per-app update freshness (§16.5); new tests UP-23 to UP-28.
 
 ---
 
@@ -1755,3 +1755,4 @@ Owner: task W3.2. Test UP-25.
 | UP-25 | Stale sources (§16.5): serve a vendor repo whose `InRelease` `Date:` is 150 days old; put a Flatpak on an EOL runtime | U-12b names the app; About → Software updates lists it |
 | UP-26 | `boot-once` (§7.7): arm an id missing from `grub.cfg`; arm an id `05_flint` never emits; grep Flint packages for direct `grub-reboot` calls | Regenerates and boots the first; refuses the second without restarting; no direct calls |
 | UP-27 | Dormant stick catch-up: start an image built 6 months earlier, with an expired vendor key and an older shim, under OVMF with a newer `SbatLevel` with Secure Boot off; update; then Secure Boot on | Catches up in one Update; starts under Secure Boot afterwards; the stale-key notice appears and clears |
+| UP-28 | Undo after an app moved its data forward: update Brave Origin and Element to a newer major version, use them, then Undo | Undo restores the system only; each app either opens its newer data or says plainly that it must reset its settings; no files in Home change. Help's Undo page says this (task W3.2) |
