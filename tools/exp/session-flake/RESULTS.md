@@ -123,7 +123,7 @@ crash during quit), SDDM's session start hangs, SDDM gives up after 30 s and
 ends the session 60 s later. **Fix:** a drop-in
 `/usr/lib/systemd/system/sddm.service.d/10-flint-after-boot-splash.conf`
 with `[Unit] After=plymouth-quit.service` (optionally the guard line).
-Natural rate before the fix: 1 seen in ~a few hundred smoke boots today,
+Natural rate before the fix: two sightings in today's smoke runs (W0.1, W1.4),
 0 in 90 loop boots; injected: 14/14 before, 0/16 after.
 
 ## 2. plymouthd crashes by itself
@@ -131,7 +131,7 @@ Natural rate before the fix: 1 seen in ~a few hundred smoke boots today,
 14 of 90 baseline boots (16 %), all in the main system (never in the
 initramfs, never at the password prompt), 10–51 s after start, always
 before `plymouth quit`; 12 × SIGSEGV, 2 × SIGABRT. Under no host load the
-crash-dump runs (≈ 50 boots on `crash.qcow2`) saw none, so no stack trace was
+crash-dump runs (43 boots on `crash.qcow2`) saw no crash before the injected one, so no stack trace was
 captured. The pattern (SIGSEGV and SIGABRT in plymouthd 24.004.60 after
 boot, no splash change) matches Plymouth issue 288 / Fedora bugs 2368186
 and 2383662 (`ply_terminal_set_disabled_input()` / `ply_terminal_unlock()`
