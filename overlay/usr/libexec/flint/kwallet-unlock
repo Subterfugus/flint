@@ -53,26 +53,58 @@ with open(salt_file, "rb") as f:
     salt = f.read()
 key = hashlib.pbkdf2_hmac("sha512", b"", salt, ITERATIONS, KEY_SIZE)
 
-BUS = ["busctl", "--user"]
-SERVICE = ["org.kde.kwalletd6", "/modules/kwalletd6", "org.kde.KWallet"]
+SERVICE, PATH, INTERFACE = "org.kde.kwalletd6", "/modules/kwalletd6", "org.kde.KWallet"
 
 
-def is_open():
-    out = subprocess.run(BUS + ["call", *SERVICE, "isOpen", "s", WALLET],
-                         capture_output=True, text=True)
-    return out.stdout.strip() == "b true"
+# The key is handed to KWallet over D-Bus directly from this program, never
+# as command-line arguments: those can be read by every program on the
+# computer (in /proc) while the command runs.
+try:
+    import dbus  # python3-dbus
+
+    def wallet():
+        # Looking the service up makes D-Bus start kwalletd6 if needed.
+        obj = dbus.SessionBus().get_object(SERVICE, PATH, introspect=False)
+        return dbus.Interface(obj, INTERFACE)
+
+    def pam_open():
+        # pamOpen(wallet name, key bytes, session timeout 0 = stay open).
+        # KWallet sends no reply to it (by design).
+        wallet().pamOpen(WALLET, dbus.ByteArray(key), 0,
+                         signature="sayi", ignore_reply=True)
+
+    def is_open():
+        return bool(wallet().isOpen(WALLET))
+
+    DBUS_ERRORS = (dbus.DBusException,)
+except ImportError:
+    # Fallback if python3-dbus is ever missing: busctl. It works, but puts
+    # the key on its command line for about a second.
+    BUS = ["busctl", "--user"]
+    TARGET = [SERVICE, PATH, INTERFACE]
+
+    def pam_open():
+        subprocess.run(BUS + ["--expect-reply=no", "call", *TARGET, "pamOpen", "sayi",
+                              WALLET, str(len(key)), *[str(b) for b in key], "0"],
+                       check=True, stdout=subprocess.DEVNULL)
+
+    def is_open():
+        out = subprocess.run(BUS + ["call", *TARGET, "isOpen", "s", WALLET],
+                             capture_output=True, text=True)
+        return out.stdout.strip() == "b true"
+
+    DBUS_ERRORS = (subprocess.CalledProcessError,)
 
 
-# pamOpen(wallet name, key bytes, session timeout 0 = stay open). D-Bus starts
-# kwalletd6 on demand. pamOpen sends no reply (by design), so check afterwards
-# whether the wallet is open, and try again for a little while if KWallet was
-# still busy starting up.
+# KWallet may still be starting up when this runs at login, so a failed
+# attempt is simply retried, for up to about 20 seconds.
 for attempt in range(10):
-    subprocess.run(BUS + ["--expect-reply=no", "call", *SERVICE, "pamOpen", "sayi",
-                          WALLET, str(len(key)), *[str(b) for b in key], "0"],
-                   check=True, stdout=subprocess.DEVNULL)
-    time.sleep(1)
-    if is_open():
-        open(marker, "a").close()
-        sys.exit(0)
+    try:
+        pam_open()
+        time.sleep(1)
+        if is_open():
+            open(marker, "a").close()
+            sys.exit(0)
+    except DBUS_ERRORS:
+        time.sleep(1)
 sys.exit("kwallet-unlock: KWallet did not open the wallet")

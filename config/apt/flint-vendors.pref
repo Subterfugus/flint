@@ -1,0 +1,83 @@
+# Which packages each app maker's own source may supply (SPEC.md "Apps").
+# Installed as /etc/apt/preferences.d/flint-vendors.pref (root-owned), so it
+# holds for every later update too.
+#
+# Why: apt treats every configured source alike. Without this, any maker's
+# repo could replace a Debian package (or another maker's) just by offering
+# a higher version number. Proton's repo already carries "python3-dbus-fast",
+# a library Debian has too; today Debian's copy wins only by luck of the
+# numbering. So each maker's source gets two rules:
+#   1. its own apps (and the small helper packages only that maker
+#      publishes) install and update normally (500, apt's normal priority);
+#   2. everything else from that source is ignored (-1 = never).
+# apt checks rule 1 first: a record that names packages beats a "Package: *"
+# record (apt_preferences(5), "How APT Interprets Priorities"). If a maker
+# ever needs a package that isn't on its list, that maker's update is held
+# back (Discover shows it can't be installed) instead of quietly swapping a
+# system part, and the list below needs the new name.
+#
+# "origin" means the web address of the source (from its .sources file).
+#
+# Check on a stick (terminal):  apt-cache policy python3-dbus-fast signal-desktop
+#   python3-dbus-fast from repo.protonvpn.com must show priority -1.
+
+# --- Proton VPN (repo.protonvpn.com) -------------------------------------------
+# The app, its background services, Proton's own Python libraries, and the
+# repo-setup package that renews Proton's signing key.
+Package: proton-vpn-* python3-proton-* protonvpn-stable-release
+Pin: origin "repo.protonvpn.com"
+Pin-Priority: 500
+
+Package: *
+Pin: origin "repo.protonvpn.com"
+Pin-Priority: -1
+
+# --- Signal (updates.signal.org) -------------------------------------------------
+Package: signal-desktop
+Pin: origin "updates.signal.org"
+Pin-Priority: 500
+
+Package: *
+Pin: origin "updates.signal.org"
+Pin-Priority: -1
+
+# --- Element (packages.element.io) -------------------------------------------------
+# The app and the package that renews Element's signing key.
+Package: element-desktop element-io-archive-keyring
+Pin: origin "packages.element.io"
+Pin-Priority: 500
+
+Package: *
+Pin: origin "packages.element.io"
+Pin-Priority: -1
+
+# --- Brave (brave-browser-apt-release.s3.brave.com) ---------------------------------
+# Both Brave editions published there (brave-browser and brave-origin) and
+# the package that renews Brave's signing key.
+Package: brave-browser brave-origin brave-keyring
+Pin: origin "brave-browser-apt-release.s3.brave.com"
+Pin-Priority: 500
+
+Package: *
+Pin: origin "brave-browser-apt-release.s3.brave.com"
+Pin-Priority: -1
+
+# --- Proton Mail and Proton Pass (Flint's local folder) ------------------------------
+# Filled by /usr/libexec/flint/proton-apps-update with Proton's checked .debs
+# (see that script). It's named "flint-proton-apps" in its Release file.
+Package: proton-mail proton-pass
+Pin: release o=flint-proton-apps
+Pin-Priority: 500
+
+Package: *
+Pin: release o=flint-proton-apps
+Pin-Priority: -1
+
+# --- A side effect of Proton VPN ------------------------------------------------------
+# Proton VPN needs gnome-keyring (GNOME's password store), which "recommends"
+# its login module. That module would start gnome-keyring whenever someone
+# logs in at the login screen, next to KDE Wallet, and apps would then save
+# logins in the wrong store (see hooks/60-apps.sh). Flint never installs it.
+Package: libpam-gnome-keyring
+Pin: release *
+Pin-Priority: -1

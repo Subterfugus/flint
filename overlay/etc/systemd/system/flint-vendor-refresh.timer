@@ -1,0 +1,13 @@
+# Flint: runs flint-vendor-refresh.service 10 minutes after start-up, then
+# every 6 hours while the stick is in use. Discover looks for updates once a
+# day, so a new Proton version shows up within about a day of its release.
+[Unit]
+Description=Regular check for renewed app signing keys and new Proton Mail/Pass versions
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

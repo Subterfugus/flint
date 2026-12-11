@@ -11,8 +11,56 @@ The build copies each file to /usr/share/keyrings/, the place every vendor's
 own instructions use. Brave, Element and Proton also ship the same key file
 in a small package of their own (brave-keyring, element-io-archive-keyring,
 protonvpn-stable-release), which the build installs too. That package takes
-the file over, so when a vendor rotates its key the new one arrives through a
-normal update. Signal has no such package.
+the file over (dpkg replaces a file no package owns, without asking), so
+from then on the vendor's package updates it: no fight with Flint's copy.
+Signal has no such package; its file stays Flint's.
+
+Each repo may only supply that vendor's own packages
+(config/apt/flint-vendors.pref).
+
+
+Keys that expire, and how a stick keeps up
+------------------------------------------
+
+    Proton VPN   whole key expires            2027-03-03
+    Element      signing subkey expires       2027-03-15 (main key 2033)
+    Flathub      key and signing subkey       2027-06-14
+                 (overlay/etc/flatpak/remotes.d/flathub.flatpakrepo)
+    Brave        2032-12-24 and later; Signal: no expiry
+
+Before such a date the vendor publishes the *same* key with a later date.
+Two things bring that to a stick, both without the user doing anything:
+  1. the vendor's keyring package, through the normal Update button
+     (Proton VPN, Element, Brave), as long as the stick updates before
+     the old date passes;
+  2. /usr/libexec/flint/vendor-keys-refresh, run a few times a day by
+     flint-vendor-refresh.timer and once during every build. It downloads
+     each vendor's published key over HTTPS and uses it only if it is the
+     same key (fingerprint below) and lasts longer than the stick's copy.
+     This covers a stick that sat in a drawer past the date (whose apt can
+     no longer check the keyring package that would fix it), Signal (no
+     keyring package) and Flathub (Flatpak keeps its own copy). It also
+     keeps a build working after a committed copy here has expired.
+
+What is NOT covered (residual risk):
+  - A vendor switching to a brand-new key (a new fingerprint) without
+    signing the switch with the old one. The keyring package handles it on
+    sticks that are up to date before the old key stops; anything else
+    needs a Flint change (update the file here, then a rebuild, or later a
+    flint-* package once Flint has its own update source).
+  - A revoked key: the refresh only extends dates; a revocation arrives
+    only through the vendor's own package.
+  - Until a renewed key arrives, apt keeps the old package lists for that
+    one source and reports an error (how visibly Discover shows that is
+    untested). Other
+    sources (Debian's security updates included) keep working.
+  - Vendor Release files have no "Valid-Until" date, so only HTTPS stops
+    someone on the network from replaying an old (validly signed) list.
+    Nothing to change on Flint's side.
+
+To refresh a file here by hand: download it again from "From:" below,
+check "gpg --show-keys <file>" shows the same fingerprint, and update the
+dates and sha256 in this README.
 
 Every key was downloaded on 2026-12-10 from the vendor's official location,
 over HTTPS, and is identical to the copy inside the vendor's own keyring
@@ -55,7 +103,10 @@ protonvpn-stable-archive-keyring.gpg
             byte-for-byte the one in that package.
     Key:    84B0 D349 2C76 C9C6 F587  3C18 EDA3 E226 3034 9F1C
             "Proton Technologies AG <opensource@proton.me>" (expires 2027-03-03;
-            Proton ships renewals through the protonvpn-stable-release package)
+            Proton ships renewals through the protonvpn-stable-release package;
+            the same key is also published at
+            https://repo.protonvpn.com/debian/public_key.asc, which
+            vendor-keys-refresh reads)
     sha256: ca140746be69a037689c44b21203fe0b1ce928829e1532975a1d762bd66117e3
 
 To check a key yourself:   gpg --show-keys <file>

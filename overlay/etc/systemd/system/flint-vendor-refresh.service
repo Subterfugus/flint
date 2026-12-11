@@ -1,0 +1,23 @@
+# Flint: keeps the app makers' signing keys fresh and brings new Proton Mail
+# and Proton Pass versions to Discover's "Update" button. Started by
+# flint-vendor-refresh.timer. It only downloads and checks; installing still
+# waits for the user's click. See the two scripts for details.
+[Unit]
+Description=Check for renewed app signing keys and new Proton Mail/Pass versions
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The "-" means: even if the key check has a problem, still check Proton.
+ExecStart=-/usr/libexec/flint/vendor-keys-refresh
+ExecStart=/usr/libexec/flint/proton-apps-update
+# Run gently in the background, and keep away from the user's files.
+Nice=10
+IOSchedulingClass=idle
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+# ...except the folder of signing keys, which vendor-keys-refresh renews.
+ReadWritePaths=/usr/share/keyrings
+NoNewPrivileges=yes

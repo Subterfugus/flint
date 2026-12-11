@@ -1,13 +1,24 @@
 # Debian 13 "trixie" package sources for Flint.
-# non-free-firmware is on so Wi-Fi, GPU and CPU microcode firmware can be installed.
+#
+# HTTPS: packages are signed either way, but over plain HTTP anyone on the
+# same Wi-Fi (a café, a hotel) could see which packages and security fixes
+# the stick downloads, which tells them what it hasn't patched yet. apt in
+# trixie speaks HTTPS by itself (ca-certificates is installed), and the
+# build's first download uses the build PC's apt, which does too.
+#
+# Components: "main" is Debian's free software, and "non-free-firmware" is
+# the Wi-Fi, graphics, sound and CPU-microcode firmware that real PCs need.
+# "contrib" and "non-free" are left out: nothing Flint installs comes from
+# them (checked on a full build, 2026-12-10), and they would only add
+# installers that download from third-party sites to the app store.
 Types: deb
-URIs: http://deb.debian.org/debian
+URIs: https://deb.debian.org/debian
 Suites: trixie trixie-updates
-Components: main contrib non-free non-free-firmware
+Components: main non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 
 Types: deb
-URIs: http://security.debian.org/debian-security
+URIs: https://security.debian.org/debian-security
 Suites: trixie-security
-Components: main contrib non-free non-free-firmware
+Components: main non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
