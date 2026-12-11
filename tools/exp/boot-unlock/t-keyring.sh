@@ -18,11 +18,13 @@ for E in exp-kbd-us exp-txt-us; do
     done
     kv "keyring $M $E account password now equals 'flintstone': $(grun $M 'H=$(getent shadow flint | cut -d: -f2) perl -e '\''print((crypt("flintstone",$ENV{H}) eq $ENV{H}) ? "yes" : "no")'\''')"
 done
-# lifetime of the key after the last unlock
+# Lifetime of the key after the last unlock. /proc/keys column 4 is the time
+# left ("2m", "56s", "expd"); an expired key stays listed until the key GC runs,
+# so test whether a reader can still get it.
 for i in $(seq 40); do
-    l=$(grun $M 'echo "$(cut -d" " -f1 /proc/uptime) $(grep " cryptsetup" /proc/keys | awk "{print \$5}")"')
-    case $l in *" ") kv "keyring $M lifetime: gone at uptime ${l% }"; break ;; esac
-    [ $((i % 6)) = 1 ] && kv "keyring $M lifetime: uptime/expiry $l"
+    l=$(grun $M 'echo "$(cut -d" " -f1 /proc/uptime) left=$(grep " cryptsetup" /proc/keys | awk "{print \$4}") read=$(systemd-run --wait --pipe -q -p KeyringMode=shared sh -c "keyctl pipe %user:cryptsetup >/dev/null 2>&1 && echo ok || echo gone")"')
+    case $l in *read=gone*) kv "keyring $M lifetime: unreadable at uptime $l"; break ;; esac
+    [ $((i % 3)) = 1 ] && kv "keyring $M lifetime: uptime $l"
     sleep 10
 done
 grun $M 'journalctl -b -o short-monotonic --no-pager | grep -E "Finished systemd-cryptsetup@|Started flint-test-agent|Finished flint-unlock-sync-proto|Started sddm|Started display-manager" | head'

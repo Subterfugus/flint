@@ -44,6 +44,15 @@ if [ -f /boot/initrd-R-mod.img ]; then
     entry exp-R-A       initrd-R-A.img   "$BASE $DEF"
     entry exp-R-A-txt   initrd-R-A.img   "$BASE $DEF plymouth.enable=0"
 fi
+# W0.2 fix candidate 2 (prep-omit.sh): no console-setup module in the initramfs.
+if [ -f /boot/initrd-R-omit.img ]; then
+    entry exp-R-omit     initrd-R-omit.img "$BASE flint.kbd=us $DEF"
+    entry exp-R-omit-txt initrd-R-omit.img "$BASE flint.kbd=us $DEF plymouth.enable=0"
+    for L in de fr; do
+        entry exp-O-$L     initrd-R-omit.img "$BASE flint.kbd=$L $DEF"
+        entry exp-O-txt-$L initrd-R-omit.img "$BASE flint.kbd=$L $DEF plymouth.enable=0"
+    done
+fi
 # Signed GRUB: does it have smbios? (HW-T3). The value goes onto the command line.
 entry exp-smbios "$I" "$BASE rd.luks.key=$U=/etc/flint/factory.key flint.setup=factory flint.smbios=\${flint_smb} flint.smbiosrc=\${flint_smbrc} $DEF" \
 "	set flint_smb=none

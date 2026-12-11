@@ -302,3 +302,47 @@ Design changes:
   drop-in restarts the PC within seconds, back to the saved default".
 - `HINT_PROOF_GIVEUP` (request 4+ on a proof boot) can never show with
   `tries=4`. Drop it, or keep it as harmless.
+
+---
+
+## Q4. The proof flow (`t-proof.sh uefi`, disk with the drop-in)
+
+**Setup.** Slot 0 = the factory key (`/etc/flint/factory.key`, used by the
+default entry `flint-setup`). Slot 1 = the "new password" `flintstone` with
+Flint's argon2id settings, as after handover phase A. Slots 2–8 are cheap
+test slots. A canary file is written in `/home` before the test. The proof
+decision is `guest/proof-check.sh`, a prototype of handover P1/P2: it checks
+`rd.luks.key=` on the command line, `flint.proof=`, then tests each keyring
+entry against the user slot with `cryptsetup open --test-passphrase
+--key-slot 1`. It runs as a root unit with `KeyringMode=shared`.
+
+| step | action | result |
+|---|---|---|
+| 0 | before | slots 0–8; canary written; `flintstone` opens slot 1; factory key opens |
+| 1 | `grub-reboot flint-proof`, wrong passwords | restart (drop-in) into `flint-setup` via the factory key. All 9 slots, canary unchanged; slot 1 and the factory key both still open. Decision: **`fallback`** (`rd.luks.key` on `/proc/cmdline`), so the helper can tell the proof failed. |
+| 2 | `grub-reboot flint-proof`, right password | unlocked by the password. Decision: **`proved`** (1 keyring entry, it opens slot 1); cmdline `flint.proof=handover`. P4 as designed, `keyctl pipe … \| cryptsetup luksKillSlot --key-file - DEV 0`: **killed**. After: slot 0 gone; the factory key no longer opens; `flintstone` opens; canary intact. |
+| 4 | `luksKillSlot --key-file - DEV 8` with a **wrong** passphrase on stdin | refused: "No key available with this passphrase.", rc=2; slot 8 still there |
+| 4b | same through `--key-file /proc/self/fd/3` | refused the same way, rc=2 |
+| 3 (HO-6) | after P4, plain reboot into the still-default `flint-setup` (its key file no longer matches) | `Failed to activate with key file '/etc/flint/factory.key'. (Key data incorrect?)` at 5.0 s, then the **password prompt** appeared (`proof-uefi-3-setup-entry-after-P4.png`); the password unlocked at 30 s. |
+
+Screenshots: `proof-uefi-{1-prompt,1-after-3-wrong,2-prompt,3-setup-entry-after-P4}.png`.
+
+### Verdict Q4
+**CONFIRMED** (with the Q2 changes: `tries=4` + drop-in):
+- the new keyslot can be proved by a one-shot boot that has no factory key;
+- success is detectable from the booted system (cmdline + keyring entry that
+  opens the user slot);
+- failure returns by itself to the old key, with nothing lost;
+- P4's `luksKillSlot` checks the remaining passphrase from stdin or an fd,
+  so a wrong passphrase cannot delete the factory slot;
+- an entry whose key file stopped matching falls back to the prompt (HO-6).
+
+One inconsistency between designs (no test needed):
+- `first-boot-handover.md` §4.3 P2 says "The helper then unlinks the keyring
+  entry (`keyctl unlink`)".
+- `password-and-unlock.md` §8.2 says unlock-sync "never deletes the keyring
+  entry. The handover's resume step needs it too".
+
+If the helper unlinks first, unlock-sync (or a resumed P2) finds nothing.
+Harmless during setup, because the wizard sets the account password itself.
+Still, pick one rule: **don't unlink; the 2.5 min expiry clears it.**

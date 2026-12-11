@@ -7,7 +7,7 @@
 . "$(dirname "$0")/env.sh"; . "$EXP/lib.sh"
 M=${1:-uefi}
 vm_start $M || exit 1
-for E in exp-R-A exp-R-mod; do
+for E in ${TOGGLE_ENTRIES:-exp-R-A exp-R-mod}; do
     reboot_to $M $E
     wait_prompt $M toggle-$M-$E-prompt
     keys $M alt-shift; sleep 1; shot $M toggle-$M-$E-after-alt-shift
