@@ -75,7 +75,10 @@ def _keys(combo):
 
 
 def press(mode, combo):
-    qmp(mode, "send-key", {"keys": _keys(combo), "hold-time": 80})
+    # "alt-tab:2000" holds the keys for 2000 ms (QEMU releases them by itself,
+    # so a screenshot can be taken meanwhile, e.g. of the Alt+Tab switcher).
+    combo, _, hold = combo.partition(":")
+    qmp(mode, "send-key", {"keys": _keys(combo), "hold-time": int(hold or 80)})
     time.sleep(0.15)
 
 

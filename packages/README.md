@@ -8,8 +8,8 @@ rebuild or rewrite the stick.
 
 | Package | What it is | Depends on |
 |---|---|---|
-| `flint-theme` | How Flint looks: Flint Dark/Light colour schemes and global themes, wallpapers, boot splash (Plymouth, incl. the disk password prompt), sign-in screen (SDDM), the Flint mark, default fonts, and Flint Dark as the default look | Plasma, Breeze, Plymouth, SDDM, Noto fonts |
-| `flint-desktop` | How Flint behaves: the Windows 11 style taskbar and Start menu with the pinned apps, Windows keyboard shortcuts, window buttons, Alt+Tab style, friendlier app names (App Store, Files, Settings, Task Manager) | `flint-theme`, Plasma |
+| `flint-theme` | How Flint looks: Flint Dark/Light colour schemes and global themes, wallpapers, boot splash (Plymouth, incl. the disk password prompt), sign-in screen (SDDM), boot menu (GRUB), terminal colours, the Flint mark, default fonts, and Flint Dark as the default look | Plasma, Breeze, Plymouth, SDDM, Noto fonts |
+| `flint-desktop` | How Flint behaves: the Windows 11 style taskbar and Start menu with the pinned apps (list: `root/usr/share/flint/pinned-apps`), Windows keyboard shortcuts, window buttons, Alt+Tab style, friendlier app names (App Store, Files, Settings, Task Manager) | `flint-theme`, Plasma |
 
 They are split because they change at different rates. `flint-desktop` is tiny
 and will change often (a different pinned app, a new shortcut). `flint-theme`
@@ -31,6 +31,8 @@ packages/flint-NAME/
                when another package changes them
   prepare.sh   optional: runs on the staging copy before packing, for files
                that are generated or copied from elsewhere in the repo
+  sources      optional: those other repo paths, one per line, so that
+               changing them also gives the package a new version
 ```
 
 Files under `usr/bin`, `usr/sbin`, `usr/lib/flint` and

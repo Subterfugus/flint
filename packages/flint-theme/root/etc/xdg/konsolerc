@@ -1,0 +1,4 @@
+# Terminal (Konsole) defaults (from the flint-theme package): use the Flint
+# profile, /usr/share/konsole/Flint.profile.
+[Desktop Entry]
+DefaultProfile=Flint.profile

@@ -20,10 +20,12 @@
 #    triggers      optional: dpkg trigger declarations
 #    prepare.sh    optional: run on the staging copy before packing (for
 #                  files that are generated or copied from elsewhere in git)
+#    sources       optional: other paths in the repo that prepare.sh copies
+#                  in (one per line), so changing them also changes the version
 #
 #  Version numbers: BASE+gitN.gHASH, where N counts the git commits that
-#  changed that package's directory. Every new commit to a package gives it a
-#  higher version, so apt sees it as an update. Uncommitted changes add
+#  changed that package's directory (or its "sources"). Every new commit to a
+#  package gives it a higher version, so apt sees it as an update. Uncommitted changes add
 #  ".dirtyTIMESTAMP", which sorts above the last commit and below the next one.
 # =============================================================================
 set -euo pipefail
@@ -37,13 +39,19 @@ OUTDIR=${1:-$REPO/out/debs}
 git_() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
 
 version_for() {
-    local dir=$1 base=$2 rel count hash
-    rel=${dir#"$REPO"/}
+    local dir=$1 base=$2 count hash
+    # The package's directory, plus the paths listed in its "sources" file.
+    local paths=("${dir#"$REPO"/}")
+    if [ -f "$dir/sources" ]; then
+        while read -r p; do
+            [ -n "$p" ] && paths+=("$p")
+        done < <(sed 's/#.*//; s/[[:space:]]*$//' "$dir/sources")
+    fi
     if git_ rev-parse --git-dir >/dev/null 2>&1; then
-        count=$(git_ rev-list --count HEAD -- "$rel")
-        hash=$(git_ log -1 --format=%h -- "$rel")
+        count=$(git_ rev-list --count HEAD -- "${paths[@]}")
+        hash=$(git_ log -1 --format=%h -- "${paths[@]}")
         local v="$base+git$count.g${hash:-0}"
-        if [ -n "$(git_ status --porcelain -- "$rel")" ]; then
+        if [ -n "$(git_ status --porcelain -- "${paths[@]}")" ]; then
             v="$v.dirty$(date -u +%Y%m%d%H%M%S)"
         fi
         echo "$v"

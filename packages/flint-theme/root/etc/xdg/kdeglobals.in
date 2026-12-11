@@ -10,6 +10,10 @@
 # The global theme ("look and feel") everything below belongs to. Plasma also
 # uses it to build each new user's desktop the first time they log in.
 LookAndFeelPackage=org.flint.dark.desktop
+# The light and dark pair offered by Settings > Quick Settings > Theme
+# (Plasma's own default pair is Breeze and Breeze Dark).
+DefaultLightLookAndFeel=org.flint.light.desktop
+DefaultDarkLookAndFeel=org.flint.dark.desktop
 widgetStyle=Breeze
 # Open files and folders with a double-click, like Windows.
 SingleClick=false

@@ -161,10 +161,17 @@ gets the defaults on their first login.
   pinned apps as a grid, *All Applications* as a list. The Windows key opens it.
 - **Pinned apps** (Start menu and taskbar, in this order): Brave, Files,
   LibreOffice Writer, Proton Mail, Signal, App Store, Settings (Back up Flint
-  joins in milestone 5). The list is `PINNED` at the top of
-  `packages/flint-desktop/root/usr/share/plasma/layout-templates/org.flint.desktop.taskbar/contents/layout.js`.
-  Apps that aren't installed are skipped. It applies to users created after
-  a change; people can pin and unpin apps themselves.
+  joins in milestone 5). The list is one file,
+  `packages/flint-desktop/root/usr/share/flint/pinned-apps` (one `.desktop`
+  name per line). The package build copies it into the taskbar layout, and on
+  install `/usr/lib/flint/pin-apps` makes it the Start menu's default pinned
+  list. (Kickoff reads its pinned list before the first-login layout can set
+  it, so its built-in default has to change: a copy of Debian's Kickoff with
+  only that default changed goes into `/usr/share/flint/xdg`, searched first;
+  a dpkg trigger refreshes the copy whenever Kickoff is upgraded.) Apps that
+  aren't installed are skipped on the taskbar and hidden in the Start menu
+  until installed. A change applies to users who log in for the first time
+  afterwards; people can pin and unpin apps themselves.
 - **App names** a Windows user looks for: Discover is **App Store**, Dolphin
   **Files**, System Settings **Settings**, System Monitor **Task Manager**.
   Renamed copies of their `.desktop` files are generated in
@@ -180,7 +187,9 @@ gets the defaults on their first login.
   (displays), Ctrl+Shift+Esc (Task Manager), Alt+F4. Most are Plasma's own
   defaults; the rest are written once per user at session start by
   `/usr/lib/flint/user-setup` (KDE reads global shortcuts only from the
-  user's own file).
+  user's own file, and app shortcuts only from Debian's original `.desktop`
+  files, not the renamed copies). Its steps are numbered, so a later version
+  can add shortcuts for existing users without touching their own changes.
 - **Look:** Breeze styled by the Flint colour schemes, *Flint Dark* (the
   default) and *Flint Light*: warm charcoal neutrals with an ember accent.
   Each is a complete Plasma global theme (`org.flint.dark.desktop`,
@@ -198,22 +207,30 @@ gets the defaults on their first login.
   | Accent (ember) | `#f26b3a`, dark text on it | `#c2410c`, white text on it |
   | Links | `#ff8a5c` | `#a8380a` |
 
-- **Switching light/dark** is one command in the user's session:
-  `flint-look light` or `flint-look dark` (it runs
-  `plasma-apply-lookandfeel`, the same as picking the global theme in System
-  Settings). The milestone 4 wizard calls it.
+- **Switching light/dark** is one action: *Settings > Quick Settings > Theme*
+  offers exactly Flint Light and Flint Dark (kdeglobals
+  `DefaultLightLookAndFeel` / `DefaultDarkLookAndFeel`), or one command in the
+  user's session, `flint-look light` / `flint-look dark` (it runs
+  `plasma-apply-lookandfeel`; takes about a second, no logout). The
+  milestone 4 wizard calls the command.
 - **Wallpaper:** "Strata", original generated artwork (`tools/art/make-art.py`):
   layers of stone with one glowing ember edge and a burst of sparks. One
   Plasma wallpaper package (`/usr/share/wallpapers/Flint`) holds the light and
-  dark pictures (3840x2160); Plasma shows the one matching the colour scheme,
-  on the desktop and the lock screen.
+  dark pictures (3840x2160); Plasma shows the one matching the colour scheme
+  on the desktop. The lock screen and the sign-in screen always use the dark
+  picture, because their text is always white.
 - **Boot to desktop:** the Plymouth theme `flint` (two-step engine): charcoal
   background, the Flint mark at 40% height, an ember spinner, and its own
   password box for the disk password. The desktop-loading splash (KSplash)
   repeats the mark in the same spot, so boot, unlock and login feel like one
   screen. The SDDM theme `flint` is a Windows 11 style sign-in screen
   (dimmed wallpaper, initial or photo, name, password box, time and date,
-  restart and shut down).
+  restart and shut down). The GRUB menu (shown only if a key is held or a
+  boot fails) uses the theme `flint`: the mark, an ember highlight bar and a
+  countdown. With Secure Boot, Debian's signed GRUB refuses to load font
+  files, so it draws the menu in its small built-in font; the layout is made
+  to work with either. The terminal (Konsole) gets a matching colour scheme
+  and Noto Sans Mono.
 - **Hide the scary stuff:** no Konsole in favourites. Developer, partition and
   disk tools are left out of the image or hidden. (Trimming System Settings to
   sensible pages is still to do.)

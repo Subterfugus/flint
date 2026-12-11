@@ -1,5 +1,6 @@
-# Lock screen (from the flint-theme package): show the Flint wallpaper. It is a
-# wallpaper package with light and dark pictures; Plasma picks the one that
-# matches the colour scheme.
+# Lock screen (from the flint-theme package): show the dark Flint wallpaper,
+# in both light and dark mode. The lock screen's clock and text are always
+# white, so a light picture behind them would be hard to read. It also matches
+# the sign-in screen, which uses the same picture.
 [Greeter][Wallpaper][org.kde.image][General]
-Image=/usr/share/wallpapers/Flint/
+Image=file:///usr/share/wallpapers/Flint/contents/images_dark/3840x2160.jpg
