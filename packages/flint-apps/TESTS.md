@@ -1,0 +1,33 @@
+# flint-apps: how to check it
+
+All of these run automatically in the VM smoke test (`tools/test/smoke.py`,
+see `tools/test/README.md`). The number is the check file in
+`tools/test/checks/`.
+
+| Check | What it proves | Decision |
+|---|---|---|
+| 71 `default-apps` | For every line of `/etc/xdg/mimeapps.list`, the running Plasma session (`xdg-mime query default`, which asks KDE's own app ranking) answers that app; one sample per row of the J4 table is in the file. The Windows-program lines wait for `flint-desktop`'s `flint-windows-program.desktop` (W1.4); set `EXPLAINER_REQUIRED=yes` in the check once it ships. | J4 |
+| 72 `flint-apps-package` | Every moved file is installed, owned by `flint-apps` and unchanged (`dpkg --verify`); the `/etc` ones are conffiles; the old `/etc/systemd/system` and `/etc/dbus-1/system.d` copies are gone; the helpers are 0755. | P (AR appendix) |
+| 73 `app-store-sources` | Discover's preferred source for the user is `packagekit-backend` (Debian); Flathub is a system remote with `gpg-verify=true` whose keyring holds the key shipped in `flathub.flatpakrepo`. | J7 |
+| 74 `first-start-answers` | A brand-new account gets Brave Origin's `First Run` and `Local State` (free tier accepted), VLC's privacy answer, KDE Wallet's no-assistant defaults; `flint.xcd` parses and switches off What's New, tips, Get Involved and Donate. | J1, SPEC "Apps" |
+| 76 `vendor-pins` | Each maker's repo supplies only its own apps; Proton's local repo pinned at 500; no `brave-browser`. | J2, J3 |
+| 77 `app-sandbox` | No setuid `chrome-sandbox`; nothing world-writable. | audit M |
+| 78 `brave-cache-in-memory` | Brave Origin reads `flint.json`: after opening a web page its cache is in `/tmp/brave-cache-USER` (tmpfs) and nothing new lands in `~/.cache/BraveSoftware`. | G7 (CK-W1, part) |
+| 79 `app-services` | The vendor timer and permissions service are enabled from `/usr/lib/systemd/system` and ran; apt's after-install hook is set; Proton VPN's split tunnelling is skipped, not failed, and its D-Bus name is refused even to root; the KDE Wallet is open after login. | J2, J8 |
+| 97 `apps-start` | Brave Origin, Signal, Element, Proton Mail, Proton Pass each show a window. | J1 |
+| 98 `listening-with-apps` | With all five running at once, nothing listens beyond `tools/test/allowed-listeners.txt` (same rules as check 90). | I5 |
+
+## By hand (not automated)
+
+- **Discover with a real duplicate.** Search the App Store for an app that is
+  both in Debian and on Flathub (for example "VLC"): the Debian version is
+  shown first and is the one "Install" picks. Needs Flathub's app list
+  downloaded (network), about 2 minutes on first open.
+- **Proton Mail's reports (decision J11).** The app has no local setting; see
+  `/usr/share/doc/flint-apps/README.proton-mail`. Re-check after each Proton
+  Mail update that changes its settings page.
+- **Flathub key renewal.** When Flathub publishes a renewed key (current one
+  expires 2027-06-14): put the new `flathub.flatpakrepo` in this package,
+  build, install the new `flint-apps` on a test stick, and check
+  `gpg --show-keys /var/lib/flatpak/repo/flathub.trustedkeys.gpg` lists the
+  new expiry (`postinst` imports it with `flatpak remote-modify --gpg-import`).

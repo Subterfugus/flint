@@ -1,7 +1,8 @@
 #!/bin/bash
 # The makers' Chromium-based apps don't ship a setuid-root sandbox helper
 # (Debian 13's user namespaces do the job), and nothing in the system's own
-# folders is writable by everyone (overlay/usr/lib/flint/vendor-app-permissions).
+# folders is writable by everyone (/usr/lib/flint/vendor-app-permissions,
+# package flint-apps).
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
