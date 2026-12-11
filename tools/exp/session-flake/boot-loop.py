@@ -10,12 +10,19 @@ run-vm-extra.patch, which adds QEMU_EXTRA and VM_SMP):
   LABEL   name of this run (results in ~/w18loop/LABEL/)
   IMAGE   the image (raw .img or .qcow2); each boot gets a fresh overlay
   N       boots per mode and variant
-  variants
+  variants (comma-separated; each is "A", "B" or tokens joined with "+")
     A     the image as it is
     B     the same image plus the candidate fix, handed in at boot as a
           systemd credential (SMBIOS type 11 "systemd.unit-dropin.sddm.service"
           = [Unit] After=plymouth-quit.service), so A and B differ in nothing
-          else and run interleaved under the same host load.
+          else and run interleaved under the same host load. Same as "after".
+    tokens (fault injection, also handed in as credentials):
+    after  the fix above
+    crash  plymouth-quit.service first sends plymouthd SIGSEGV after a random
+           0.1-0.9 s (what W1.4's failing journal shows happening by itself)
+    stop   plymouth-quit.service first freezes plymouthd (SIGSTOP): a
+           plymouthd that hangs while quitting
+    guard  sddm.service first SIGKILLs any plymouthd left over
 
 Two VMs run at once (two different modes). For each boot it waits until the
 VM has been up SURVIVE_UPTIME seconds (the desktop session is then about
@@ -42,10 +49,28 @@ SURVIVE_UPTIME = int(os.environ.get("SURVIVE_UPTIME", "215"))
 MEMORY = os.environ.get("MEMORY", "2560")
 VMCTL = [sys.executable, f"{CLONE}/tools/vm-ctl.py"]
 
-DROPIN = "[Unit]\nAfter=plymouth-quit.service\n"
-CRED = ("type=11,value=io.systemd.credential.binary:"
-        "systemd.unit-dropin.sddm.service~10-flint-after-boot-splash="
-        + base64.b64encode(DROPIN.encode()).decode())
+def cred(unit, name, text):
+    return ("-smbios type=11,value=io.systemd.credential.binary:"
+            f"systemd.unit-dropin.{unit}~{name}=" + base64.b64encode(text.encode()).decode())
+
+
+TOKENS = {
+    "after": cred("sddm.service", "10-flint-after-boot-splash", "[Unit]\nAfter=plymouth-quit.service\n"),
+    "crash": cred("plymouth-quit.service", "90-w18-inject",
+                  "[Service]\nExecStartPre=-/bin/sh -c 'd=0.$$(shuf -i 1-9 -n 1); sleep $$d; "
+                  "echo w18-inject SEGV after $$d s; pkill -SEGV -x plymouthd'\n"),
+    "stop": cred("plymouth-quit.service", "90-w18-inject",
+                 "[Service]\nExecStartPre=-/bin/sh -c 'echo w18-inject STOP; pkill -STOP -x plymouthd'\n"),
+    "guard": cred("sddm.service", "11-flint-no-leftover-splash",
+                  "[Service]\nExecStartPre=-/usr/bin/pkill -KILL -x plymouthd\n"),
+}
+
+
+def qemu_extra(variant):
+    if variant == "A":
+        return ""
+    toks = ["after"] if variant == "B" else variant.split("+")
+    return " ".join(TOKENS[t] for t in toks)
 
 GUEST_CHECK = r'''
 j=$(journalctl -b -o short-monotonic --no-pager)
@@ -60,7 +85,8 @@ quit=$(t 'Finished plymouth-quit.service')
 jump=$(t 'sddm-helper.*Jumping to VT')
 sess=$(t 'New session .* of user flint')
 fix=$(systemctl show -p After --value sddm.service | grep -qw plymouth-quit.service && echo 1 || echo 0)
-echo "RESULT up=$up closed=$closed greeter=$greeter shell=$shell hang=$hang plycrash=$plycrash fix=$fix quit=${quit:-none} jump=${jump:-none} sess=${sess:-none}"
+inj=$(printf '%s\n' "$j" | grep -m1 -oE 'w18-inject [A-Z]+( after [0-9.]+ s)?' | tr ' ' _)
+echo "RESULT inj=${inj:-none} up=$up closed=$closed greeter=$greeter shell=$shell hang=$hang plycrash=$plycrash fix=$fix quit=${quit:-none} jump=${jump:-none} sess=${sess:-none}"
 '''
 
 busy = set()
@@ -96,7 +122,7 @@ def boot_once(image, mode, variant, idx, outdir):
     tag = f"{mode}-{variant}-{idx:03d}"
     vmctl(mode, "quit", timeout=20)
     env = dict(os.environ)
-    env["QEMU_EXTRA"] = f"-smbios {CRED}" if variant == "B" else ""
+    env["QEMU_EXTRA"] = qemu_extra(variant)
     t0 = time.time()
     r = sh(["bash", f"{CLONE}/tools/run-vm.sh", mode, "--headless", "--memory", MEMORY, "--image", image],
            timeout=180, env=env)
