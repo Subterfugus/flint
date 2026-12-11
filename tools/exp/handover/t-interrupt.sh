@@ -58,7 +58,7 @@ case $PT in
 esac
 KW=
 if [ "${PT%%#*}" = first ] || [ "${PT:0:4}" = kold ]; then   # armed from the very start
-    ( timeout 600 "$HCTL" "$N" killwhen "$RANGE" > "$EXP/vm/$N.kw" ) & KW=$!; sleep 1
+    ( timeout 1500 "$HCTL" "$N" killwhen "$RANGE" > "$EXP/vm/$N.kw" ) & KW=$!; sleep 1
 fi
 grun "$N" 'systemd-run -q --unit=hx-reenc -p KeyringMode=shared bash /usr/local/lib/hx/reenc.sh start '"$R"
 t0=$(date +%s.%N)

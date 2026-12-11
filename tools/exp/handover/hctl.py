@@ -118,30 +118,26 @@ def main(argv):
     if verb == "learnblk":       # which BlockBackend wrote exactly OFFSET (4096 bytes)? -> "blk 0x..."
         want = int(args[0]); t_end = time.monotonic() + float(args[1] if len(args) > 1 else 30)
         path = os.path.join(vmctl.VMDIR, f"{name}.trace")
-        while time.monotonic() < t_end:
-            for line in open(path):
-                parts = line.split()
-                try:
-                    if int(parts[parts.index("offset") + 1]) == want and int(parts[parts.index("bytes") + 1]) == 4096:
-                        print(parts[parts.index("blk") + 1]); return 0
-                except (ValueError, IndexError):
-                    continue
-            time.sleep(0.5)
-        return 1
-    if verb == "killwhen":
-        # HX_BLK=0x... limits it to one BlockBackend (a second stick); see learnblk
-        blk = os.environ.get("HX_BLK")
-        rng, _, nth = args[0].partition("#")
-        lo, hi = (int(x) for x in rng.split("-"))
-        nth = int(nth or 1); seen = 0
-        path = os.path.join(vmctl.VMDIR, f"{name}.trace")
+        # stats for the timeout report: lines read, writes into the range, lowest/highest offset seen
+        st = {"lines": 0, "inrange": 0, "min": None, "max": None}
+        import signal
+        def report(*_):
+            print(f"no kill: {st['lines']} trace lines read, {st['inrange']} writes in {lo}-{hi}, "
+                  f"offsets seen {st['min']}..{st['max']}", flush=True)
+            sys.exit(3)
+        signal.signal(signal.SIGTERM, report)
+        buf = ""
         with open(path) as f:
             f.seek(0, 2)
             while True:
-                line = f.readline()
-                if not line:
+                chunk = f.readline()
+                if not chunk:
                     time.sleep(0.002)
                     continue
+                buf += chunk
+                if not buf.endswith("\n"):   # QEMU flushed half a line: wait for the rest
+                    continue
+                line, buf = buf, ""
                 # blk_co_pwritev blk 0x.. bs 0x.. offset 12345 bytes 4096 flags 0x0
                 parts = line.split()
                 try:
@@ -150,13 +146,18 @@ def main(argv):
                         continue
                 except (ValueError, IndexError):
                     continue
-                if off < hi and off + n > lo and (seen := seen + 1) >= nth:
-                    try:
-                        vmctl.qmp(name, "quit")
-                    except vmctl.VMError:
-                        pass
-                    print(f"killed on write offset={off} bytes={n}: {line.strip()}")
-                    return 0
+                st["lines"] += 1
+                st["min"] = off if st["min"] is None else min(st["min"], off)
+                st["max"] = off if st["max"] is None else max(st["max"], off)
+                if off < hi and off + n > lo:
+                    st["inrange"] += 1
+                    if (seen := seen + 1) >= nth:
+                        try:
+                            vmctl.qmp(name, "quit")
+                        except vmctl.VMError:
+                            pass
+                        print(f"killed on write offset={off} bytes={n}: {line.strip()}")
+                        return 0
     return vmctl.main([name, verb] + args)
 
 
