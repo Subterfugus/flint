@@ -1,0 +1,1132 @@
+# Design: Back up Flint (milestone 5)
+
+> Status: design proposal, 2026-12-10. Nothing here is built yet.
+> Scope: the "Back up Flint" app, its privileged helper, the on-stick
+> bookkeeping, restore, reminders and tests. It answers audit findings
+> `4-unbuilt-design.md` H4, M2 (spare part), L3, L4 and `security-sol.md` D3, D5,
+> and uses `1-encryption-boot.md` L1 (per-stick identifiers).
+> Read against `SPEC.md` and `build.sh` at `t3/m2-integration`.
+
+---
+
+## 1. Decisions for the owner
+
+Each has a recommendation. None blocks the design; the recommended answer is
+what the rest of this document assumes.
+
+1. **Keys.** Each backup stick gets its own random encryption key and opens with
+   the same password as your main stick. *Recommended: yes* (this costs nothing
+   and comes free with the chosen design).
+2. **When to ask for the password.** Ask only the first time a stick is used and
+   after you change your password; ordinary updates of a known backup stick need
+   just one click. *Recommended: yes* (the alternative is to ask on every
+   backup).
+3. **Reminders.** Remind after 14 days without a backup, then once a week until
+   you back up. *Recommended: 14 days, then weekly.*
+4. **Plugging in your backup stick.** Plugging in a known backup stick shows
+   "Update your backup now?" with one button, and nothing starts on its own.
+   *Recommended: ask, don't start automatically.*
+5. **How many backup sticks.** The app supports any number of backup sticks, and
+   the guide suggests two used in turn, so there is always one older copy if you
+   delete something by mistake and then back up. *Recommended: any number,
+   suggest two.*
+6. **Same computer identity.** The backup stick is the same "computer" as the
+   main stick (same Wi-Fi identity and settings), so that switching to it after a
+   loss changes nothing for you. *Recommended: keep the same identity.*
+7. **Check every copy.** Every backup reads the whole copy back to check it,
+   which adds 2–10 minutes but catches bad and fake sticks. *Recommended: check
+   every time.*
+
+---
+
+## 2. The design in plain words
+
+- You plug in a second stick and click **Back up**. The first time, Flint checks
+  that the stick is genuine, asks you to confirm that it may be erased, gives it
+  the Flint layout with your password and its own new identifiers, and copies
+  your Flint onto it. Later backups copy only what changed.
+- The copy is made from a frozen snapshot, so you can keep working. If anything
+  interrupts the backup (the stick is pulled out, the battery dies, you click
+  Cancel), the backup stick still starts exactly as it did after the last
+  backup that finished.
+- The backup stick starts on its own, on any PC, like the main stick. **Restoring
+  means starting Flint from the backup stick.** To get a new spare after a loss,
+  you start from the backup stick and back it up to a new stick.
+- Flint only writes to a stick without asking when it is **this stick's own
+  backup stick and nobody has used it since the last backup**. Every other case
+  (a blank stick, a stick with photos, another Flint stick, a backup stick that
+  was started on its own) needs a clear "Erase this stick?" or "Replace its
+  contents?" confirmation that names the stick and says what is on it. Disks
+  inside the PC and the stick Flint is running from are never offered at all.
+- Flint tells you when the last backup is getting old, when a backup failed, and
+  when either stick shows signs of wear.
+
+---
+
+## 3. Options compared, and the choice
+
+A typical stick holds about 10 GB of data (≈5 GB system, ≈5 GB home), about
+7 GB on disk after zstd. A week of use changes about 0.5–2 GB. Times below are
+estimates (they need test T15). "Write speed" is what the target stick sustains
+after its cache fills: 80 MB/s for a good USB 3 stick, 25 MB/s for a budget
+one, 10 MB/s on a USB 2 port.
+
+| | (a) btrfs send/receive, made safe | (b) block clone, then re-key and new IDs | (c) rsync into a fresh Flint layout | (d) home only, re-create system from image |
+|---|---|---|---|---|
+| Consistent copy of a running system | Yes: read-only snapshots | No: a mounted btrfs can't be block-copied consistently without freezing it for the whole copy | Yes if run from snapshots | Yes (from a snapshot) |
+| First backup, 7 GB | 1.5 / 5 / 12 min | whole stick: 32 GB ≈ 7 / 21 / 53 min, **plus** a full re-encryption of the same size | 2–3 / 6–8 / 14–18 min (many small files) | 0.7 / 2.5 / 6 min |
+| Weekly backup, 1 GB changed | 15 s / 40 s / 2 min | same as first (no incremental) | +2–5 min to compare ~300,000 files on both sides | 10 s / 30 s / 1.5 min |
+| Flash wear per weekly run | ≈ changed extents | whole stick, twice | changed **files** rewritten whole | changed home files |
+| Interrupted run | Previous copy untouched (new copy is staged, then switched in one step) | Old backup destroyed mid-copy unless two full copies are kept | Same staging is possible, but rsync over a live snapshot of the old copy is slower | Previous copy can be kept |
+| Volume key | New per stick (fresh `luksFormat`) | **Shared** until re-encrypted (D5) | New per stick | New per stick |
+| Restore after loss | Start from the spare | Start from the spare | Start from the spare | Needs another PC, the image, the USB Creator, the setup wizard, then a home restore; apps installed from the App Store, Wi-Fi and printers are lost |
+| What can go wrong | Parent-snapshot bookkeeping; pinned space on the main stick; a read error on the main stick stops the whole send | Duplicate fsid until changed; time; wear | Missed attributes (file capabilities, ACLs, hard links, nocow), mtime-based change detection | Restore is beyond a non-technical user |
+| Build/test effort | Medium | Medium–high (re-encrypt, `btrfstune`) | Medium | Low for backup, high for restore |
+
+**Choice: (a), btrfs send/receive with a staged, one-step switch.** It is the
+only option that is consistent, incremental at extent level (fastest, least
+wear), gives each stick its own volume key, and keeps "restore = start from the
+spare" (the audit's recommendation in H4). Its two real costs are handled
+below: snapshot bookkeeping is driven by UUIDs that btrfs itself records (§7.3),
+not by a fragile list, and the space the main stick keeps for the next
+incremental is released automatically when space runs low (§10).
+
+Why the others lost:
+
+- **(b) Block clone** copies the whole stick every time, can't be consistent
+  while Flint runs, shares the volume key, and overwrites the old backup in
+  place. It fails three of the hard requirements.
+- **(c) rsync** is a reasonable fallback engine and shares 90 % of the machinery
+  (format, staging, switch, bootloader). It loses on time (a full tree walk on
+  two USB sticks every run), on wear (whole-file rewrites of large databases
+  such as Signal's or Brave's), and on fidelity (file capabilities, ACLs,
+  `chattr` attributes need care). Keep it in reserve as a "rescue my files"
+  path for a failing main stick (§17, later work).
+- **(d) Home only** makes backup trivial and restore impossible for the target
+  user. "The spare boots on its own" is the feature.
+
+---
+
+## 4. Terms and layout
+
+- **Main stick**: the stick Flint is running from. Always the source. Flint
+  never copies *to* the stick it is running from.
+- **Backup stick** (spare): a stick made by Back up Flint. It has the normal
+  Flint layout and boots on its own.
+- **Pairing key**: 64 random bytes made by the main stick for one backup stick,
+  stored only on the main stick, and enrolled in that backup stick's LUKS slot
+  31. It lets later backups open the backup stick without a password.
+- **Generation N**: the Nth backup from this main stick to this backup stick.
+
+Partition layout on a backup stick: identical to `SPEC.md` "Disk layout", with
+the sizes read from one shared file, `/usr/share/flint/layout.conf`, which
+`build.sh` also uses (so a later change, such as `/boot` growing to 2 GiB per
+H6, applies to both).
+
+btrfs top level of a **backup stick** after generation N:
+
+```
+@                     writable system, booted          (a snapshot of .flint-backup/root-N)
+@home                 writable home, booted            (a snapshot of .flint-backup/home-N)
+@snapshots            empty; the stick's own snapshots if it ever becomes a main stick
+.flint-backup/        0700
+  root-N              read-only, received; parent for the next incremental
+  home-N              read-only, received
+```
+
+The booted `@` and `@home` are **writable snapshots of** the received
+subvolumes, never the received subvolumes themselves. Received subvolumes must
+stay read-only and unchanged to serve as parents (`btrfs-receive(8)`: receive
+fails if a "previously received subvolume has been changed after it was
+received"; `btrfs-subvolume(8)` SUBVOLUME FLAGS). A new writable snapshot has
+its `received_uuid` cleared (kernel commit "Btrfs: clear received_uuid field
+for new writable snapshots"), so it can never be mistaken for a parent. Test
+T14 confirms this on trixie's kernel.
+
+On the **main stick**, all backup bookkeeping lives in `@snapshots`, which is
+never itself backed up, so keys and parents never travel to other sticks and
+a rollback of `@` never touches them:
+
+```
+/.snapshots/flint-backup/                       0700 root
+  pairs/<spare-luks-uuid>.key                   0400, the pairing key
+  pairs/<spare-luks-uuid>.json                  pair record (§7.1)
+  snap/<spare-luks-uuid>/root-N, home-N         read-only parents for the next run
+  run.json                                      the run journal (§8)
+```
+
+---
+
+## 5. Choosing the target: the rule
+
+### 5.1 Which disks are ever offered
+
+A disk is offered as a target only if **every** check passes. The helper
+(root) does the checks itself from sysfs and the udev database; it never
+accepts a device path from the app.
+
+1. **Whole disk**, `DEVTYPE=disk`, not a partition, not `dm-*`, `loop*`, `zram*`,
+   `sr*`.
+2. **User-removable class** by the one shared classifier from audit H1 (also used
+   by the udev hide rule, the polkit deny rule and `flint-unplugd`): parent bus
+   `usb`, or an MMC card whose `type` is `SD`. Everything else (SATA, NVMe,
+   virtio, SCSI, eMMC with `type == MMC`, Thunderbolt NVMe) is a host disk and is
+   **never listed**, not even greyed out.
+3. **Not the running stick.** The system disk is found at run time:
+   `findmnt -no MAJ:MIN /` → `/sys/dev/block/<maj:min>/slaves/*` (the LUKS
+   partition) → its parent whole disk. The disks holding `/boot` and `/boot/efi`
+   are found the same way and must be that same disk (if they aren't, the helper
+   refuses to run at all: something is wrong with this boot). A candidate whose
+   `major:minor` **or** `diskseq` matches any of them is dropped. Never by label
+   (audit L4: labels are the same on every Flint stick).
+4. **Not in use**: no partition mounted (`/proc/self/mountinfo`), none used as
+   swap, `holders/` empty for the disk and every partition (no dm, LUKS mapping
+   or md), and an `O_EXCL` open of the whole disk succeeds (the kernel returns
+   `EBUSY` while any part is mounted or claimed). A USB drive that is open in
+   Files is listed **greyed out**: "Open in Files. Click its eject button first."
+   This makes erasing a stick that holds your photos a two-step, deliberate act.
+5. **Writable** (`/sys/block/X/ro` is 0) and **big enough**: at least
+   `used bytes on the main stick × 1.25 + partitions 1–3 + 2 GiB`. Smaller sticks
+   are listed greyed out: "Too small. Your Flint needs at least 24 GB; this stick
+   holds 16 GB."
+
+### 5.2 Holding on to the chosen disk
+
+Device names like `/dev/sdb` are reused when sticks are swapped. The helper
+refers to the chosen disk only by **`/dev/disk/by-diskseq/<N>`** (and
+`<N>-partK` for partitions). `diskseq` is a per-boot counter the kernel gives
+each newly attached disk and never reuses, so if the stick is unplugged and
+anything else is plugged in, the old path simply stops existing. (Debian 13's
+`60-persistent-storage.rules` creates these links; its comment describes this
+race-free use, verified in the trixie udev rules. The kernel exposes the same
+number through `BLKGETDISKSEQ`.)
+
+At selection, the helper records an **identity**: `diskseq`, USB serial
+(`ID_SERIAL`), `ID_PATH`, size in bytes, and the classification of §6. Every
+destructive step is preceded by `assert_target`, which re-reads all of these from
+the `by-diskseq` path, re-checks rules 2–5 above, and also opens the device and
+compares `BLKGETDISKSEQ`. Any difference stops the run before the write.
+
+`assert_target` runs immediately before: the capacity probe, `wipefs`/`sgdisk`,
+each `mkfs`, `luksFormat`, `grub-install --target=i386-pc` (the one command that
+writes boot code to a whole disk, audit H6), and before the run commits.
+
+Partitioning and formatting run under `udevadm lock --device=<by-diskseq path>`
+so udev does not probe half-written partitions (`udevadm(8)` "udevadm lock",
+systemd 257).
+
+### 5.3 Why this cannot pick wrongly
+
+- **A host disk**: never enumerated (rule 2), and the polkit deny rule of H1
+  separately blocks udisks from touching it.
+- **The running stick**: excluded by `major:minor` and `diskseq` of the actual
+  root, `/boot` and ESP devices (rule 3), and it is always mounted, so it fails
+  rule 4 as well. Two independent checks.
+- **A USB drive with your photos**: if it's open in Files it can't be chosen
+  (rule 4). If it isn't, it can be chosen only through the erase confirmation,
+  which names it and lists what is on it (§9.3); the default button is Cancel.
+- **A stick swapped after choosing**: the `by-diskseq` path vanishes; the
+  identity check fails; nothing is written.
+- **A confused or malicious app**: the app can only pass back an opaque target
+  id and a confirmation token that the helper issued for that exact identity and
+  classification (§12). It cannot name a device.
+
+---
+
+## 6. Classifying a chosen stick
+
+After the user picks a stick, the helper classifies it, reading only: the GPT
+and filesystem signatures (`lsblk -b -o NAME,SIZE,FSTYPE,LABEL,PARTTYPE`, the
+udev database, no mounting), the LUKS2 header UUID of partition 4 if present
+(`cryptsetup luksUUID`, readable without a key), and, when it can unlock it,
+the stick's own `origin.json`.
+
+| Class | How it's recognised | What happens |
+|---|---|---|
+| **A. My backup stick, unchanged** | A pair record and key exist for its LUKS UUID; the key opens slot 31; `@` and `@home` generations equal the ones recorded at the end of the last run (§7.4) | Update. No question asked (one click on **Back up**). |
+| **B. My backup stick, used on its own since** | As A, but a generation is higher, or the record is missing | "Your backup stick has been used on its own" (§9.4). Choices: Cancel, Open its files, Replace it. |
+| **C. My unfinished backup stick** | Pair key opens it but no generation was ever committed | Format again without asking (nothing on it has value; you already agreed to erase it). |
+| **D. Any other stick** | Everything else: empty, other files, another Flint stick, the stick this one was copied from, a backup stick of another main stick | "Erase this stick?" with a description of what's on it (§9.3). |
+
+For class D Flint sticks, the password typed at the start of the run is tried
+(read-only, `cryptsetup open --readonly`, then a read-only mount of `@`) to read
+its `origin.json`, so the dialog can say whose copy it is and how old (§11).
+If the password doesn't open it, the dialog says "It has a Flint system on it
+that your password does not open. It may belong to someone else."
+
+---
+
+## 7. State kept on each stick
+
+### 7.1 Main stick: pair record
+
+`/.snapshots/flint-backup/pairs/<spare-luks-uuid>.json`, root-only:
+
+```json
+{
+  "spare": "6c1d…",               // the backup stick's LUKS UUID
+  "name": "SanDisk Ultra 64 GB",  // shown in the app
+  "serial": "4C5300…",            // USB serial, for display and a sanity check
+  "created": "2026-12-10T15:02:11Z",
+  "state": "formatting | ready",
+  "last_ok": {"gen": 7, "at": "…", "bytes": 1203000000},
+  "last_error": {"at": "…", "code": "target-removed"} ,
+  "spare_root_gen": 18233,         // btrfs "Generation" of the spare's @ at end of run
+  "spare_home_gen": 18231,         //   … and of @home
+  "password_serial": 3,            // see §13
+  "last_scrub": {"at": "…", "errors": 0}
+}
+```
+
+The **parent** for the next incremental is never taken from this file. It is
+found from btrfs itself (§7.3), so a lost or stale record only costs a full
+copy, never a wrong one.
+
+### 7.2 Backup stick: `origin.json`
+
+Written into the new `@` before the switch, at
+`/var/lib/flint/backup/origin.json`:
+
+```json
+{ "self": "<this backup stick's LUKS UUID>",
+  "copy_of": "<main stick's LUKS UUID>",
+  "gen": 7,
+  "made": "2026-12-10T15:09:40Z" }
+```
+
+A Flint system reads it at login. If `self` equals its own root LUKS UUID, it is
+running from a backup stick, and it shows the notice in §9.6. When this stick
+later makes a backup of its own, it renames the file to `origin.previous.json`,
+and from then on it is a main stick (§11.2).
+
+Each stick also appends one line per boot to `/var/lib/flint/boots.log`
+(boot time, and on clean shutdown the stop time; last 50 lines kept), written
+by a tiny oneshot unit. It only feeds the wording of §9.4 ("used on 13 Dec,
+18:20–19:05").
+
+### 7.3 Finding the parent
+
+A source snapshot `snap/<U>/root-k` can be the parent only if the backup stick
+has `.flint-backup/root-k` that is read-only with `Received UUID` equal to the
+source snapshot's `UUID` (both from `btrfs subvolume show`), and the same holds
+for `home-k`. The newest such `k` is the parent. If none qualifies, the run
+does a full send into the same staged flow; this is automatic and only slower.
+This matches how receive itself finds a parent: by `received_uuid` on the
+receiving side (`btrfs-send(8)`: incremental mode uses "previously sent
+snapshots that are available on both the sending and receiving side").
+
+### 7.4 "Used since" detection
+
+`btrfs subvolume show` prints a subvolume's `Generation`, which rises whenever
+anything in that subvolume changes. At the very end of a run, after the last
+write into the new `@`, the helper records the backup stick's `@` and `@home`
+generations in the pair record. At the next run, if either is higher, the stick
+was used on its own: class B. Starting Flint from a stick always writes to both
+(logs, the boot log, Plasma's files in home). Test T6 checks that mounting the
+top level read-write for a run, without touching `@`, does not raise `@`'s
+generation, and that the value is stable when read twice.
+
+---
+
+## 8. The run, step by step
+
+### 8.1 Setup
+
+Variables, all derived by the helper (never passed in by the app):
+
+```sh
+SELF=$(cryptsetup luksUUID <root's backing partition>)    # this stick
+SEQ=<diskseq of the chosen stick>
+T=/dev/disk/by-diskseq/$SEQ                                # whole disk
+P2=$T-part2  P3=$T-part3  P4=$T-part4
+MAP=flint-backup-$SEQ                                      # hidden from Files by a udev rule (UDISKS_IGNORE=1 for DM_NAME=flint-backup-*)
+TOP=/run/flint/backup/top  BOOTM=/run/flint/backup/boot  ESPM=/run/flint/backup/esp
+FB=/.snapshots/flint-backup
+PW=/proc/self/fd/3        # the password, exact bytes, no newline, from the app over a pipe
+```
+
+Preconditions (otherwise the run doesn't start, and the app says why):
+
+- The first-boot handover is finished (`/var/lib/flint/handover.state` = `done`).
+- No other backup is running (`flock /run/flint/backup.lock`).
+- `dpkg --audit` reports nothing (otherwise: "Finish installing your updates
+  first", and `flint-repair` from H6 handles it).
+- For classes C and D, and when the password serial changed (§13): the password
+  is verified against this stick's own LUKS: `cryptsetup open --test-passphrase
+  --key-file $PW <root partition>` (`cryptsetup-open(8)` `--test-passphrase`:
+  "Do not activate the device, just verify passphrase").
+- Sleep and idle are inhibited for the run (`systemd-inhibit --what=sleep:idle
+  --mode=block`). A shutdown is not blocked: SIGTERM cancels the run cleanly
+  (§8.8).
+
+### 8.2 Phase F: format (classes C and D only)
+
+```sh
+U=$(uuidgen)                                   # the new stick's LUKS UUID, chosen first
+head -c 64 /dev/urandom > $FB/pairs/$U.key; chmod 0400 $FB/pairs/$U.key
+write $FB/pairs/$U.json {state:"formatting", …}; sync -f $FB    # so class C is recognisable
+
+assert_target; flint-capacity-probe $T         # destructive, §8.9
+assert_target
+udevadm lock --device=$T -- sh -c '
+  wipefs --all --force "$T"
+  sgdisk --zap-all "$T"
+  sgdisk --clear --align-end \
+    --new=1:1MiB:+1MiB --typecode=1:EF02 --change-name=1:"BIOS boot" \
+    --new=2:0:+512MiB  --typecode=2:EF00 --change-name=2:"EFI system" \
+    --new=3:0:+1GiB    --typecode=3:8300 --change-name=3:"Flint boot" \
+    --new=4:0:0        --typecode=4:8309 --change-name=4:"Flint root" "$T"
+  sgdisk --randomize-guids "$T"'               # sizes come from layout.conf
+udevadm settle; test -b $P4
+assert_target
+udevadm lock --device=$T -- sh -c '
+  wipefs --all "$P2" "$P3" "$P4"
+  mkfs.vfat -F 32 -n FLINT-EFI -i "$(od -An -N4 -tx4 /dev/urandom | tr -d " ")" "$P2"
+  mkfs.ext4 -q -F -L flint-boot "$P3"
+  cryptsetup luksFormat --batch-mode --type luks2 --uuid "$U" --label flint-root \
+    --sector-size 4096 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
+    --key-slot 31 --key-file "$FB/pairs/$U.key" "$P4"'
+cryptsetup luksAddKey --key-file $FB/pairs/$U.key --key-slot 31 --new-key-slot 0 \
+    --new-keyfile $PW $FLINT_PBKDF_ARGS $P4     # $PW = fd 3, the password pipe; pinned argon2id from the password design
+cryptsetup open --test-passphrase --key-slot 0 --key-file $PW $P4
+cryptsetup open --allow-discards --key-file $FB/pairs/$U.key --key-slot 31 $P4 $MAP
+mkfs.btrfs -q -f -L flint /dev/mapper/$MAP
+mount -o subvolid=5,noatime,compress=zstd:1,nodev,nosuid,noexec /dev/mapper/$MAP $TOP
+btrfs subvolume create $TOP/@snapshots
+mkdir -m 0700 $TOP/.flint-backup
+set pair state "ready-empty"
+```
+
+Notes, checked against the Debian 13 man pages:
+
+- `sgdisk --randomize-guids`: "Randomize the disk's GUID and all partitions'
+  unique GUIDs" (`sgdisk(8)`), so the GPT identifiers are new.
+- `mkfs.fat` makes the volume ID from the clock by default ("The default is a
+  number which depends on the filesystem creation time", `mkfs.fat(8)`), so it
+  is set to a random value explicitly. `mkfs.ext4` and `mkfs.btrfs` pick random
+  UUIDs by default. `luksFormat` makes a **new random volume key** and uses the
+  UUID given with `--uuid` (`cryptsetup-luksFormat(8)`). No header or key is
+  ever copied from the main stick (D5).
+- The pairing key is 512 random bits, so the cheap pbkdf2 setting is safe for
+  slot 31, exactly like the factory slot's reasoning in `build.sh`. The password
+  slot uses the pinned argon2id parameters from the password design (H3).
+- `--key-file` and `--new-keyfile` are read as exact bytes: "reading will not
+  stop at newline characters" (`cryptsetup-luksAddKey(8)`). The app sends the
+  password without a trailing newline, the same bytes Plymouth hashes.
+- The old contents of a reused stick remain as plaintext in any area not yet
+  overwritten (M6). They were already plaintext on that stick, so nothing new is
+  exposed; the guide says "use a new or empty stick if what was on it was
+  private".
+
+### 8.3 Phase S: snapshot (source) and stage `/boot`
+
+For class A/B: open the existing stick with its pairing key, `assert_target`,
+mount `$TOP`, delete leftovers of an earlier unfinished run (§8.8).
+
+```sh
+take /var/lib/dpkg/lock-frontend (fcntl, as apt does; wait up to 10 min:
+                                  "Waiting for updates to finish…")
+dpkg --audit must be empty
+N=$(( highest gen ever used for $U + 1 ))
+mkdir -p $FB/snap/$U
+btrfs subvolume snapshot -r /     $FB/snap/$U/root-$N
+btrfs subvolume snapshot -r /home $FB/snap/$U/home-$N
+mount $P3 $BOOTM ; mount -o umask=0077 $P2 $ESPM
+rsync -aHx --delete --link-dest=$BOOTM/ \
+      --exclude=/lost+found --exclude=/efi/ --exclude=/grub/grubenv --exclude=/flint/ \
+      /boot/ $BOOTM/.flint-staging-$N/
+sync -f $BOOTM
+release the dpkg lock
+```
+
+- Holding the dpkg lock means no package can be half-installed between the two
+  snapshots and the `/boot` copy, so `@`, `@home` and the staged kernels and
+  initramfs belong together (D5, H4 point 3). The lock is held for seconds:
+  two snapshots plus copying changed kernel files.
+- The two snapshots are taken a few milliseconds apart; together they are
+  crash-consistent (like pulling the plug at that moment). Apps' own databases
+  (SQLite) handle that.
+- `--link-dest` makes unchanged `/boot` files hard links, so staging costs space
+  only for new kernels. `/boot/flint/` (the main stick's LUKS header backup from
+  audit L3) is never copied: it belongs to the main stick only.
+- Nested subvolumes inside `@` (for example systemd's `/var/lib/machines`) are
+  not part of a snapshot and are not sent (`btrfs-subvolume(8)`: "The empty
+  subvolume will not be sent"). Any such subvolume that holds data Flint cares
+  about must be listed in the spec; today there are none.
+
+### 8.4 Phase R: send and receive
+
+```sh
+K=$(find_parent $U)                          # §7.3; empty means full
+for sv in root home; do
+  btrfs send --proto 2 --compressed-data ${K:+-p $FB/snap/$U/$sv-$K} $FB/snap/$U/$sv-$N \
+    | btrfs receive $TOP/.flint-backup/
+  check: btrfs subvolume show $TOP/.flint-backup/$sv-$N has Flags readonly
+         and "Received UUID" == "UUID" of $FB/snap/$U/$sv-$N
+done
+btrfs filesystem sync $TOP
+```
+
+- `--compressed-data` sends zstd extents as they are, and the receiving kernel
+  writes them without recompressing ("If the receiver supports the
+  BTRFS_IOC_ENCODED_WRITE ioctl (added in Linux 6.0), it can also write it
+  directly"; it implies `--proto 2`, `btrfs-send(8)` 6.14). Both sides run
+  trixie's 6.12 kernel.
+- Receive needs the top level mounted, not a subvolume (`btrfs-receive(8)`
+  failure case 3). `$TOP` is mounted with `subvolid=5`.
+- The helper pumps the pipe itself to count bytes for the progress bar. The
+  total is estimated beforehand from a metadata-only stream:
+  `btrfs send --no-data -p … | btrfs receive --dump` and summing the `len=` of
+  its `update_extent` lines (needs test T16; if it doesn't work, the full size is
+  `btrfs filesystem du -s` of the snapshot and the incremental bar just shows
+  bytes copied, with no ETA).
+- `receive` marks the subvolume read-only only after it finishes. A partly
+  received subvolume is left writable with no Received UUID (BUGS section of
+  `btrfs-receive(8)`), so a leftover is easy to recognise and delete.
+- A read error on the main stick (a bad flash block under a file) aborts `send`.
+  The run fails cleanly, the backup stick keeps its previous copy, and the app
+  shows the "main stick is failing" message (§9.5).
+
+### 8.5 Phase V: verify
+
+```sh
+btrfs scrub start -B -r -d $TOP              # reads every block back and checks checksums
+  exit 0 required; exit 3 = "scrub found uncorrectable errors" (btrfs-scrub(8))
+btrfs device stats --check $TOP              # every counter must be 0 (needs test T17 for --check)
+```
+
+Scrub reads the whole backup stick, not only the new data, so it also catches
+fake-capacity sticks that wrap only at high addresses and old data that has
+decayed. Reads don't wear flash. A read-only scrub on a read-write filesystem
+"will cause some writes" of block group items (`btrfs-scrub(8)`); that is
+harmless.
+
+### 8.6 Phase P: prepare the new copy (nothing bootable changes yet)
+
+```sh
+btrfs subvolume snapshot $TOP/.flint-backup/root-$N $TOP/@.new
+btrfs subvolume snapshot $TOP/.flint-backup/home-$N $TOP/@home.new
+swap_ids $TOP/@.new/etc/fstab \
+         $TOP/@.new/etc/default/grub.d/20-flint-root.cfg \
+         [$TOP/@.new/etc/crypttab if it exists] \
+         $BOOTM/.flint-staging-$N/grub/grub.cfg
+write $TOP/@.new/var/lib/flint/backup/origin.json
+touch $TOP/@.new/var/lib/flint/backup/boot-pending
+install bootloader if first run, or if the grub/shim package versions differ
+  from the ones recorded in $BOOTM/flint-bootloader.version:
+    /usr/lib/flint/install-bootloader --disk $T --boot $BOOTM --esp $ESPM
+```
+
+**`swap_ids`** maps each identifier of the main stick to the backup stick's:
+
+| Identifier | Main stick, read live | Backup stick |
+|---|---|---|
+| LUKS UUID | `cryptsetup luksUUID` of the root partition | `$U` |
+| btrfs fsid | `findmnt -no UUID /` | `blkid -s UUID -o value /dev/mapper/$MAP` |
+| `/boot` ext4 UUID | `findmnt -no UUID /boot` | `blkid … $P3` |
+| ESP serial | `findmnt -no UUID /boot/efi` (`ABCD-1234`) | `blkid … $P2` |
+| Partition GUIDs 2–4 | `blkid -s PARTUUID` | `blkid -s PARTUUID` (in case fstab moves to `PARTUUID=`, audit L1) |
+
+It replaces exact strings, then checks: none of the main stick's identifiers
+remains in any of the files, and each file that held one now holds the new one.
+Otherwise the run stops before the switch. It is a plain text edit, so no
+chroot into the copy is ever needed. The values come from the running system,
+never from the build, so this also works when the first-boot handover gave
+each stick its own identifiers (L1).
+
+`grub.cfg` is fixed the same way, not regenerated: `update-grub` would need a
+chroot. The copy's own `update-grub` regenerates it properly the first time the
+backup stick installs a kernel update, from the corrected `fstab` and
+`20-flint-root.cfg`. GRUB's `rootflags=subvol=@` stays right because the names
+are the same on both sticks.
+
+The **initramfs is copied as is.** It is generic (`hostonly=no`,
+`hostonly_cmdline=no`), finds the root from `rd.luks.uuid=` on the kernel
+command line, and has no crypttab. Test T13 confirms that no initramfs contains
+`etc/fstab`, `etc/crypttab` or any identifier of the main stick. If it does,
+the design must add an initramfs rebuild for the backup stick (several minutes
+per kernel); that is the main risk to check first.
+
+**`/usr/lib/flint/install-bootloader`** is one shared helper used by `build.sh`,
+the M3 BIOS-refresh hook and Back up Flint, so the code that writes boot code is
+written and tested once:
+
+```sh
+assert_target                                   # inside the helper, on --disk
+grub-install --target=i386-pc --boot-directory=$BOOTM $T      # core into partition 1 of $T only
+grub-install --target=x86_64-efi --efi-directory=$ESPM --boot-directory=$BOOTM \
+             --removable --no-nvram --uefi-secure-boot
+[ the EFI/flint/ copy, if the M3/L2 design adds it to main sticks ]
+test ! -e $ESPM/EFI/BOOT/fbx64.efi              # as build.sh checks
+record grub/shim package versions in $BOOTM/flint-bootloader.version
+```
+
+`grub-install` writes the ESP's `EFI/BOOT/grub.cfg` stub with a
+`search.fs_uuid` for the `/boot` it is given, so the stub points at the backup
+stick's `/boot` without any text edit. `--no-nvram` means "don't update the
+`boot-device`/`Boot*` NVRAM variables" (`grub-install(8)`), so the host's
+firmware is never touched. It runs from the main system, using the GRUB
+packages that match the snapshot just taken.
+
+### 8.7 Phase C: switch (the commit)
+
+```sh
+1. for each file in $BOOTM/.flint-staging-$N/ (except grub/grub.cfg) whose name
+   is NOT yet in $BOOTM:  ln it into $BOOTM               # additive; old copy unaffected
+   sync -f $BOOTM
+2. first run:   mv $TOP/@home.new $TOP/@home ; mv $TOP/@.new $TOP/@
+   later runs:  exch $TOP/@home.new $TOP/@home
+                exch $TOP/@.new $TOP/@                    # ← COMMIT POINT
+   btrfs filesystem sync $TOP
+3. for each staged file whose name exists in $BOOTM but differs: mv -f into $BOOTM
+   mv -f $BOOTM/.flint-staging-$N/grub/grub.cfg $BOOTM/grub/grub.cfg
+   sync -f $BOOTM
+4. rm $TOP/@/var/lib/flint/backup/boot-pending ; btrfs filesystem sync $TOP
+```
+
+- `exch` (util-linux 2.41, package `util-linux-extra` in trixie, so it must be
+  added to the image) "atomically exchanges oldpath and newpath" with
+  `renameat2(RENAME_EXCHANGE)` (`exch(1)`). btrfs supports `RENAME_EXCHANGE`,
+  and exchanging two subvolumes is explicitly allowed ("two subvolumes can be
+  exchanged from any parents", from the 2021 stable fix "btrfs: prevent rename2
+  from exchanging a subvol with a directory from different parents"). After the
+  exchange, `@.new` holds the **previous** copy, which step 5 deletes. Test T14.
+- **Why `/boot` cannot go wrong in a harmful way.** Kernel files have versioned
+  names, so step 1 only adds files and the previous copy still boots. A file
+  with the same name but different content (an initramfs rebuilt for the same
+  kernel, or a Debian revision with the same ABI name) is harmless in either
+  combination, because Debian changes the ABI name whenever modules stop being
+  compatible. The one window that remains is between step 2 and step 3 (well
+  under a second): the new `@` with the previous `grub.cfg`. If the kernel set
+  changed, the default entry may then be a kernel whose modules the new `@` no
+  longer has. That still boots and unlocks (storage, USB, crypto and btrfs are
+  in the initramfs), and then `flint-backup-finish-boot.service`
+  (`ConditionPathExists=/var/lib/flint/backup/boot-pending`) runs `update-grub`
+  on the backup stick itself and asks for a restart. So even a pull inside that
+  window gives a working backup stick.
+- Between the two exchanges the stick has new home and old system, or the
+  reverse; both boot. The next run finishes the job (§8.8).
+
+### 8.8 Phase X: clean up, record, eject
+
+```sh
+btrfs subvolume delete --commit-after $TOP/@.new $TOP/@home.new      # the previous copy
+btrfs subvolume delete $TOP/.flint-backup/{root,home}-<k> for every k != N
+rm kernel files in $BOOTM (vmlinuz-*, initrd.img-*, config-*, System.map-*) not in staging
+rm -rf $BOOTM/.flint-staging-$N
+update the password slot if needed (§13)
+read Generation of $TOP/@ and $TOP/@home → pair record; last_ok; last_scrub
+btrfs subvolume delete $FB/snap/$U/{root,home}-<k> for every k != N   # main stick
+umount $ESPM $BOOTM $TOP ; cryptsetup close $MAP
+udisksctl power-off -b $T                                              # safe to unplug, and it can't be booted by mistake next time
+update /var/lib/flint/backup-status.json
+```
+
+Main-stick parents are deleted **only after** the backup stick has committed
+generation N. If the run dies between the two, §7.3 still finds the right
+parent next time (N on both sides), and older leftovers are deleted then.
+
+### 8.9 The capacity probe
+
+`flint-capacity-probe` (about 60 lines of Python, root) writes 1,024 blocks of
+4 KiB spread evenly over the whole disk, including the last block, with
+`O_DIRECT|O_SYNC`. Each block holds a magic string, a random nonce for this run
+and its own offset. It then reads all of them back with `O_DIRECT`. A
+fake-capacity stick wraps writes beyond its real size onto lower addresses, so
+some earlier blocks come back overwritten, or reads fail, or return zeros. Any
+mismatch means: "This stick isn't as big as it says (it really holds about
+8 GB)", with the real size estimated from the lowest bad offset. It takes
+seconds. Debian's `f3probe` (package `f3` 9.0 in trixie) does the same with
+more rigour, including resetting the USB device to defeat its cache; it can
+replace this if test T12 shows the simple probe misses a case.
+
+---
+
+## 9. What the user sees
+
+All texts are drafts in plain words; the app's translation files hold them.
+
+### 9.1 Main window
+
+> **Back up Flint**
+> Last backup: **3 days ago** (Tuesday 7 December, 18:04) on "SanDisk Ultra 64 GB".
+>
+> Plug in a USB stick to back up to.
+>
+> - **SanDisk Ultra 64 GB**: your backup stick. Last backup 3 days ago.
+> - **Kingston 32 GB**: has files on it ("PHOTOS").
+> - ~~Lexar 128 GB~~: open in Files. Click its eject button first.
+> - ~~Generic 16 GB~~: too small. Your Flint needs at least 24 GB.
+>
+> [ **Back up** ]
+
+Other headers: "You haven't made a backup yet. If this stick is lost or stops
+working, everything on it is gone." / "Your last backup didn't finish (Thursday).
+Your previous backup from Tuesday is still fine. Plug in the stick and try
+again."
+
+### 9.2 Password (first time with a stick, or after a password change)
+
+> **Type your Flint password**
+> Your backup stick will open with this same password.
+> [ password ] [ Continue ]
+
+Wrong password: "That's not your Flint password. Try again."
+
+### 9.3 Erase confirmation (class D)
+
+> **Erase this stick?**
+>
+> Everything on **Kingston DataTraveler, 32 GB** will be erased and replaced by a
+> copy of your Flint.
+>
+> It now contains: **"PHOTOS"** (exFAT, 32 GB).
+>
+> ☐ I understand that everything on this stick will be erased.
+>
+> [ **Cancel** ] [ Erase and back up ]
+
+The second button stays disabled until the box is ticked; Cancel is the
+default and Escape/Enter choose it. The "It now contains" line changes with
+what is on the stick:
+
+- Empty or unreadable: "It doesn't seem to contain any files."
+- Another Flint, not openable: "It has a Flint system on it that your password
+  does not open. It may belong to someone else. If it does, stop here."
+- Another copy of your Flint, older: "It has an older copy of your Flint, made
+  on Monday 6 December."
+- **The stick this one was copied from** (running from a backup stick):
+  "This is the stick this backup was copied from on Friday 10 December. Anything
+  done on it since then will be lost."
+- A copy newer than the one running (§11.3): shown in red: "**It has a newer copy
+  of your Flint (Friday 10 December) than the one you are using now (Monday
+  6 December).** To keep your newest files, restart your PC from that stick
+  instead."
+
+### 9.4 Backup stick used on its own (class B)
+
+> **Your backup stick has been used on its own**
+>
+> Flint was started from "SanDisk Ultra 64 GB" on Monday 13 December
+> (18:20–19:05). Anything done on it since your last backup (Friday 10 December)
+> is only on that stick.
+>
+> If you back up now, it will be replaced by what's on this stick.
+>
+> ☐ I don't need anything done on the backup stick since 10 December.
+>
+> [ **Cancel** ] [ Open its files ] [ Replace it ]
+
+"Open its files" mounts that stick's home read-only and opens it in Files, so
+you can copy anything you need across first. This is also what you see after
+starting the backup stick once to test it; then you simply choose
+"Replace it".
+
+### 9.5 Progress and results
+
+| Stage | Text |
+|---|---|
+| Probe | "Checking the stick… Making sure it's genuine and really has the space it says." |
+| Format | "Preparing the stick…" |
+| Waiting | "Waiting for updates to finish…" |
+| Copy | "Copying your Flint… 2.1 GB of about 8.4 GB. About 4 minutes left. You can keep working." |
+| Verify | "Checking the copy…" |
+| Boot | "Making the backup stick start on its own…" |
+| Commit | "Finishing…" (Cancel is disabled for these 1–2 seconds) |
+
+Shown throughout: "Keep both sticks plugged in. If something interrupts the
+backup, your previous backup stays as it was." and a **Cancel** button.
+
+| Result | Text |
+|---|---|
+| Done | "**Backup finished.** Your backup stick now has everything as of 15:42 today. It's safe to unplug it. Keep it somewhere safe, away from this stick." |
+| Stick pulled / cancelled / power lost | "This backup didn't finish. Your previous backup from Tuesday is still on the stick and still works. Plug it in and try again." (first ever backup: "The stick doesn't have a working backup yet. Plug it in and try again.") |
+| Fake stick | "This stick isn't as big as it says (it really holds about 8 GB). It would lose your files. Please use a different stick." |
+| Errors on the backup stick | "The backup stick made errors while we checked the copy. It may be worn out or faulty. Please use a different stick." |
+| Read error on the main stick | "Some of your files on this Flint stick couldn't be read. This stick may be wearing out. Your previous backup was not changed. Start from your backup stick to check it, and get a new stick soon." |
+| Backup stick too full | "Your backup stick is too full to make a new backup while keeping the old one. Use a bigger stick." |
+| Busy | "Finish installing your updates first, then try again." |
+
+### 9.6 Notifications (from the user's session)
+
+- 14 days without a backup (then weekly): "Your last backup was 15 days ago.
+  Plug in your backup stick to update it." [Back up now]
+- A known backup stick is plugged in: "Your backup stick is plugged in. Update
+  your backup now?" [Back up] (decision 4)
+- Last run failed: "Your last backup didn't finish." [Open Back up Flint]
+- Password changed and a backup stick still has the old one: "Your backup stick
+  still opens with your old password. Plug it in and back up to update it."
+- Main stick health (§14): "Your Flint stick is showing signs of wear. Back it up
+  now and replace it soon."
+- A backup stick had errors at the last check: "Your backup stick 'SanDisk Ultra'
+  had errors. Replace it."
+- Running from a backup stick, once per login: "You're using your backup stick
+  (a copy from Friday 10 December). If your main stick is lost, keep using this
+  one and make a new backup when you can."
+
+---
+
+## 10. Retention and space
+
+- **Backup stick**: holds exactly one copy. During a run it also holds the new
+  one, sharing all unchanged data, so the peak is used + changed data. After the
+  switch, the previous copy is deleted (§8.8).
+- **Main stick**: holds one pair of read-only parents per backup stick. They
+  keep data you deleted since the last backup to that stick. This is the
+  space cost of incremental backups.
+- **Automatic release**: before each run, and daily from the notifier service,
+  if the main stick has less than 10 % or 3 GiB free, the helper deletes backup
+  parents, starting with the backup stick that was updated longest ago, until it
+  is above the threshold. The only cost is that the next backup to that stick is
+  a full copy. A backup stick not updated for 90 days also loses its parents.
+- **A stick that becomes a main stick** deletes its own `.flint-backup/`
+  received parents the first time it makes a backup of its own (they only
+  served incrementals from the old main stick).
+- **Pre-update snapshots** (M7) and `@snapshots` are never backed up.
+- **Too full during a run**: receive fails with ENOSPC; the run rolls back; the
+  previous copy stays. Before starting, the helper compares the estimated size
+  (§8.4) with the backup stick's free space plus 1 GiB and refuses early with
+  the "too full" message.
+
+---
+
+## 11. Which stick is newer, and restoring
+
+### 11.1 Direction is never a choice
+
+The running stick is always the source. "Back up" copies **from the stick
+you started from** to the other one. The app header always says which stick
+you are on: "This stick: your main Flint" or "This stick: your backup copy
+from Friday 10 December".
+
+### 11.2 Restore after a loss
+
+1. Start the PC from the backup stick. Type the password you had at the last
+   backup (normally your current one, see §13).
+2. Use it as your Flint. The login notice explains this.
+3. When you have a new stick: open Back up Flint, plug it in, back up. The new
+   stick is class D (erase confirmation). Your backup stick is now your main
+   stick: its `origin.json` is retired and its old parents are deleted.
+
+### 11.3 Both sticks were used
+
+Only the cases that need no judgement run without asking (class A). Otherwise
+the helper shows the facts it can read: when each copy was made (`origin.json`)
+and when the other stick was last started (`boots.log`). Two rules decide the
+wording, never the safety:
+
+- Running from a backup stick, target is its main stick (`copy_of` matches):
+  the "stick this backup was copied from" text.
+- Both are copies of the same main stick and the target's copy is newer:
+  the red "newer copy" text.
+
+The way to keep files from both is "Open its files", then copy what you need,
+then back up. Flint does not merge two copies.
+
+### 11.4 Both plugged in at boot
+
+The PC's firmware boots whichever stick it likes. Each stick's GRUB finds its
+own `/boot` by its unique UUID, and each initramfs unlocks only its own
+`rd.luks.uuid`, so the boot is never a mix of the two (this is why new
+identifiers matter; audit L1). To keep this from happening, a backup powers off
+the backup stick when it finishes (§8.8), and the login notice shows when you
+started from a backup stick.
+
+---
+
+## 12. Privileged and unprivileged parts
+
+| Part | Runs as | Does |
+|---|---|---|
+| `flint-backup` app (PySide6/QML, like Flint Welcome) | the user | Shows sticks, dialogs, progress. Holds no device paths. Sends the password over a pipe file descriptor. |
+| `flint-backupd` (Python 3 + GLib/Gio D-Bus, system bus name `org.flint.Backup1`, D-Bus activated, exits after 5 idle minutes) | root | Everything that touches disks. One run at a time. |
+| `flint-backup-notify` (user systemd service + timer: 10 min after login, then daily) | the user | Reads `/var/lib/flint/backup-status.json` (0644, holds no secrets) and shows notifications. |
+| `flint-backup-finish-boot.service` | root, oneshot | §8.7 self-repair on a backup stick. |
+| `flint-boot-log.service` | root, oneshot | Appends to `boots.log`. |
+
+D-Bus methods (all arguments are structured; no shell is ever used):
+
+- `ListSticks() → a(ssttsa{sv})`: opaque id (`diskseq:<N>:<serial>`), display
+  name, size, class, reason if greyed out, last backup.
+- `Inspect(id, password_fd or -1) → (class, facts, confirm_token)`. The token is
+  an HMAC (a secret held in the helper's memory) over the identity of §5.2 and the
+  class. It is valid for 10 minutes.
+- `Start(id, confirm_token, password_fd or -1) → run_id`. The helper re-derives
+  the identity, re-classifies, and refuses unless the token matches the same
+  identity and class. A class A run needs no token; classes B and D need one,
+  and the app gets it only by showing the matching dialog.
+- `Cancel()`, `OpenOtherStick(id, password_fd) → path` (read-only mount of that
+  stick's `@home` under `/run/flint/other-stick/`), `Forget(spare_uuid)`.
+- Signals `Progress(stage, done, total, eta)`, `Finished(code)`.
+
+Polkit: one action, `org.flint.backup.run`, `allow_active=yes`,
+`allow_inactive=no`, `allow_any=no`. Destructive work is additionally gated by
+the helper verifying the **disk password** against the running stick's own LUKS
+(§8.1), which is a stronger check than a polkit prompt and needs only one
+prompt. Updating an existing, unchanged backup stick (class A) needs no
+password: it can only write to a stick that this stick itself made and that
+nobody has used since.
+
+The password never appears in argv, environment, logs or files. The helper
+reads it from the fd into a `bytearray`, passes it to `cryptsetup` as
+`/proc/self/fd/3`, and overwrites it afterwards.
+
+---
+
+## 13. Passwords and keys
+
+- **Independent volume keys** (decision 1): each backup stick is
+  `luksFormat`ted fresh. No header, keyslot or volume key is copied (D5).
+- **Same password**, set at the first backup and **brought up to date** on every
+  later backup after a password change:
+
+  ```sh
+  cryptsetup luksAddKey --key-file $KEY --key-slot 31 --new-key-slot <0 or 1, whichever is free> \
+      --new-keyfile $PW $FLINT_PBKDF_ARGS $P4
+  cryptsetup open --test-passphrase --key-slot <new> --key-file $PW $P4
+  cryptsetup luksKillSlot --batch-mode --key-file $KEY $P4 <every other slot except 31 and the recovery slot>
+  ```
+
+  The rule a run enforces at its end: slot 31 = pairing key, exactly one password
+  slot that matches the current password, and the recovery slot if there is one.
+  An interruption leaves two password slots, and the next run removes the extra.
+  `luksKillSlot` takes the remaining key through `--key-file`
+  (`cryptsetup-luksKillSlot(8)`).
+- **Knowing when the password changed**: the password design keeps a counter
+  `/var/lib/flint/password-serial` that rises on every change. The pair record
+  stores the value at the last update. If they differ, the run asks for the
+  password (decision 2) and updates the slot.
+- **Until the next backup, the backup stick opens with the old password.** The
+  password-change page says so, and §9.6 reminds the user.
+- **"Someone may know my password"**: when the password design's
+  compromised-password action runs, it marks every pair `recreate`. The next
+  backup to each stick erases and re-formats it (new volume key, new pairing key)
+  without a question, because it's that stick's own backup stick. An old copy of
+  its header then opens nothing useful.
+- **Pairing keys never leave the main stick** (they live in `@snapshots`, §4).
+
+### What this design needs from the other two designs
+
+From **first-boot handover** (`first-boot-handover.md`):
+
+1. `/var/lib/flint/handover.state` with a final value `done`; backup refuses
+   before it.
+2. Each stick's own identifiers randomised during handover (audit L1), or at
+   least nothing that assumes they are fixed: backup reads them live.
+3. No initramfs, `fstab` or `crypttab` that names the stick's identifiers
+   anywhere except `fstab`, `/etc/default/grub.d/20-flint-root.cfg` and the
+   generated `grub.cfg`. If the handover adds a file, it must be added to
+   `swap_ids`.
+4. The image ships `util-linux-extra` (for `exch`) and `grub-pc-bin` (already
+   needed by `build.sh`).
+
+From **password and unlock** (`password-and-unlock.md`):
+
+1. One shared definition of the pinned PBKDF arguments for password slots
+   (`$FLINT_PBKDF_ARGS`) used by handover, Change password and backup.
+2. `/var/lib/flint/password-serial`, raised on every change.
+3. Keyslot conventions: password slots in 0–1, the pairing key in **31**, the
+   recovery key (if any) in a fixed slot such as **30**, so each design knows
+   which slots it owns.
+4. The recovery key, if adopted: either keep its secret root-only on the main
+   stick so backups enrol the **same** recovery key on each backup stick
+   (recommended: the printed key then works on every stick), or state that backup
+   sticks are password-only.
+5. A "compromised password" flag that backup can read to recreate spares.
+6. The boot keyboard layout lives in the copied `@` and initramfs, so a backup
+   stick types the password the same way as the main stick. Nothing extra is
+   needed if the password design keeps it there.
+
+From **M3 (Behaves)**: the shared disk classifier (H1), the polkit deny rule,
+`flint-repair`, the scrub/device-stats health status (§14), and
+`install-bootloader` (H6, BIOS refresh). If M3 doesn't build the health check
+or `install-bootloader`, M5 builds them, as specified here.
+
+---
+
+## 14. Health and staleness
+
+- **Main stick**: a monthly `btrfs scrub start -B -r /` at idle I/O priority and a
+  daily `btrfs device stats --check /` (H2) write `/var/lib/flint/health.json`.
+  Any error raises the "showing signs of wear" notification and puts a red line
+  in the Back up Flint window: "Your Flint stick has errors. Back up now."
+- **Backup sticks**: every run's scrub and device stats are stored in the pair
+  record. Any error raises "Replace it".
+- **Stale**: `backup-status.json` holds the last success per stick; the notifier
+  applies decision 3.
+- **Failed**: the last error per stick, cleared by the next success.
+- **Slow**: if a stick sustains less than 5 MB/s, the result screen adds
+  "This stick is slow (4 MB/s). A USB 3 stick would make backups much quicker."
+
+---
+
+## 15. Interruption table
+
+"Spare boots?" means: started on its own, the backup stick reaches a desktop
+with the copy shown. "Next run" is what the helper does first. P = power loss
+or crash of the main stick's PC; U = the backup stick unplugged; C = Cancel or
+SIGTERM.
+
+| Phase / point | What's on the backup stick | Spare boots? | Next run |
+|---|---|---|---|
+| Before format (probe), class D | Previous contents partly overwritten by probe blocks | — (wasn't a Flint) | Class D again: erase confirmation |
+| During format, before `luksFormat` finishes | Partial GPT/filesystems | — | Class D again (it's unrecognisable) |
+| After `luksFormat`, before first commit | Empty or partial Flint, pairing key opens it | No (no copy yet) | Class C: format again silently |
+| S: snapshotting | Unchanged | Yes, copy N−1 | Delete source snapshots `> N−1` that have no match on the spare |
+| S: staging `/boot` | Old `/boot` + partial staging dir | Yes, N−1 | Delete `.flint-staging-*` |
+| R: receiving | Partial writable `root-N`/`home-N`, no Received UUID | Yes, N−1 | Delete them, then §7.3 |
+| V: verifying | Complete `root-N`/`home-N` | Yes, N−1 | Delete them and start over (re-verify is as costly as resend for small deltas; keeps the logic simple) |
+| P: `@.new`, `@home.new`, fix-ups | `@.new` whose Parent UUID is `root-N` | Yes, N−1 | Delete `@.new`/`@home.new` (rule: a `.new` whose parent is newer than the live one is unfinished) |
+| P: `install-bootloader` interrupted (rare: only when GRUB/shim changed) | Old kernels, half-written core or EFI file | UEFI or BIOS may fail until next run; the other path still works in most cases | Re-run `install-bootloader` |
+| C1: additive `/boot` files | Old + new kernel files | Yes, N−1 | Continue from C2 if all of `root-N`… exist, else roll back |
+| Between `@home` and `@` exchange | New home, old system | Yes (mixed, both valid) | Roll forward: exchange `@`, then C3 |
+| After `@` exchange, before `grub.cfg` | New `@`, previous `grub.cfg`, `boot-pending` set | Yes, N (possibly fewer drivers until `flint-backup-finish-boot` runs `update-grub` and asks for a restart) | Roll forward: C3, C4 |
+| X: cleanup | N committed, leftovers | Yes, N | Delete leftovers |
+| Main stick pulled at any point | As the row for that phase | As that row | As that row; the main stick's `run.json` is advisory, the spare's real state decides |
+
+The helper decides from the real state on the stick (subvolume UUIDs, Parent
+UUIDs, Received UUIDs, the `boot-pending` file), not from `run.json`, which is
+kept only to show "Your last backup didn't finish" and for logs. Every step is
+idempotent.
+
+---
+
+## 16. Test plan (QEMU, two virtual sticks)
+
+Add to `tools/run-vm.sh` a `--spare <file>` option that attaches a second
+32 GiB qcow2 as `-device usb-storage,drive=spare,removable=on`, and a
+`--host-disks` option that attaches an NVMe, a SATA and a virtio disk each
+holding an NTFS "WINDOWS" filesystem. Pulls use QMP `device_del`; power loss
+uses QMP `system_reset`/`quit`. A test-only environment variable
+`FLINT_BACKUP_FAULT=<phase>:<step>` (compiled out of release builds by a
+`build.sh` assertion) makes the helper `SIGKILL` itself at that point. Every
+test checks at the end that the host disks' first and last MiB are unchanged
+(hash before and after, from the host side).
+
+| # | Test | Pass |
+|---|---|---|
+| T1 | First backup of a dev-built, handed-over image to a blank spare; then boot the spare **alone** in `uefi-sb`, `uefi`, `bios` | Password unlocks; desktop; `sha256sum` list of `/home` and `/etc` equals the main stick's at snapshot time |
+| T2 | Identity: compare main and spare | All of LUKS UUID, fsid, `/boot` UUID, ESP serial, disk GUID, partition GUIDs differ; `luksDump` on the spare shows slot 0 argon2id with pinned params and slot 31 pbkdf2; volume keys differ (`luksDump --dump-volume-key`, test only) |
+| T3 | Incremental: change files, install an app, install a second kernel and remove the first, back up, boot the spare | Newest kernel boots with modules; changed files present; run used `-p` (helper log) |
+| T4 | Interruption matrix: each row of §15 × {fault-kill, `device_del` spare, `system_reset`}, 3 repeats | Spare boots to generation N−1 or N **exactly** (file list hash equals one of them); next run succeeds |
+| T5 | Commit window: fault between `@` exchange and `grub.cfg`, with a kernel change | Spare boots, `flint-backup-finish-boot` runs, after restart the new kernel boots |
+| T6 | "Used since": boot the spare alone, log out, shut down; back up from main | Class B dialog; Cancel leaves spare generations unchanged; also: mounting top level for a run without changes leaves `@`'s Generation unchanged; Generation read twice is stable |
+| T7 | Direction: boot from the spare with the main stick attached; back up | Main stick shows class D with "the stick this backup was copied from" |
+| T8 | Two spares of one main, made Monday and Friday; boot Monday's; target Friday's | Red "newer copy" text |
+| T9 | Both sticks attached at boot, try both boot orders (`bootindex`) | `findmnt /`, `/boot`, `/boot/efi` all on the booted stick's disk |
+| T10 | Target selection: host disks attached, a third USB stick mounted in Dolphin, the running stick | Host disks not listed; mounted stick greyed; running stick absent; `Start` with a forged id or token refused |
+| T11 | Swap after choosing: choose spare, `device_del` it, attach a different blank stick at once, press Start | Refused, nothing written to the new stick (hash) |
+| T12 | Fake capacity: on the host, a dm-linear table that maps a "64 GB" device onto a 16 GB file twice; pass it as the spare | Probe refuses with the real size about 16 GB; compare with `f3probe --destructive` |
+| T13 | Initramfs identifiers: `lsinitrd` every `/boot/initrd.img-*` on main and spare; `grep` for the main stick's identifiers and for `etc/fstab`, `etc/crypttab` | None found. If found, the design must add an initramfs rebuild |
+| T14 | btrfs semantics on trixie's kernel: writable snapshot of a received subvolume has Received UUID `-`; `exch` swaps two subvolumes atomically (run 1,000 times with a `system_reset` at a random moment; afterwards exactly one of each name exists) | As stated |
+| T15 | Timings: full and incremental at 7 GB / 1 GB on QEMU with host-side throttling (`throttling.bps-write` at 80, 25, 10 MB/s) | Record; update §3 |
+| T16 | Size estimate: `send --no-data | receive --dump`, sum of `update_extent len=` | Within 20 % of bytes actually sent |
+| T17 | `btrfs device stats --check` exit code on a healthy and on a corrupted device | Non-zero only with errors |
+| T18 | Read error on main: `blkdebug` on the main image injecting EIO at a block inside a home file | Run fails with the "main stick" message; spare unchanged |
+| T19 | Errors on spare: corrupt a few MiB of the spare's ciphertext on the host between runs | Scrub fails; "errors on backup stick" message |
+| T20 | Space: fill main to 92 %; back up; fill spare | Parents dropped automatically; "too full" refusal before writing |
+| T21 | Password drift: change password on main, back up | Asked for password; spare opens with the new one only; an interruption between add and kill leaves both, the next run removes the old |
+| T22 | Restore: delete the main image; boot spare; back up to a third blank stick; boot the third | Works; the spare's `origin.json` retired and `.flint-backup/` emptied |
+| T23 | Shutdown during copy (`systemctl poweroff` from the desktop) | Run cancels within 10 s; spare at N−1 |
+
+Real hardware (milestone 6): T1, T4 (10 physical pulls), T12 with a known fake
+stick if one can be bought, T15 on three real sticks.
+
+---
+
+## 17. Not in v1
+
+- Merging two used copies; browsing older generations; more than one generation
+  per backup stick (two sticks in rotation cover the common case, decision 5).
+- A file-level "rescue my files" copy (rsync of `/home`, skipping unreadable
+  files) for a main stick that can no longer complete a `send`.
+- "Restore from backup stick" in the setup wizard of a fresh stick.
+- Backups to a hard drive or folder instead of a bootable stick.
+
+---
+
+## 18. Replacement text for SPEC.md "Back up Flint"
+
+```markdown
+## Back up Flint
+
+"Plug in a second stick → Back up." The result is a spare Flint that starts on
+its own on any PC. The full design is in `docs/design/backup.md`.
+
+- **What it does.** It takes read-only snapshots of `@` and `@home` (while
+  holding the dpkg lock, so no update is half-installed), copies them to the
+  other stick with `btrfs send | btrfs receive` (only what changed after the
+  first time), reads the whole copy back with `btrfs scrub`, and then switches
+  the backup stick to the new copy in one step (`exch`, an atomic swap of
+  subvolumes). If anything interrupts it, the backup stick still starts with its
+  previous copy.
+- **Which way.** Always from the stick Flint is running from, to the other one.
+  Flint never writes to the stick it runs from, or to the PC's own disks.
+- **Choosing the stick.** Only USB sticks and SD cards are offered, never the
+  running stick, never a drive that is open in Files. The stick is followed by
+  its `diskseq`, so a stick swapped after choosing is never written to. It writes
+  without asking only to this stick's own backup stick when nobody has used it
+  since the last backup. Anything else needs "Erase this stick?" (naming the
+  stick and what's on it) or, for a backup stick that was used on its own,
+  "Replace it?".
+- **First time on a stick.** A quick check that the stick is really as big as it
+  claims, then the Flint layout with new identifiers everywhere (GPT, LUKS,
+  btrfs, `/boot`, ESP) and its own new encryption key. It opens with your
+  password, and with a random pairing key kept on the main stick so later
+  backups don't need a password.
+- **Boot fix-ups.** The copy's `fstab`, `20-flint-root.cfg` and `grub.cfg` have
+  the main stick's identifiers replaced by the backup stick's; kernels and the
+  (generic) initramfs are copied as they are; GRUB and shim are installed with
+  the same helper `build.sh` uses (`--removable --no-nvram`).
+- **Passwords.** The backup stick gets your password when it's made, and your
+  new password at the first backup after you change it. Until then it opens
+  with the old one.
+- **Restore.** Start from the backup stick. To make a new spare, back it up to a
+  new stick; it then becomes your main stick.
+- **Space.** The main stick keeps one snapshot pair per backup stick for the
+  next incremental copy; they are dropped automatically when space runs low (the
+  next copy is then a full one). Each backup stick keeps one copy.
+- **Telling you.** A reminder after 14 days without a backup, then weekly; a
+  notice when a backup failed, when either stick shows errors, when a backup
+  stick still has your old password, and when you started from a backup stick.
+- **Privileges.** The app runs as you; a small D-Bus service (`flint-backupd`)
+  does the disk work as root. Destructive steps need your Flint password, which
+  is checked against this stick's own encryption.
+```
+
+---
+
+## 19. Sources checked
+
+Debian 13 man pages, read in the WSL `Debian` distro (13.8):
+`btrfs-send(8)` and `btrfs-receive(8)` (btrfs-progs 6.14-1),
+`btrfs-subvolume(8)` (SUBVOLUME FLAGS, delete `--commit-after`),
+`btrfs-scrub(8)` (exit status, read-only scrub writes), `btrfstune(8)`,
+`btrfs-filesystem(8)` (`du`), `mkfs.btrfs(8)` (`-U`),
+`cryptsetup(8)` (NOTES ON PASSPHRASE PROCESSING), `cryptsetup-luksFormat(8)`,
+`cryptsetup-luksAddKey(8)` (`--new-keyfile`, `--new-key-slot`),
+`cryptsetup-open(8)` (`--test-passphrase`), `cryptsetup-luksKillSlot(8)`
+(cryptsetup 2:2.7.5-2), `sgdisk(8)` (gdisk 1.0.10-2: `-G`, `-o`, `-Z`),
+`mkfs.fat(8)` (volume ID from the clock), `grub-install(8)` (grub 2.12-9+deb13u4:
+`--removable`, `--no-nvram`, `--uefi-secure-boot`), `udevadm(8)` (`lock`,
+systemd 257.13), `exch(1)` (util-linux-extra 2.41.5),
+`/usr/lib/udev/rules.d/60-persistent-storage.rules` (by-diskseq links);
+`apt-cache policy f3` (9.0-1 in trixie).
+
+Web:
+- [btrfs: add support for RENAME_EXCHANGE and RENAME_WHITEOUT](https://patchwork.kernel.org/patch/8152711/)
+- [btrfs: prevent rename2 from exchanging a subvol with a directory from different parents](https://lkml.iu.edu/hypermail/linux/kernel/2108.3/01295.html)
+- [Proxmox on using RENAME_EXCHANGE for btrfs rollback](https://lists.proxmox.com/pipermail/pve-devel/2021-June/048545.html)
+- [Btrfs: clear received_uuid field for new writable snapshots](https://android-kvm.googlesource.com/linux/+/70023da276ed7a46201e7b0d3168b005ad82fecb)
+- [btrfs: Remove received information from snapshot on ro->rw switch](https://lore.kernel.org/all/20210908183312.GU3379@twin.jikos.cz/T/)
+- [Receive finds parents only by received_uuid on the destination](https://lore.kernel.org/all/0fcbd697-11c5-0b32-7e08-80cf8d355271@gmail.com/T/)
+- [block: add a sequence number to disks (diskseq)](https://lore.kernel.org/all/YOvgsTPba+uQLyDI@infradead.org/T/)
+- [Race-free block device opening (BLKGETDISKSEQ after open)](https://lkml.iu.edu/hypermail/linux/kernel/2204.3/04309.html)
+
+Needs a test (not confirmed by reading): T13 (no identifiers in the
+initramfs), T14 (`exch` on subvolumes and `received_uuid` clearing on trixie's
+kernel), T6 (generation stability), T16 (size estimate), T17
+(`device stats --check`), T12 (simple probe vs `f3probe`), and that
+`grub-install` accepts a `/dev/disk/by-diskseq/…` path as the install device
+(otherwise the helper passes the resolved `/dev/sdX` right after
+`assert_target`; covered by T1).

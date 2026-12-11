@@ -1,0 +1,660 @@
+# Getting Flint onto a stick: writer, verification, hosting, sticks (milestone 7 design)
+
+> **Status:** design proposal, 2026-12-10. Nothing here is built yet. It answers
+> SPEC.md "Flint USB Creator", the last "Open questions" item, and the audit items
+> `4-unbuilt-design.md` L1 and M6, `security-sol.md` D7, and `1-encryption-boot.md`
+> M3 and L1. Facts about outside tools were checked on the web on 2026-12-10 (see
+> [Sources](#sources)). Anything marked **needs a test** was not confirmed.
+
+---
+
+## Decisions for the owner
+
+Each one is a single choice. My recommendation comes first.
+
+1. **Which program writes the stick?** Use **Raspberry Pi Imager**, unchanged. It's
+   free, signed, runs on Windows and Mac, reads `.img.zst` directly, checks the stick
+   after writing and hides the PC's own disks. Drop the plan to rebrand Fedora Media
+   Writer for now. *(Recommended. Alternative: keep the rebrand as milestone 7.)*
+2. **Should the image ever be public?** **No.** Keep it private: it holds the public
+   factory key, proprietary apps you may not be allowed to redistribute, and nothing
+   you gain from publishing it. *(Recommended.)*
+3. **Where does the image live?** On **your PC** (where it's built), plus **one copy
+   somewhere else**: an external drive or a cloud drive you already use. Use a
+   Cloudflare R2 private bucket (free up to 10 GB) only if you want a download link.
+   Don't use GitHub releases: each file must be under 2 GiB and the image is about
+   3.5 GB. *(Recommended.)*
+4. **Sign each release?** **Yes.** One small "signing key" lives on your PC, protected
+   by a passphrase and backed up in Proton Pass. A one-click checker then confirms
+   that a file is a real Flint release and not a test build or a damaged download.
+   *(Recommended.)*
+5. **What stick to buy?** A **small portable SSD or an SSD-type USB stick, 64–128 GB**.
+   Don't use a cheap ordinary stick: Flint will feel slow and wear it out. 32 GB is
+   the bare minimum. *(Recommended.)*
+6. **Erase what was on a reused stick?** **Yes, always, at first boot**, in the
+   background after setup. It costs one full write of the stick, roughly 10–40
+   minutes, while you can already use Flint. *(Recommended.)*
+7. **Give every stick its own identity?** **Yes, at first boot**, so two Flint sticks
+   never get confused when both are plugged in. *(Recommended. It adds a few seconds
+   to setup.)*
+8. **Keep the `.img.zst` format?** **Yes.** Raspberry Pi Imager, Rufus and USBImager
+   all read it. Switching to `.img.xz` would help only the two tools we aren't
+   recommending. *(Recommended.)*
+
+---
+
+## 1. The options compared
+
+What matters for one person writing their own sticks: (a) it reads our file, (b) it
+checks the stick after writing, (c) it can't easily wipe the PC's own disk, (d) it
+opens without scary warnings, and (e) we don't have to maintain anything.
+
+| Option | Windows / Mac | Reads `.img.zst` directly? | Checks after writing? | Protects internal disks? | Opens without warnings? | Licence | Our maintenance | Pick file → pick stick → Write? |
+|---|---|---|---|---|---|---|---|---|
+| **Raspberry Pi Imager** (as-is) | Yes / Yes | **Yes**, documented: `.img`, `.zip`, `.gz`, `.xz`, `.zst` [S1]. Multi-frame `.zst` since 2.0.11 [S2] | **Yes**: "checks that the image on your storage device matches the original" [S1] | **Yes**: "Exclude system drives" hides the drives the computer uses [S1] | Yes, signed by Raspberry Pi Ltd (**needs a test** on the owner's PC) | Apache-2.0 [S3] | None | Close. Its screens are built around Raspberry Pi boards: pick any device, "Use custom", skip customisation. Telemetry is on by default and can be switched off [S1] |
+| **balenaEtcher** (as-is) | Yes / Yes | **Not documented.** A balena staff reply said zstd was "not in the immediate plans" [S4], and the README lists no formats [S5]. Would need `.img`, `.zip` or `.xz` (**needs a test**) | **Yes**: "ensures every byte of data was written correctly" [S5] | **Yes**: system drives labelled and unselectable, hard drives hidden by default [S6] | Yes (signed releases) | Apache-2.0 [S5] | None, but the image format would have to change or be decompressed first | Closest UI. Analytics were removed in v2.1.2 [S5]. Users report "validation failed" errors [S7] |
+| **Rufus**, DD mode (as-is) | Yes / **No** (Windows-only by design [S8]) | **Yes** since 4.7 (2025-04-09): "zstd compression support for disk images" [S9] | **No** read-back verification found in the changelog or FAQ [S9][S8] | Yes: designed for removable drives, and USB hard drives are listed only on request [S8] | Yes (signed) | GPL-3.0 | None | Close, on Windows only. No verification breaks D7/L1 |
+| **USBImager** (as-is) | Yes / Yes | **Yes**: reads `.gz`, `.bz2`, `.xz`, `.zst` on the fly [S10] | Yes, optional: "verify writing by comparing the disk to the image" [S10] | Partly: "avoids overwriting of the system disk" [S10] | **Likely no:** signing isn't mentioned, so expect SmartScreen and Gatekeeper prompts (**needs a test**) | MIT [S10] | None | Very close, tiny app, but bare UI and warnings |
+| **Fedora Media Writer**, unmodified, custom image | Yes / Yes | **Not confirmed.** It depends on xz-libs [S11]. No source confirms `.zst` | Yes for its own images: "reads it back in full to verify" [S11]. Whether that applies to custom raw images **needs a test** | Not stated [S11] | Fedora-built, signing not stated [S11] | GPL-2.0 [S11] | None, but probably a format change | Close |
+| **Fork/rebrand Fedora Media Writer** (the current SPEC plan) | Yes / Yes (we build both) | Whatever we add (Qt, C++) | Yes (inherited) | We'd add it | **No, unless we pay:** Windows signing via Azure Artifact Signing costs $9.99/month [S12]. Without it, SmartScreen says "Windows protected your PC". macOS needs an Apple Developer ID and notarization, otherwise Sequoia blocks it until the user clicks **Open Anyway** in Privacy & Security [S13] | GPL-2.0: source must accompany any binaries we give to others. Nothing extra for personal use | **High:** two platforms' Qt builds, signing, macOS changes every year | Best possible, at high cost |
+| **Tiny custom tool** (e.g. a Go or Rust app) | We build both | Yes | Yes | We'd have to get raw-disk enumeration right on two OSes, which is the dangerous part | Same signing costs as a fork | Ours | **High**, and the riskiest code to own | Best possible |
+| **Ventoy** | Yes (Windows installer) / No | It boots ISO files from a data partition. Raw images need the "vDisk" plugin: a fixed-size image, `vtoyboot.sh` run **inside** the installed system, a `.vtoy` suffix, and a re-run after every kernel update [S14] | n/a | n/a | n/a | GPL-3.0 | n/a | **Doesn't fit.** Flint must *be* the whole stick (LUKS root, grow-to-fill, Secure Boot via Debian's shim, kernel updates through apt). A Flint file inside a Ventoy stick gives up all of that |
+
+**Why the Fedora Media Writer rebrand no longer makes sense for v1.** Its value was
+"writes raw images safely on Windows and Mac". Raspberry Pi Imager does that today:
+it reads our exact format, verifies, hides system drives and is already signed. A
+rebrand would cost a paid signing setup on both platforms and a Qt build we'd have
+to keep alive, just to show a Flint logo to one user. Raspberry Pi Imager can't
+check *who made* an image (D7), but that check is a small separate script
+([section 3](#3-verification-is-this-really-my-flint-image)), not a reason to fork
+a writer.
+
+**What would justify a custom creator later** (any one of these):
+
+- Flint goes to people other than the owner who can't follow a 10-step guide, or
+  who only have a Mac.
+- Images start travelling through hosts you don't control, so signature checking
+  has to be impossible to skip (D7).
+- You want the probe for fake sticks, the whole-device wipe and the per-stick
+  identity done **at write time**, before Flint ever boots.
+- Raspberry Pi Imager drops `.zst` or custom images, or starts customising them.
+
+If that happens, **fork Raspberry Pi Imager** (Apache-2.0, already does `.zst`,
+SHA-256 checks and system-drive filtering) rather than Fedora Media Writer, and
+budget for Windows signing ($9.99/month [S12]) and an Apple developer membership.
+Apple's fee is commonly quoted as US$99/year; that figure is **not verified here**.
+Check developer.apple.com.
+
+Considered and not recommended: writing from WSL2 by passing the stick through with
+`usbipd-win`. It would let one Linux script do everything (probe, wipe, write,
+verify, new identity), but it's a command-line attach/detach dance, its speed is
+unknown, and I didn't research it.
+
+---
+
+## 2. Recommended path: make a stick today (Windows 11)
+
+Until the helper scripts in [section 6](#6-what-must-change-in-buildsh-and-the-tools)
+exist, the manual equivalents are given in brackets.
+
+**One-time setup**
+
+1. Install **Raspberry Pi Imager** from `raspberrypi.com/software` (Windows
+   installer). Open it, go to **App Options**, and turn off telemetry [S1].
+2. Install **ValiDrive** from GRC (free, Windows). It checks whether a stick really
+   holds what its label says [S15].
+3. Optional: install **CrystalDiskMark** to measure a stick's small-write speed
+   (see [section 5](#5-which-stick-to-buy)).
+
+**Each time you make a stick**
+
+1. **Get the image onto Windows.** After `sudo ./build.sh` and
+   `tools/sign-release.sh` in Ubuntu (WSL), type this in File Explorer's address
+   bar: `\\wsl.localhost\Ubuntu\home\<your-linux-name>\flint\out`. Copy the three
+   files `flint-<version>.img.zst`, `flint-<version>.manifest` and
+   `flint-<version>.manifest.sig` to `Documents\Flint images`.
+   *(Today, before signing exists: copy the `.img.zst` and its `.sha256`.)*
+2. **Check the image.** Double-click `Check Flint image` in `Documents\Flint images`
+   (the script from section 3). It must say **"Good: signed Flint release
+   <version>"**. If it says anything else, don't use the file.
+   *(Today: open PowerShell and run
+   `Get-FileHash "$HOME\Documents\Flint images\flint-<date>.img.zst"`,
+   then `Get-Content "$HOME\Documents\Flint images\flint-<date>.img.zst.sha256"`.
+   The two long hex strings must match.)*
+3. **Check the stick, if it's new.** Plug it in and run ValiDrive on it. Continue
+   only if it reports the full size as good. Otherwise return the stick.
+4. **Unplug every other USB drive**, so the Flint stick is the only one Imager shows.
+5. **Write.** In Raspberry Pi Imager:
+   - **Device:** pick any entry or skip; it only filters the OS list.
+   - **OS:** scroll to **Use custom** and choose `flint-<version>.img.zst`.
+   - **Storage:** pick the stick. Check that its name and size match the stick in
+     your hand.
+   - **Customisation:** choose **No** or **Skip**. Flint has its own setup.
+   - **Write:** confirm that the stick will be erased, then say **Yes** to Windows'
+     permission prompt.
+   - Wait for **Writing** and then **Verifying** to finish. About 5–10 minutes on
+     a good stick.
+
+   *(Exact button names in Imager 2.x **need a test**. Record them in the M6 dry run.)*
+6. **When Windows says "You need to format the disk in drive X:", click Cancel.**
+   Windows doesn't understand Flint's partitions. Formatting would destroy the
+   stick you just made.
+7. Remove the stick and label it ("Flint, not set up").
+
+**Fallbacks.** Rufus 4.7 or newer reads `.img.zst` but doesn't verify the write
+[S9]. balenaEtcher verifies but may need the image decompressed to `.img` first
+(**needs a test**). **On a Mac:** the same Imager steps. Check the image in
+Terminal with `shasum -a 256` and the `ssh-keygen -Y verify` command from
+section 3, both of which are built into macOS.
+
+---
+
+## 3. Verification: is this really my Flint image?
+
+The `.sha256` that `build.sh` writes today only proves the file wasn't damaged. It
+can't tell a real release from a test build or from a file someone replaced
+together with its checksum (D7). The fix is a small **signed manifest**.
+
+**What gets signed.** Not the 3.5 GB image itself, but a short text file next to it:
+
+```
+flint-image-manifest 1
+file=flint-2026.12.10.img.zst
+channel=release              # or: dev  (dev builds carry the dev user / factory autologin)
+version=2026.12.10
+git=89e300e
+zst_bytes=3712345678
+zst_sha256=<64 hex>
+img_bytes=11811160064        # decompressed size = smallest stick it fits on
+img_sha256=<64 hex>
+shim_ca=2011+2023            # see "Secure Boot" in section 7
+built=2026-12-10T14:03:00Z
+```
+
+**How it's signed.** Use OpenSSH signatures (`ssh-keygen -Y sign` and
+`ssh-keygen -Y verify`) [S16]. OpenSSH is part of Windows since Windows 10 1809
+[S17], and macOS ships it too. On a standard Windows 11 install the client should
+already be present (**needs a test**: run `ssh -V` on the owner's PC; versions 8.0
+and later have `-Y`). So nobody should have to install anything to check a
+release, unlike minisign or GPG (minisign would need Scoop, Chocolatey or winget on
+Windows [S18]). The key is Ed25519, signed in the namespace `flint-image` so it can
+never be confused with other uses of the same tool.
+
+```sh
+# owner, once (in Ubuntu/WSL, as your normal user, NOT root):
+ssh-keygen -t ed25519 -f ~/.config/flint/release-key -C "flint-release"   # pick a passphrase
+# public half goes into the repo:
+printf 'flint-release namespaces="flint-image" %s\n' "$(cut -d' ' -f1,2 ~/.config/flint/release-key.pub)" \
+    > config/release-signers
+
+# per release (tools/sign-release.sh does this):
+ssh-keygen -Y sign -f ~/.config/flint/release-key -n flint-image out/flint-<v>.manifest
+#   -> out/flint-<v>.manifest.sig
+
+# anyone, to check:
+ssh-keygen -Y verify -f release-signers -I flint-release -n flint-image \
+    -s flint-<v>.manifest.sig < flint-<v>.manifest
+```
+
+**Who holds the key.** Only the owner. It lives in the WSL home folder,
+passphrase-protected, with a backup copy (file plus passphrase) in Proton Pass. It
+is **never** read by `build.sh`, which runs as root and executes third-party
+package scripts (`security-sol.md` H1). That's why signing is a separate script
+run without `sudo`. If the key is lost, make a new one and commit the new
+`config/release-signers`; old sticks are unaffected. Keep this key separate from
+the future apt-repository key (D8).
+
+**How a non-technical person checks it.** `Check Flint image.cmd` sits next to the
+images. Double-clicking it:
+
+1. runs `ssh-keygen -Y verify` (above) against the copy of `release-signers` built
+   into the script;
+2. computes the image's SHA-256 with PowerShell's `Get-FileHash` and compares it
+   and the size with the manifest;
+3. prints one green line, **"Good: signed Flint release 2026.12.10"**, or one red
+   line saying what's wrong: "not signed by you", "file damaged or changed",
+   "this is a TEST build (dev)".
+
+It's a `.cmd` file, not PowerShell, because `<` input redirection in `cmd.exe`
+passes the file through unchanged. One report describes `ssh-keygen -Y verify`
+hanging when fed from PowerShell [S19]. **Needs a test** on Windows 11.
+
+**After writing.** Raspberry Pi Imager reads the stick back and compares it with
+the image [S1], which covers "the stick holds exactly the signed bytes". The
+manifest's `img_sha256` is what a future custom creator would compare against.
+Flint itself can't re-check the stick at first boot, because the factory boot has
+already written to it.
+
+---
+
+## 4. Hosting and privacy of the image
+
+**Facts.** A GitHub release file must be under 2 GiB, though the number of files
+and the total size are unlimited [S20]. A Flint `.img.zst` is about 3.5 GB, so it
+would have to be split, and Raspberry Pi Imager can't write a split file. In a
+private repository, release downloads also require signing in. Cloudflare R2 gives
+10 GB-month of storage free, charges nothing for downloads, and allows objects far
+larger than our image [S21].
+
+**Design.**
+
+- **The build PC is the home.** `out/` in WSL holds the latest images. A
+  `tools/export-image.sh` copies a signed release (image, manifest, signature) to
+  `C:\Users\<you>\Documents\Flint images\` through `/mnt/c`, together with
+  `Check Flint image.cmd`. Keep the **last two** releases and delete older ones.
+- **One copy elsewhere**, in case the PC dies: an external drive or a cloud drive
+  you already use. Copy the three files after each release you actually put on a
+  stick. The signature makes the storage place untrusted-but-safe: a damaged or
+  swapped file fails the check.
+- **If you ever want a link** (for example to write a stick on another computer):
+  a **private** Cloudflare R2 bucket and a time-limited signed link. Two releases
+  fit in the free 10 GB.
+- **Not GitHub releases** (2 GiB per file), and **not GitHub LFS** (quotas and
+  bandwidth billing; not researched further).
+
+**Should the factory image be public at all? No.**
+
+- Every copy shares the factory key, and until first boot finishes, the factory
+  volume key (`4-unbuilt-design.md` C1 and L1). After the C1 redesign that only
+  exposes public OS bytes, but there's no benefit to taking even that risk.
+- Flint ships proprietary vendor apps (Brave, Signal, Proton Mail and Pass `.deb`s).
+  Their licences for **redistribution** in a public image weren't checked. A public
+  Debian-based image also carries GPL source-offer duties for every GPL package.
+  Personal use avoids both.
+- The spec already lists "Public distribution" as a non-goal.
+
+---
+
+## 5. Which stick to buy
+
+**What matters.** Flint runs a whole OS from the stick: installing updates, browser
+caches, small file writes. The number that decides whether it feels fine or
+painful is the **4K random write speed** (CrystalDiskMark's "RND4K Q1T1" write),
+not the "up to 400 MB/s" on the box. A fio-based test of portable Linux boot drives
+measured cheap USB 3.0 sticks at **0.27–0.81 MB/s** 4K random writes and graded
+them unusable for `apt` upgrades, while better sticks with real controllers reached
+**23–34 MB/s** [S22]. Jeff Geerling's tests found ordinary flash drives "abysmal"
+at random 4K writes, worse even than microSD cards [S23]. Cheap sticks also usually
+lack TRIM, which Flint uses through LUKS.
+
+| | Minimum (it works) | Recommended |
+|---|---|---|
+| Capacity | 32 GB | 64–128 GB |
+| Interface | USB 3.0 (5 Gbit/s) | USB 3.2 Gen 2 (10 Gbit/s), USB-A or USB-C with an adapter you keep on it |
+| 4K random write, Q1T1 | ≥ 5 MB/s | ≥ 20 MB/s |
+| Kind | A USB 3 stick from a major brand, bought from the brand's own store or a big retailer | **A small portable SSD**, or an **SSD-type USB stick** (one built around an SSD controller, sold as a "solid state flash drive") |
+| TRIM through USB | not expected | Portable SSDs and NVMe enclosures with UASP usually support it, though Linux may need it switched on (`provisioning_mode=unmap`) [S24] |
+
+**Recommended kinds, best first:**
+
+1. **A small portable SSD** from a major brand (Samsung, Crucial, SanDisk, Kingston),
+   or an **NVMe SSD in a USB enclosure** whose bridge chip supports UASP and TRIM
+   [S24]. These are far faster at small writes, handle wear much better and report
+   TRIM. They cost a bit more and are thumb-sized rather than keyring-sized.
+2. **An SSD-type flash drive** such as the SanDisk Extreme PRO USB 3.2 *Solid State*
+   Flash Drive. Check a review that shows its 4K random write figure first. Some
+   older fast sticks, such as the Kingston DataTraveler Max, have been
+   discontinued [S25].
+3. **Not recommended:** generic, unbranded or "2 TB for $20" sticks (often fake, see
+   below). Also avoid cheap mainstream sticks for daily use: they're fine for
+   *writing* Flint, too slow for *living* on it.
+
+Before trusting a new stick, run ValiDrive (fake capacity) and, optionally,
+CrystalDiskMark (speed).
+
+### Fake-capacity and failing sticks
+
+A fake "64 GB" stick that really holds 16 GB silently wraps writes past 16 GB onto
+the start of the stick. After Flint grows to fill the stick, that destroys the
+LUKS header and with it everything (`4-unbuilt-design.md` M6).
+
+- **Before writing (owner, Windows):** **ValiDrive** spot-checks the whole claimed
+  capacity with random data [S15]. Rufus's "bad blocks" check is for physical
+  defects; its author says it's not a fake-drive test [S26]. On a Mac or in Linux:
+  `f3probe` (fast) or `f3write` + `f3read` (thorough) [S27].
+- **At first boot (Flint, read-only), before growing:** read one 4 KiB block at
+  every GiB boundary of the not-yet-used area, and refuse to grow if any of them
+  matches the stick's own GPT header, LUKS header or btrfs superblock. A match means
+  writes wrap. Then show: "This stick reports X GB but appears to hold less. Your
+  data would not be safe on it. Please use another stick." (M6.)
+- **During the old-data clearing ([section 7](#7-first-boot-changes)):** write in
+  1 GiB chunks and re-read the LUKS header checksum and the primary GPT after each
+  chunk. On any change, stop at once and show the same message. This limits the
+  damage from a fake that passed the read-only check.
+- **Failing (not fake) sticks:** a full write-and-verify (`f3write`/`f3read`) on a
+  new stick is the only thorough test, and it's optional because it's slow. Inside
+  Flint, the health monitoring and monthly scrub in `4-unbuilt-design.md` H2 are
+  what catch a stick that starts failing later.
+
+---
+
+## 6. What must change in `build.sh` and the tools
+
+1. **Release channel and naming.** Add `FLINT_CHANNEL=dev|release` (default `dev`).
+   Name dev images `flint-dev-<date>.img.zst` and releases
+   `flint-<YYYY.MM.DD>.img.zst`. A `release` build must fail if the dev user or dev
+   autologin (`hooks/50-dev-user.sh`, `zz-flint-dev-autologin.conf`) is present.
+   Write `/etc/flint/image-info` into the image (channel, version, git commit, and
+   the build's LUKS/boot/ESP/btrfs UUIDs) so first boot knows which IDs are the
+   shared factory ones.
+2. **Manifest.** In step 5, after `zstd`, write `out/<name>.manifest` (format in
+   section 3) with the sizes and SHA-256 of both the `.img` and the `.img.zst`. Keep
+   the `.sha256` file for tools that expect one.
+3. **Keep zstd settings decompressor-friendly.** Keep `zstd -T0 -9` and compress
+   from the file, not from a pipe, so the frame records its content size, which
+   Imager uses (**needs a test**). **Don't** add `--long` or `--ultra -20+`: larger
+   windows can make other decompressors refuse the file.
+4. **Shrink the image** to used space plus about 1.5 GiB instead of a fixed 11 GiB
+   (`4-unbuilt-design.md` C1 item 7). That makes writing and verifying faster, and
+   the first-boot re-encryption shorter. Keep the partition 4 end aligned to 4 KiB
+   (`--align-end`, already done).
+5. **Secure Boot certificate check.** Microsoft's 2011 UEFI CA expired in June 2026,
+   and some new PCs trust only the 2023 CA [S28][S29]. Debian's trixie shim-signed
+   now includes a shim signed with both [S30]. After `grub-install`, `build.sh` must
+   check that `EFI/BOOT/BOOTX64.EFI` carries a signature chaining to *Microsoft UEFI
+   CA 2023* (e.g. `sbverify --list`, or `osslsigncode verify`). If not, fail a
+   `release` build and record `shim_ca` in the manifest.
+6. **Packages for first boot:** add `f3` (or our own probe), `gdisk`, `mtools`
+   (`mlabel`), `cloud-guest-utils` (`growpart`) and `btrfs-progs` (already in) to
+   the package lists.
+7. **New `tools/sign-release.sh`** (no `sudo`; refuses to run as root): checks the
+   manifest's hashes against the files, then runs `ssh-keygen -Y sign -n
+   flint-image`. **New `config/release-signers`** holds the public key.
+8. **New `tools/export-image.sh`:** copies a signed release and
+   `tools/windows/Check Flint image.cmd` to `/mnt/c/Users/<you>/Documents/Flint
+   images/`, and keeps the last two releases.
+9. **New `tools/windows/Check Flint image.cmd`** (section 3), with the public key
+   embedded, and a matching `check-flint-image.sh` for Mac and Linux.
+10. **New `docs/how-to-start-flint.md`:** the user instructions in section 8.
+
+---
+
+## 7. First-boot changes
+
+These slot into the C1 "secure first, then set up the user" redesign in
+`4-unbuilt-design.md`. Each is a resumable, idempotent step recorded in
+`/var/lib/flint/handover.state`.
+
+1. **Check the stick (read-only, factory boot, before the wizard):** compare the
+   real device size with the image size from `/etc/flint/image-info`. Run the
+   wrap-around check from section 5. On failure, show a full-screen "This stick
+   isn't trustworthy" page and stop. No user data has been written at this point.
+2. **Give this stick its own identity (at "Securing your stick", before the
+   user's keyslot is added):** while the stick still holds no user data, replace
+   every ID shared with other sticks from the same image (`1-encryption-boot.md`
+   L1):
+   - LUKS UUID (`cryptsetup luksUUID --uuid`);
+   - `/boot` ext4 UUID (`tune2fs -U`, with `/boot` unmounted);
+   - ESP volume serial (`mlabel -N`, with the ESP unmounted);
+   - GPT disk and partition GUIDs (`sgdisk -G`);
+   - then regenerate `fstab` (prefer `PARTUUID=` for `/boot` and `/boot/efi`),
+     `/etc/default/grub.d/20-flint-root.cfg`, `grub.cfg`, the EFI stub
+     (`grub-install --removable --no-nvram`) and the BIOS core image
+     (`grub-install --target=i386-pc` on **the disk that holds the running
+     `/boot`**, resolved by device number, never by name; `4-unbuilt-design.md`
+     H6).
+
+   Leave the btrfs fsid alone: it's only visible after unlocking. The C2 test
+   reboot then proves the new IDs boot. If power fails mid-step, the worst case
+   is "write the stick again", because no user data exists yet.
+3. **Grow** (`4-unbuilt-design.md` M6, unchanged): after re-encryption, move the
+   backup GPT to the end and resize partition 4, then the LUKS mapping, then btrfs.
+4. **Clear the stick's old contents (background, after setup, at low I/O
+   priority):** the writers copy only the image. Everything past it still holds
+   the stick's previous files in plain text (`1-encryption-boot.md` M3).
+   - If the stick supports discard (`lsblk -D` shows a non-zero DISC-GRAN, and a
+     sample of discarded blocks reads back as zeros), discard the new area **before**
+     step 3 grows into it. That's fast, and portable SSDs usually support it.
+   - Otherwise, after step 3, fill the free space with one uncompressed,
+     no-copy-on-write file (`chattr +C` on an empty file, `btrfs property set
+     compression none`) through dm-crypt, so the old plaintext is overwritten
+     with ciphertext. Use 1 GiB chunks with the integrity checks from section 5,
+     `fsync` each chunk, then delete the file. Resume from the last chunk after a
+     reboot.
+   - Show it in the tray: "Finishing setup: clearing old data from this stick
+     (42 %)". The wizard's password page also says: "Anything that was on this
+     stick before is being erased."
+5. **Never plug two not-yet-set-up Flint sticks in together.** Say so in the user
+   instructions. Step 2 removes this limit once setup is done.
+
+---
+
+## 8. First draft: "How to start Flint on a PC"
+
+> **How to start Flint on a PC**
+>
+> **Before you start**
+> - Plug Flint **straight into the computer**, not into a hub, dock or keyboard. A
+>   blue or "SS" port is faster.
+> - Flint never reads or changes the computer's own disk. Nothing you do in Flint
+>   affects Windows.
+>
+> **Way 1: from Windows (easiest)**
+> 1. Plug in Flint.
+> 2. Hold **Shift** and click **Start → Power → Restart**. Keep holding Shift
+>    until a blue screen appears.
+> 3. Click **Use a device**, then pick the Flint stick (it may be called "UEFI:"
+>    plus the stick's brand name).
+>
+> If you don't see "Use a device", use Way 2.
+>
+> **Way 2: the boot menu key**
+> 1. Plug in Flint. Then **restart** the computer. Use Restart, not Shut down:
+>    Windows' "fast startup" can make the computer skip the boot menu after a
+>    Shut down.
+> 2. As soon as the screen goes dark, tap the boot menu key over and over:
+>
+> | Brand | Key to tap |
+> |---|---|
+> | Dell | F12 |
+> | HP | Esc, then F9 |
+> | Lenovo (most) | F12, or the small "Novo" pinhole button; ThinkPad: Enter, then F12 |
+> | Acer | F12 (some models need "F12 Boot Menu" switched on in setup first) |
+> | ASUS | Esc on laptops, F8 on desktops |
+> | MSI | F11 |
+> | Gigabyte | F12 |
+> | Microsoft Surface | Hold Volume Down while pressing Power (not checked in sources; confirm in M6) |
+>
+> 3. Choose the entry with **"UEFI"** and your stick's name.
+>
+> **What you'll see**
+> - **The first time:** Flint starts by itself and opens the setup. Follow it, and
+>   **don't unplug the stick** while it says "Securing your stick". Plug in the
+>   charger if you're on a laptop.
+> - **Every time after:** the Flint logo appears and asks for your password.
+>
+> **If something goes wrong**
+> - **"Secure Boot violation" or a red security message:** don't switch Secure Boot
+>   off. Write down the message and ask for help. Flint is built to work *with*
+>   Secure Boot on.
+> - **The computer starts Windows instead:** you missed the key. Restart and try
+>   again, or use Way 1.
+> - **The stick isn't in the list:** try another port, ideally on the computer's
+>   back or side.
+>
+> **About BitLocker (Windows' disk lock)**
+> - Starting Flint **once, from the boot menu**, normally doesn't bother BitLocker.
+> - **Changing settings** in the computer's setup screen (switching off Secure Boot,
+>   changing the permanent boot order) can make Windows ask for its **BitLocker
+>   recovery key** next time. Before changing any setup setting, make sure you have
+>   that key. For a personal Microsoft account it's at
+>   `aka.ms/myrecoverykey`. On a work computer, ask IT first.
+>
+> **When you're done:** shut down from Flint's Start menu, or just pull the stick
+> out. Flint notices and shuts down safely. Then start the computer normally.
+
+The brand keys vary by model and year, so treat this table as a first draft for the
+M6 hardware tests [S31][S32]. The "Use a device" route comes from Windows' Advanced
+startup [S33]. BitLocker binds to Secure Boot state (PCR 7). Microsoft documents
+that boot-configuration and firmware changes can trigger recovery, and recommends
+suspending BitLocker before such changes [S34]. That a one-time boot-menu start
+does **not** trigger recovery is inference: **needs a test** on a BitLocker laptop
+in M6. Intel Macs with a T2 chip block external boot by default; supporting them is
+outside the current goals, so check in M6 before saying anything to users.
+
+---
+
+## 9. Replacement text for SPEC.md
+
+**"Decisions at a glance"**, replace two rows:
+
+```markdown
+| Distribution | Raspberry Pi Imager (unmodified) writes the signed `flint-<version>.img.zst` on Windows or Mac; see [Making a Flint stick](#making-a-flint-stick). A Flint-branded creator only if the triggers in `docs/design/usb-creator-and-distribution.md` occur |
+| Min stick | 32 GB, USB 3.0, ≥ 5 MB/s 4K random write. Recommended: 64–128 GB portable SSD or SSD-type stick, ≥ 20 MB/s 4K random write |
+```
+
+**"First boot and encryption handover"**: add these points to whatever the C1
+redesign produces (the exact numbering depends on that rewrite):
+
+```markdown
+- **Check the stick** (factory boot, before the wizard, read-only): real size vs
+  image size, and a wrap-around probe at every GiB of the unused area. A fake or
+  wrapping stick gets a full-screen "this stick isn't trustworthy" page and setup
+  stops.
+- **Own identity** (start of "Securing your stick", before the user's keyslot):
+  new LUKS UUID, `/boot` UUID, ESP serial and GPT GUIDs; regenerate fstab
+  (PARTUUID for `/boot` and `/boot/efi`), the kernel command line, grub.cfg, the
+  removable EFI stub and the BIOS core on the stick's own disk. The test reboot
+  proves them.
+- **Clear old contents** (after the grow, background, low priority, resumable):
+  image writers copy only the image, so the rest of a reused stick still holds its
+  old files. If the stick supports discard, discard the new area before the grow;
+  otherwise fill free space once through dm-crypt with an uncompressed NOCOW file,
+  in 1 GiB chunks, checking the LUKS header and GPT after each chunk, then delete
+  it. Tray: "Clearing old data from this stick (n %)".
+```
+
+And in the grow step, replace "The new space never held factory-key data, so it
+doesn't need re-encrypting." with:
+
+```markdown
+The new space never held factory-key data, so it doesn't need re-encrypting, but
+it may hold the stick's previous contents in plain text, so it is cleared (see
+"Clear old contents").
+```
+
+**"Flint USB Creator (last milestone)"**: replace the whole section with:
+
+```markdown
+## Making a Flint stick
+
+Flint is written to a stick with **Raspberry Pi Imager**, unmodified (Windows and
+Mac; Apache-2.0). It reads `flint-<version>.img.zst` directly, verifies the stick
+after writing, and hides the computer's own disks. Step-by-step instructions are in
+`docs/design/usb-creator-and-distribution.md` (section 2). Fallbacks: Rufus ≥ 4.7
+(Windows, no verification) or balenaEtcher (verifies; may need the image
+decompressed).
+
+- **Releases are signed.** Next to each image is `flint-<version>.manifest`
+  (channel, version, commit, sizes and SHA-256 of the `.img` and `.img.zst`) and
+  `.manifest.sig`, an OpenSSH signature (`ssh-keygen -Y`, namespace
+  `flint-image`). The public key is `config/release-signers`; the private key
+  stays with the owner, outside the root build. `Check Flint image.cmd` (Windows)
+  and `check-flint-image.sh` (Mac/Linux) check the signature and hash with no
+  extra software and warn about dev builds.
+- **Images are private.** They live on the build PC (`out/`, exported to
+  `Documents\Flint images`) plus one off-PC copy. They're never published: they
+  hold the public factory key and redistributed proprietary apps.
+- **Sticks:** see "Min stick" above. New sticks are checked for fake capacity
+  (ValiDrive on Windows, f3 elsewhere) before writing; Flint checks again,
+  read-only, at first boot.
+- **Later:** a Flint-branded creator (most likely a fork of Raspberry Pi Imager)
+  only if Flint goes to other people, images travel through untrusted hosts, or
+  probing, wiping and new IDs must happen at write time.
+```
+
+**"Build system"**: replace step 4 with steps 4 and 5:
+
+```markdown
+4. The output is compressed to `out/flint-<version>.img.zst` (`zstd -T0 -9`, no
+   long-window modes) and described by `out/flint-<version>.manifest`.
+   `FLINT_CHANNEL=release` builds refuse dev-only users and autologin, and check
+   that the removable shim is signed for Microsoft UEFI CA 2023. The image is
+   sized to its contents plus about 1.5 GiB.
+5. `tools/sign-release.sh` (as the owner, never root) signs the manifest;
+   `tools/export-image.sh` copies the release and the checker to Windows.
+```
+
+**"Milestones"**, item 7:
+
+```markdown
+7. **Making sticks:** signed manifests, checker scripts, export script, user
+   instructions ("How to start Flint on a PC"), stick recommendations. No custom
+   writer app.
+```
+
+**"Open questions"**: replace the last bullet with:
+
+```markdown
+- Raspberry Pi Imager 2.x with a non-Pi image: exact button names, that
+  customisation stays off, and that it refuses sticks smaller than the image
+  (dry run in M6).
+- Whether a one-time boot-menu start of Flint ever triggers BitLocker recovery
+  (test on a BitLocker laptop in M6).
+```
+
+**"Repo layout"**: add:
+
+```
+config/release-signers   # public key that signs releases (OpenSSH allowed_signers)
+tools/sign-release.sh    # signs out/*.manifest (run as you, not root)
+tools/export-image.sh    # copies a signed release to Documents\Flint images
+tools/windows/           # "Check Flint image.cmd"
+docs/how-to-start-flint.md
+docs/design/             # design notes such as usb-creator-and-distribution.md
+```
+
+---
+
+## 10. Tests this design depends on
+
+| # | Test | Where |
+|---|---|---|
+| T1 | Raspberry Pi Imager (current 2.x, Windows 11) writes and verifies a Flint `.img.zst`; record the screens; confirm no customisation files are added | owner's PC |
+| T2 | Imager refuses a stick smaller than `img_bytes` | owner's PC |
+| T3 | `Check Flint image.cmd`: good, tampered-file and dev-build cases; no hang | owner's PC |
+| T4 | balenaEtcher with `.img.zst` (does it read it?) | optional |
+| T5 | Per-stick identity step, then boot under UEFI+SB, UEFI and BIOS in `tools/run-vm.sh`; two written sticks attached at once | VM |
+| T6 | Wrap-around check on a simulated fake (a dm-linear device that maps a "64 GB" disk onto 16 GB, which wraps) | VM |
+| T7 | Old-data clearing: write a marker pattern past the image, run first boot, confirm no marker survives | VM + one real stick |
+| T8 | `sbverify` sees the Microsoft UEFI CA 2023 signature on the shipped shim | build |
+| T9 | Boot-menu start on a BitLocker laptop, then Windows boots without asking for the recovery key | M6 |
+
+---
+
+## Sources
+
+- [S1] Raspberry Pi Imager documentation: https://www.raspberrypi.com/documentation/computers/imager.html
+- [S2] Imager 2.0.11 coverage (multi-frame `.zst`, verification): https://linuxiac.com/raspberry-pi-imager-2-0-11-brings-safer-image-writing-better-customization/ and https://pbxscience.com/raspberry-pi-imager-version-2-0-11-released-adds-custom-format-support-for-first-time-boot-from-rpi-preseed/
+- [S3] rpi-imager repository (licence: Apache, `license.txt`): https://github.com/raspberrypi/rpi-imager
+- [S4] balena forum, "ZSTD compression algorithm": https://forums.balena.io/t/zstd-compression-algorithm/255421
+- [S5] balenaEtcher repository and releases (Apache-2.0, validation, analytics removed in v2.1.2, latest v2.1.12): https://github.com/balena-io/etcher and https://github.com/balena-io/etcher/releases
+- [S6] balena forum on system and hidden drives: https://forums.balena.io/t/how-do-i-select-my-main-hard-drive-as-a-target-in-etcher-it-shows-as-system-drive-and-source-drive-if-that-helps/367547 and https://forums.balena.io/t/microsd-not-showing-as-option-for-drive/280227
+- [S7] balena forum, validation failures: https://forums.balena.io/c/etcher/32
+- [S8] Rufus FAQ: https://github.com/pbatard/rufus/wiki/FAQ
+- [S9] Rufus ChangeLog (4.7: zstd for disk images; latest 4.16, 2026-11-17): https://github.com/pbatard/rufus/blob/master/ChangeLog.txt
+- [S10] USBImager: https://bztsrc.gitlab.io/usbimager/ and https://gitlab.com/bztsrc/usbimager
+- [S11] Fedora Media Writer repository (GPL-2.0, read-back verify, xz-libs): https://github.com/FedoraQt/MediaWriter
+- [S12] Azure Artifact Signing (formerly Trusted Signing) pricing: https://azure.microsoft.com/en-us/pricing/details/artifact-signing/
+- [S13] Apple, Gatekeeper changes in macOS Sequoia: https://developer.apple.com/news/?id=saqachfa ; MacRumors: https://www.macrumors.com/2024/08/06/macos-sequoia-gatekeeper-security-change/
+- [S14] Ventoy vDisk/vtoyboot plugin: https://www.ventoy.net/en/plugin_vtoyboot.html
+- [S15] ValiDrive (GRC): https://www.grc.com/validrive/ui-details.htm ; Tom's Hardware: https://www.tomshardware.com/news/new-freeware-detects-fake-usb-drives-with-inflated-capacity
+- [S16] `ssh-keygen(1)` (`-Y sign`, `-Y verify`): https://man.openbsd.org/ssh-keygen
+- [S17] Microsoft, OpenSSH for Windows (Windows 10 1809 and later): https://learn.microsoft.com/windows-server/administration/OpenSSH/openssh-server-configuration
+- [S18] minisign README (Windows install via Scoop/Chocolatey): https://raw.githubusercontent.com/jedisct1/minisign/master/README.md
+- [S19] Report of `ssh-keygen -Y verify` hanging from PowerShell: https://discuss.grapheneos.org/d/27266-ssh-keygen-never-completes
+- [S20] GitHub Docs, About releases (each file under 2 GiB): https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
+- [S21] Cloudflare R2 pricing and limits: https://developers.cloudflare.com/r2/pricing/ and https://developers.cloudflare.com/r2/platform/limits/
+- [S22] usb-bench, fio results for portable Linux boot drives: https://github.com/zseagate/usb-bench
+- [S23] Jeff Geerling, fastest USB storage options: https://www.jeffgeerling.com/blog/2020/fastest-usb-storage-options-raspberry-pi/
+- [S24] TRIM over USB/UASP (`provisioning_mode=unmap`): https://www.jeffgeerling.com/blog/2020/enabling-trim-on-external-ssd-on-raspberry-pi/ and https://kb.plugable.com/en_US/trim-an-ssd-in-linux
+- [S25] Tom's Hardware, best flash drives 2026: https://www.tomshardware.com/best-picks/best-flash-drives
+- [S26] Rufus issue on bad-block check vs fake drives: https://github.com/pbatard/rufus/issues/2464
+- [S27] f3 documentation: https://fight-flash-fraud.readthedocs.io/en/stable/introduction.html ; `f3probe(1)`: https://dyn.manpages.debian.org/trixie/f3/f3probe.1.en.html
+- [S28] Red Hat, expiration of Secure Boot signing certificates 2026: https://www.redhat.com/en/blog/expiration-secure-boot-signing-certificates-2026
+- [S29] Debian wiki, SecureBoot/CAChanges: https://wiki.debian.org/SecureBoot/CAChanges
+- [S30] Debian shim-signed 1.51+deb13u1 changelog (dual-signed shim incl. 2023 CA): https://tracker.debian.org/media/packages/s/shim-signed/changelog-1.511deb13u1
+- [S31] UW–Madison KB, boot menu and BIOS keys: https://kb.wisc.edu/58779
+- [S32] Tom's Hardware, BIOS keys by manufacturer: https://www.tomshardware.com/reviews/bios-keys-to-access-your-firmware,5732.html
+- [S33] Booting from USB via Advanced startup "Use a device": https://pureinfotech.com/boot-pc-from-usb-windows-11/ ; https://www.tomshardware.com/software/windows/when-and-why-to-use-windows-advanced-startup
+- [S34] Microsoft, BitLocker recovery known issues (PCR 7/11, suspend before changes): https://learn.microsoft.com/en-us/troubleshoot/windows-client/windows-security/bitlocker-recovery-known-issues
