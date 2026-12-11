@@ -55,3 +55,10 @@ udisks2
 exfatprogs
 dosfstools
 kde-cli-tools
+
+# flint-system (packages/flint-system): notices (notify-send), closing the
+# biggest app before memory runs out, compressed swap, the stick check.
+libnotify-bin
+systemd-oomd
+systemd-zram-generator
+btrfs-progs

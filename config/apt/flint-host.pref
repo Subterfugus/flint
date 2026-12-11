@@ -68,3 +68,15 @@ Pin-Priority: -1
 Package: grub-pc grub-efi-ia32 efibootmgr systemd-boot refind
 Pin: release *
 Pin-Priority: -1
+
+# --- Other time services: they would write the host PC's clock ----------------
+# Flint keeps time with systemd-timesyncd and never writes the PC's own clock
+# (Windows keeps it in local time; packages/flint-system, decision A3). chrony
+# ("rtcsync") and the classic NTP daemons switch the kernel's "copy the time
+# to the PC clock every 11 minutes" mode back on, and each of them replaces
+# systemd-timesyncd when installed.
+# Test after a build:   dpkg -s chrony ntpsec   must say "not installed";
+# tools/test/checks/61-* proves the PC clock is left alone.
+Package: chrony ntpsec ntp openntpd
+Pin: release *
+Pin-Priority: -1
