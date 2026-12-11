@@ -40,6 +40,29 @@ Name=org.freedesktop.secrets
 Exec=/usr/bin/kwalletd6
 EOF
 
+# --- "Update" installs with one click, no password -------------------------------
+# Debian already lets the desktop's admin user (sudo group, sitting at the
+# machine) run full upgrades without a password (PackageKit's "upgrade-system"
+# and "trigger-offline-update", /usr/share/polkit-1/rules.d/
+# org.freedesktop.packagekit.rules), but Discover's Update button uses
+# "system-update", which still asks for the password. Allow that one too.
+# It only updates packages that are already installed, from the sources
+# already configured and signed; installing or removing apps still asks.
+# Written here rather than via overlay/: rules.d is root:polkitd 0750, and the
+# overlay copy would reset that.
+install -m 0644 /dev/stdin /etc/polkit-1/rules.d/50-flint-updates.rules <<'EOF'
+// Flint (hooks/60-apps.sh, SPEC.md "Updates"): Discover's "Update" button
+// works without a password for the local, active admin user, the same way
+// Debian already allows "upgrade-system".
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.packagekit.system-update" &&
+        subject.active == true && subject.local == true &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+
 # --- The "never install" list must belong to root -------------------------------
 # build.sh copies config/apt/flint.pref in with the build user's file owner
 # (uid 1000, which is also the first user account on the stick). Only root

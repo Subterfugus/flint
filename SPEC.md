@@ -294,7 +294,10 @@ What protects the data:
 - Discover's notifier checks daily and shows "Updates available" with one
   "Update" button covering Debian packages, vendor repos and Flatpaks.
   (Exception: Proton Mail and Proton Pass, see [Apps](#apps).)
-- No automatic installs. The user clicks.
+- No automatic installs. The user clicks, and that click is enough: no
+  password prompt for updating what's already installed (a polkit rule in
+  `hooks/60-apps.sh`, matching what Debian already allows for full upgrades).
+  Installing or removing Debian packages still asks for the password.
 - Kernel updates go through Debian's normal flow (`update-grub`, dracut) with
   the removable-only/no-NVRAM settings above.
 - Nice-to-have, invisible: a btrfs snapshot of `@` before each update, so a broken
