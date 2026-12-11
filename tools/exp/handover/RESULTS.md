@@ -495,6 +495,54 @@ point, 32 GiB stick; the first btrfs#5 run lost its restart to the harness
 
 **Verdict: CONFIRMED** (for 32 GiB with cuts; ITEM5_SIZES).
 
+## Item 6: counterfeit sticks (HO-13)
+
+**Setup.** `mkfake.sh` builds each fake from the re-encrypted stick without
+copying it: the "real flash" is a qcow2 overlay of `reenc-done.qcow2` sized to
+the real capacity, exported with `qemu-nbd --cache=none`, and a device-mapper
+table on top claims 64 GiB. `t-fake.sh NAME CASE design|stride` attaches it as
+the usb-storage stick, runs both read-only probes, then phase G with the chosen
+G2 probe (`guest/grow.sh`), restarts and runs `verify.sh`.
+
+- `design` = G2 as §4.5 writes it: a read at every 256 MiB boundary from `E`
+  (end of P4) compared with 3 reference offsets (0, P4, P4 + 16 MiB), plus the
+  blank check every 16 MiB. G7 = the sentinels as written.
+- `stride` = the replacement tried here (`guest/capacity-probe.py stride`):
+  the **same reads as the blank check** (4 KiB every 16 MiB), but every
+  512 B sector read is compared with hashes of every sector of three 16 MiB
+  reference windows (disk start, LUKS2 header, first ciphertext). Because the
+  stride equals the window size, at least one sample of each wrap period lands
+  inside each window, whatever the wrap modulus. No extra reads; 0.4–2.4 s here.
+
+| Fake (claims 64 GiB) | G2 design | G2 stride (read-only) | Phase G with design | Phase G with stride | Data after restart |
+|---|---|---|---|---|---|
+| `wrap16x4`: 16 GiB shown 4 times (HO-13 as written) | **counterfeit** (wrap at 16 GiB) | counterfeit | not grown, screen 9 | ITEM6_WS | clean |
+| `oddwrap`: 12 GiB + 100 MiB, wrapping | **ok** (tail "dirty") | **counterfeit** (alias at 14.6 GB = 1.63 GB) | **grown to 64 GiB; G7 sentinels "ok"** | not grown | **design: DAMAGED** (9 file-set files, 31 `/usr` files bad, scrub 30 uncorrectable); stride: clean |
+| `limbo`: 16 GiB real, the rest reads zeros and drops writes | ok (tail blank) | ok (tail blank) | G7: counterfeit (48 of 55 sentinels lost), btrfs not grown | ITEM6_LS | clean |
+| `genuine64`: a real 64 GiB stick (control) | ok, blank | ok, blank | grown: P4 67,105,718,272 B, btrfs 67,088,941,056 B, `sgdisk -v` no problems | ITEM6_GS | clean |
+
+**What happened on `oddwrap`.** Real fakes don't all wrap at a power of two
+(the firmware maps whatever flash it has). G2's wrap check only looks at
+256 MiB boundaries, so a 12 GiB + 100 MiB wrap never lines up with a
+reference offset. G7 then writes 55 random blocks at every 1 GiB of the
+mapper beyond btrfs: each lands on a different real place, so each reads back
+correctly and G7 says "ok", but those places are **inside the image and the
+root filesystem** (the stick wraps into them). The sentinels themselves did
+the damage: 30 uncorrectable btrfs checksum errors and 40 unreadable files
+after the restart, before anything else wrote to the new space. (`grow.sh`
+then also grew btrfs; the design would leave a "dirty" tail to the
+background cleaner, which on this stick would wipe the whole root through the
+wrap. Either way the stick is lost.) In setup that means screen 8 at best, or
+a user whose personal files later land on aliased blocks.
+
+**Verdict: FAILED** as written: the design's G2 misses a wrap whose modulus
+is not a multiple of 256 MiB, and G7's sentinels then write into the image.
+**Proven alternative:** the stride probe in G2 (same reads as the blank check,
+compare every sector with hashes of three 16 MiB reference windows). It
+caught `oddwrap` and `wrap16x4`, passed the genuine 64 GiB stick, and kept the
+data clean. Keep G7 as written: it is what catches `limbo` (writes dropped),
+and once G2 has excluded wrapping, its writes land beyond the image.
+
 ## Item 8: the setup service reads the boot password (PW-S1 / HO-7)
 
 **Setup.** `guest/hx-keyring.service`: `Type=oneshot`, `KeyringMode=shared`,
