@@ -1,12 +1,14 @@
 #!/bin/sh
 # flint-desktop: runs after install/upgrade, and when an app's .desktop file
-# changes (the trigger in packages/flint-desktop/triggers).
+# or Debian's Start menu changes (the triggers in packages/flint-desktop/triggers).
 set -e
 
 case "$1" in
     configure|triggered)
         # App Store, Files, Settings, Task Manager (see the script).
         /usr/lib/flint/rename-apps
+        # Flint's pinned apps in the Start menu (see the script).
+        /usr/lib/flint/pin-apps
         ;;
 esac
 

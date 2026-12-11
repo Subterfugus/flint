@@ -5,13 +5,19 @@
 # there (see /usr/lib/flint/update-boot-menu). Images are made by
 # tools/art/make-art.py. Positions can mix percentages and pixels ("50%-44").
 
+# Fonts: with Secure Boot on (most PCs), GRUB refuses to load extra fonts and
+# uses its built-in one instead, so the layout must work with both.
 title-text: ""
 desktop-color: "#141210"
+# Text screens (the "Loading Linux..." lines after choosing): full screen on
+# the same charcoal, not a black box.
 terminal-font: "Noto Sans Mono Regular 16"
-terminal-left: "10%"
-terminal-top: "10%"
-terminal-width: "80%"
-terminal-height: "80%"
+terminal-box: "terminal_box_*.png"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
 
 # The Flint mark, in the same place as on the boot splash that follows.
 + image {
@@ -40,11 +46,11 @@ terminal-height: "80%"
     scrollbar = false
 }
 
-# Countdown: a thin ember line that runs out, and a hint.
+# Countdown: a hint, and under it an ember line that runs out.
 + progress_bar {
     id = "__timeout__"
     left = 50%-120
-    top = 85%
+    top = 85%+8
     width = 240
     height = 4
     fg_color = "#f26b3a"
@@ -54,7 +60,7 @@ terminal-height: "80%"
 }
 + label {
     left = 0
-    top = 85%+16
+    top = 85%-30
     width = 100%
     height = 24
     align = "center"

@@ -339,6 +339,10 @@ def make_grub():
     for name, b in pieces.items():
         box.crop(b).save(os.path.join(GRUB_DIR, f"select_{name}.png"))
     mark(88).save(os.path.join(GRUB_DIR, "mark.png"))
+    # Text screen background: plain charcoal pieces.
+    for name in pieces:
+        Image.new("RGB", (4, 4), rgb(DARK["deep"])).save(
+            os.path.join(GRUB_DIR, f"terminal_box_{name}.png"))
 
 
 # =============================================================================

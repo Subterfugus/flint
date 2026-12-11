@@ -89,8 +89,8 @@ def type_text(mode, text):
             combo = [{"type": "qcode", "data": _PLAIN[ch]}]
         else:
             combo = [{"type": "qcode", "data": ch}]
-        qmp(mode, "send-key", {"keys": combo, "hold-time": 30})
-        time.sleep(0.03)
+        qmp(mode, "send-key", {"keys": combo, "hold-time": 60})
+        time.sleep(0.14)          # slower than this and a busy guest drops keys
 
 
 def _abs(x, y):

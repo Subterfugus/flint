@@ -4,8 +4,9 @@ set -e
 
 case "$1" in
     remove|purge)
-        # The renamed app copies are made by rename-apps, not shipped in the
-        # package, so dpkg doesn't know to delete them.
+        # The renamed app copies (rename-apps) and the Start menu copy
+        # (pin-apps) are made on install, not shipped in the package, so
+        # dpkg doesn't know to delete them.
         rm -rf /usr/share/flint/xdg
         rmdir /usr/share/flint 2>/dev/null || true
         ;;

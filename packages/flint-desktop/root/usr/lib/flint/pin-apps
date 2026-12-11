@@ -1,0 +1,75 @@
+#!/bin/sh
+# =============================================================================
+#  pin-apps: make Flint's pinned apps the Start menu's default pinned list.
+#
+#  Why this is needed: the Start menu (Plasma's "Kickoff") reads its pinned
+#  list once, the first time it starts, and keeps it in its own store from
+#  then on. On a new user's first login that happens while the panel is still
+#  being built, before the first-login layout's settings are applied, so
+#  Kickoff always takes its *built-in default* list (Firefox, Settings, Files,
+#  Discover). The only way to get Flint's list in on the first login is to
+#  change that built-in default.
+#
+#  How: Plasma finds Kickoff by looking through XDG_DATA_DIRS, and Flint's
+#  sessions put /usr/share/flint/xdg first in it
+#  (/etc/xdg/plasma-workspace/env/flint-desktop.sh). So this script copies
+#  Debian's Kickoff to
+#      /usr/share/flint/xdg/plasma/plasmoids/org.kde.plasma.kickoff
+#  and changes the one line in its settings file (contents/config/main.xml)
+#  that holds the default pinned list. Debian's own files are never touched.
+#
+#  The list comes from /usr/share/flint/pinned-apps. Apps in it that aren't
+#  installed are hidden by Kickoff until they are.
+#
+#  Runs as root from flint-desktop's postinst: when the package is installed
+#  or upgraded, and (through a dpkg trigger) whenever Debian's Kickoff is
+#  upgraded, so the copy always matches the installed Kickoff. If anything
+#  doesn't look as expected, the copy is removed and the stock Kickoff is
+#  used: the desktop still works, the Start menu just shows Plasma's default
+#  pinned apps.
+# =============================================================================
+set -eu
+
+SRC=/usr/share/plasma/plasmoids/org.kde.plasma.kickoff
+DEST=/usr/share/flint/xdg/plasma/plasmoids/org.kde.plasma.kickoff
+LIST_FILE=/usr/share/flint/pinned-apps
+
+# The list as Kickoff wants it: ids separated by commas. "#" starts a comment.
+LIST=$(sed 's/#.*//' "$LIST_FILE" | tr -s ' \t\n' '\n' | grep -v '^$' | paste -sd, -)
+
+give_up() {
+    echo "pin-apps: $1; the Start menu will use Plasma's default pinned apps" >&2
+    rm -rf "$DEST" "${TMP:-}"
+    exit 0
+}
+
+[ -f "$SRC/contents/config/main.xml" ] || give_up "Kickoff isn't installed"
+[ -n "$LIST" ] || give_up "$LIST_FILE lists no apps"
+
+# Build the copy next to its final place, then swap it in, so plasmashell
+# never sees a half-copied Kickoff.
+mkdir -p "$(dirname "$DEST")"
+TMP=$(mktemp -d "$DEST.new.XXXXXX")
+cp -a "$SRC/." "$TMP/"
+
+# In main.xml the list looks like this:
+#     <entry name="favorites" type="StringList">
+#         <label>...</label>
+#         <default>preferred://browser,...</default>
+#     </entry>
+# Replace the <default> inside that entry, and only that one.
+awk -v list="$LIST" '
+    /<entry name="favorites"/ { inside = 1 }
+    inside && /<default>/ {
+        sub(/<default>.*<\/default>/, "<default>" list "</default>")
+        done = 1
+    }
+    /<\/entry>/ { inside = 0 }
+    { print }
+    END { if (!done) exit 1 }
+' "$SRC/contents/config/main.xml" > "$TMP/contents/config/main.xml" \
+    || give_up "Kickoff's settings file has changed shape"
+
+rm -rf "$DEST"
+mv "$TMP" "$DEST"
+chmod 755 "$DEST"

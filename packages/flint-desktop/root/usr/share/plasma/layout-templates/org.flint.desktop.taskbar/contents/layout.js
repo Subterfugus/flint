@@ -13,22 +13,16 @@
 // =============================================================================
 
 // ---- The pinned apps ---------------------------------------------------------
-// These appear, in this order, as the Start menu's pinned apps and as the
-// taskbar's pinned icons. Each entry is the app's .desktop file name. To
-// change the list, edit it here (packages/flint-desktop in the Flint repo);
-// it applies to users created after the change. People can always pin and
-// unpin apps themselves (right-click an app > Pin / Unpin).
+// The taskbar's pinned icons, in order. Each entry is the app's .desktop file
+// name. Don't edit the list here: it's filled in from
+// packages/flint-desktop/root/usr/share/flint/pinned-apps when the package is
+// built (packages/flint-desktop/prepare.sh), and the Start menu gets the same
+// list from that file (/usr/lib/flint/pin-apps).
 //
 // Apps that aren't installed are simply left out, so there are never broken
 // icons.
 var PINNED = [
-    "brave-browser.desktop",          // Brave web browser
-    "org.kde.dolphin.desktop",        // Files
-    "libreoffice-writer.desktop",     // LibreOffice Writer
-    "me.proton.Mail.desktop",         // Proton Mail (Flatpak)
-    "signal-desktop.desktop",         // Signal
-    "org.kde.discover.desktop",       // App Store
-    "systemsettings.desktop",         // Settings
+    // @PINNED_APPS@
 ];
 
 var pinned = [];
@@ -64,7 +58,10 @@ start.currentConfigGroup = ["Shortcuts"];
 start.writeConfig("global", "Alt+F1");      // the Windows key alone also opens it
 start.currentConfigGroup = ["General"];
 start.writeConfig("icon", "flint");          // the Flint mark (flint-theme)
-start.writeConfig("favorites", pinned);      // pinned apps, shown first
+// The Start menu's pinned apps. Kickoff actually reads its pinned list before
+// this line runs, from its built-in default, which /usr/lib/flint/pin-apps
+// sets to the same list; this records it in the user's settings as well.
+start.writeConfig("favorites", pinned);
 start.writeConfig("favoritesDisplay", 0);    // pinned apps as a grid
 start.writeConfig("applicationsDisplay", 1); // "All applications" as a list
 start.writeConfig("showActionButtonCaptions", true);
