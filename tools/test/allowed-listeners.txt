@@ -1,0 +1,26 @@
+# Network sockets Flint is allowed to listen on (checked by
+# tools/test/checks/90-listening-sockets.py). Anything else listening is a
+# test failure.
+#
+# One per line:   PROTOCOL  ADDRESS:PORT  PROGRAM
+# exactly as "sudo ss -tulpn" shows them ("users:((PROGRAM..."), where "*" means
+# "anything". Add a comment saying why each one is fine.
+# 127.x.x.x, [::1] and "%lo" addresses are only reachable from the PC itself.
+
+# systemd-resolved: the local DNS cache, only for programs on this PC.
+udp  127.0.0.53%lo:53  systemd-resolve
+tcp  127.0.0.53%lo:53  systemd-resolve
+udp  127.0.0.54:53     systemd-resolve
+tcp  127.0.0.54:53     systemd-resolve
+
+# CUPS, the printing service, only for programs on this PC.
+tcp  127.0.0.1:631     cupsd
+tcp  [::1]:631         cupsd
+
+# Avahi finds printers, scanners and Chromecasts on the local network (mDNS,
+# UDP 5353); packages/flint-privacy/TESTS.md expects it. It also keeps one
+# extra UDP socket on a random port for the answers to its own questions.
+udp  0.0.0.0:5353      avahi-daemon
+udp  [::]:5353         avahi-daemon
+udp  0.0.0.0:*         avahi-daemon
+udp  [::]:*            avahi-daemon
