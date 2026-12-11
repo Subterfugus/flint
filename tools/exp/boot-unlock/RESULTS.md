@@ -54,7 +54,8 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
    - Side effect: with a US console map, AltGr acts as Alt and sends ESC, and
      ESC toggles Plymouth's text "details" view. That is why the splash
      vanished after the first try (`explore-uefi-fail.png`).
-3. **Working fix (one line in `flint-boot-keyboard.sh`): CONFIRMED.** Copy the
+3. **First working fix (one line in `flint-boot-keyboard.sh`): CONFIRMED for
+   single-layout systems, superseded by item 8.** Copy the
    chosen map over the console-setup cache before the initqueue runs:
    `[ -f "$map" ] && [ -d /etc/console-setup ] && cp "$map" /etc/console-setup/cached_UTF-8_del.kmap`
    (plus `kbd_mode -u`; module installs `kbd_mode` and `cp`). Then, with
@@ -84,6 +85,7 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
    (`localectl set-x11-keymap`, `dpkg-reconfigure keyboard-configuration`)
    changes the start-up layout at the next rebuild (any kernel update). It
    also can't do a one-boot layout change (Change password's check restart).
+   For `us,ru` systems it also carries the Alt+Shift toggle (item 7).
    **Keep the design's runtime `flint.kbd=`, with the fix.**
 5. **Layout indicator: CONFIRMED** once `keyboard.png` and
    `keymap-render.png` are copied into the Flint theme. It shows the **XKB
@@ -97,7 +99,42 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
    unlocked correctly. All three happened while two VMs were booting at once,
    so it looks like a timing race between Plymouth and the GPU driver
    (`virtio_gpu` loads at ~1.3 s). **Not resolved** (see "Could not test").
-7. **Prompt text:** it reads "Please enter passphrase for disk **Flint root
+7. **Russian as language, start-up keyboard `us` (PW-K1's "`us` chosen with
+   Russian"): the cache-copy fix is NOT enough** (`prep-ru.sh`,
+   `t-toggle.sh`, `t-toggle-why.sh`). Debian writes
+   `XKBLAYOUT="us,ru"` + `grp:alt_shift_toggle` for Russian. Typing the
+   password plainly works with every mechanism (`exp-R-mod`, `exp-R-mod-txt`,
+   `exp-R-A`, `exp-R-A-txt`: all unlocked, `Flint-us1` received). But
+   **Alt+Shift at the prompt switches to Cyrillic**: the prompt received
+   `Адште-гы1`, and the indicator lost its layout code
+   (`toggle-bios-exp-R-A-after-alt-shift.png`). Only a second Alt+Shift
+   switched back. That happened with the integrated mechanism (`exp-R-A`)
+   **and with the module + cache-copy fix** (`exp-R-mod`). The reason: for a
+   multi-layout file, `setupcon --setup-dir` does not write
+   `cached_UTF-8_del.kmap`. It writes `/etc/console-setup/tmpkbd.XXXXXX`
+   and hard-codes that name into the initramfs's micro-`setupcon`, so the
+   copied file is never loaded. A Russian user who presses Alt+Shift out of
+   habit (it is their desktop's switch key) is locked out until they press
+   it again, with nothing on screen saying why.
+8. **Better fix: leave Debian's console-setup module out of the initramfs:
+   CONFIRMED** (`prep-omit.sh`, `initrd-R-omit.img`, built with
+   `--omit console-setup` while `/etc/default/keyboard` = `us,ru` + toggle).
+   `91flint-unlock`'s `loadkeys` is then the only keymap loader:
+
+   | entry | keys | result |
+   |---|---|---|
+   | `exp-R-omit` (`flint.kbd=us`), Alt+Shift then the password | `Flint-us1` | Alt+Shift had **no effect**; unlocked, received `Flint-us1` |
+   | `exp-R-omit`, `exp-R-omit-txt` | `Flint-us1` | unlocked, exact string |
+   | `exp-O-de`, `exp-O-txt-de` (`flint.kbd=de`) | `zyäö@-ß` | unlocked, exact string |
+   | `exp-O-fr`, `exp-O-txt-fr` (`flint.kbd=fr`) | `azqwmé2@` | unlocked, exact string |
+
+   7/7 in uefi, graphical and text (`kbd-uefi-exp-R-omit*`, `kbd-uefi-exp-O-*`,
+   `toggle-uefi-exp-R-omit-*`). The journal shows
+   `console-setup-cache=skipped`, so no `/etc/console-setup` exists, and the
+   module's own `loadkeys` is what the prompt uses. The keymap path does not
+   depend on firmware; the cache-copy matrix above already covered uefi-sb
+   and bios.
+9. **Prompt text:** it reads "Please enter passphrase for disk **Flint root
    (luks-b3dba5cc-…)**:". systemd appends the mapping name when it differs
    from the partition name, so renaming partition 4 to "Flint" (§11.1) gives
    "…for disk Flint (luks-…):", not "…for disk Flint:".
@@ -121,16 +158,24 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
   longer a hard limit, so its rationale text should change.
 
 ### Verdict Q1
-**FAILED as written; working alternative proven.** Changes needed:
-- `password-and-unlock.md` §4.3, `flint-boot-keyboard.sh`: add, before the
-  `loadkeys` line:
-  ```sh
-  # Debian's 09console-setup dracut module runs setupcon from the initqueue,
-  # after this unit, and loads this cache. Make it load our map too.
-  [ -f "$map" ] && [ -d /etc/console-setup ] && cp "$map" /etc/console-setup/cached_UTF-8_del.kmap
+**FAILED as written; working alternative proven** (item 8). Changes needed:
+- **Leave Debian's console-setup dracut module out.** In
+  `password-and-unlock.md` §4.3, add to the dracut configuration that ships
+  with `91flint-unlock` (and to `overlay/etc/dracut.conf.d/10-flint.conf`,
+  which is code, not a design file):
   ```
-  and `kbd_mode -u` before `loadkeys`; `module-setup.sh`:
-  `inst_multiple loadkeys kbd_mode cp sed`.
+  # Debian's 09console-setup loads a keymap cached at build time from
+  # /etc/default/keyboard, after flint-boot-keyboard, overriding it; for
+  # multi-layout files (us,ru) it also brings the Alt+Shift toggle (W0.2).
+  omit_dracutmodules+=" console-setup "
+  ```
+  In `10-flint.conf`, the line `install_items+=" /etc/default/keyboard "` then
+  has no effect on the keymap. Drop it, or keep it as harmless.
+- `flint-boot-keyboard.sh` (§4.3): run `kbd_mode -u` before `loadkeys`;
+  `module-setup.sh`: `inst_multiple loadkeys kbd_mode sed`. (The earlier
+  cache-copy line, `cp "$map" /etc/console-setup/cached_UTF-8_del.kmap`, also
+  works for single-layout files, but fails for `us,ru`. Don't use it.)
+- Add a build-time assertion: `lsinitrd | grep -q setupcon` must be false.
 - `password-and-unlock.md` §3 table: replace "Plymouth's evdev input uses
   xkbcommon …" and "Debian ships no console-setup module" with: "In Debian 13's
   initramfs Plymouth reads keys from the VT, so the console keymap decides what
@@ -139,11 +184,14 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
   `/etc/default/keyboard` (W0.2)."
 - §4.4: the indicator shows the XKB code ("fr"), not a name.
 - §11.1: the prompt text includes "(luks-<UUID>)".
-- `decisions.md` C4: correct the reason. The integrated `install_items` line
-  is not just a harmless default. It is what makes `09console-setup` build
-  the right map, but only if `/etc/default/keyboard` holds the start-up
-  layout. Keep `/etc/default/keyboard` equal to `/etc/flint/boot-keyboard`
-  (`boot-keyboard set`/`commit` write both), so both mechanisms agree.
+- `decisions.md` C4 and `languages-and-accessibility.md` (the note that the
+  `install_items` line "stays as a harmless default"): it is not harmless
+  today. Through `09console-setup` it *decides* the keymap, overriding
+  `flint.kbd=`, and it brings group toggles for multi-layout users. With
+  `omit_dracutmodules+=" console-setup "` it becomes harmless again.
+- `password-and-unlock.md` §5 / PW-K1: add the Alt+Shift check for a `us,ru`
+  system to PW-K1's expected results ("Alt+Shift at the prompt changes
+  nothing").
 
 ---
 
@@ -346,3 +394,87 @@ One inconsistency between designs (no test needed):
 If the helper unlinks first, unlock-sync (or a resumed P2) finds nothing.
 Harmless during setup, because the wizard sets the account password itself.
 Still, pick one rule: **don't unlink; the 2.5 min expiry clears it.**
+
+---
+
+## Q5. The typed password in the kernel keyring (`t-keyring.sh uefi`)
+
+**Setup.** Before the test, the account password is changed behind Flint's
+back (`chpasswd`) to something else. Boot `exp-kbd-us` (graphical) and then
+`exp-txt-us` (text, `plymouth.enable=0`). At each, type one wrong password,
+then `flintstone`. Two units read the key:
+- `flint-unlock-sync-proto.service` (`guest/unlock-sync-proto.sh`): a
+  prototype of `password-and-unlock.md` §8.2 steps 1–5. Root,
+  `KeyringMode=shared`, `Before=display-manager.service`.
+- The test agent (a root service with the default `KeyringMode`), plus
+  `systemd-run -p KeyringMode=…` for each mode.
+
+| check | graphical (`exp-kbd-us`) | text (`exp-txt-us`) |
+|---|---|---|
+| key | `user;0;0;3f010000;cryptsetup`, 16 bytes, 2 entries | same |
+| content (`KeyringMode=shared`) | `wrong\0flintstone` (newest last) | same |
+| `KeyringMode=inherit` | readable, same content | same |
+| `KeyringMode=private` | `keyctl_read_alloc: Permission denied` | same |
+| a root service with the default mode (test agent) | `keyctl search` **finds** it, `keyctl pipe` is **denied** | same |
+| unlock-sync prototype | started 3 s after the unlock (unlock 40.1 s, start 43.1 s). Read 2 entries; the account password differed; the last entry opens slot 1, so `chpasswd`: "account password re-synced"; the wallet key was created. Afterwards the account password = `flintstone`. | started at 44.0 s; passwords already equal; no change |
+| ordering | unlock-sync finished at 44.0 s, before SDDM started (44.7 s) | same |
+
+**Lifetime** (fixed test: can a `KeyringMode=shared` reader still get it?):
+- uptime 53 s: 2 min left. 152 s: 37 s left. 186 s: 4 s left.
+- **196.7 s: `expd`, unreadable.**
+
+The unlock was at 41.1 s, so the key lasts **~150 s (2.5 min) from the last
+typed password**. The expired key stays listed in `/proc/keys` until the key
+garbage collector runs. A reader must try to read it; seeing it listed is not
+enough.
+
+Why `shared` is needed: the permission `3f010000` gives all rights to the
+*possessor* and only *view* to the owning user. A service with its own
+session keyring (`private`, systemd's default for system services) is not a
+possessor of root's user keyring, so the search succeeds but the read fails.
+
+### Q5b. KDE Wallet (`t-wallet.sh uefi`)
+**Setup.** `install-tests.sh` patches the integrated
+`/usr/lib/flint/kwallet-unlock` as §15 says: `key = pbkdf2_hmac("sha512",
+<text of /var/lib/flint/wallet/$USER.key>, salt, 50000, 56)` instead of `b""`.
+If the file is missing, `open()` raises, so the wallet can only open through
+the key file. The test deletes `~/.local/share/kwalletd` and boots with the
+password. unlock-sync then creates the key file (32 random bytes, hex, 0400,
+owned by the user), and autologin runs the helper.
+
+**Result:**
+- `isOpen kdewallet` → `true`.
+- Files: `kdewallet.kwl`, `kdewallet.salt`, and the integrated script's
+  `.flint-empty-password` marker (only its name is left over).
+- **No dialog** on the desktop (`wallet-uefi-desktop.png`).
+- Journal: `Started app-flint-kwallet-unlock@autostart`, `Activating service
+  org.kde.kwalletd6 requested by … kwallet-unlock`.
+
+**CONFIRMED (PW-W1, first login).** Not run: unlocking the lock screen, a
+manual SDDM login, and opening a copied wallet with an empty password (PW-W2).
+
+Two notes for §8.2/§15:
+- Step 5 (create the wallet key) must run even when no password was typed,
+  i.e. on factory-key boots. My first prototype exited early at "no key in
+  the keyring" and never created the file. The design text is right;
+  implement it as written.
+- Rename the misleading `.flint-empty-password` marker.
+
+### Verdict Q5
+**CONFIRMED.** A root service with `KeyringMode=shared` (or `inherit`) reads
+every typed attempt, newest last, after both the graphical and the text
+prompt, for 2.5 min after the last attempt. Using it to re-sync the account
+password works, and the service finishes before the display manager starts.
+The design's `KeyringMode=shared` (password §8.2, handover P1) is **required,
+not optional**: with the default the read is denied even for root.
+
+Design changes:
+- `password-and-unlock.md` §3, the keyring row: add "Read needs possession:
+  `KeyringMode=shared` or `inherit`; under the default `private` a root
+  service can find the key but `keyctl pipe` is denied (W0.2)". And: "An
+  expired key stays in `/proc/keys` (`expd`) until garbage collection; test
+  readability, not presence."
+- Timing for F18: in a VM, unlock-sync starts ~3 s after the unlock, and the
+  cache lasts 150 s. There is plenty of margin. The
+  `SYSTEMD_ASK_PASSWORD_KEYRING_TIMEOUT_SEC` drop-in is not needed unless real
+  hardware is >100 times slower.

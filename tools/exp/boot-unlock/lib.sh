@@ -18,6 +18,8 @@ agent_gone() {
 }
 # reboot_to MODE ENTRY: grub-reboot ENTRY, reboot, wait until the guest is down.
 reboot_to() {
+    # grub-reboot accepts any id; an id missing from grub.cfg silently boots the default.
+    [ "$(grun "$1" "grep -c -- '--id $2 ' /boot/grub/grub.cfg")" -ge 1 ] 2>/dev/null || { echo "reboot_to: entry $2 is not in grub.cfg" >&2; return 1; }
     grun "$1" "grub-reboot '$2' && grub-editenv /boot/grub/grubenv list && sync && (sleep 1; systemctl reboot) >/dev/null 2>&1 &" || return 1
     agent_gone "$1"
 }
