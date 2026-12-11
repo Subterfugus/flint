@@ -25,9 +25,26 @@ SPEED = {"good-usb3": (150000000, 60000000), "cheap-usb3": (80000000, 15000000),
          "usb2": (35000000, 20000000), "cheap-usb2": (25000000, 6000000), "off": (0, 0)}
 
 
+def screenshot(name, dest):
+    """QEMU writes the PNG in its main loop: to a local file, never to /mnt/c
+    (a slow Windows-side write stalls QEMU, and with it QMP, for minutes); the
+    copy to DEST is done here."""
+    import shutil
+    tmp = os.path.join(vmctl.VMDIR, f"{name}.shot.png")
+    with vmctl.QMP(name) as q:
+        q.cmd("screendump", {"filename": tmp, "format": "png"})
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    shutil.copyfile(tmp, dest)
+    os.unlink(tmp)
+    print(dest)
+
+
 def main(argv):
     name, verb, args = argv[0], argv[1], argv[2:]
     vmctl.MODES = (name,)
+    if verb == "screenshot":
+        screenshot(name, args[0])
+        return 0
     if verb == "pull":
         vmctl.qmp(name, "device_del", {"id": "stick-dev"})
         return 0
@@ -63,7 +80,7 @@ def main(argv):
             except vmctl.VMError:
                 pass
             try:
-                vmctl.main([name, "screenshot", f"{shots}/unlock-{name}-attempt{typed + 1}.png"])
+                screenshot(name, f"{shots}/unlock-{name}-attempt{typed + 1}.png")
             except (Exception, SystemExit):
                 pass
             try:
