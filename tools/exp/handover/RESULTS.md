@@ -319,14 +319,14 @@ is automatic; the harness only waits for `S3-AUTO END` and then runs
 | 1 | `t1` kill | 2.3 s after start (new keyslot being made) | not started, 1 slot | unlocked, 22 s | S3 → S2 again, 61.5 s | clean |
 | 2 | `first#1` kill | the first header write (P4+32 KiB, new keyslot area) | not started, 1 slot | 26 s | S2 again, 87 s | clean |
 | 3 | `t4` kill | 4.4 s | not started, 1 slot | 21 s | S2 again, 134 s | clean |
-| 4 | JOB2_FIRST3 |
+| 4 | `first#3` kill | the 3rd header write (P4+0, the primary JSON, 4 KiB) | not started, 1 slot | 32 s | S3 → S2 again, 86 s | clean |
 | 5 | `p1` kill | 8.3 % (45 s) | in progress (requirement, slots 0, 1, 2) | 23 s | `--resume-only`, 51 s | clean |
 | 6 | `p30` pull | 33.3 % (97 s) | in progress | 29 s | `--resume-only`, 38 s | clean |
 | 7 | `hdrA@50` kill | a primary-JSON write after 50 % | in progress | 106 s¹ | `--resume-only`, 17 s | clean |
 | 8 | `hdrB@70` kill | a secondary-JSON write after 70 % | in progress | 106 s¹ | `--resume-only`, 9 s | clean |
 | 9 | `kslot@85` kill | the wipe of the 16 MiB reencrypt-keyslot area (P4+2.9 MiB) | **stranded** (round 1's lockout) | 34 s, **finisher ran in the initramfs** | S3: reencrypted | clean |
 | 10 | `kold#40` kill, journal | the 40th write of the wipe of the **old** password slot (P4+421,888) | **old slot half-wiped, still bound** (the third lockout state, below) | 27 s, **finisher v2 ran** | S3: reencrypted | clean |
-| 11 | JOB2_KOLD |
+| 11 | `kold#40` kill, checksum | the 40th write of the old-slot wipe (P4+421,888) | old slot half-wiped, still bound | unlocked at 66 s after power-on, **finisher v2 ran** (dropped slots 1, 2) | S3: reencrypted | clean |
 | 12 | `p99` pull | 100 % (209 s) | stranded | 27 s, finisher | S3: reencrypted | clean |
 | 13 | `end#1` kill | 1st header-area write after the 100 % line | stranded | 27 s, finisher | S3: reencrypted | clean |
 | 14 | `end#2` kill | 2nd | stranded | 29 s, finisher | S3: reencrypted | clean |
@@ -762,6 +762,94 @@ compare every sector with hashes of three 16 MiB reference windows). It
 caught `oddwrap` and `wrap16x4`, passed the genuine 64 GiB stick, and kept the
 data clean. Keep G7 as written: it is what catches `limbo` (writes dropped),
 and once G2 has excluded wrapping, its writes land beyond the image.
+
+## Item 7: two sticks from one image attached at start-up (HO-17)
+
+**Setup.** `t-twostick.sh`. Every stick is a qcow2 overlay of the
+re-encrypted base, so all share the image's LUKS UUID, `/boot` ext4 UUID,
+ESP serial and btrfs fsid, as two real sticks from one image do. Each
+stick's `grub.cfg` carries `hx.img=<name>` on the kernel command line, so
+the guest can tell **whose kernel** started; the USB serials (`HXSTICK1` =
+the first stick named, `HXSTICK2` = the second) tell whose root, `/boot` and
+ESP are mounted.
+
+- `grown`: re-encrypted (password A), then phase G (G4: new disk and
+  partition GUIDs; G5: fstab by PARTUUID), as a finished stick is in the
+  design.
+- `grown2`: the same, re-encrypted a second time with its own volume key and
+  password B (a second user's finished stick).
+- `grown2u`: `grown2` after the "own IDs" step (`t-twostick.sh uniq`,
+  usb-creator-and-distribution.md §7 step 2 for what boot uses): new LUKS
+  UUID (`cryptsetup luksUUID --uuid`), new `/boot` UUID (`tune2fs -U`), and
+  every reference rewritten: `/boot/grub/grub.cfg` (`rd.luks.uuid`, `search
+  --fs-uuid`), the ESP's `EFI/BOOT/grub.cfg` stub, the root's
+  `/etc/default/grub.d/20-flint-root.cfg` (nothing else under `/etc` names
+  either ID; the initramfs takes the LUKS UUID from the command line, so it
+  needs no rebuild). The ESP serial is left: once fstab uses PARTUUID nothing
+  looks it up.
+- `fresh`: as shipped (factory key slot, `rd.luks.key` on the command line).
+
+Both sticks attached, UEFI, the firmware's boot order first one stick,
+then the other. The harness types the first stick's password, then the
+other's, and records what the running system came from.
+
+| Sticks | Firmware starts | Kernel from | Unlocked / root, `/boot`, ESP | Verdict |
+|---|---|---|---|---|
+| `grown` + `grown2` (same IDs) | `grown2` | **`grown`** | `grown2` with B / all `grown2` | **mixed**: the other stick's kernel and initramfs |
+| `grown` + `grown2` | `grown` | — | a password was taken, then the boot hung at the spinner for 7 min | **did not boot** (rerun below) |
+| `fresh` + `grown` (same IDs) | `fresh` | `fresh` | key file / all `fresh` | consistent |
+| `fresh` + `grown` | `grown` | **`fresh`** (with its `rd.luks.key` command line) | `grown` with A / all `grown` | **mixed** |
+| `grown` + `grown2u` (own IDs) | `grown` | `grown` | `grown` with A / all `grown` | consistent |
+| `grown` + `grown2u` | `grown2u` | `grown2u` | `grown2u` with B / all `grown2u` | consistent |
+| `fresh` + `grown2u` | `fresh` | `fresh` | key file / all `fresh` | consistent |
+| `fresh` + `grown2u` | `grown2u` | `grown2u` | `grown2u` with B / all `grown2u` | consistent |
+
+**Why it mixes.** The ESP stub finds `/boot` with `search.fs_uuid <boot
+UUID>`, and GRUB takes the first match in its own device order, not the
+disk it started from. So whichever stick the firmware starts, GRUB may load
+the other stick's `grub.cfg`, kernel and initramfs. Then the initramfs
+waits for `rd.luks.uuid`, which both sticks carry: `/dev/disk/by-uuid/<LUKS
+UUID>` points at whichever stick udev handled last (after boot it pointed at
+the stick that was *not* the root in all 3 shared-ID boots that came up), so
+the prompt may belong to either stick. Partition GUIDs (G4) don't help: fstab found the right `/boot` and ESP
+in every boot, but GRUB and the unlock never look at them.
+
+What a mixed boot does: it runs one stick's root with the other's kernel
+and initramfs. Once the two sticks are on different kernel versions (one
+updated, one not), the root has no modules for the running kernel. Kernel
+updates are written to the `/boot` that fstab mounts (the right one), so
+the stick that started never gets them while the other stick is attached.
+Nothing was corrupted in these runs.
+
+ITEM7_R2
+
+**Order of the "own IDs" step.**
+
+- It protects the stick that has it, whatever the other stick is: a stick
+  with its own IDs started correctly next to a finished stick and next to a
+  fresh one, in both firmware orders. So it is enough that every stick runs
+  it once, during its own setup.
+- It must run **before setup writes anything to `/boot` or the ESP** (S4's
+  initramfs rebuild, the `rd.luks.key` removal), so that those writes and the
+  step itself go to this stick. It must find this stick's `/boot` and ESP
+  through the disk that holds the unlocked root (the LUKS device's parent,
+  by device number), never by UUID: at the first start both fresh sticks'
+  `/boot` carry the same UUID.
+- It must not run while S2 is in progress: `cryptsetup luksUUID` writes the
+  LUKS2 header, which S2 holds. Before S2 (phase A, as UC §7 step 2 says)
+  nothing personal exists yet, so a crash inside the step costs at most a
+  rewrite of the stick.
+- Order inside the step (proposal; the step's own crash windows were not
+  cut here): (1) write the new `/boot` UUID into the ESP stub as `search
+  --fs-uuid --set=root NEW || search --fs-uuid --set=root OLD`; (2) `tune2fs
+  -U NEW` on the unmounted `/boot`; (3) `luksUUID --uuid` and, in the same
+  `/boot` `grub.cfg` write (temp file + rename), `rd.luks.uuid=NEW`;
+  (4) `20-flint-root.cfg`; (5) `install-bootloader --self --force` for the
+  BIOS core, which embeds the `/boot` UUID; (6) the C2 test reboot proves the
+  new IDs. The window between (3)'s two writes is the one B10 worries about;
+  before S2 it costs a rewrite, not data.
+
+ITEM7_VERDICT
 
 ## Item 8: the setup service reads the boot password (PW-S1 / HO-7)
 
