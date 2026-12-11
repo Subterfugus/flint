@@ -7,3 +7,6 @@ interest-noawait /usr/share/plasma/plasmoids/org.kde.plasma.kickoff
 # and whenever a package switches a Help feature on or off, by shipping a file
 # in this folder (see /usr/lib/flint/make-help).
 interest-noawait /usr/share/flint/help/features
+# and whenever a package changes a device action (the tray's Disks & Devices
+# pop-up), so renamed actions follow (see /usr/lib/flint/rename-apps).
+interest-noawait /usr/share/solid/actions

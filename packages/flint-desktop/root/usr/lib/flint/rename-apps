@@ -23,6 +23,10 @@
 #     a hidden window that is never drawn, and shows only a tray icon. The
 #     App Store leaves out KDE Store add-ons (see FLAGS).
 #
+#  4. Device actions: the tray's pop-up for a plugged-in drive offers
+#     "Download Photos with Gwenview"; the table's [solid:...] blocks rename
+#     such actions ("Import photos"), into /usr/share/flint/xdg/solid/actions.
+#
 #  How: the apps' own .desktop files in /usr/share/applications are never
 #  touched. A changed copy of each goes into /usr/share/flint/xdg/applications,
 #  which the desktop searches first (/etc/xdg/plasma-workspace/env/
@@ -42,6 +46,8 @@ import tempfile
 
 SRC = "/usr/share/applications"
 DST = "/usr/share/flint/xdg/applications"
+SOLID_SRC = "/usr/share/solid/actions"
+SOLID_DST = "/usr/share/flint/xdg/solid/actions"
 NAMES = "/usr/share/flint/app-names"
 HIDDEN = "/usr/share/flint/hidden-apps"
 
@@ -268,24 +274,66 @@ def main():
             lines = add_flag(lines, FLAGS[app])
         copies[app] = "".join(lines)
 
-    os.makedirs(DST, exist_ok=True)
-    for app, text in copies.items():
-        target = os.path.join(DST, app)
+    sync(DST, copies)
+
+    # 4. Device actions (the tray's Disks & Devices pop-up), "[solid:FILE]"
+    #    blocks in the table: "Download Photos with Gwenview" -> "Import photos".
+    actions = {}
+    for key, spec in names.items():
+        if not key.startswith("solid:") or "Name" not in spec:
+            continue
+        action = key[len("solid:"):]
+        path = os.path.join(SOLID_SRC, action)
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except (OSError, UnicodeDecodeError):
+            continue    # the app isn't installed
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        actions[action] = "".join(rename_action(lines, spec))
+    sync(SOLID_DST, actions)
+
+
+def rename_action(lines, spec):
+    """Name= of each [Desktop Action ...]: the table's, in the languages it
+    has; other languages get the English one (their own names the brand)."""
+    table = {m.group(2): m.group(3) for k, v in spec.items()
+             for m in [LOCALIZED.match(k + "=" + v)] if m and m.group(1) == "Name"}
+    out, action = [], False
+    for line in lines:
+        if line.startswith("["):
+            action = line.startswith("[Desktop Action ")
+            out.append(line)
+            if action:
+                out.append(f"Name={spec['Name']}\n")
+                out.extend(f"Name[{lang}]={value}\n" for lang, value in table.items())
+            continue
+        if action and (line.startswith("Name=") or line.startswith("Name[")):
+            continue
+        out.append(line)
+    return out
+
+
+def sync(folder, files):
+    """Make FOLDER hold exactly FILES ({name: text}) among its *.desktop."""
+    os.makedirs(folder, exist_ok=True)
+    for name, text in files.items():
+        target = os.path.join(folder, name)
         try:
             with open(target, encoding="utf-8") as f:
                 if f.read() == text:
                     continue
         except OSError:
             pass
-        fd, tmp = tempfile.mkstemp(dir=DST, prefix=".new-")
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".new-")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         os.chmod(tmp, 0o644)
         os.replace(tmp, target)
-
     # Copies whose app is gone, or that the tables no longer ask for.
-    for target in glob.glob(os.path.join(DST, "*.desktop")):
-        if os.path.basename(target) not in copies:
+    for target in glob.glob(os.path.join(folder, "*.desktop")):
+        if os.path.basename(target) not in files:
             os.remove(target)
 
 

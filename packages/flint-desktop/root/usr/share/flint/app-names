@@ -304,3 +304,44 @@ Name[ja]=スキャナー
 Name[ko]=스캐너
 Name[zh_CN]=扫描仪
 Name[zh_TW]=掃描器
+
+# Device actions in the tray's Disks & Devices pop-up ([solid:FILE], a file
+# in /usr/share/solid/actions). Only Name= and Name[LANG]= are used; other
+# languages get the English name.
+[solid:gwenview_importer.desktop]
+Name=Import photos
+Name[de]=Fotos importieren
+Name[fr]=Importer des photos
+Name[es]=Importar fotos
+Name[it]=Importa foto
+Name[pt]=Importar fotografias
+Name[pt_BR]=Importar fotos
+Name[nl]=Foto's importeren
+Name[pl]=Importuj zdjęcia
+Name[sv]=Importera foton
+Name[ru]=Импорт фотографий
+Name[uk]=Імпорт фотографій
+Name[tr]=Fotoğrafları içe aktar
+Name[ja]=写真を取り込む
+Name[ko]=사진 가져오기
+Name[zh_CN]=导入照片
+Name[zh_TW]=匯入相片
+
+[solid:gwenview_importer_camera.desktop]
+Name=Import photos
+Name[de]=Fotos importieren
+Name[fr]=Importer des photos
+Name[es]=Importar fotos
+Name[it]=Importa foto
+Name[pt]=Importar fotografias
+Name[pt_BR]=Importar fotos
+Name[nl]=Foto's importeren
+Name[pl]=Importuj zdjęcia
+Name[sv]=Importera foton
+Name[ru]=Импорт фотографий
+Name[uk]=Імпорт фотографій
+Name[tr]=Fotoğrafları içe aktar
+Name[ja]=写真を取り込む
+Name[ko]=사진 가져오기
+Name[zh_CN]=导入照片
+Name[zh_TW]=匯入相片
