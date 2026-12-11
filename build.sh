@@ -523,8 +523,10 @@ check_vendor_keys() {
         [ -s "$ROOTFS$key" ] || { problems="$problems
   - $key: missing"; continue; }
         # For each key in the file: the first date it can no longer be used to
-        # check signatures (the main key's expiry, or the last of its signing
-        # keys' expiries, whichever comes first). 0 = never expires.
+        # check the repo's signatures. Makers sign with a signing subkey when
+        # they have one, so that is the last of the signing subkeys' expiries
+        # (the main key's own expiry if it has none), capped by the main
+        # key's expiry. 0 = never expires.
         while read -r fpr until; do
             if [ "$until" != 0 ] && [ "$until" -lt "$limit" ]; then
                 problems="$problems
@@ -534,19 +536,19 @@ check_vendor_keys() {
                     --show-keys --with-colons "$key" 2>/dev/null | awk -F: '
             function done_key() {
                 if (fpr == "") return
-                sign = (sgn_never ? 0 : sgn_max)
+                if (nsub) sign = (sub_never ? 0 : sub_max)
+                else sign = (pub_sign ? pub_exp : 0)
                 if (pub_exp == 0) until = sign
                 else if (sign == 0) until = pub_exp
                 else until = (pub_exp < sign ? pub_exp : sign)
                 print fpr, until
             }
             $1 == "pub" { done_key(); fpr = ""; pub_exp = ($7 == "" ? 0 : $7)
-                          sgn_max = 0; sgn_never = 0; want_fpr = 1
-                          if ($12 ~ /s/ && $2 != "r") { if ($7 == "") sgn_never = 1; else sgn_max = $7 } }
+                          pub_sign = ($12 ~ /s/); nsub = 0; sub_max = 0; sub_never = 0; want_fpr = 1 }
             $1 == "fpr" && want_fpr { fpr = $10; want_fpr = 0 }
             $1 == "sub" { want_fpr = 0
-                          if ($12 ~ /s/ && $2 != "r") {
-                              if ($7 == "") sgn_never = 1; else if ($7 > sgn_max) sgn_max = $7 } }
+                          if ($12 ~ /s/ && $2 != "r") { nsub++
+                              if ($7 == "") sub_never = 1; else if ($7 > sub_max) sub_max = $7 } }
             END { done_key() }')
     done
     remove_work_dir "$tmp"

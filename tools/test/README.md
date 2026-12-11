@@ -59,15 +59,24 @@ Each check is one small file in `checks/`, run in name order:
 | `10-desktop-session.sh` | the dev user is logged in to Plasma on Wayland |
 | `20-failed-units.sh` | no system or user services failed |
 | `30-root-encryption.sh` | `/`, `/home`, `/.snapshots` are btrfs on LUKS2, with build.sh's mount options |
+| `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...), no hibernation, pstore masked |
+| `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code and carries `/etc/default/keyboard` |
 | `40-secure-boot.sh` | Secure Boot is on **and enforced** in uefi-sb (off in uefi, absent in bios) |
+| `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |
 | `50-usb-stick.sh` | the system runs from a removable USB drive |
 | `60-zram.sh` | swap is zram only |
 | `70-packages-present.sh` | every package in `config/packages/*.list` and `config/apps/vendor.list` is installed |
 | `75-packages-blocked.py` | nothing blocked in `config/apt/*.pref` is installed |
+| `76-vendor-pins.sh` | after `apt-get update`: each maker's repo supplies only its own apps (Proton's `python3-dbus-fast` at -1), vendor apps at 500, no `brave-browser` candidate, the local Proton repo's pin works (tested with a throwaway repo of the same origin), `full-upgrade` holds nothing back. Needs the VM's network |
+| `77-app-sandbox.sh` | every vendor app's `chrome-sandbox` is 0755 (not setuid); nothing world-writable in `/usr`, `/opt`, `/etc` |
 | `80-pinned-apps.sh` | every pinned app's `.desktop` file exists |
 | `85-host-disks-untouched.sh` | extra disks (`--disk`) are not mounted or assembled (skipped without `--disk`) |
+| `86-host-disks-guarded.sh` | extra disks are classed `host`, hidden from Files, read-only in the kernel, root's raw writes fail; polkit refuses the desktop user outright (no password prompt); no RAID/LVM assembled (skipped without `--disk`) |
 | `90-listening-sockets.py` | nothing listens on the network except what `allowed-listeners.txt` allows |
+| `91-firewall.sh` | firewalld runs, zone `public` is active and lets in only `dhcpv6-client` and `mdns` |
+| `92-privacy-settings.sh` | no LLMNR/mDNS answering, per-network MAC in use, no hostname in DHCP, NTP on, journal capped, no core dumps, DrKonqi uploads masked, OpenVPN idle service off, hostname/mailname `flint`, Brave's DNS policy readable |
 | `95-network-traffic.host.sh` | report only: DNS names and addresses the VM contacted (from the pcap) |
+| `97-apps-start.sh` | Brave Origin, Signal, Element, Proton Mail and Proton Pass each start in the session and show a window |
 
 ### Adding a check
 
@@ -91,7 +100,9 @@ Each check is one small file in `checks/`, run in name order:
    [ "$(timedatectl show -p NTPSynchronized --value)" = yes ] || fail "clock not synchronised"
    pass "clock synchronised"
    ```
-4. Mark it executable (`git update-index --chmod=+x` on Windows) and run
+4. A check that needs longer than 120 s says so near its top:
+   `# smoke-timeout: 300`.
+5. Mark it executable (`git update-index --chmod=+x` on Windows) and run
    `tools/test/smoke.py --only NN-what` to try it.
 
 A check named `NN-name.host.sh` (or `.host.py`) runs **on the build PC**
@@ -112,8 +123,9 @@ or a real network (Wi-Fi, printers, tethering, a VPN account) stay manual.
   numbers `flint-extra1`, `flint-extra2`, … in the order given.
   `tools/test/make-test-disks.sh` makes a GPT disk with an ext4 partition,
   and an NTFS one if `mkntfs` (package ntfs-3g) is installed.
-  Not made yet: LVM and MD RAID disks. Their tools need real block devices,
-  so making them needs root (`losetup`, `pvcreate`/`mdadm`) or a helper VM.
+  Run with `sudo` (and `lvm2`, `mdadm` installed on the build PC) it also makes
+  `host-lvm.img` (an LVM volume group) and `host-md-a.img` + `host-md-b.img`
+  (an md RAID1), for the "never assembled" checks.
 - Every run records the VM's network traffic to `MODE/network.pcap`
   (`--no-pcap` to turn it off). `lib/pcap-summary.py FILE` prints the DNS
   names looked up and the addresses contacted, without Wireshark.

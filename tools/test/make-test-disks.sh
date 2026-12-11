@@ -10,8 +10,13 @@
 #    host-ext4.img   1 GiB, GPT, one "Microsoft basic data" partition with ext4
 #    host-ntfs.img   1 GiB, GPT, one NTFS partition like a Windows drive
 #                    (only if mkntfs is installed: sudo apt install ntfs-3g)
-#  Not made yet: LVM and MD RAID disks. Their tools (lvm2, mdadm) only work on
-#  real block devices, which needs root and loop devices. See tools/test/README.md.
+#  Also, only when run with sudo and the tools are installed
+#  (sudo apt install --no-install-recommends lvm2 mdadm):
+#    host-lvm.img            an LVM physical volume with a volume group
+#                            "hosttestvg" and an ext4 logical volume
+#    host-md-a.img, -b.img   the two halves of an md RAID1 with ext4 on it
+#  Those tools only work on block devices, so this attaches the files as loop
+#  devices for a moment, and switches off/stops what it made before detaching.
 #
 #  The smoke test never changes these files (QEMU's snapshot=on), so they can
 #  be reused for every run.
@@ -54,3 +59,43 @@ if command -v mkntfs >/dev/null; then
 else
     echo "skipped host-ntfs.img (mkntfs not installed: sudo apt install ntfs-3g)"
 fi
+
+# --- LVM and RAID: root only --------------------------------------------------------
+if [ "$(id -u)" != 0 ] || ! command -v pvcreate >/dev/null || ! command -v mdadm >/dev/null; then
+    echo "skipped host-lvm.img and host-md-*.img (need sudo, lvm2 and mdadm)"
+    exit 0
+fi
+LOOPS=()
+VG=hosttestvg
+MD=/dev/md/flinthosttest
+cleanup() {
+    vgchange -an "$VG" >/dev/null 2>&1 || true
+    [ ! -e "$MD" ] || mdadm --stop "$MD" >/dev/null 2>&1 || true
+    for l in "${LOOPS[@]}"; do losetup -d "$l" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+# attach FILE: sets LOOP to the new loop device (and remembers it for cleanup).
+attach() { LOOP=$(losetup --find --show --partscan "$1"); LOOPS+=("$LOOP"); }
+
+# LVM on the disk's partition (type 8E00 = Linux LVM).
+make_disk "$DIR/host-lvm.img" 8E00
+attach "$DIR/host-lvm.img"; l=$LOOP; udevadm settle
+pvcreate -q "${l}p1"
+vgcreate -q "$VG" "${l}p1"
+lvcreate -q -y -n data -l 100%FREE "$VG"
+mkfs.ext4 -q -L HOSTLVM "/dev/$VG/data"
+vgchange -an "$VG" >/dev/null
+echo "made $DIR/host-lvm.img (volume group $VG)"
+
+# md RAID1 across two disks (type FD00 = Linux RAID).
+make_disk "$DIR/host-md-a.img" FD00
+make_disk "$DIR/host-md-b.img" FD00
+attach "$DIR/host-md-a.img"; a=$LOOP
+attach "$DIR/host-md-b.img"; b=$LOOP
+udevadm settle
+mdadm --create "$MD" --run --quiet --level=1 --raid-devices=2 --metadata=1.2 \
+      --homehost=any --name=flinthosttest "${a}p1" "${b}p1"
+mkfs.ext4 -q -L HOSTRAID "$MD"
+mdadm --stop "$MD" >/dev/null
+echo "made $DIR/host-md-a.img and $DIR/host-md-b.img (RAID1)"
+[ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:$SUDO_GID" "$DIR"/host-*.img

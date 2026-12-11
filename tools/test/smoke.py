@@ -49,7 +49,8 @@ VMError = vmctl.VMError
 
 # Exit statuses a check can end with (see tools/test/lib/common.sh).
 PASS, SKIP = 0, 77
-CHECK_TIMEOUT = 120         # seconds one check may take
+CHECK_TIMEOUT = 120         # seconds one check may take, unless it says otherwise
+                            # with a "# smoke-timeout: SECONDS" line near its top
 
 
 def say(text):
@@ -75,6 +76,13 @@ class Check:
         self.name = re.sub(r"^\d+-", "", self.file.split(".")[0])
         if self.on_host:
             self.name += " (host)"
+        # A slow check (one that starts apps or downloads package lists) can
+        # ask for more time with a "# smoke-timeout: SECONDS" line near its top.
+        self.timeout = CHECK_TIMEOUT
+        with open(path, encoding="utf-8", errors="replace") as f:
+            found = re.search(r"^# smoke-timeout: *(\d+)", f.read(2000), re.M)
+        if found:
+            self.timeout = int(found.group(1))
 
 
 def find_checks(only):
@@ -105,7 +113,7 @@ def save_log(path, out, err):
             f.write(b"\n--- error output ---\n" + err)
 
 
-def outcome(status, out, err, log_path):
+def outcome(status, out, err, log_path, timeout=CHECK_TIMEOUT):
     if status == PASS:
         result = "PASS"
     elif status == SKIP:
@@ -114,7 +122,7 @@ def outcome(status, out, err, log_path):
         result = "FAIL"
     summary = summary_line(out, err)
     if status == vmctl.EXIT_TIMEOUT:
-        summary = f"timed out after {CHECK_TIMEOUT} s ({summary})"
+        summary = f"timed out after {timeout} s ({summary})"
     return result, summary, log_path
 
 
@@ -272,11 +280,11 @@ def test_mode(mode, args, checks, outdir, bundle):
             script = f"{env}cd {GUEST_REPO} && exec {check.interpreter} tools/test/checks/{check.file}\n"
             log = os.path.join(mdir, "checks", check.file + ".log")
             try:
-                status, out, err = guest(mode, script, timeout=CHECK_TIMEOUT)
+                status, out, err = guest(mode, script, timeout=check.timeout)
             except VMError as e:
                 status, out, err = 1, b"", str(e).encode()
             save_log(log, out, err)
-            results[check.name] = outcome(status, out, err, log)
+            results[check.name] = outcome(status, out, err, log, check.timeout)
             say(f"[{mode}] {results[check.name][0]}  {check.name}: {results[check.name][1]}")
 
         # --- Extras for a human: boot time and warnings from the system log -------
@@ -305,12 +313,12 @@ def test_mode(mode, args, checks, outdir, bundle):
                    FLINT_RESULTS=mdir, FLINT_PCAP=pcap if pcap and os.path.exists(pcap) else "")
         try:
             p = subprocess.run([check.interpreter, check.path], env=env, capture_output=True,
-                               timeout=CHECK_TIMEOUT)
+                               timeout=check.timeout)
             status, out, err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
             status, out, err = vmctl.EXIT_TIMEOUT, e.stdout or b"", e.stderr or b""
         save_log(log, out, err)
-        results[check.name] = outcome(status, out, err, log)
+        results[check.name] = outcome(status, out, err, log, check.timeout)
         say(f"[{mode}] {results[check.name][0]}  {check.name}: {results[check.name][1]}")
     return results, info, None
 
