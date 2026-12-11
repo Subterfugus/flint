@@ -16,7 +16,7 @@ set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 PW2=Second-st1ck
 T=$EXP/two; mkdir -p "$T"
-pwof() { case $1 in *2) echo "$PW2" ;; fresh) echo "" ;; *) echo "$PW" ;; esac; }
+pwof() { case $1 in *2|*2u) echo "$PW2" ;; fresh) echo "" ;; *) echo "$PW" ;; esac; }
 case $1 in
 prepare|prepare-host)
     sudo bash -s "$EXP" "$T" "$FACTORY_KEY" "$PW" "$PW2" <<'EOS'
@@ -55,9 +55,37 @@ prepare-vm)
         grun "tw$g" 'sync'; vm_kill "tw$g"
     done
     ;;
+uniq)
+    # usb-creator-and-distribution.md §7 step 2 on a finished stick: its own LUKS
+    # UUID and /boot ext4 UUID, and every reference to them rewritten (p3
+    # grub.cfg, the ESP's EFI/BOOT/grub.cfg stub, the root's 20-flint-root.cfg).
+    # ESP serial: not referenced once fstab uses PARTUUID (G5), so left alone.
+    # BIOS core.img also embeds the /boot UUID: a real implementation must rerun
+    # grub-install --target=i386-pc; this UEFI-only test does not.
+    # Usage: t-twostick.sh uniq SRC DST   (e.g. grown2 grown2u)
+    SRC=$2 DST=$3
+    qemu-img convert -O raw "$T/$SRC.qcow2" "$T/$DST.raw"
+    sudo bash -s "$T/$DST.raw" "$(pwof "$SRC")" <<'EOS'
+set -e; IMG=$1 PW=$2
+L=$(losetup -f --show -P "$IMG"); M=$(mktemp -d)
+OL=$(cryptsetup luksUUID "${L}p4"); NL=$(uuidgen)
+OB=$(blkid -s UUID -o value "${L}p3"); NB=$(uuidgen)
+cryptsetup -q luksUUID --uuid "$NL" "${L}p4"
+e2fsck -fy "${L}p3" >/dev/null 2>&1 || true; tune2fs -U "$NB" "${L}p3" >/dev/null
+mount "${L}p3" "$M"; sed -i "s/$OL/$NL/g; s/$OB/$NB/g" "$M/grub/grub.cfg"
+echo "p3 grub.cfg: luks refs $(grep -c "$NL" "$M/grub/grub.cfg"), boot refs $(grep -c "$NB" "$M/grub/grub.cfg"), old left $(grep -c -e "$OL" -e "$OB" "$M/grub/grub.cfg")"; umount "$M"
+mount "${L}p2" "$M"; sed -i "s/$OB/$NB/g" "$M/EFI/BOOT/grub.cfg"; echo "ESP stub: $(head -1 "$M/EFI/BOOT/grub.cfg")"; umount "$M"
+printf '%s' "$PW" | cryptsetup open --key-file - "${L}p4" hx-uniq
+mount -o subvol=@ /dev/mapper/hx-uniq "$M"
+grep -rl -e "$OL" -e "$OB" "$M/etc" 2>/dev/null | while read -r f; do sed -i "s/$OL/$NL/g; s/$OB/$NB/g" "$f"; echo "root: rewrote $f"; done
+umount "$M"; cryptsetup close hx-uniq; losetup -d "$L"; rmdir "$M"
+echo "LUKS $OL -> $NL, /boot $OB -> $NB"
+EOS
+    sudo chown "$(id -u):$(id -g)" "$T/$DST.raw"
+    ;;
 run)
     N=$2 A=${3%%+*} B=${3#*+}
-    img() { case $1 in grown*) echo "$T/$1.qcow2" ;; *) echo "$T/$1.raw" ;; esac; }
+    img() { if [ -f "$T/$1.raw" ]; then echo "$T/$1.raw"; else echo "$T/$1.qcow2"; fi; }
     for first in 1 2; do
         overlay "$(img "$A")" "$T/oA.qcow2"; overlay "$(img "$B")" "$T/oB.qcow2"
         "$HX/hvm.sh" "$N" --stick "$T/oA.qcow2" --stick2 "$T/oB.qcow2" --order "$first"

@@ -50,7 +50,8 @@ install() {
     while read -r f; do case $f in *.so) inst_library "$f" ;; *) inst_simple "$f" ;; esac; done < "$moddir/pyfiles"
     inst_simple "$moddir/luks-finish.py" /usr/lib/hx/luks-finish.py
     inst_simple "$moddir/hx-luks-finish.service" "$systemdsystemunitdir/hx-luks-finish.service"
-    $SYSTEMCTL -q --root "$initdir" add-wants cryptsetup-pre.target hx-luks-finish.service
+    # cryptsetup-pre.target is passive (nothing pulls it in): hang the unit on sysinit.target
+    $SYSTEMCTL -q --root "$initdir" add-wants sysinit.target hx-luks-finish.service
 }
 EOF
 chmod +x $M/module-setup.sh
