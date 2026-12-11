@@ -17,6 +17,13 @@ flatpak remote-add --system --if-not-exists --from flathub \
 update-alternatives --set x-www-browser /usr/bin/brave-browser-stable
 update-alternatives --set gnome-www-browser /usr/bin/brave-browser-stable
 
+# --- The "never install" list must belong to root -------------------------------
+# build.sh copies config/apt/flint.pref in with the build user's file owner
+# (uid 1000, which is also the first user account on the stick). Only root
+# may be able to change which packages are blocked.
+chown root:root /etc/apt/preferences.d/flint.pref
+chmod 0644 /etc/apt/preferences.d/flint.pref
+
 # --- Checks: stop the build if something is wrong -------------------------------
 # Packages Flint must never contain (blocked in config/apt/flint.pref).
 for pkg in firefox-esr plasma-welcome konqueror chromium fwupd; do
