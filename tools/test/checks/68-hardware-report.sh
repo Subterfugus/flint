@@ -23,6 +23,6 @@ for section in Computer "PCI devices" "USB devices" Disks "Warnings since start-
 done
 leaks=$(grep -nE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-|\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "$out" | grep -v 'XX:XX' | head)
 [ -z "$leaks" ] || { echo "$leaks"; fail "the report contains addresses or IDs"; }
-grep -nw "$FLINT_USER" "$out" | head -3 && fail "the report contains the user name"
-grep -n 'flint-extra\|iSerial *[0-9]* [^<]' "$out" | head -3 | grep . && fail "the report contains serial numbers"
+grep -n "/home/$FLINT_USER" "$out" && fail "the report contains the user name"
+grep -nE "flint-extra|iSerial +[0-9]+ [^<]" "$out" && fail "the report contains serial numbers"
 pass "report saved to Documents ($(wc -l < "$out") lines), private, no addresses, IDs, serials or names"

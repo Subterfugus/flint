@@ -11,11 +11,18 @@ rules=/usr/lib/udev/rules.d/60-flint-discard-quirks.rules
 cat "$rules"
 udevadm verify "$rules" 2>&1 || fail "udev doesn't accept $rules"
 
-disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE / | sed 's/\[.*//')" | head -n1)
-while [ -n "$disk" ] && [ "$(lsblk -no TYPE /dev/$disk | head -n1)" != disk ]; do
-    disk=$(lsblk -no PKNAME /dev/$disk | head -n1)
+# / -> its dm device -> the partition under it -> the partition's disk (sysfs).
+src=$(findmnt -no SOURCE / | sed 's/\[.*//')
+node=$(readlink -f "/sys/dev/block/$(stat -Lc '%Hr:%Lr' "$src")")
+for _ in 1 2 3 4; do
+    slave=$(ls -d "$node"/slaves/* 2>/dev/null | head -n1)
+    if [ -n "$slave" ]; then node=$(readlink -f "$slave")
+    elif [ -e "$node/partition" ]; then node=$(dirname "$node")
+    else break; fi
 done
-[ -n "$disk" ] || fail "couldn't find the stick's disk"
+disk=$(basename "$node")
+echo "/ is on $src, disk $disk"
+[ -e "/sys/block/$disk" ] || fail "couldn't find the stick's disk"
 sd=$(ls -d /sys/block/$disk/device/scsi_disk/* 2>/dev/null | head -n1)
 [ -n "$sd" ] || skip "the stick is not a SCSI/USB disk here"
 usb=$(udevadm info -a "/sys/block/$disk" |sed -n 's/.*ATTRS{idVendor}=="\(.*\)"/\1/p' | head -n1)

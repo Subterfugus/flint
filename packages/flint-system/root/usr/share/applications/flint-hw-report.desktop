@@ -6,5 +6,5 @@ Comment=Save a file about this PC in Documents, to ask for help. Nothing is sent
 Exec=/usr/lib/flint/hw-report
 Icon=document-save
 Terminal=false
-Categories=Settings;System;
+Categories=Settings;
 Keywords=hardware;report;help;problem;support;

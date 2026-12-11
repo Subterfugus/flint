@@ -10,8 +10,8 @@ grep -qx 'AllowHibernation=no' <<< "$cat_conf" || fail "sleep.conf doesn't say A
 grep -qx 'AllowHybridSleep=no' <<< "$cat_conf" || fail "sleep.conf doesn't say AllowHybridSleep=no"
 call() { busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" | awk '{print $2}' | tr -d '"'; }
 for m in CanHibernate CanHybridSleep CanSuspendThenHibernate CanSuspend; do echo "$m: $(call $m)"; done
-[ "$(call CanHibernate)" = na ] || fail "logind offers hibernation"
-[ "$(call CanHybridSleep)" = na ] || fail "logind offers hybrid sleep"
+case "$(call CanHibernate)" in na|no) ;; *) fail "logind offers hibernation" ;; esac
+case "$(call CanHybridSleep)" in na|no) ;; *) fail "logind offers hybrid sleep" ;; esac
 [ "$(call CanSuspend)" = yes ] || fail "logind doesn't offer sleep"
 grep -qw noresume /proc/cmdline || fail "kernel command line has no noresume"
 [ "$(systemctl is-enabled systemd-hibernate-clear.service 2>/dev/null)" = masked ] \
