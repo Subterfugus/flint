@@ -6,6 +6,7 @@
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 N=$1 D=$2 R=${3:-checksum}
+space "resume $N"
 TAG="resume-kept $(basename "$D")"
 OV=$EXP/resume-$N.qcow2; overlay "$D" "$OV"
 t1=$(date +%s)
@@ -20,4 +21,4 @@ result "$TAG restart: unlocked in $(( $(date +%s) - t1 ))s; $(grun "$N" 'sleep 4
 out=$(grun "$N" 1800 'systemd-run -q --wait --pipe -p KeyringMode=shared bash /usr/local/lib/hx/s3.sh '"$R")
 result "$TAG resume: $(echo "$out" | tr '\n' ' ') $(grun "$N" 'grep -o "pw-from=[a-z]*" /run/hx/reenc.log | tail -1')"
 result "$TAG $(grun "$N" 900 'bash /usr/local/lib/hx/verify.sh')"
-vm_kill "$N"; rm -f "$OV"
+vm_kill "$N"; done_disk "$OV"

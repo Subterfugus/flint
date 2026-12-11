@@ -7,6 +7,7 @@
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 N=$1 C=$2 PR=${3:-design}
+space "fake $N $C $PR"
 DEV=$("$HX/mkfake.sh" "$C" | tail -n1)
 TAG="fake $C probe=$PR"
 vm_up "$N" "$DEV" || die "boot"
@@ -23,4 +24,6 @@ else
     "$HCTL" "$N" screenshot "$SHOTS/fake-$C-$PR-restart.png" >/dev/null
     result "$TAG after restart: DOES NOT UNLOCK/BOOT (screenshot fake-$C-$PR-restart.png)"
 fi
+space "fake $N $C done"
 vm_kill "$N"
+[ "$KEEP" = 1 ] || "$HX/mkfake.sh" remove

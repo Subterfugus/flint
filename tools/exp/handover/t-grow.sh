@@ -11,6 +11,7 @@
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 N=$1 PT=$2 SIZE=${3:-32G}
+space "grow $N $PT $SIZE"
 OV=$EXP/grow-$N.qcow2
 rm -f "$OV"; qemu-img create -q -f qcow2 -b "$EXP/reenc-done.qcow2" -F qcow2 "$OV" "$SIZE"
 D=$(qemu-img info --output=json "$OV" | python3 -c 'import json,sys; print(json.load(sys.stdin)["virtual-size"])')
@@ -40,7 +41,7 @@ if [ "$PT" != none ]; then
     vm_kill "$N"
     if ! vm_up "$N" "$OV"; then
         "$HCTL" "$N" screenshot "$SHOTS/grow-$PT-noboot.png" >/dev/null
-        result "$TAG RESTART FAILED"; vm_kill "$N"; exit 1
+        result "$TAG RESTART FAILED"; vm_kill "$N"; done_disk "$OV"; exit 1
     fi
     gpush "$N" >/dev/null
     result "$TAG after restart: fstab /boot: $(grun "$N" 'findmnt -no SOURCE /boot; findmnt -no SOURCE /boot/efi' | tr '\n' ' ') p4=$(grun "$N" 'blockdev --getsize64 /dev/sda4')"
@@ -52,4 +53,4 @@ grun "$N" 'systemctl reboot' >/dev/null 2>&1; sleep 3
 "$HCTL" "$N" unlock "$PW" 14 >/dev/null && gpush "$N" >/dev/null
 result "$TAG after reboot: $(grun "$N" 'findmnt -no SOURCE /boot /boot/efi | tr "\n" " "; lsblk -bno SIZE /dev/sda4; btrfs filesystem show --raw / | awk "/devid/{print \"btrfs=\"\$4}"; sgdisk -v /dev/sda | grep -E "No problems|Problem|ERROR"' | tr '\n' ' ')"
 result "$TAG $(grun "$N" 900 'bash /usr/local/lib/hx/verify.sh')"
-vm_kill "$N"; [ "${KEEP_OV:-0}" = 1 ] || rm -f "$OV"
+space "grow $N done"; vm_kill "$N"; done_disk "$OV" "$EXP/kw-$N"

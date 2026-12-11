@@ -12,6 +12,7 @@
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 N=$1 SP=${2:-good-usb3}
+space "initrd-finish $N"
 TAG="initrd-finish $SP"
 P4=$(( $(sgdisk -i 4 "$EXP/base.img" | awk '/First sector/{print $3}') * 512 ))
 OV=$EXP/ifin-$N.qcow2; overlay "$EXP/base.img" "$OV"
@@ -71,10 +72,10 @@ sudo qemu-nbd -d /dev/nbd5 >/dev/null
 t1=$(date +%s)
 if ! vm_up "$N" "$OV" >/dev/null && ! "$HCTL" "$N" agent 200; then
     "$HCTL" "$N" screenshot "$SHOTS/initrd-finish-$N-noboot.png" >/dev/null
-    result "$TAG RESTART: did not unlock (initrd-finish-$N-noboot.png)"; vm_kill "$N"; exit 1
+    result "$TAG RESTART: did not unlock (initrd-finish-$N-noboot.png)"; vm_kill "$N"; done_disk "$OV" "$EXP/vm/$N.trace"; exit 1
 fi
 gpush "$N" >/dev/null
 result "$TAG restart: unlocked by typed password in $(( $(date +%s) - t1 ))s; initramfs log: $(grun "$N" 'journalctl -b -o cat -u hx-luks-finish.service | tail -n3' | tr '\n' ' ')"
 result "$TAG S3: $(grun "$N" 600 'systemd-run -q --wait --pipe -p KeyringMode=shared bash /usr/local/lib/hx/s3.sh checksum' | tr '\n' ' ')"
 result "$TAG $(grun "$N" 900 'bash /usr/local/lib/hx/verify.sh')"
-vm_kill "$N"; rm -f "$OV"
+vm_kill "$N"; done_disk "$OV" "$EXP/vm/$N.trace"

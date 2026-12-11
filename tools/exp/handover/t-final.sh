@@ -8,6 +8,7 @@
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 N=$1 SP=$2
+space "final $N $SP"
 P4=$(( $(sgdisk -i 4 "$EXP/base.img" | awk '/First sector/{print $3}') * 512 ))
 OV=$EXP/final-$N.qcow2; overlay "$EXP/base.img" "$OV"
 vm_up "$N" "$OV" --trace >/dev/null || die "boot"
@@ -34,4 +35,4 @@ hw=$(tail -n +"${from:-0}" "$EXP/vm/$N.trace" | awk -v lo="$P4" -v hi="$((P4 + 1
     { for (i = 1; i <= NF; i++) { if ($i == "offset") o = $(i+1); if ($i == "bytes") b = $(i+1) } }
     o >= lo && o < hi { n++; s += b } END { printf "%d header-area writes, %d KiB", n, s/1024 }')
 result "final-phase $SP: $r; after the 100% line: $hw"
-vm_kill "$N"; rm -f "$OV"
+vm_kill "$N"; done_disk "$OV" "$EXP/vm/$N.trace" "$EXP/vm/$N.trace.mark"

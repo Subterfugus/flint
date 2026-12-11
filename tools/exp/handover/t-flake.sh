@@ -7,6 +7,7 @@
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
 N=$1 D=$2 C=${3:-6}
+space "flake $N"
 for i in $(seq 1 "$C"); do
     overlay "$D" "$EXP/flake-$N.qcow2"
     "$HX/hvm.sh" "$N" --stick "$EXP/flake-$N.qcow2"
@@ -24,4 +25,4 @@ for i in $(seq 1 "$C"); do
     fi
     vm_kill "$N"
 done
-rm -f "$EXP/flake-$N.qcow2"
+done_disk "$EXP/flake-$N.qcow2"

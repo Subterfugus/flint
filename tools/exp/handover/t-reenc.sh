@@ -7,9 +7,11 @@
 # Usage: ./t-reenc.sh NAME PROFILE|none RESILIENCE [KEEP-AS]
 #   HOTZONE=64M ./t-reenc.sh a usb2 checksum     (adds --hotzone-size)
 #   ./t-reenc.sh a none checksum reenc-done      (keeps the result as $EXP/reenc-done.qcow2)
+# Without KEEP-AS the test disk is deleted at the end (KEEP=1 keeps it).
 set -uo pipefail
 . "$(dirname "$0")/env.sh"; . "$HX/lib.sh"
-N=$1 P=$2 R=$3 KEEP=${4:-}
+N=$1 P=$2 R=$3 KEEPAS=${4:-}
+space "reenc $N $P $R"
 OV=$EXP/run-$N.qcow2
 overlay "$EXP/base.img" "$OV"
 vm_up "$N" "$OV" || die "boot"
@@ -35,9 +37,10 @@ result "$TAG during: $(grun "$N" "bash /usr/local/lib/hx/latsum.sh $up0")"
 grun "$N" 'systemctl stop hx-lat'
 "$HCTL" "$N" throttle off
 result "$TAG $(grun "$N" 900 'bash /usr/local/lib/hx/verify.sh')"
-if [ -n "$KEEP" ]; then
+space "reenc $N done"
+if [ -n "$KEEPAS" ]; then
     grun "$N" 'sync'; "$HCTL" "$N" powerdown >/dev/null; vm_gone "$N" 120 || vm_kill "$N"
-    mv "$OV" "$EXP/$KEEP.qcow2"; log "kept as $EXP/$KEEP.qcow2"
+    mv "$OV" "$EXP/$KEEPAS.qcow2"; log "kept as $EXP/$KEEPAS.qcow2"
 else
-    vm_kill "$N"; rm -f "$OV"
+    vm_kill "$N"; done_disk "$OV"
 fi

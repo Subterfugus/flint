@@ -3,6 +3,8 @@
 # Both carry the same LUKS UUID, ext4 /boot UUID, FAT serial and btrfs fsid.
 #
 # Usage: ./t-twostick.sh prepare         build the sticks (prepare-host: sudo part; prepare-vm: phase G)
+#        ./t-twostick.sh uniq SRC DST     per-stick LUKS and /boot ids on a copy (overlay) of SRC
+#        ./t-twostick.sh clean            delete all two-stick disks
 #        ./t-twostick.sh run NAME A+B     boot with sticks A and B attached, A first in
 #                                         the firmware order, then B first
 # Sticks (each grub.cfg carries hx.img=<stick> so the kernel's origin is visible):
@@ -19,36 +21,41 @@ T=$EXP/two; mkdir -p "$T"
 pwof() { case $1 in *2|*2u) echo "$PW2" ;; fresh) echo "" ;; *) echo "$PW" ;; esac; }
 case $1 in
 prepare|prepare-host)
-    sudo bash -s "$EXP" "$T" "$FACTORY_KEY" "$PW" "$PW2" <<'EOS'
-set -e; EXP=$1 T=$2 FK=$3 PW=$4 PW2=$5
-mark() {  # mark(raw, name): tag the kernel command line of every entry on p3
-    L=$(losetup -f --show -P "$1"); mkdir -p "$T/m"; mount "${L}p3" "$T/m"
-    sed -i -E "s#(rd\.luks\.uuid=[^ ]+)#\1 hx.img=$2#" "$T/m/grub/grub.cfg"
-    [ "$2" = fresh ] && sed -i -E "s#(rd\.luks\.uuid=([^ ]+))#\1 rd.luks.key=\2=/etc/flint/factory.key#" "$T/m/grub/grub.cfg"
-    echo "$2: $(grep -m1 -o 'rd.luks.uuid.*' "$T/m/grub/grub.cfg" | cut -c1-200)"
-    umount "$T/m"
-    [ "$2" = fresh ] && cryptsetup luksKillSlot --key-file "$FK" "${L}p4" 1
-    cryptsetup luksDump "${L}p4" | grep -E "^\s+[0-9]+: luks2" | tr -d '\n'; echo
-    losetup -d "$L"
-}
-cp --sparse=always "$EXP/base-factory.img" "$T/fresh.raw"; mark "$T/fresh.raw" fresh
-qemu-img convert -O raw "$EXP/reenc-done.qcow2" "$T/secured.raw"; mark "$T/secured.raw" secured
-# secured2: the same stick re-encrypted again (its own volume key), password PW2
-qemu-img convert -O raw "$EXP/reenc-done.qcow2" "$T/secured2.raw"
-L=$(losetup -f --show -P "$T/secured2.raw")
-printf '%s' "$PW2" > "$T/pw2"
-printf '%s' "$PW" | cryptsetup luksAddKey --key-file - --new-keyfile "$T/pw2" --new-key-slot 1 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "${L}p4"
-printf '%s' "$PW2" | cryptsetup luksKillSlot --key-file - "${L}p4" 0
-cryptsetup reencrypt --key-file "$T/pw2" --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --resilience none "${L}p4" >/dev/null
-rm -f "$T/pw2"; losetup -d "$L"; mark "$T/secured2.raw" secured2
-chown -R "$(stat -c %u:%g "$EXP")" "$T"
+    # Every stick is a qcow2 overlay (edited through qemu-nbd), not a copy:
+    # only secured2's second re-encryption costs a full root's worth of space.
+    space "twostick prepare"
+    for s in fresh secured secured2; do rm -f "$T/$s.qcow2"; done
+    qemu-img create -q -f qcow2 -b "$EXP/base-factory.qcow2" -F qcow2 "$T/fresh.qcow2"
+    qemu-img create -q -f qcow2 -b "$EXP/reenc-done.qcow2" -F qcow2 "$T/secured.qcow2"
+    qemu-img create -q -f qcow2 -b "$EXP/reenc-done.qcow2" -F qcow2 "$T/secured2.qcow2"
+    for s in fresh secured secured2; do
+        nb=$(nbd_attach "$T/$s.qcow2")
+        sudo bash -s "$nb" "$s" "$T" "$FACTORY_KEY" "$PW" "$PW2" <<'EOS'
+set -e; NB=$1 S=$2 T=$3 FK=$4 PW=$5 PW2=$6
+[ -e "${NB}p4" ] || partx -a "$NB"
+mkdir -p "$T/m"; mount "${NB}p3" "$T/m"   # tag the kernel command line of every entry
+sed -i -E "s#(rd\.luks\.uuid=[^ ]+)#\1 hx.img=$S#" "$T/m/grub/grub.cfg"
+[ "$S" = fresh ] && sed -i -E "s#(rd\.luks\.uuid=([^ ]+))#\1 rd.luks.key=\2=/etc/flint/factory.key#" "$T/m/grub/grub.cfg"
+echo "$S: $(grep -m1 -o 'rd.luks.uuid.*' "$T/m/grub/grub.cfg" | cut -c1-200)"
+umount "$T/m"
+[ "$S" = fresh ] && cryptsetup luksKillSlot --key-file "$FK" "${NB}p4" 1
+if [ "$S" = secured2 ]; then   # the same stick re-encrypted again (its own volume key), password PW2
+    printf '%s' "$PW2" > "$T/pw2"
+    printf '%s' "$PW" | cryptsetup luksAddKey --key-file - --new-keyfile "$T/pw2" --new-key-slot 1 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "${NB}p4"
+    printf '%s' "$PW2" | cryptsetup luksKillSlot --key-file - "${NB}p4" 0
+    cryptsetup reencrypt --key-file "$T/pw2" --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --resilience none "${NB}p4" >/dev/null
+    rm -f "$T/pw2"
+fi
+cryptsetup luksDump "${NB}p4" | grep -E "^\s+[0-9]+: luks2" | tr -d '\n'; echo
 EOS
+        nbd_detach "$nb"
+    done
     [ "$1" = prepare-host ] && exit 0
     ;&
 prepare-vm)
     for s in secured secured2; do   # phase G on each, alone
         g=${s/secured/grown}; rm -f "$T/$g.qcow2"
-        qemu-img create -q -f qcow2 -b "$T/$s.raw" -F raw "$T/$g.qcow2" 32G
+        qemu-img create -q -f qcow2 -b "$T/$s.qcow2" -F qcow2 "$T/$g.qcow2" 32G
         PW=$(pwof "$s") vm_up "tw$g" "$T/$g.qcow2" >/dev/null && gpush "tw$g" >/dev/null
         grun "tw$g" "printf %s '$(pwof "$s")' > /usr/local/lib/hx/pw"
         result "twostick prepare $g: $(grun "tw$g" 400 'bash /usr/local/lib/hx/grow.sh design 2>&1 | tail -n1 | cut -c1-200; grep -E "boot" /etc/fstab | tr "\n" " "')"
@@ -64,10 +71,11 @@ uniq)
     # grub-install --target=i386-pc; this UEFI-only test does not.
     # Usage: t-twostick.sh uniq SRC DST   (e.g. grown2 grown2u)
     SRC=$2 DST=$3
-    qemu-img convert -O raw "$T/$SRC.qcow2" "$T/$DST.raw"
-    sudo bash -s "$T/$DST.raw" "$(pwof "$SRC")" <<'EOS'
-set -e; IMG=$1 PW=$2
-L=$(losetup -f --show -P "$IMG"); M=$(mktemp -d)
+    rm -f "$T/$DST.qcow2"; qemu-img create -q -f qcow2 -b "$T/$SRC.qcow2" -F qcow2 "$T/$DST.qcow2"
+    nb=$(nbd_attach "$T/$DST.qcow2")
+    sudo bash -s "$nb" "$(pwof "$SRC")" <<'EOS'
+set -e; L=$1 PW=$2
+[ -e "${L}p4" ] || partx -a "$L"; M=$(mktemp -d)
 OL=$(cryptsetup luksUUID "${L}p4"); NL=$(uuidgen)
 OB=$(blkid -s UUID -o value "${L}p3"); NB=$(uuidgen)
 cryptsetup -q luksUUID --uuid "$NL" "${L}p4"
@@ -78,14 +86,18 @@ mount "${L}p2" "$M"; sed -i "s/$OB/$NB/g" "$M/EFI/BOOT/grub.cfg"; echo "ESP stub
 printf '%s' "$PW" | cryptsetup open --key-file - "${L}p4" hx-uniq
 mount -o subvol=@ /dev/mapper/hx-uniq "$M"
 grep -rl -e "$OL" -e "$OB" "$M/etc" 2>/dev/null | while read -r f; do sed -i "s/$OL/$NL/g; s/$OB/$NB/g" "$f"; echo "root: rewrote $f"; done
-umount "$M"; cryptsetup close hx-uniq; losetup -d "$L"; rmdir "$M"
+umount "$M"; cryptsetup close hx-uniq; rmdir "$M"
 echo "LUKS $OL -> $NL, /boot $OB -> $NB"
 EOS
-    sudo chown "$(id -u):$(id -g)" "$T/$DST.raw"
+    nbd_detach "$nb"
+    ;;
+clean)   # delete every two-stick disk
+    rm -f "$T"/*.qcow2 "$T"/*.raw; rmdir "$T/m" 2>/dev/null
     ;;
 run)
     N=$2 A=${3%%+*} B=${3#*+}
-    img() { if [ -f "$T/$1.raw" ]; then echo "$T/$1.raw"; else echo "$T/$1.qcow2"; fi; }
+    space "twostick run $3"
+    img() { echo "$T/$1.qcow2"; }
     for first in 1 2; do
         overlay "$(img "$A")" "$T/oA.qcow2"; overlay "$(img "$B")" "$T/oB.qcow2"
         "$HX/hvm.sh" "$N" --stick "$T/oA.qcow2" --stick2 "$T/oB.qcow2" --order "$first"
