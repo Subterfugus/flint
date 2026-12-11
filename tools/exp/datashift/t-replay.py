@@ -87,6 +87,13 @@ def recover(dev, tag, resume):
         if "online-reencrypt" in j:
             r = sh("cryptsetup", "reencrypt", "--resume-only", "--batch-mode", "--key-file", KEY, dev, ok=False)
             out.append(f"resume rc={r.returncode}")
+            if r.returncode:
+                r2 = sh("cryptsetup", "repair", "--batch-mode", "--key-file", KEY, dev, ok=False)
+                j = sh("cryptsetup", "luksDump", "--dump-json-metadata", dev).stdout
+                out.append(f"({r.stdout.strip()[-60:]}) repair rc={r2.returncode}{' still pending' if 'online-reencrypt' in j else ''}")
+                r = sh(sys.executable, H + "/guest/ds-finish.py", "finish", dev, ok=False)
+                out.append(f"ds-finish rc={r.returncode}")
+                tail = open(dev, "rb"); tail.seek(S - 16 * M + 65536 + 64); out.append("moved copy " + ("STILL THERE" if tail.read(8) == b"_BHRfS_M" else "wiped")); tail.close()
         sh("cryptsetup", "open", "--readonly", "--key-file", KEY, dev, m)
         c = same("/dev/mapper/" + m); sh("udevadm", "settle", ok=False); sh("cryptsetup", "close", m)
         fin = "online-reencrypt" not in sh("cryptsetup", "luksDump", "--dump-json-metadata", dev).stdout
@@ -147,9 +154,9 @@ def build(name, es):
     elif name == "final":
         z = lh[-1]; rest = [i for i in range(z + 1, len(es)) if reg[i]]
         mvw = [i for i in rest if reg[i] == "moved"]; ksw = [i for i in rest if reg[i] in ("keyslot-area", "keyslot0")]; hh = [i for i in rest if reg[i] in ("hdr1", "hdr2")]
-        for j, i in enumerate(hh): c(i, "cut", j % 10 == 0); c(i, "torn")
+        for j, i in enumerate(hh): c(i, "cut", True); c(i, "torn")
         for g in (mvw, ksw):
-            for j in range(0, len(g), max(1, len(g) // 10)): c(g[j], "cut", j == 0); c(g[j], "torn")
+            for j in range(0, len(g), max(1, len(g) // 10)): c(g[j], "cut", j % 3 == 0); c(g[j], "torn")
         c(len(es), "cut", True)
     return sorted(set(L))
 
