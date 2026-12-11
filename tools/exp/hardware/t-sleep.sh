@@ -139,6 +139,7 @@ if g=$($S gone 20); then
 else
     say "RESULT still running 20 s after wake (state $($S state))"
     $S screenshot "$SHOTS/$TAG-1-after.png" >/dev/null
+    $S key shift; sleep 3; $S screenshot "$SHOTS/$TAG-1-after-key.png" >/dev/null
     if timeout 60 $S wait-agent 50 >/dev/null; then
         say "agent answers"
         # only programs already in memory can run if the stick is gone
