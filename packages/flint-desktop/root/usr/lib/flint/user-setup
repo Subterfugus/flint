@@ -65,5 +65,21 @@ if [ "$done_step" -lt 2 ]; then
     done_step=2
 fi
 
+# ---- Step 3: no "Public" or "Templates" folders (decision K7) --------------------
+# They mean nothing to a Windows user. Pointing them at the home folder is
+# how xdg-user-dirs says "this folder isn't used"; the env script runs
+# xdg-user-dirs-update after this, which then leaves them out. For a user who
+# already has them, they are removed only if empty.
+if [ "$done_step" -lt 3 ]; then
+    if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+        for dir in TEMPLATES PUBLICSHARE; do
+            current=$(xdg-user-dir "$dir" 2>/dev/null || echo "$HOME")
+            xdg-user-dirs-update --set "$dir" "$HOME" >/dev/null 2>&1 || true
+            [ "$current" != "$HOME" ] && rmdir "$current" 2>/dev/null || true
+        done
+    fi
+    done_step=3
+fi
+
 mkdir -p "$STATE_DIR"
 echo "$done_step" > "$STAMP"

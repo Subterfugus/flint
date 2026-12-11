@@ -20,3 +20,10 @@ esac
 #    (It adds them only if they exist when it's first set up.) Harmless to
 #    repeat: existing folders and the user's own choices are kept.
 xdg-user-dirs-update >/dev/null 2>&1 || true
+
+# 4. On a development image, a notice that stays on screen until closed
+#    (see /usr/lib/flint/dev-notice; it does nothing on a normal image). In
+#    the background, detached, so the desktop doesn't wait for it.
+if grep -qx 'FLINT_DEV=1' /etc/flint/build-info 2>/dev/null; then
+    setsid /usr/lib/flint/dev-notice </dev/null >/dev/null 2>&1 &
+fi

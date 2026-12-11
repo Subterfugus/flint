@@ -1,0 +1,49 @@
+#!/bin/sh
+# =============================================================================
+#  /usr/lib/flint/windows-program FILE: what opening a Windows program (.exe,
+#  .msi) does on Flint (decision J6; from the flint-desktop package).
+#
+#  Windows programs don't run on Flint, and Flint doesn't offer Wine. Instead
+#  of an error or nothing at all, a small window says so plainly and offers
+#  to look for the app in the App Store, using the program's name without
+#  the usual installer words ("SpotifySetup.exe" -> "Spotify").
+#
+#  /etc/xdg/mimeapps.list (flint-apps) sends .exe and .msi files here,
+#  through /usr/share/applications/flint-windows-program.desktop.
+#
+#  For tests:  windows-program --search-term FILE   prints the search words
+# =============================================================================
+set -u
+
+# "Zoom_Installer-x64-6.2.1.msi" -> "Zoom"
+search_term() {
+    basename -- "$1" | sed -E '
+        s/\.(exe|msi|msix|msixbundle|appx|bat|cmd|com|scr)$//I
+        s/[-_.+()]+/ /g
+        s/([a-z])([A-Z])/\1 \2/g
+        s/\<(setup|installer|install|x64|x86|x86 64|amd64|arm64|win|win32|win64|windows|64 ?bit|32 ?bit|full|latest|offline|online|web|stub|release|portable|v[0-9]+|[0-9]+)\>//Ig
+        s/ +/ /g; s/^ //; s/ $//'
+}
+
+if [ "${1:-}" = --search-term ]; then
+    search_term "${2:-}"
+    exit 0
+fi
+
+file=${1:-}
+name=$(basename -- "${file:-program.exe}")
+term=$(search_term "$name")
+
+kdialog --title "Windows program" --icon flint \
+    --yes-label "Search the App Store" --no-label "Close" \
+    --yesno "<p><b>“$name” is a Windows program.</b></p>
+<p>Windows programs don't run on Flint.</p>
+<p>Most popular apps have a Flint version in the App Store. Many websites
+also offer a Linux download: choose the <b>Flathub</b> link or the
+<b>.deb</b> file.</p>"
+[ $? -eq 0 ] || exit 0
+
+if [ -n "$term" ]; then
+    exec plasma-discover --search "$term"
+fi
+exec plasma-discover

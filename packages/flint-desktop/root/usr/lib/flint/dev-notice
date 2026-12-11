@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/dev-notice: on a development image, says so at every login
+#  (decision K7, W0.1 A1; from the flint-desktop package).
+#
+#  Dev images (built with FLINT_DEV=1, see build.sh) have a public test
+#  password and a test agent, so they must never be used as a real daily
+#  stick. This shows a notification that stays until it is closed.
+#  On a normal image (/etc/flint/build-info says FLINT_DEV=0) it does nothing.
+#
+#  Started in the background at the start of each Plasma session by
+#  /etc/xdg/plasma-workspace/env/flint-desktop.sh. It waits for the
+#  notification service, which starts a few seconds later.
+#  It logs "flint-dev-notice: shown" to the system log, for the smoke test.
+# =============================================================================
+import os
+import sys
+import syslog
+import time
+
+BUILD_INFO = "/etc/flint/build-info"
+
+
+def is_dev():
+    try:
+        with open(BUILD_INFO) as f:
+            return any(line.strip() == "FLINT_DEV=1" for line in f)
+    except OSError:
+        return False
+
+
+def main():
+    if not is_dev():
+        return 0
+    syslog.openlog("flint-dev-notice")
+    try:
+        import dbus
+        bus = dbus.SessionBus()
+    except Exception as e:  # no session bus: nothing to show it on
+        syslog.syslog(f"no session bus: {e}")
+        return 0
+    deadline = time.monotonic() + 180
+    while not bus.name_has_owner("org.freedesktop.Notifications"):
+        if time.monotonic() > deadline:
+            syslog.syslog("the notification service never started")
+            return 0
+        time.sleep(2)
+    time.sleep(3)  # let the panel finish appearing, so the pop-up is seen
+    notify = dbus.Interface(bus.get_object("org.freedesktop.Notifications",
+                                           "/org/freedesktop/Notifications"),
+                            "org.freedesktop.Notifications")
+    notify.Notify(
+        "Flint", 0, "flint", "Development build",
+        "This Flint stick is a test version. It has a public test password and "
+        "isn't secure: don't keep personal files on it.",
+        [], {"urgency": dbus.Byte(2), "desktop-entry": "flint-help"}, 0)
+    syslog.syslog("shown")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

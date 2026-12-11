@@ -65,6 +65,12 @@ start.writeConfig("favorites", pinned);
 start.writeConfig("favoritesDisplay", 0);    // pinned apps as a grid
 start.writeConfig("applicationsDisplay", 1); // "All applications" as a list
 start.writeConfig("showActionButtonCaptions", true);
+// The buttons at the bottom: Lock, Sleep, Restart, Shut Down (decision K7).
+// primaryActions 2 = "custom": exactly the systemFavorites list; the rest
+// (Log Out) is under "More". "Switch user" is switched off system-wide
+// (/etc/xdg/kdeglobals, [KDE Action Restrictions]).
+start.writeConfig("systemFavorites", ["lock-screen", "suspend", "reboot", "shutdown"]);
+start.writeConfig("primaryActions", 2);
 
 // ---- Task manager: icons only, pinned apps first ---------------------------------
 var tasks = panel.addWidget("org.kde.plasma.icontasks");

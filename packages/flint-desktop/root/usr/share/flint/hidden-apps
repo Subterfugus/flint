@@ -1,0 +1,20 @@
+# Launchers hidden from the Start menu and its search (decisions K1, K2),
+# used by /usr/lib/flint/rename-apps. One .desktop file name per line;
+# anything after "#" is a comment. The apps stay installed.
+#
+# Every terminal (Categories=TerminalEmulator) is hidden too, without being
+# listed here.
+
+org.kde.konsole.desktop               # the terminal; a helper opens it with Ctrl+Alt+T
+vim.desktop                           # opens a terminal running Vim
+nvim.desktop                          # the same, if it is ever installed
+org.kde.kate.desktop                  # a programmer's editor (Text Editor is the plain one)
+org.kde.kfind.desktop                 # the Start menu and Files already search
+org.kde.kwalletmanager.desktop        # Flint looks after the password wallet itself
+org.kde.kwalletmanager5-kwalletd.desktop
+org.kde.kinfocenter.desktop           # hardware jargon; "About this System" stays in Settings
+org.kde.kmenuedit.desktop             # could undo Flint's names
+org.kde.khelpcenter.desktop           # KDE's manuals; Flint's "Help" replaces it
+org.kde.drkonqi.coredump.gui.desktop  # "Crashed Processes Viewer", a developer tool
+org.kde.xwaylandvideobridge.desktop   # a background helper, not an app
+libreoffice-math.desktop              # formula editor; still opens from inside Writer

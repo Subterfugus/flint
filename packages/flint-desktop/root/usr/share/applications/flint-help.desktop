@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Start > Help: "Getting started with Flint" (decisions K6, K8). The page is
+# /usr/share/flint/help/index.html; it opens in the web browser and works
+# without the internet.
+Type=Application
+Name=Help
+GenericName=Getting started with Flint
+Comment=How to use Flint: files, apps, updates, Wi-Fi, backups and what to do when stuck
+Icon=help-browser
+Exec=kde-open /usr/share/flint/help/index.html
+Terminal=false
+Categories=Documentation;Utility;
+Keywords=Help;Getting started;Tips;Get Help;Support;Manual;Guide;How to;Flint;

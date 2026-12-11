@@ -1,96 +1,260 @@
-#!/bin/sh
+#!/usr/bin/python3
 # =============================================================================
-#  /usr/lib/flint/rename-apps: gives a few apps the names a Windows user would
-#  look for, in the Start menu, the taskbar and search (from flint-desktop).
+#  /usr/lib/flint/rename-apps: makes the Start menu speak plainly (from the
+#  flint-desktop package). Three jobs, all done the same way:
 #
-#      Discover           -> App Store
-#      Dolphin            -> Files
-#      System Settings    -> Settings
-#      System Monitor     -> Task Manager
+#  1. Plain names (decision J5). Apps get the names a Windows user looks for:
+#         Discover -> App Store, Dolphin -> Files, Gwenview -> Photos, ...
+#     The table, with the names in other languages, is
+#     /usr/share/flint/app-names. The old name, and the Windows name where
+#     there is one ("Explorer", "Notepad", "Snipping Tool"), stay searchable.
+#     Languages: a name from the table wins; for a language the table
+#     doesn't have, the app keeps its own translation (for apps with a brand
+#     name, like Dolphin, its own translated description, e.g. German
+#     "Dateiverwaltung", so nobody gets a brand name in their own language).
 #
-#  (Their Windows shortcuts, Win+I and Ctrl+Shift+Esc, are set per user by
-#  /usr/lib/flint/user-setup.)
+#  2. Hidden launchers (decisions K1, K2): Konsole, Vim, Kate and the other
+#     tools listed in /usr/share/flint/hidden-apps, and every terminal, are
+#     taken out of the Start menu and search. They stay installed: a helper
+#     can still open Konsole with Ctrl+Alt+T.
 #
-#  It also gives some apps an extra start-up option, the same way (FLAGS):
+#  3. Start-up options (FLAGS below). Element runs through XWayland
+#     (--ozone-platform=x11, decision J10): started on Wayland it waits for
+#     a hidden window that is never drawn, and shows only a tray icon.
 #
-#      Element            --ozone-platform=x11
+#  How: the apps' own .desktop files in /usr/share/applications are never
+#  touched. A changed copy of each goes into /usr/share/flint/xdg/applications,
+#  which the desktop searches first (/etc/xdg/plasma-workspace/env/
+#  flint-desktop.sh puts it first in XDG_DATA_DIRS).
 #
-#  Element (an Electron app) waits for its hidden main window to be drawn
-#  before showing it, and on Wayland a hidden window is never drawn: started
-#  from the Start menu it showed only a tray icon, never a window (seen in
-#  the integration VM, every time). Run through XWayland it opens normally.
-#
-#  How: the apps' own .desktop files (in /usr/share/applications) are left
-#  untouched. A renamed copy of each goes into /usr/share/flint/xdg/applications,
-#  which Plasma searches first (see /etc/xdg/plasma-workspace/env/flint-desktop.sh).
-#  The old name stays searchable (typing "dolphin" still finds Files).
-#
-#  dpkg runs this again whenever any package changes /usr/share/applications
-#  (a "trigger", see packages/flint-desktop/triggers), so the copies follow
-#  app updates, and an app that gets uninstalled loses its copy too.
-#  Apps that aren't installed are skipped.
+#  dpkg runs this again whenever a package changes /usr/share/applications
+#  (packages/flint-desktop/triggers), so the copies follow app updates, apps
+#  installed later are handled too, and an app that is removed loses its copy.
+#  Apps that aren't installed are skipped. Runs as root in the image build's
+#  chroot as well: it only reads and writes files.
 # =============================================================================
-set -eu
+import glob
+import os
+import re
+import sys
+import tempfile
 
-SRC=/usr/share/applications
-DST=/usr/share/flint/xdg/applications
+SRC = "/usr/share/applications"
+DST = "/usr/share/flint/xdg/applications"
+NAMES = "/usr/share/flint/app-names"
+HIDDEN = "/usr/share/flint/hidden-apps"
 
-# desktop file | new name
-TABLE='
-org.kde.discover.desktop|App Store
-org.kde.dolphin.desktop|Files
-systemsettings.desktop|Settings
-org.kde.plasma-systemmonitor.desktop|Task Manager
-'
+# desktop file -> option added after the program on every Exec= line
+FLAGS = {
+    "element-desktop.desktop": "--ozone-platform=x11",
+}
 
-mkdir -p "$DST"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+LOCALIZED = re.compile(r"^([A-Za-z0-9-]+)\[([^\]]+)\]=(.*)$")
 
-echo "$TABLE" | while IFS='|' read -r id name; do
-    [ -n "$id" ] || continue
-    [ -f "$SRC/$id" ] || continue
-    # In the [Desktop Entry] section only (not in the app's extra actions):
-    #  - Name= becomes the new name; translated names (Name[de]=...) are dropped
-    #    so the new name shows in every language
-    #  - the old name is added to Keywords= so search still finds it
-    old=$(sed -n 's/^Name=//p' "$SRC/$id" | head -n1)
-    awk -v name="$name" -v old="$old" '
-        /^\[/ {
-            if (main && !kw) print "Keywords=" old ";"
-            main = ($0 == "[Desktop Entry]"); kw = 0
-            print
-            next
-        }
-        main && /^Name=/     { print "Name=" name; next }
-        main && /^Name\[/    { next }
-        main && /^Keywords=/ { kw = 1; print "Keywords=" old ";" substr($0, 10); next }
-        { print }
-        END { if (main && !kw) print "Keywords=" old ";" }
-    ' "$SRC/$id" > "$tmp/$id"
-    install -m 0644 "$tmp/$id" "$DST/$id"
-done
 
-# desktop file | option added after the program on every Exec= line
-FLAGS='
-element-desktop.desktop|--ozone-platform=x11
-'
-echo "$FLAGS" | while IFS='|' read -r id flag; do
-    [ -n "$id" ] || continue
-    [ -f "$SRC/$id" ] || continue
-    awk -v flag="$flag" '
-        /^Exec=/ && index($0, flag) == 0 {
-            line = substr($0, 6); prog = line; rest = ""
-            if ((i = index(line, " ")) > 0) { prog = substr(line, 1, i - 1); rest = substr(line, i) }
-            print "Exec=" prog " " flag rest; next
-        }
-        { print }
-    ' "$SRC/$id" > "$tmp/$id"
-    install -m 0644 "$tmp/$id" "$DST/$id"
-done
+def read_names(path):
+    """The app-names table: {id: {"Name": ..., "Name[de]": ..., ...}}."""
+    table, current = {}, None
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                current = table.setdefault(line[1:-1], {})
+            elif current is not None and "=" in line:
+                key, value = line.split("=", 1)
+                current[key.strip()] = value.strip()
+    return table
 
-# Remove copies whose app is gone.
-for f in "$DST"/*.desktop; do
-    [ -e "$f" ] || continue
-    [ -f "$SRC/$(basename "$f")" ] || rm -f "$f"
-done
+
+def read_list(path):
+    ids = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                ids.append(line)
+    return ids
+
+
+def entry_value(lines, key):
+    """Value of KEY in the [Desktop Entry] section, or None."""
+    main = False
+    for line in lines:
+        if line.startswith("["):
+            main = line.strip() == "[Desktop Entry]"
+        elif main and line.startswith(key + "="):
+            return line[len(key) + 1:].rstrip("\n")
+    return None
+
+
+def entry_values(lines, key):
+    """{lang: value} for KEY[lang]= lines in the [Desktop Entry] section."""
+    out, main = {}, False
+    for line in lines:
+        if line.startswith("["):
+            main = line.strip() == "[Desktop Entry]"
+        elif main:
+            m = LOCALIZED.match(line.rstrip("\n"))
+            if m and m.group(1) == key:
+                out[m.group(2)] = m.group(3)
+    return out
+
+
+def keywords(*parts):
+    """Join keyword lists ("a;b;") without duplicates, keeping the order."""
+    seen, out = set(), []
+    for part in parts:
+        for word in (part or "").split(";"):
+            word = word.strip()
+            if word and word.lower() not in seen:
+                seen.add(word.lower())
+                out.append(word)
+    return ";".join(out) + ";"
+
+
+def rename(lines, spec):
+    """Job 1: the plain name, in every language the file or the table has."""
+    new = spec["Name"]
+    old = entry_value(lines, "Name") or ""
+    extra = spec.get("Keywords", "")
+    table_langs = {m.group(2): m.group(3) for k, v in spec.items()
+                   for m in [LOCALIZED.match(k + "=" + v)] if m and m.group(1) == "Name"}
+    generic = entry_values(lines, "GenericName")
+    use_generic = spec.get("Fallback") == "GenericName"
+
+    def name_for(lang, own):
+        if lang in table_langs:
+            return table_langs[lang]
+        if lang.startswith("en"):
+            return new
+        if use_generic and generic.get(lang):
+            return generic[lang]
+        return own
+
+    out, main, seen_langs, had_keywords = [], False, set(), False
+
+    def close_main():
+        # Languages the table has but the app's file doesn't.
+        for lang, value in table_langs.items():
+            if lang not in seen_langs:
+                out.append(f"Name[{lang}]={value}\n")
+        if not had_keywords:
+            out.append(f"Keywords={keywords(old, extra)}\n")
+
+    for line in lines:
+        if line.startswith("["):
+            if main:
+                close_main()
+            main = line.strip() == "[Desktop Entry]"
+            out.append(line)
+            continue
+        if main:
+            bare = line.rstrip("\n")
+            if bare.startswith("Name="):
+                out.append(f"Name={new}\n")
+                continue
+            m = LOCALIZED.match(bare)
+            if m and m.group(1) == "Name":
+                seen_langs.add(m.group(2))
+                out.append(f"Name[{m.group(2)}]={name_for(m.group(2), m.group(3))}\n")
+                continue
+            if bare.startswith("Keywords="):
+                had_keywords = True
+                out.append(f"Keywords={keywords(old, extra, bare[9:])}\n")
+                continue
+            if m and m.group(1) == "Keywords":
+                out.append(f"Keywords[{m.group(2)}]={keywords(old, extra, m.group(3))}\n")
+                continue
+        out.append(line)
+    if main:
+        close_main()
+    return out
+
+
+def hide(lines):
+    """Job 2: NoDisplay=true, and no search words."""
+    out, main = [], False
+    for line in lines:
+        if line.startswith("["):
+            if main:
+                out.append("NoDisplay=true\n")
+            main = line.strip() == "[Desktop Entry]"
+            out.append(line)
+            continue
+        if main and (line.startswith("NoDisplay=") or line.startswith("Keywords")):
+            continue
+        out.append(line)
+    if main:
+        out.append("NoDisplay=true\n")
+    return out
+
+
+def add_flag(lines, flag):
+    """Job 3: FLAG right after the program, on every Exec= line."""
+    out = []
+    for line in lines:
+        if line.startswith("Exec=") and flag not in line:
+            prog, _, rest = line[5:].rstrip("\n").partition(" ")
+            line = f"Exec={prog} {flag}{' ' + rest if rest else ''}\n"
+        out.append(line)
+    return out
+
+
+def is_terminal(lines):
+    cats = entry_value(lines, "Categories") or ""
+    return "TerminalEmulator" in cats.split(";")
+
+
+def main():
+    names = read_names(NAMES) if os.path.exists(NAMES) else {}
+    hidden = set(read_list(HIDDEN)) if os.path.exists(HIDDEN) else set()
+
+    copies = {}
+    for path in sorted(glob.glob(os.path.join(SRC, "*.desktop"))):
+        app = os.path.basename(path)
+        wanted = app in names or app in hidden or app in FLAGS
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except (OSError, UnicodeDecodeError) as e:
+            if wanted:
+                print(f"rename-apps: can't read {path}: {e}", file=sys.stderr)
+            continue
+        terminal = is_terminal(lines)
+        if not (wanted or terminal):
+            continue
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        if app in names and "Name" in names[app]:
+            lines = rename(lines, names[app])
+        if app in hidden or terminal:
+            lines = hide(lines)
+        if app in FLAGS:
+            lines = add_flag(lines, FLAGS[app])
+        copies[app] = "".join(lines)
+
+    os.makedirs(DST, exist_ok=True)
+    for app, text in copies.items():
+        target = os.path.join(DST, app)
+        try:
+            with open(target, encoding="utf-8") as f:
+                if f.read() == text:
+                    continue
+        except OSError:
+            pass
+        fd, tmp = tempfile.mkstemp(dir=DST, prefix=".new-")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+
+    # Copies whose app is gone, or that the tables no longer ask for.
+    for target in glob.glob(os.path.join(DST, "*.desktop")):
+        if os.path.basename(target) not in copies:
+            os.remove(target)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,7 @@
+# /etc/xdg/kcm-about-distrorc: what Settings > About this System says
+# (from the flint-desktop package; decision K7).
+[General]
+Name=Flint
+Variant=Based on Debian 13
+LogoPath=/usr/share/icons/hicolor/scalable/apps/flint.svg
+Website=

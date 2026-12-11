@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<!--
+  Flint's Help page, "Getting started with Flint" (decisions K6, K8; from the
+  flint-desktop package). Opened by Start > Help and by the welcome tour.
+  One page, no internet needed, no scripts. The section ids (id="limits"...)
+  are checked by tools/test/checks/83-help-and-explainer.sh: keep them.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started with Flint</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f2efec; --card: #fbfaf9; --text: #221e1b; --muted: #675e57;
+    --line: #ddd5ce; --accent: #c2410c; --link: #a8380a; --kbd: #e9e4e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #211e1c; --card: #1a1816; --text: #efe8e3; --muted: #a69c94;
+      --line: #3a3430; --accent: #f26b3a; --link: #ff8a5c; --kbd: #272320;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 1rem; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 "Noto Sans", system-ui, sans-serif;
+  }
+  main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header { display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; }
+  header img { width: 3rem; height: 3rem; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0; }
+  .lead { color: var(--muted); margin: .25rem 0 2rem; font-size: 1.05rem; }
+  nav {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1rem 1.25rem; margin-bottom: 2.5rem;
+  }
+  nav h2 { font-size: .85rem; text-transform: uppercase; letter-spacing: .06em;
+           color: var(--muted); margin: 0 0 .5rem; border: 0; padding: 0; }
+  nav ol { columns: 2 14rem; column-gap: 2rem; margin: 0; padding-left: 1.3rem; }
+  nav li { break-inside: avoid; margin: .1rem 0; }
+  section { margin: 0 0 2.25rem; }
+  h2 {
+    font-size: 1.35rem; line-height: 1.3; margin: 0 0 .6rem;
+    padding-bottom: .35rem; border-bottom: 2px solid var(--accent);
+  }
+  h3 { font-size: 1.05rem; margin: 1.1rem 0 .3rem; }
+  p, ul, ol { margin: .4rem 0 .8rem; }
+  li { margin: .25rem 0; }
+  a { color: var(--link); }
+  strong { font-weight: 650; }
+  kbd {
+    font: 600 .85em/1 "Noto Sans", system-ui, sans-serif; white-space: nowrap;
+    background: var(--kbd); border: 1px solid var(--line); border-bottom-width: 2px;
+    border-radius: 5px; padding: .15em .45em;
+  }
+  .note {
+    background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+    border-radius: 8px; padding: .75rem 1rem; margin: .8rem 0;
+  }
+  table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
+  td { border-top: 1px solid var(--line); padding: .45rem .5rem .45rem 0; vertical-align: top; }
+  td:first-child { width: 42%; }
+  footer { color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+  @media print { nav { display: none; } body { background: #fff; color: #000; } }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <img src="/usr/share/icons/hicolor/scalable/apps/flint.svg" alt="">
+  <h1>Getting started with Flint</h1>
+</header>
+<p class="lead">Short answers for everyday things. Each part takes a minute to read.</p>
+
+<nav aria-label="Contents">
+  <h2>On this page</h2>
+  <ol>
+    <li><a href="#stick">Your stick is your computer</a></li>
+    <li><a href="#password">One password</a></li>
+    <li><a href="#start-menu">Start menu and taskbar</a></li>
+    <li><a href="#files">Your files</a></li>
+    <li><a href="#format">Formatting a USB drive or SD card</a></li>
+    <li><a href="#apps">Apps, and Windows programs</a></li>
+    <li><a href="#updates">Updates</a></li>
+    <li><a href="#wifi">Wi-Fi, sign-in pages and VPN</a></li>
+    <li><a href="#office">Word, Excel and PowerPoint files</a></li>
+    <li><a href="#screen">Screenshots and screens</a></li>
+    <li><a href="#printers">Printers, scanners and Bluetooth</a></li>
+    <li><a href="#shortcuts">Keyboard shortcuts you know</a></li>
+    <li><a href="#sleep">Sleep or shut down?</a></li>
+    <li><a href="#spare">Backups and your spare stick</a></li>
+    <li><a href="#accounts">Your accounts</a></li>
+    <li><a href="#privacy">Privacy</a></li>
+    <li><a href="#limits">What Flint protects, and what it can't</a></li>
+    <li><a href="#secure-boot">When a computer won't start Flint</a></li>
+    <li><a href="#stuck">Stuck?</a></li>
+    <li><a href="#support">How long Flint gets updates</a></li>
+  </ol>
+</nav>
+
+<section id="stick">
+  <h2>Your stick is your computer</h2>
+  <p>Everything you save, install or change stays on the Flint stick. Plug it into
+  a computer, switch the computer on, and choose the USB stick in its start-up menu
+  (the key is often <kbd>F12</kbd>, <kbd>F11</kbd>, <kbd>F9</kbd> or <kbd>Esc</kbd>).
+  Then type your password.</p>
+  <div class="note"><strong>Don't pull the stick out while Flint is running.</strong>
+  Shut down first (Start &gt; Shut Down). If the stick is pulled out, the computer
+  switches off at once, and the last half-minute or so of your work can be lost,
+  along with anything you hadn't saved.</div>
+  <p>Flint never changes the computer's own drives, so the computer is exactly as
+  it was when you take the stick away.</p>
+</section>
+
+<section id="password">
+  <h2>One password</h2>
+  <p>The password you type when Flint starts is the same one that unlocks the
+  screen and approves installing apps or changing settings.</p>
+  <ul>
+    <li>To change it, open <strong>Settings &gt; Password</strong>. It changes it
+    everywhere at once.</li>
+    <li><strong>Nobody can recover a forgotten password</strong>, not even with the
+    stick in hand. If you made a <strong>recovery key</strong> during setup, keep it
+    on paper, away from the stick: it is the only other way in.</li>
+  </ul>
+</section>
+
+<section id="start-menu">
+  <h2>Start menu and taskbar</h2>
+  <ul>
+    <li>Press the <kbd>Windows</kbd> key, or click the Flint button, and start
+    typing: an app, a setting or a file. Press <kbd>Enter</kbd> to open the first
+    result.</li>
+    <li>Right-click an app to pin it to the Start menu or the taskbar.</li>
+    <li>Lock, Sleep, Restart and Shut Down are at the bottom of the Start menu.</li>
+    <li>Wi-Fi, sound, battery and the clock are at the bottom right. Click the
+    small arrow there to see more.</li>
+  </ul>
+</section>
+
+<section id="files">
+  <h2>Your files</h2>
+  <ul>
+    <li><strong>Files</strong> holds your Documents, Downloads, Pictures, Music and
+    Videos.</li>
+    <li>Deleted files go to the <strong>Trash</strong> (the Recycle Bin), in Files'
+    left column. Empty it to free the space.</li>
+    <li>The computer's own drives are hidden on purpose: Flint never touches them.</li>
+    <li>USB drives and SD cards appear in Files when you plug them in. Before
+    unplugging one, click the <strong>⏏</strong> symbol next to its name and wait
+    for the message that it's safe to remove.</li>
+  </ul>
+</section>
+
+<section id="format">
+  <h2>Formatting a USB drive or SD card</h2>
+  <p>Formatting erases everything on the drive, so copy off anything you want to keep.</p>
+  <ol>
+    <li>Plug the drive in. In the pop-up at the bottom right, click
+    <strong>Format drive…</strong>. Or open the drive in Files, right-click an empty
+    spot, and choose <strong>Format drive…</strong>.</li>
+    <li>Choose <strong>exFAT</strong> (works on Windows, Mac and most TVs) or
+    <strong>FAT32</strong> (for older devices such as car radios and cameras; it
+    can't hold files over 4 GB).</li>
+    <li>Give it a name, and confirm.</li>
+  </ol>
+  <p>Only USB drives and SD cards can be formatted, never the Flint stick itself.</p>
+</section>
+
+<section id="apps">
+  <h2>Apps, and Windows programs</h2>
+  <ul>
+    <li>Open the <strong>App Store</strong> to install, update and remove apps.
+    You'll often see an app twice, from "Debian" and from "Flathub": either is fine;
+    Debian's is listed first.</li>
+    <li><strong>Windows programs (.exe, .msi) don't run on Flint.</strong> Search
+    the App Store for the app instead, or for one that does the same job. If a
+    website offers a Linux download, choose its <strong>Flathub</strong> link or the
+    <strong>.deb</strong> file.</li>
+    <li>Many apps also work in the browser: email, office, video calls, streaming.</li>
+  </ul>
+</section>
+
+<section id="updates">
+  <h2>Updates</h2>
+  <ul>
+    <li>When the App Store's icon in the taskbar says updates are ready, click it,
+    then <strong>Update All</strong>. That covers Flint, its apps, Proton Mail and
+    Proton Pass.</li>
+    <li>Updates to Flint itself install the next time you restart. A screen says
+    "Don't unplug"; it takes a minute or two.</li>
+    <li>If something stops working after an update, choose <strong>Undo the last
+    update</strong> in the Start menu (or in Flint's start-up menu, if Flint won't
+    start).</li>
+  </ul>
+</section>
+
+<section id="wifi">
+  <h2>Wi-Fi, sign-in pages and VPN</h2>
+  <ul>
+    <li>Click the network icon at the bottom right and choose your Wi-Fi.</li>
+    <li>Hotels, cafés and airports often need you to sign in or accept terms on a
+    web page. That page usually opens by itself after you connect.</li>
+    <li><strong>If it doesn't</strong>, open the Start menu and choose
+    <strong>Wi-Fi sign-in page</strong>. It opens a plain page in the browser, and
+    the network's sign-in page appears in its place.</li>
+    <li>For Proton VPN, open the Proton VPN app and sign in.
+    Proton VPN's "split tunnelling" isn't available on Flint: when the VPN is on,
+    everything goes through it.</li>
+    <li>For a work VPN that came as a file: Settings &gt; Wi-Fi &amp; Networking &gt;
+    <strong>+</strong> &gt; Import VPN connection.</li>
+  </ul>
+</section>
+
+<section id="office">
+  <h2>Word, Excel and PowerPoint files</h2>
+  <p>They open in <strong>LibreOffice</strong>: Writer for Word, Calc for Excel,
+  Impress for PowerPoint. When you send a file back to someone using Microsoft
+  Office, keep its format (.docx, .xlsx or .pptx) when LibreOffice asks.
+  Most files look the same; very complex ones (macros, unusual layouts) may not.
+  Keep the original until you've checked.</p>
+</section>
+
+<section id="screen">
+  <h2>Screenshots and screens</h2>
+  <ul>
+    <li>Press <kbd>Print Screen</kbd>, or <kbd>Windows</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>
+    to pick an area. Pictures go to Pictures &gt; Screenshots.</li>
+    <li>To record the screen, open <strong>Screenshot</strong> and choose a recording
+    mode.</li>
+    <li>For a second screen or a projector, press <kbd>Windows</kbd>+<kbd>P</kbd>.</li>
+    <li>Light or dark look: Settings &gt; Quick Settings.</li>
+  </ul>
+</section>
+
+<section id="printers">
+  <h2>Printers, scanners and Bluetooth</h2>
+  <ul>
+    <li>Most printers work by themselves when plugged in or on the same Wi-Fi.
+    Otherwise: Settings &gt; Printers &gt; Add.</li>
+    <li>To scan, open <strong>Scanner</strong>.</li>
+    <li>For headphones and speakers, click the Bluetooth icon at the bottom right,
+    then pair your device.</li>
+  </ul>
+</section>
+
+<section id="shortcuts">
+  <h2>Keyboard shortcuts you know</h2>
+  <table>
+    <tr><td><kbd>Windows</kbd>+<kbd>E</kbd></td><td>Files</td></tr>
+    <tr><td><kbd>Windows</kbd>+<kbd>I</kbd></td><td>Settings</td></tr>
+    <tr><td><kbd>Windows</kbd>+<kbd>L</kbd></td><td>Lock the screen</td></tr>
+    <tr><td><kbd>Windows</kbd>+<kbd>D</kbd></td><td>Show the desktop</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Windows</kbd>+<kbd>Tab</kbd></td><td>Switch between windows, see them all</td></tr>
+    <tr><td><kbd>Windows</kbd>+arrow keys</td><td>Put a window to one side, maximise or minimise it</td></tr>
+    <tr><td><kbd>Windows</kbd>+<kbd>V</kbd></td><td>Clipboard history</td></tr>
+    <tr><td><kbd>Windows</kbd>+<kbd>.</kbd></td><td>Emoji</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd></td><td>Task Manager</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>F4</kbd></td><td>Close a window</td></tr>
+  </table>
+</section>
+
+<section id="sleep">
+  <h2>Sleep or shut down?</h2>
+  <ul>
+    <li><strong>Sleep</strong> (or closing a laptop's lid) is fine for a short break.
+    Waking up asks for your password.</li>
+    <li>While the computer sleeps, the stick stays unlocked: the key to your files
+    is in the computer's memory. <strong>Shut down</strong> when you leave the
+    computer somewhere, when you travel with it, and before you take the stick
+    out.</li>
+  </ul>
+</section>
+
+<section id="spare">
+  <h2>Backups and your spare stick</h2>
+  <ul>
+    <li><strong>Back up Flint</strong> (in the Start menu) copies everything onto a
+    second stick: your files, apps and settings. The spare starts computers on its
+    own, just like the main stick, with the same password.</li>
+    <li>Back up often, for example every week, so the spare is never far behind.</li>
+    <li><strong>Keep the spare apart from the main stick</strong>, at home or with
+    someone you trust, never in the same bag. Then one loss, theft or broken stick
+    can't take both.</li>
+    <li>Every now and then, start a computer from the spare to check that it works.</li>
+  </ul>
+</section>
+
+<section id="accounts">
+  <h2>Your accounts</h2>
+  <p>Some apps have their own way back into your account if the stick is lost.
+  Keep those safe <strong>somewhere other than the stick</strong>, such as on paper
+  at home:</p>
+  <ul>
+    <li><strong>Proton</strong> (Mail, Pass, VPN): your <strong>recovery phrase</strong>.</li>
+    <li><strong>Element</strong>: your <strong>Security Key</strong> (also called the
+    recovery key), which unlocks your old messages on a new device.</li>
+    <li><strong>Signal</strong>: Flint is a "linked device" of your phone. If the
+    stick is lost, open Signal on your phone, go to <strong>Settings &gt; Linked
+    devices</strong>, and remove the lost computer.</li>
+  </ul>
+  <p>If the stick is lost, also change the passwords of accounts that were signed
+  in on it, starting with email.</p>
+</section>
+
+<section id="privacy">
+  <h2>Privacy</h2>
+  <p>Flint keeps quiet on its own: no advertising ID, no usage reports to Flint,
+  KDE or Debian, a different made-up network address on each Wi-Fi, and Brave
+  Origin as the browser. You don't need to set anything.</p>
+  <ul>
+    <li>When you join a network, Flint checks once with a Debian server whether
+    it needs a sign-in page. Debian learns only that a Debian system is online.</li>
+    <li><strong>Proton Mail</strong> sends crash reports and usage statistics to
+    Proton. To stop the usage statistics for all Proton apps, sign in on Proton's
+    website and switch off <strong>Settings &gt; All settings &gt; Security and
+    privacy &gt; Privacy and data collection &gt; Collect usage diagnostics</strong>.</li>
+  </ul>
+</section>
+
+<section id="limits">
+  <h2>What Flint protects, and what it can't</h2>
+  <div class="note">When Flint is shut down, its encryption protects your files from
+  someone who finds the stick. Use it on computers you trust. If someone may have
+  altered the stick, leave it locked and use your spare. Flint leaves the
+  computer's drives alone; the computer, its firmware and the network may still
+  record that it was used.</div>
+  <ul>
+    <li>A computer with hidden spying software could see your password as you type it.</li>
+    <li>Flint doesn't make you anonymous online. The network can see which websites
+    you contact; a VPN hides that from the network, not from the VPN.</li>
+    <li>Pulling the stick out while Flint runs can lose recent work (see
+    <a href="#stick">above</a>). Backups are what protect against a lost or broken
+    stick.</li>
+  </ul>
+</section>
+
+<section id="secure-boot">
+  <h2>When a computer won't start Flint</h2>
+  <ul>
+    <li><strong>The computer starts Windows instead:</strong> restart and press the
+    start-up menu key (often <kbd>F12</kbd>, <kbd>F11</kbd>, <kbd>F9</kbd> or
+    <kbd>Esc</kbd>) as soon as it switches on, then choose the USB stick.</li>
+    <li><strong>"Security Policy Violation"</strong> or a similar Secure Boot
+    message: this computer has blocked an older version of Flint's start-up files.
+    Start Flint on another computer and update it, or start from your spare.
+    As a last resort, Secure Boot can be switched off in the computer's settings
+    for one start, to update Flint.</li>
+    <li><strong>Before changing any setting on a Windows computer</strong> (Secure
+    Boot, start-up order): Windows may then ask for its <strong>BitLocker recovery
+    key</strong> the next time it starts. Make sure the computer's owner has that
+    key first (it's usually in their Microsoft account, at
+    <strong>aka.ms/myrecoverykey</strong>). If it isn't your computer, ask before
+    changing anything.</li>
+    <li><strong>The keyboard doesn't work at the password prompt:</strong> try a USB
+    keyboard, or another USB port.</li>
+  </ul>
+</section>
+
+<section id="stuck">
+  <h2>Stuck?</h2>
+  <ul>
+    <li><strong>An app has frozen:</strong> press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>
+    to open Task Manager, select the app, and end it.</li>
+    <li><strong>Something behaves oddly:</strong> restart (Start &gt; Restart). It
+    fixes most things.</li>
+    <li><strong>It started after an update:</strong> choose <strong>Undo the last
+    update</strong> in the Start menu.</li>
+    <li><strong>Flint won't start at all, or the stick is lost or broken:</strong>
+    start from your spare stick. It has your files up to your last backup, and it
+    can check and repair the main stick.</li>
+    <li>Still stuck? Note what you were doing and what the screen said (a photo with
+    your phone is perfect), then ask someone you trust who knows computers.</li>
+  </ul>
+</section>
+
+<section id="support">
+  <h2>How long Flint gets updates</h2>
+  <p>Flint is built on Debian 13. It gets security updates until
+  <strong>9 August 2028</strong>, and fixes for the most important problems until
+  30 June 2030. Before then, Flint moves to the next version of Debian.</p>
+</section>
+
+<footer>Flint (based on Debian 13). This page works without the internet.</footer>
+
+</main>
+</body>
+</html>

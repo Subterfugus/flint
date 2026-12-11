@@ -1,0 +1,285 @@
+# Plain app names (decision J5), used by /usr/lib/flint/rename-apps.
+#
+# One block per app, by its .desktop file name:
+#   Name=          the plain name, in English
+#   Name[LANG]=    the plain name in another language. Languages not listed
+#                  here keep the app's own translation; with
+#                  "Fallback=GenericName", its translated description instead
+#                  (for apps whose own name is a brand, like Dolphin).
+#                  English variants (en_GB...) always get Name=.
+#   Keywords=      extra search words, usually what Windows calls it. The old
+#                  name is added by itself.
+#
+# Brand names (Brave, LibreOffice, VLC, Signal, Element, Proton) are kept, so
+# they are not in this list. To change a name, edit this file in the Flint
+# repo (packages/flint-desktop/root/usr/share/flint/app-names).
+
+[org.kde.discover.desktop]
+Name=App Store
+Fallback=GenericName
+Keywords=Store;Microsoft Store;Install;Programs;Software;Updates;
+Name[de]=App Store
+Name[fr]=Boutique d'applications
+Name[es]=Tienda de aplicaciones
+Name[pt]=Loja de aplicações
+Name[pt_BR]=Loja de aplicativos
+Name[nl]=App Store
+Name[pl]=Sklep z aplikacjami
+Name[sv]=Appbutik
+Name[ru]=Магазин приложений
+Name[uk]=Магазин програм
+Name[tr]=Uygulama Mağazası
+Name[ja]=アプリストア
+Name[ko]=앱 스토어
+Name[zh_CN]=应用商店
+Name[zh_TW]=應用程式商店
+
+[org.kde.dolphin.desktop]
+Name=Files
+Fallback=GenericName
+Keywords=Explorer;File Explorer;This PC;My Computer;Folders;
+Name[de]=Dateien
+Name[fr]=Fichiers
+Name[es]=Archivos
+Name[it]=File
+Name[pt]=Ficheiros
+Name[pt_BR]=Arquivos
+Name[nl]=Bestanden
+Name[pl]=Pliki
+Name[sv]=Filer
+Name[ru]=Файлы
+Name[uk]=Файли
+Name[tr]=Dosyalar
+Name[ja]=ファイル
+Name[ko]=파일
+Name[zh_CN]=文件
+Name[zh_TW]=檔案
+
+[systemsettings.desktop]
+Name=Settings
+Keywords=Control Panel;Preferences;Options;
+Name[de]=Einstellungen
+Name[fr]=Paramètres
+Name[es]=Configuración
+Name[it]=Impostazioni
+Name[pt]=Definições
+Name[pt_BR]=Configurações
+Name[nl]=Instellingen
+Name[pl]=Ustawienia
+Name[sv]=Inställningar
+Name[ru]=Параметры
+Name[uk]=Параметри
+Name[tr]=Ayarlar
+Name[ja]=設定
+Name[ko]=설정
+Name[zh_CN]=设置
+Name[zh_TW]=設定
+
+[org.kde.plasma-systemmonitor.desktop]
+Name=Task Manager
+Keywords=Task Manager;Processes;End task;Not responding;Frozen;
+Name[de]=Task-Manager
+Name[fr]=Gestionnaire des tâches
+Name[es]=Administrador de tareas
+Name[it]=Gestione attività
+Name[pt]=Gestor de tarefas
+Name[pt_BR]=Gerenciador de tarefas
+Name[nl]=Taakbeheer
+Name[pl]=Menedżer zadań
+Name[sv]=Aktivitetshanteraren
+Name[ru]=Диспетчер задач
+Name[uk]=Диспетчер завдань
+Name[tr]=Görev Yöneticisi
+Name[ja]=タスク マネージャー
+Name[ko]=작업 관리자
+Name[zh_CN]=任务管理器
+Name[zh_TW]=工作管理員
+
+[org.kde.gwenview.desktop]
+Name=Photos
+Fallback=GenericName
+Keywords=Pictures;Images;Photo viewer;
+Name[de]=Fotos
+Name[fr]=Photos
+Name[es]=Fotos
+Name[it]=Foto
+Name[pt]=Fotografias
+Name[pt_BR]=Fotos
+Name[nl]=Foto's
+Name[pl]=Zdjęcia
+Name[sv]=Foton
+Name[ru]=Фотографии
+Name[uk]=Фотографії
+Name[tr]=Fotoğraflar
+Name[ja]=フォト
+Name[ko]=사진
+Name[zh_CN]=照片
+Name[zh_TW]=相片
+
+[org.kde.elisa.desktop]
+Name=Music
+Fallback=GenericName
+Keywords=Media Player;Groove;Songs;Albums;
+Name[de]=Musik
+Name[fr]=Musique
+Name[es]=Música
+Name[it]=Musica
+Name[pt]=Música
+Name[pt_BR]=Música
+Name[nl]=Muziek
+Name[pl]=Muzyka
+Name[sv]=Musik
+Name[ru]=Музыка
+Name[uk]=Музика
+Name[tr]=Müzik
+Name[ja]=ミュージック
+Name[ko]=음악
+Name[zh_CN]=音乐
+Name[zh_TW]=音樂
+
+[org.kde.okular.desktop]
+Name=PDF Viewer
+Fallback=GenericName
+Keywords=PDF;Acrobat;Adobe Reader;Documents;
+Name[de]=PDF-Anzeige
+Name[fr]=Lecteur PDF
+Name[es]=Visor de PDF
+Name[it]=Visualizzatore PDF
+Name[pt]=Visualizador de PDF
+Name[pt_BR]=Visualizador de PDF
+Name[nl]=PDF-viewer
+Name[pl]=Przeglądarka PDF
+Name[sv]=PDF-läsare
+Name[ru]=Просмотр PDF
+Name[uk]=Переглядач PDF
+Name[tr]=PDF Görüntüleyici
+Name[ja]=PDF ビューアー
+Name[ko]=PDF 뷰어
+Name[zh_CN]=PDF 阅读器
+Name[zh_TW]=PDF 檢視器
+
+[org.kde.ark.desktop]
+Name=Archive Manager
+Fallback=GenericName
+Keywords=Zip;Unzip;Extract;Compress;7-Zip;WinRAR;RAR;
+Name[de]=Archivverwaltung
+Name[fr]=Gestionnaire d'archives
+Name[es]=Gestor de archivos comprimidos
+Name[it]=Gestore archivi
+Name[pt]=Gestor de arquivos
+Name[pt_BR]=Gerenciador de arquivos compactados
+Name[nl]=Archiefbeheer
+Name[pl]=Menedżer archiwów
+Name[sv]=Arkivhanterare
+Name[ru]=Архиватор
+Name[uk]=Архіватор
+Name[tr]=Arşiv Yöneticisi
+Name[ja]=アーカイブ マネージャー
+Name[ko]=압축 파일 관리자
+Name[zh_CN]=压缩文件管理器
+Name[zh_TW]=壓縮檔管理員
+
+[org.kde.kwrite.desktop]
+Name=Text Editor
+Fallback=GenericName
+Keywords=Notepad;Text;Editor;
+Name[de]=Texteditor
+Name[fr]=Éditeur de texte
+Name[es]=Editor de texto
+Name[it]=Editor di testo
+Name[pt]=Editor de texto
+Name[pt_BR]=Editor de texto
+Name[nl]=Teksteditor
+Name[pl]=Edytor tekstu
+Name[sv]=Textredigerare
+Name[ru]=Текстовый редактор
+Name[uk]=Текстовий редактор
+Name[tr]=Metin Düzenleyici
+Name[ja]=テキスト エディター
+Name[ko]=텍스트 편집기
+Name[zh_CN]=文本编辑器
+Name[zh_TW]=文字編輯器
+
+[org.kde.kcalc.desktop]
+Name=Calculator
+Fallback=GenericName
+Keywords=Calculator;Maths;Math;
+Name[de]=Rechner
+Name[fr]=Calculatrice
+Name[es]=Calculadora
+Name[it]=Calcolatrice
+Name[pt]=Calculadora
+Name[pt_BR]=Calculadora
+Name[nl]=Rekenmachine
+Name[pl]=Kalkulator
+Name[sv]=Kalkylator
+Name[ru]=Калькулятор
+Name[uk]=Калькулятор
+Name[tr]=Hesap Makinesi
+Name[ja]=電卓
+Name[ko]=계산기
+Name[zh_CN]=计算器
+Name[zh_TW]=計算機
+
+[org.kde.kolourpaint.desktop]
+Name=Paint
+Fallback=GenericName
+Keywords=MS Paint;Draw;Drawing;
+Name[de]=Paint
+Name[fr]=Paint
+Name[es]=Paint
+Name[it]=Paint
+Name[pt]=Paint
+Name[pt_BR]=Paint
+Name[nl]=Paint
+Name[pl]=Paint
+Name[sv]=Paint
+Name[ru]=Paint
+Name[uk]=Paint
+Name[tr]=Paint
+Name[ja]=ペイント
+Name[ko]=그림판
+Name[zh_CN]=画图
+Name[zh_TW]=小畫家
+
+[org.kde.spectacle.desktop]
+Name=Screenshot
+Fallback=GenericName
+Keywords=Snipping Tool;Snip;Print Screen;Screen recording;Record screen;
+Name[de]=Bildschirmfoto
+Name[fr]=Capture d'écran
+Name[es]=Captura de pantalla
+Name[it]=Cattura schermo
+Name[pt]=Captura de ecrã
+Name[pt_BR]=Captura de tela
+Name[nl]=Schermafbeelding
+Name[pl]=Zrzut ekranu
+Name[sv]=Skärmbild
+Name[ru]=Снимок экрана
+Name[uk]=Знімок екрана
+Name[tr]=Ekran Görüntüsü
+Name[ja]=スクリーンショット
+Name[ko]=스크린샷
+Name[zh_CN]=截图
+Name[zh_TW]=螢幕擷取
+
+[org.kde.skanlite.desktop]
+Name=Scanner
+Fallback=GenericName
+Keywords=Scan;Windows Fax and Scan;Scanner;
+Name[de]=Scanner
+Name[fr]=Scanner
+Name[es]=Escáner
+Name[it]=Scanner
+Name[pt]=Digitalizador
+Name[pt_BR]=Scanner
+Name[nl]=Scanner
+Name[pl]=Skaner
+Name[sv]=Skanner
+Name[ru]=Сканер
+Name[uk]=Сканер
+Name[tr]=Belge Tarayıcı
+Name[ja]=スキャナー
+Name[ko]=스캐너
+Name[zh_CN]=扫描仪
+Name[zh_TW]=掃描器

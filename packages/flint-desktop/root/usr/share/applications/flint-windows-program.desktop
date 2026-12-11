@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Opens Windows programs (.exe, .msi): a plain explanation that they don't
+# run on Flint, and a button that searches the App Store (decision J6).
+# /etc/xdg/mimeapps.list (flint-apps) makes this the default for these files.
+Type=Application
+Name=Windows program
+Comment=Explains that Windows programs don't run on Flint
+Icon=application-x-ms-dos-executable
+Exec=/usr/lib/flint/windows-program %f
+NoDisplay=true
+Terminal=false
+MimeType=application/x-msdownload;application/x-dosexec;application/x-ms-ne-executable;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-dos-executable;

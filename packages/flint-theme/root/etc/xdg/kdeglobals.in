@@ -34,3 +34,61 @@ activeFont=Noto Sans,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1
 [Icons]
 # Breeze icons, in their light-on-dark version to match Flint Dark.
 Theme=breeze-dark
+
+# ---- What Settings shows (decisions K3, K4; owned by flint-desktop's task) ----
+# Pages hidden from Settings (and from its search): jargon, broken, or able to
+# undo Flint's setup. The names are the pages' plugin ids, without ".desktop"
+# (KDE's "kiosk" keys). Light/dark stays in Settings > Quick Settings, which
+# offers only Flint Light and Flint Dark (DefaultLight/DarkLookAndFeel above).
+[KDE Control Module Restrictions]
+# Users: changing the password there would split the start-up password from
+# the account password. Flint's own "Password" page replaces it.
+kcm_users=false
+# Login Screen: can switch off Flint's sign-in screen.
+kcm_sddm=false
+# Firewall: Flint's firewall is set up already and has no settings to change.
+kcm_firewall=false
+# Theme pages that would replace Flint's look with KDE's stock ones.
+kcm_lookandfeel=false
+kcm_desktoptheme=false
+kcm_splashscreen=false
+kcm_style=false
+kcm_kwindecoration=false
+kcm_breezedecoration=false
+kcm_colors=false
+# Pages for developers and experts; several can break the desktop.
+kcm_kded=false
+kcm_qtquicksettings=false
+kcm_kwinxwayland=false
+kcm_kwin_scripts=false
+kcm_kwinrules=false
+kcm_kwin_effects=false
+kcm_kwintabbox=false
+kcm_kwinoptions=false
+kcm_activities=false
+kcm_krunnersettings=false
+kcm_plasmasearch=false
+kcm_smserver=false
+kcm_solid_actions=false
+kcm_desktoppaths=false
+kcm_netpref=false
+kcm_webshortcuts=false
+# User Feedback: KDE's usage reports are off and stay off.
+kcm_feedback=false
+# Gamma (monitor calibration) and Kamera (old cameras work without it).
+kcm_kgamma=false
+kcm_kamera=false
+# KDE Wallet: Flint unlocks the password wallet by itself (its manager app is
+# hidden from the Start menu for the same reason).
+kcm_kwallet5=false
+
+# ---- Actions taken away (decisions K1, K7) -------------------------------------
+[KDE Action Restrictions]
+# "Switch user" and "New session" mean nothing with one person per stick.
+action/switch_user=false
+action/start_new_session=false
+# Files' "Open Terminal" (Shift+F4), "Open Terminal Here" and the terminal
+# panel (F4). Konsole itself stays installed: Ctrl+Alt+T for a helper.
+action/open_terminal=false
+action/open_terminal_here=false
+action/show_terminal_panel=false

@@ -1,0 +1,12 @@
+[Desktop Entry]
+# The tray's Disks & Devices pop-up (it opens when a drive is plugged in):
+# "Format drive..." next to "Open with File Manager" (decision K5). Flint's
+# own stick and the PC's disks are never listed there (flint-hostguard).
+X-KDE-Solid-Predicate=[ StorageVolume.ignored == false AND StorageVolume.usage == 'FileSystem' ]
+Type=Service
+Actions=format;
+
+[Desktop Action format]
+Name=Format drive…
+Exec=/usr/lib/flint/format-drive %d
+Icon=drive-removable-media

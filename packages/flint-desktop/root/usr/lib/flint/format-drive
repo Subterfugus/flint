@@ -1,0 +1,315 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/format-drive: erase and format a USB drive or SD card, like
+#  Windows' "Format..." (decision K5; from the flint-desktop package).
+#
+#  Started from:
+#    - Files: right-click a drive's folder > "Format drive..."
+#      (/usr/share/kio/servicemenus/flint-format-drive.desktop; gets a path)
+#    - the tray's Disks & Devices pop-up when a drive is plugged in
+#      (/usr/share/solid/actions/flint-format-drive.desktop; gets /dev/sdX1)
+#
+#  It asks three short questions (format, name, "erase everything?"), then
+#  gives the whole drive one new partition, formatted exFAT (the default:
+#  works on Windows, Mac and most TVs) or FAT32 (older devices), through
+#  udisks over D-Bus. udisks and the permissions system (polkit) decide
+#  whether this user may do it; no command line is ever shown.
+#
+#  Only removable drives (USB, SD cards) are offered. Flint's own stick and
+#  the PC's own disks are refused here, and also by flint-hostguard's polkit
+#  rules, whatever this script does.
+#
+#  For tests:  format-drive --list         the drives it would offer
+#              format-drive --check PATH   which drive PATH is on, and
+#                                          whether it may be formatted
+# =============================================================================
+import os
+import subprocess
+import sys
+
+import dbus
+
+UD = "org.freedesktop.UDisks2"
+UD_PATH = "/org/freedesktop/UDisks2"
+BLOCK = UD + ".Block"
+DRIVE = UD + ".Drive"
+PART = UD + ".Partition"
+FS = UD + ".Filesystem"
+TABLE = UD + ".PartitionTable"
+LONG = 600  # seconds; formatting a slow, large card can take a while
+TITLE = "Format a drive"
+
+
+def text(value):
+    """udisks byte arrays (device names, mount points) -> str."""
+    if isinstance(value, dbus.Array):
+        return bytes(int(b) for b in value).rstrip(b"\0").decode("utf-8", "replace")
+    return str(value)
+
+
+def human_size(n):
+    """Sizes the way the box and Windows' Format say them: 16 GB, 512 MB."""
+    for unit, size in (("TB", 1e12), ("GB", 1e9), ("MB", 1e6)):
+        if n >= size:
+            value = f"{n / size:.1f}".removesuffix(".0")
+            return f"{value} {unit}"
+    return f"{n} bytes"
+
+
+def kdialog(*args):
+    """Run kdialog; returns (ok, output). ok is False on Cancel/No."""
+    r = subprocess.run(["kdialog", "--title", TITLE, *args], capture_output=True, text=True)
+    return r.returncode == 0, r.stdout.strip()
+
+
+def tell(message, error=False):
+    kdialog("--error" if error else "--msgbox", message)
+
+
+def own_disks():
+    """Kernel names of the disk(s) Flint itself runs from (never offered)."""
+    disks = set()
+    for target in ("/", "/boot", "/boot/efi", "/home"):
+        src = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "--target", target],
+                             capture_output=True, text=True).stdout.strip().split("[")[0]
+        if not src:
+            continue
+        out = subprocess.run(["lsblk", "-s", "-n", "-r", "-o", "NAME,TYPE", src],
+                             capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            name, _, kind = line.partition(" ")
+            if kind == "disk":
+                disks.add(name)
+    return disks
+
+
+class UDisks:
+    def __init__(self):
+        self.bus = dbus.SystemBus()
+        manager = self.bus.get_object(UD, UD_PATH)
+        self.objects = dbus.Interface(manager, "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
+
+    def iface(self, path, name):
+        return dbus.Interface(self.bus.get_object(UD, path), name)
+
+    def blocks(self):
+        for path, ifaces in self.objects.items():
+            if BLOCK in ifaces:
+                yield str(path), ifaces
+
+    def block_for_device(self, dev):
+        dev = os.path.realpath(dev)
+        for path, ifaces in self.blocks():
+            if text(ifaces[BLOCK]["Device"]) == dev:
+                return path
+        return None
+
+    def whole_disk(self, drive):
+        """The block device of the whole drive (not a partition)."""
+        for path, ifaces in self.blocks():
+            if str(ifaces[BLOCK]["Drive"]) == drive and PART not in ifaces:
+                return path
+        return None
+
+    def drives(self):
+        """Every drive that may be formatted, as dicts."""
+        own = own_disks()
+        out = []
+        for path, ifaces in self.objects.items():
+            if DRIVE not in ifaces:
+                continue
+            d = ifaces[DRIVE]
+            disk = self.whole_disk(str(path))
+            if not disk:
+                continue
+            b = self.objects[disk][BLOCK]
+            kname = os.path.basename(text(b["Device"]))
+            bus = str(d["ConnectionBus"])
+            removable = bool(d["Removable"]) or bool(d["MediaRemovable"]) or bus in ("usb", "sdio")
+            info = {
+                "drive": str(path), "disk": disk, "device": text(b["Device"]), "kname": kname,
+                "size": int(d["Size"]) or int(b["Size"]), "bus": bus or "?",
+                "model": " ".join(x for x in (str(d["Vendor"]).strip(), str(d["Model"]).strip()) if x),
+                "label": self.label(str(path)), "ok": True, "why": "",
+            }
+            if kname in own:
+                info.update(ok=False, why="Flint runs from this drive")
+            elif bool(b["HintIgnore"]) or bool(b["HintSystem"]) and not removable:
+                info.update(ok=False, why="it is one of the computer's own disks")
+            elif not removable:
+                info.update(ok=False, why="it isn't a USB drive or SD card")
+            elif info["size"] == 0:
+                info.update(ok=False, why="there is no card in it")
+            out.append(info)
+        return out
+
+    def label(self, drive):
+        for path, ifaces in self.blocks():
+            if str(ifaces[BLOCK]["Drive"]) == drive and str(ifaces[BLOCK]["IdLabel"]):
+                return str(ifaces[BLOCK]["IdLabel"])
+        return ""
+
+    def drive_of(self, where):
+        """The drive a path, or a /dev node, is on (dict), or None."""
+        if where.startswith("/dev/"):
+            block = self.block_for_device(where)
+        else:
+            src = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "--target", where],
+                                 capture_output=True, text=True).stdout.strip().split("[")[0]
+            block = self.block_for_device(src) if src.startswith("/dev/") else None
+        if not block:
+            return None
+        # An unlocked encrypted drive: its files are on /dev/mapper/..., which
+        # belongs to no drive; the drive is the one under it.
+        backing = str(self.objects[block][BLOCK]["CryptoBackingDevice"])
+        if str(self.objects[block][BLOCK]["Drive"]) == "/" and backing in self.objects:
+            block = backing
+        drive = str(self.objects[block][BLOCK]["Drive"])
+        for info in self.drives():
+            if info["drive"] == drive:
+                return info
+        return {"ok": False, "why": "Flint runs from this drive", "model": "", "label": "",
+                "size": 0, "device": where}
+
+    def format(self, info, fstype, label):
+        disk = info["disk"]
+        # A new, empty partition table (the kind every PC, Mac, camera and TV
+        # reads). "tear-down" first closes (unmounts) everything on the drive.
+        self.iface(disk, BLOCK).Format("dos", {"tear-down": True, "erase": ""}, timeout=LONG)
+        if fstype == "exfat":
+            ptype, options = "0x07", {"label": label}
+        else:
+            ptype, options = "0x0c", {"label": label, "mkfs-args": dbus.Array(["-F", "32"], signature="s")}
+        part = self.iface(disk, TABLE).CreatePartitionAndFormat(
+            dbus.UInt64(1024 * 1024), dbus.UInt64(0), ptype, "", {}, fstype, options, timeout=LONG)
+        # Open it again, so it is right back in Files.
+        try:
+            return text(self.iface(part, FS).Mount({}, timeout=60))
+        except dbus.DBusException:
+            return ""
+
+
+def describe(info):
+    name = f"“{info['label']}”" if info["label"] else (info["model"] or "this drive")
+    kind = "SD card" if info["bus"] == "sdio" else "USB drive"
+    return name, f"{name} ({human_size(info['size'])} {kind})"
+
+
+def plain_error(e):
+    msg = e.get_dbus_message() or str(e)
+    name = e.get_dbus_name() or ""
+    if "NotAuthorized" in name:
+        return "Flint isn't allowed to change this drive."
+    if "busy" in msg.lower() or "DeviceBusy" in name:
+        return "The drive is still in use. Close any files or windows that use it, then try again."
+    if "Cancelled" in name:
+        return ""
+    return f"The drive could not be formatted. It may be damaged or write-protected (check for a small lock switch on SD cards).\n\nDetails: {msg}"
+
+
+def main(argv):
+    try:
+        ud = UDisks()
+    except dbus.DBusException as e:
+        print(f"format-drive: udisks isn't available: {e}", file=sys.stderr)
+        tell("Flint can't reach its disk service right now. Restart the computer and try again.", True)
+        return 1
+
+    if argv[:1] == ["--list"]:
+        for d in ud.drives():
+            state = "offered" if d["ok"] else f"refused ({d['why']})"
+            print(f"{d['device']}\t{d['bus']}\t{d['size']}\t{d['model'] or '-'}\t{d['label'] or '-'}\t{state}")
+        return 0
+    if argv[:1] == ["--check"] and len(argv) == 2:
+        d = ud.drive_of(argv[1])
+        if not d:
+            print(f"{argv[1]}: not on any drive udisks knows")
+            return 1
+        print(f"{argv[1]}: {d['device']} {'may be formatted' if d['ok'] else 'refused: ' + d['why']}")
+        return 0 if d["ok"] else 1
+
+    # Which drive?
+    if argv:
+        info = ud.drive_of(argv[0])
+        place = os.path.basename(argv[0].rstrip("/")) or argv[0]
+        if not info:
+            tell(f"“{place}” isn't on a USB drive or SD card. Only USB drives and SD cards can be formatted.")
+            return 1
+        if not info["ok"]:
+            if info["why"] == "Flint runs from this drive":
+                tell(f"“{place}” is on Flint's own stick, which can't be formatted.\n\n"
+                     "To format a USB drive or SD card, open it in Files, then right-click inside it.")
+            else:
+                tell(f"This drive can't be formatted: {info['why']}.\n\nOnly USB drives and SD cards can be formatted.")
+            return 1
+    else:
+        offered = [d for d in ud.drives() if d["ok"]]
+        if not offered:
+            tell("Plug in the USB drive or SD card you want to format, then try again.")
+            return 1
+        if len(offered) == 1:
+            info = offered[0]
+        else:
+            items = []
+            for i, d in enumerate(offered):
+                items += [str(i), describe(d)[1], "on" if i == 0 else "off"]
+            ok, pick = kdialog("--radiolist", "Which drive do you want to format?", *items)
+            if not ok or not pick:
+                return 0
+            info = offered[int(pick)]
+
+    name, long_name = describe(info)
+
+    ok, fstype = kdialog(
+        "--radiolist", f"Format {long_name}.\n\nChoose how it should be formatted:",
+        "exfat", "exFAT: works on Windows, Mac and most TVs (recommended)", "on",
+        "vfat", "FAT32: for older devices such as car radios and cameras (files up to 4 GB)", "off")
+    if not ok or fstype not in ("exfat", "vfat"):
+        return 0
+
+    limit = 15 if fstype == "exfat" else 11
+    default = (info["label"] or "USB DRIVE")[:limit]
+    while True:
+        ok, label = kdialog("--inputbox", f"Give the drive a name (up to {limit} letters):", default)
+        if not ok:
+            return 0
+        label = " ".join(label.split())
+        if fstype == "vfat":
+            label = label.upper()
+            bad = set('"*/:<>?\\|+,.;=[]')
+            if any(c in bad for c in label) or not label.isascii():
+                kdialog("--sorry", "FAT32 names can only use plain letters, numbers, spaces and - _ ! # $ % & ' ( ) @ ^ ` { } ~")
+                default = label[:limit]
+                continue
+        if len(label) > limit:
+            kdialog("--sorry", f"That name is too long. Use at most {limit} letters.")
+            default = label[:limit]
+            continue
+        break
+
+    ok, _ = kdialog(
+        "--warningcontinuecancel",
+        f"Everything on {long_name} will be erased.\n\nThis can't be undone.",
+        "--continue-label", "Erase and format")
+    if not ok:
+        return 0
+
+    # A small "please wait" window while udisks works.
+    wait = subprocess.Popen(["kdialog", "--title", TITLE, "--passivepopup",
+                             f"Formatting {name}… Don't unplug it.", "120"])
+    try:
+        ud.format(info, fstype, label)
+    except dbus.DBusException as e:
+        wait.terminate()
+        message = plain_error(e)
+        print(f"format-drive: {e.get_dbus_name()}: {e.get_dbus_message()}", file=sys.stderr)
+        if message:
+            tell(message, True)
+        return 1
+    wait.terminate()
+    tell(f"Done. “{label}” is ready to use.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

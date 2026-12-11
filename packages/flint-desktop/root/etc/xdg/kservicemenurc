@@ -1,0 +1,7 @@
+# /etc/xdg/kservicemenurc: extra entries in Files' right-click menu
+# (from the flint-desktop package). Users' own choices (Files > Configure >
+# Context Menu) go to ~/.config/kservicemenurc and win over this file.
+
+[Show]
+# "Run In Konsole" on programs: no terminal in Files' menus (decision K1).
+runInKonsole=false

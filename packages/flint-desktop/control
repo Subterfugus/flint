@@ -8,9 +8,9 @@ Architecture: all
 Section: x11
 Priority: optional
 Maintainer: Flint <flint@localhost>
-Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs
+Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs, python3, python3-dbus, kdialog, udisks2, exfatprogs, dosfstools, util-linux, kde-cli-tools
 Recommends: dolphin, plasma-discover, systemsettings, plasma-systemmonitor
-Description: Flint's Windows 11 style desktop layout and behaviour
+Description: Flint's desktop layout and behaviour, easy for Windows users
  Sets up Plasma so it feels familiar to Windows 11 users, for every new user:
  .
   * one taskbar at the bottom with the Start button and app icons in the
@@ -19,4 +19,9 @@ Description: Flint's Windows 11 style desktop layout and behaviour
   * Windows keyboard shortcuts (Win+E Files, Win+I Settings, Win+L lock,
     Win+D desktop, Win+Tab all windows, Win+Up/Down, Ctrl+Shift+Esc...)
   * minimise, maximise and close on the right of every window
-  * friendlier app names: App Store, Files, Settings, Task Manager
+  * plain app names (App Store, Files, Settings, Task Manager, Photos,
+    Music, PDF Viewer, Text Editor...) in many languages; terminals and
+    expert tools hidden from the Start menu; expert Settings pages hidden
+  * Help ("Getting started with Flint") and a Wi-Fi sign-in page entry
+  * Format... for USB drives and SD cards, in Files and the tray
+  * a plain explanation when a Windows program (.exe, .msi) is opened

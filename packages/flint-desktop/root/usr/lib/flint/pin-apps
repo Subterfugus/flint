@@ -61,13 +61,22 @@ cp -a "$SRC/." "$TMP/"
 #         <default>preferred://browser,...</default>
 #     </entry>
 # Replace the <default> inside that entry, and only that one.
+# The same way, the buttons at the bottom of the Start menu default to Lock,
+# Sleep, Restart and Shut Down (decision K7): "systemFavorites" lists them and
+# "primaryActions" 2 means "show exactly that list". The taskbar layout sets
+# both for new users as well; these defaults also cover a Start menu added
+# by hand. (Only the favorites line is required; the others are best effort.)
 awk -v list="$LIST" '
-    /<entry name="favorites"/ { inside = 1 }
-    inside && /<default>/ {
+    /<entry name="favorites"/       { inside = "fav" }
+    /<entry name="systemFavorites"/ { inside = "sys" }
+    /<entry name="primaryActions"/  { inside = "pri" }
+    inside == "fav" && /<default>/ {
         sub(/<default>.*<\/default>/, "<default>" list "</default>")
         done = 1
     }
-    /<\/entry>/ { inside = 0 }
+    inside == "sys" && /<default>/ { sub(/<default>.*<\/default>/, "<default>lock-screen,suspend,reboot,shutdown</default>") }
+    inside == "pri" && /<default>/ { sub(/<default>.*<\/default>/, "<default>2</default>") }
+    /<\/entry>/ { inside = "" }
     { print }
     END { if (!done) exit 1 }
 ' "$SRC/contents/config/main.xml" > "$TMP/contents/config/main.xml" \
