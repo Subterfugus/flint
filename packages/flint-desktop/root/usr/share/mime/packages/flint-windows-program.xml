@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Flint's "Windows program" file type (decision J6; from flint-desktop).
+
+  Why: KDE treats .exe files (application/x-msdownload, a kind of
+  application/x-executable) as programs to run. It never asks which app
+  opens them; double-clicking one shows "Execute?" or a security error
+  instead of Flint's explanation. This type claims *.exe with a higher glob
+  weight than the standard one (50) and is not a kind of executable, so .exe
+  files open in their default app like any document:
+  /usr/share/applications/flint-windows-program.desktop, which explains that
+  Windows programs don't run on Flint. Files also shows "Windows program" as
+  the file's type. (.msi files are not executables to KDE, so their standard
+  type, application/x-msi, already reaches the explanation through
+  /etc/xdg/mimeapps.list.)
+
+  shared-mime-info's dpkg trigger rebuilds the type database when this file
+  is installed, changed or removed.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-flint-windows-program">
+    <comment>Windows program</comment>
+    <generic-icon name="application-x-executable"/>
+    <glob pattern="*.exe" weight="80"/>
+    <!-- Windows programs start with "MZ". Without this, the standard type's
+         own "MZ" rule wins when the file's contents are checked. Only for
+         files named *.exe: the glob above decides which files are looked at,
+         and a file without that name never gets this type from its contents
+         alone unless nothing else claims it. -->
+    <magic priority="80">
+      <match type="string" value="MZ" offset="0"/>
+    </magic>
+  </mime-type>
+</mime-info>

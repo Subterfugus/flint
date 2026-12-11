@@ -9,4 +9,4 @@ Icon=application-x-ms-dos-executable
 Exec=/usr/lib/flint/windows-program %f
 NoDisplay=true
 Terminal=false
-MimeType=application/x-msdownload;application/x-dosexec;application/x-ms-ne-executable;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-dos-executable;
+MimeType=application/x-flint-windows-program;application/x-msdownload;application/x-dosexec;application/x-ms-ne-executable;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-dos-executable;
