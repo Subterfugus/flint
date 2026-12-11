@@ -1,0 +1,27 @@
+# flint-privacy: Flint's invisible network and privacy defaults (SPEC.md
+# "Privacy defaults"). Every setting is a plain file under root/, with a
+# comment saying what it does and how to check it. TESTS.md lists the checks.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends +gitN.gHASH.)
+Package: flint-privacy
+Version: 1.0
+Architecture: all
+Section: net
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Depends: network-manager, network-manager-config-connectivity-debian, systemd-resolved, firewalld, systemd-timesyncd
+Description: Flint's invisible network and privacy defaults
+ Settings that make the stick hard to recognise or track on the networks it
+ joins, without getting in the way of hotel and café Wi-Fi, printing or
+ casting:
+ .
+  * a different hardware (MAC) address and DHCP identity on every network
+    (and the same one each time on that network), random addresses while
+    scanning for Wi-Fi, temporary IPv6 addresses, no computer name sent
+  * no name announcements on the network (LLMNR and mDNS replies off)
+  * a firewall that refuses incoming connections but lets printer and
+    Chromecast discovery replies in
+  * hotel and café sign-in pages pop up by themselves (connectivity check)
+  * Brave looks up web addresses encrypted, through Quad9
+  * no crash reports, crash dumps or "help improve KDE" feedback
+  * a small, two-week system log with less network history in it

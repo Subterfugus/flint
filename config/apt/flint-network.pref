@@ -1,0 +1,47 @@
+# Packages Flint must never install because they talk on the network
+# without being asked, or announce the machine (SPEC.md "Privacy defaults").
+# Pin-Priority -1 means "never". Installed as /etc/apt/preferences.d/flint-network.pref,
+# so this also holds for every later update.
+#
+# Every package here is only *recommended* by something Flint installs, so
+# blocking it removes nothing else. hooks/20-services.sh stops the build if
+# any of them is installed anyway.
+#
+# Check on a running stick:  apt-cache policy kdeconnect   ("Candidate: (none)")
+
+# KDE Connect (phone pairing). It starts at every login, listens on every
+# network (ports 1714-1764) and announces a device ID that never changes, so
+# any café or hotel network could recognise the stick on every visit. Flint
+# has no phone-pairing feature. (Audit 3, H2.)
+Package: kdeconnect
+Pin: release *
+Pin-Priority: -1
+
+# cups-browsed silently adds every printer any network advertises (a hotel's
+# twenty printers in every print dialog, and the path of the 2024 CUPS
+# attack). Without it, network printers are still found: the print dialog
+# lists them, and Settings > Printers > "Add printer" finds them, but only the
+# printers the user picks are added. (Audit 3, M2.)
+Package: cups-browsed
+Pin: release *
+Pin-Priority: -1
+
+# A mail server. Debian's "cron" recommends one so that system jobs can mail
+# root; a desktop never sends mail that way, and it would carry the build
+# PC's name in /etc/mailname. The other names are the alternatives apt would
+# otherwise pick instead once exim is blocked. (Audit 3, L3; audit 2, L3.)
+Package: exim4 exim4-base exim4-config exim4-daemon-light exim4-daemon-heavy bsd-mailx postfix nullmailer dma msmtp-mta sendmail-bin opensmtpd courier-mta
+Pin: release *
+Pin-Priority: -1
+
+# Debian's "popularity contest" sends a weekly list of installed packages to
+# Debian. SPEC.md: no telemetry.
+Package: popularity-contest
+Pin: release *
+Pin-Priority: -1
+
+# The firewall's own tray icon. SPEC.md: the firewall works without being
+# seen, so its icon never appears.
+Package: firewall-applet
+Pin: release *
+Pin-Priority: -1
