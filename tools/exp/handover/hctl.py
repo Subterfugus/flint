@@ -43,6 +43,20 @@ def _qmp_init_closing(self, mode):
 
 vmctl.QMP.__init__ = _qmp_init_closing
 
+
+def _qmp_close(self):
+    # vm-ctl.py's close() closes only the socket object; the makefile() file
+    # still references it, so the fd (and QEMU's one QMP client slot) stayed
+    # open until garbage collection, after every timed-out command.
+    for f in ("file", "sock"):
+        try:
+            getattr(self, f).close()
+        except Exception:
+            pass
+
+
+vmctl.QMP.close = _qmp_close
+
 # env.sh SPEED: (read B/s, write B/s, small-write IOPS, stall s, stall period s)
 SPEED = {"good-usb3": (150000000, 60000000, 0, 0, 0), "cheap-usb3": (80000000, 15000000, 0, 0, 0),
          "usb2": (35000000, 20000000, 0, 0, 0), "cheap-usb2": (25000000, 6000000, 0, 0, 0),
