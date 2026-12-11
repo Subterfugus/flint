@@ -1,0 +1,22 @@
+# Kernel, initramfs, bootloader and disk encryption.
+linux-image-amd64
+# dracut builds a generic initramfs that works on any PC (SPEC: "Initramfs").
+dracut
+# Unlocks the LUKS root inside the initramfs (rd.luks.uuid=...).
+systemd-cryptsetup
+cryptsetup
+btrfs-progs
+dosfstools
+e2fsprogs
+# UEFI: Microsoft-signed shim -> Debian-signed GRUB -> Debian-signed kernel,
+# so Secure Boot works with no setup.
+shim-signed
+grub-efi-amd64
+grub-efi-amd64-signed
+# Legacy BIOS: GRUB i386-pc modules (installed into the BIOS boot partition).
+grub-pc-bin
+# Boot splash.
+plymouth
+plymouth-themes
+# Compressed swap in RAM instead of swap on the stick.
+systemd-zram-generator

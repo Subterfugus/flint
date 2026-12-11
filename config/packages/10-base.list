@@ -1,0 +1,16 @@
+# Core system. One package per line; '#' starts a comment.
+systemd-sysv
+systemd-resolved
+dbus-user-session
+sudo
+locales
+tzdata
+keyboard-configuration
+console-setup
+ca-certificates
+debian-archive-keyring
+bash-completion
+less
+nano
+zstd
+network-manager

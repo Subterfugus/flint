@@ -1,0 +1,8 @@
+# KDE Plasma 6 desktop (apps, theming and the Windows-11 layout come in M2).
+kde-plasma-desktop
+sddm
+sddm-theme-breeze
+kwin-wayland
+plasma-nm
+pipewire-audio
+wireplumber

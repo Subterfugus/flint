@@ -1,0 +1,5 @@
+# Keep Linux line endings even if the repo is touched from Windows,
+# so shell scripts never break with "\r: command not found".
+* text=auto eol=lf
+*.key binary
+*.png binary

@@ -1,0 +1,19 @@
+# Firmware and CPU microcode so Wi-Fi, GPUs and sound work on most PCs.
+firmware-linux
+firmware-linux-nonfree
+firmware-misc-nonfree
+firmware-amd-graphics
+firmware-intel-graphics
+firmware-nvidia-graphics
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-brcm80211
+firmware-mediatek
+firmware-libertas
+firmware-intel-sound
+firmware-sof-signed
+firmware-cirrus
+bluez-firmware
+amd64-microcode
+intel-microcode

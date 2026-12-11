@@ -1,0 +1,20 @@
+# Answers to Debian's install-time questions (fed to debconf-set-selections).
+
+# --- GRUB: never touch the host PC's firmware boot entries --------------------
+# Every GRUB update also refreshes the removable-media copy (EFI/BOOT/BOOTX64.EFI),
+# which is what a USB stick boots from on any PC...
+grub-efi-amd64 grub2/force_efi_extra_removable boolean true
+# ...and never writes boot entries into the PC's NVRAM.
+grub-efi-amd64 grub2/update_nvram boolean false
+
+# --- Language, keyboard, time (the M4 setup wizard will let the user change these)
+locales locales/locales_to_be_generated multiselect en_US.UTF-8 UTF-8
+locales locales/default_environment_locale select en_US.UTF-8
+keyboard-configuration keyboard-configuration/layoutcode string us
+keyboard-configuration keyboard-configuration/xkb-keymap select us
+keyboard-configuration keyboard-configuration/model select Generic 105-key PC
+tzdata tzdata/Areas select Etc
+tzdata tzdata/Zones/Etc select UTC
+
+# --- Display manager ---------------------------------------------------------
+sddm shared/default-x-display-manager select sddm

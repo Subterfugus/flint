@@ -1,0 +1,14 @@
+# Packages Flint must never install (Pin-Priority -1 = "never").
+# Installed as /etc/apt/preferences.d/flint.pref, so this also holds for later updates.
+
+# os-prober scans the host PC's disks for other operating systems. Flint never
+# looks at host disks (see SPEC.md "Host disks: hands off").
+Package: os-prober
+Pin: release *
+Pin-Priority: -1
+
+# Flint uses dracut for its initramfs. initramfs-tools (and cryptsetup's hook
+# for it) would conflict with dracut.
+Package: initramfs-tools initramfs-tools-core cryptsetup-initramfs
+Pin: release *
+Pin-Priority: -1

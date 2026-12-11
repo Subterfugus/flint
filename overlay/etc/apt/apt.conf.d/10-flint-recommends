@@ -1,0 +1,2 @@
+// Install recommended packages, as Debian normally does (the desktop relies on it).
+APT::Install-Recommends "true";
