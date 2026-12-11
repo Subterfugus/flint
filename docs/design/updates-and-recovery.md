@@ -28,7 +28,7 @@ versions listed in section 13. Anything not confirmed from a source is marked
 > 2. **All one-time entries** (decisions D3) are listed in §7.3: `flint-setup`
 >    and `flint-proof` (handover), `flint-check` (password change),
 >    `flint-undo`, `flint-previous` and `flint-safe-graphics`. One mechanism:
->    `grub-reboot <id>`.
+>    `grub-reboot <id>`, always through the checked wrapper `boot-once` (§7.7).
 > 3. **Third failed start** (decisions D5): the default becomes
 >    `flint-previous` if `41_flint` emits it, otherwise `flint-safe-graphics`
 >    (from `research/hardware-compatibility.md` §1.5). One counter; HW's 30-s
@@ -43,8 +43,20 @@ versions listed in section 13. Anything not confirmed from a source is marked
 > 7. **Notices** U-1…U-15 go through `flint-health` (`clock-power-health.md`
 >    §4), the single notifier.
 > 8. §11.4's proposals are applied in the other documents. "Repair start-up
->    files" is not in v1 (decisions N6).
+>    files" from Windows is not in v1 (decisions N6); repairing a stick from
+>    its spare is (§16.4, task W4.4).
 > 9. Test IDs `T-Un` are now `UP-n`.
+>
+> **Changed after W0.2 and the gap analysis (2026-12-11).** §16 at the end
+> holds the full list; in short: every one-time start goes through
+> `/usr/lib/flint/boot-once`, which refuses an id missing from `grub.cfg`
+> (W0.2 Q7.2); the check entries use `tries=4`; W0.2 confirmed `grub-reboot`,
+> `save_env`, `load_env` and `smbios` in Debian's signed GRUB in all three
+> modes, and that a one-time entry is spent even after a power cut (HO-4,
+> PW-G1, HW-T3 passed as prototypes); the Secure Boot CA facts in §9.4 are
+> verified; a new kernel counts as *installed* after the soft restart and
+> *active* only after a full start (§16.2); a start-up file check (§16.3);
+> per-app update freshness (§16.5); new tests UP-23 to UP-27.
 
 ---
 
@@ -825,7 +837,7 @@ The same script runs in two places:
 - in the initramfs, from the start-up menu (the dracut module `91flint-undo`),
   where it runs from the *old* kernel's initramfs, independent of a possibly
   broken `@`;
-- from the start menu, as `grub-reboot flint-undo` followed by `systemctl
+- from the start menu, as `boot-once flint-undo` followed by `systemctl
   reboot`, so it uses the same initramfs path.
 
 ```sh
@@ -932,13 +944,13 @@ EOF
 `/var/lib/flint/kernel-ok` names an installed kernel other than the newest),
 and `FALLBACK=flint-safe-graphics` otherwise.
 
-**All Flint entries** (one list; every one-time start uses `grub-reboot <id>`):
+**All Flint entries** (one list; every one-time start uses `boot-once <id>`, §7.7):
 
 | ID | Emitted by | When | Adds to the normal command line |
 |---|---|---|---|
 | `flint-setup` | `05_flint` | handover phases `factory` … `proof-ok` | `rd.luks.key=U=/etc/flint/factory.key flint.setup=factory` |
-| `flint-proof` | `05_flint` | phase `proof-pending` | `tries=3` instead of `tries=0`, `flint.proof=handover` |
-| `flint-check` | `05_flint` | a password change is pending | `tries=3` instead of `tries=0`, `flint.proof=change flint.hint=changed`, `flint.kbd=<new>` if the layout changes |
+| `flint-proof` | `05_flint` | phase `proof-pending` | `tries=4` instead of `tries=0` (3 typed attempts; W0.2), `flint.proof=handover` |
+| `flint-check` | `05_flint` | a password change is pending | `tries=4` instead of `tries=0`, `flint.proof=change flint.hint=changed`, `flint.kbd=<new>` if the layout changes |
 | `flint-previous` | `41_flint` | `kernel-ok` differs from the newest kernel | `flint.fallback=1` |
 | `flint-undo` | `41_flint` | a usable update snapshot exists | `flint.undo=<name>` |
 | `flint-safe-graphics` | `41_flint` | always (shown as "Flint with basic graphics") | `nomodeset` (or `module_blacklist=nouveau` on a PC remembered as hybrid), `flint.safegfx=1`; `gfxpayload=keep` |
@@ -990,7 +1002,7 @@ snapshot is available (`flint-health` toggles `NoDisplay` in
 is asked). The script:
 
 1. shows a `kdialog` confirmation (U-9a);
-2. runs `grub-reboot flint-undo`;
+2. runs `boot-once flint-undo` (§7.7);
 3. runs `systemctl reboot`.
 
 ### 7.6 After an Undo: `flint-after-undo.service`
@@ -1011,6 +1023,27 @@ It runs at the next start, before the display manager, with
 6. sets the notice U-9 and removes the `undone` marker.
 
 ---
+
+### 7.7 `boot-once`: the only way to arm a one-time start (W0.2)
+
+`grub-reboot` accepts any string. If the id is missing from `grub.cfg` (for
+example `update-grub` ran before the state that makes `05_flint` emit it),
+GRUB silently starts the default. W0.2 hit exactly this: six "proof" starts
+were really factory-key starts. `/usr/lib/flint/boot-once <id>` (package
+`flint-boot`):
+
+1. takes the `flint-boot` lock;
+2. if `grep -q -- "--id $id" /boot/grub/grub.cfg` fails, runs the
+   `update-grub` wrapper once and checks again;
+3. if the id is still missing, exits 3 with "start-up entry <id> is missing"
+   and does **not** arm anything; the caller shows an error instead of
+   restarting;
+4. otherwise runs `grub-reboot "$id"` and checks `grub-editenv list` shows
+   `next_entry=$id`.
+
+Callers: the handover (`flint-proof`), Change password (`flint-check`), Undo
+(`flint-undo`). Nobody calls `grub-reboot` directly; a smoke check greps the
+Flint packages for it (UP-26).
 
 ## 8. Snapshot retention, space and battery
 
@@ -1143,20 +1176,22 @@ Flint stick. The U-11 text then says so honestly.
   run Update. `install-bootloader` installs the current shim and GRUB
   (Debian publishes them through stable updates), and the stick starts
   everywhere again.
-- **The USB Creator path.** The USB Creator design adds a **"Repair start-up
-  files"** action that writes the current signed shim, GRUB and stub to the
-  stick's ESP from Windows. This is proposed here for the USB Creator design (it
-  has no such action yet).
+- **The spare path** *(replaces the USB Creator proposal, decisions N6)*:
+  start from the spare, then Back up Flint's "Repair a Flint stick that won't
+  start" writes current start-up code to the main stick (§16.4).
 - **Wording.** The user guide and the "Security Policy Violation" page carry the
   wording in §10.3.
 - **L6.** Booting Flint's shim on a PC with an *older* `SbatLevel` raises that
   PC's level. This is inherent to shim and can't be avoided while keeping Secure
   Boot support. Document it in SPEC "Host disks: hands off" as the one known
   host change, and measure it in UP-15.
-- **The Microsoft 2023 CA.** The 2011 UEFI CA expired in June 2026. Existing
-  signatures still verify (UEFI doesn't check time), but some new PCs trust only
-  the 2023 CA. `install-bootloader` refuses to replace a 2023-signed shim with
-  one that lacks the 2023 signature (§5.1 step 4).
+- **The Microsoft 2023 CA** (verified 2026-12-11, §16.1). The 2011 UEFI CA
+  expired in June 2026. Existing signatures still verify (UEFI doesn't check
+  time), but some 2024+ PCs trust only the 2023 CA (Debian bug #1112197).
+  Debian 13.6 ships a shim signed with **both** CAs; shims Microsoft signs
+  from now on carry only the 2023 CA. `install-bootloader` refuses to replace
+  a 2023-signed shim with one that lacks the 2023 signature (§5.1 step 4),
+  and the build fails unless the shipped shim carries both (§16.1).
 
 ### 9.5 Updaters outside apt (I4)
 
@@ -1232,10 +1267,16 @@ here.
 ### 10.3 Help text (user guide and the "Security Policy Violation" page)
 
 > **"Security Policy Violation" when starting Flint.** This PC has blocked an
-> older part of Flint's start-up code. Your files are fine. Start Flint on
-> another computer (or on this one with Secure Boot turned off in its settings),
-> connect to the internet and install updates in Discover. Afterwards Flint
-> starts on this PC again. Or start from your spare Flint stick.
+> older part of Flint's start-up code, or its list of trusted makers is out of
+> date. Your files are fine. Start Flint on another computer, connect to the
+> internet and install updates; afterwards Flint starts on this PC again. Or
+> start from your spare Flint stick. If the PC is yours and runs Windows, let
+> Windows Update finish: it brings the PC's newer trust list.
+>
+> Turning Secure Boot off for one start also works, **but on a PC with
+> BitLocker, Windows then asks for its BitLocker recovery key** the next time
+> it starts, until Secure Boot is back on. Have that key ready (it's in the
+> owner's Microsoft account) and turn Secure Boot on again afterwards.
 
 > **Flint doesn't start after an update.** Restart and watch the menu that
 > appears for a few seconds. Choose "Undo the last update". Flint goes back to
@@ -1596,3 +1637,121 @@ Full design: `docs/design/updates-and-recovery.md`.
   revocation level (`SbatLevel`) is older than shim's raises it. This is inherent
   to shim. It can stop an outdated Linux on that PC from starting under Secure
   Boot."
+
+
+---
+
+## 16. Changes after W0.2 and the gap analysis (2026-12-11)
+
+Sources: `tools/exp/boot-unlock/RESULTS.md` (W0.2) and
+`docs/research/portable-os-gap-analysis.md`; decisions E9–E13 and D8–D9 in
+`docs/decisions.md`.
+
+### 16.1 Secure Boot certificates: what was verified and what Flint does
+
+Verified on 2026-12-11:
+- Microsoft's 2011 third-party UEFI CA expired on 26–27 June 2026. Firmware
+  doesn't check expiry, so binaries already signed with it keep starting
+  ([LWN](https://lwn.net/Articles/1079808/),
+  [Red Hat](https://developers.redhat.com/articles/2026/02/04/secure-boot-certificate-changes-2026-guidance-rhel-environments)).
+- Debian 13.6 (11 July 2026) updated `shim` and `shim-signed` "to ensure
+  Secure Boot compatibility with 2023 Microsoft UEFI CA"; Debian's wiki says
+  the trixie shim is the dual-signed 16.1 build, signed with both CAs
+  ([announcement](https://www.debian.org/News/2026/20260711),
+  [wiki](https://wiki.debian.org/SecureBoot/CAChanges)). W0.2's image had
+  `shim-signed 1.51~1+deb13u1`.
+- The next shim update can only be signed with the 2023 CA. It will then not
+  start on PCs whose db lacks the 2023 CA and that never got the update from
+  Windows Update or the maker (Debian wiki; Microsoft KB 5103014 says update
+  the firmware's db before the shim).
+- New PCs that trust only the 2023 CA refused older 2011-only shims (Debian
+  bug [#1112197](https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1112197)).
+
+What Flint does:
+- **Build check** (task W2.1, check in `tools/test/checks/3[5-9]-*`): the
+  removable `EFI/BOOT/BOOTX64.EFI` must carry two signatures, one chaining to
+  "Microsoft Corporation UEFI CA 2011" and one to "Microsoft UEFI CA 2023"
+  (`sbverify --list`), and its `.sbat` section is recorded in
+  `/etc/flint/build-info`.
+- **VM proof** (new experiment W0.7, then UP-23 as a permanent test): the
+  image starts under OVMF with (a) Microsoft 2011 + 2023 in db, (b) only 2011,
+  (c) only 2023, (d) Secure Boot off, and is refused with a dbx/`SbatLevel`
+  that revokes its shim. OVMF variable files are made with `virt-fw-vars`.
+- **When Debian ships a 2023-only shim**, Flint takes it (security fixes and
+  SBAT revocations come that way). `install-bootloader` then posts U-3 once:
+  "Flint's start-up code was updated. Very old PCs that haven't had Windows or
+  firmware updates may refuse it; see Help." Flint never writes the PC's db.
+- **Firmware variables:** read-only efivarfs starts only after shim has run;
+  shim's own `SbatLevel` write stays the one documented exception (H3).
+
+### 16.2 Installed versus active
+
+A soft restart after updates (decisions E2) runs the new user space on the old
+kernel. So:
+- The App Store's update history and `flint-health` say "A new start-up
+  version is installed. It will be used the next time you start the PC"
+  until `kernel-ok` (§4.2) names the newest kernel.
+- The newest pre-update snapshot and the previous kernel are never deleted
+  until the new kernel has had one good **full** start (`kernel-ok` equals the
+  newest kernel). Retention (§8.1) skips them; under space pressure it asks for
+  a full restart first (U-16, new: "Restart your PC to finish the update").
+- Shim, GRUB and initramfs changes count the same way.
+
+### 16.3 Start-up file check (decisions D8)
+
+The initramfs is outside Secure Boot's signature (decisions A3), and a signed
+unified kernel image is not achievable for a stick that must start on any PC
+without enrolling keys (decisions D8). v1 therefore detects, rather than
+prevents:
+- `install-bootloader` and the `dracut`/`update-grub` wrappers record SHA-256
+  sums of every file they write on the ESP and `/boot` in
+  `/var/lib/flint/boot-files.sha256` (inside the encryption).
+- `flint-boot-verify.service` (after the desktop starts, idle priority)
+  compares them. A mismatch posts U-17: "Flint's start-up files changed
+  outside Flint. If you didn't expect this, stop using this stick on unknown
+  computers, start from your spare and use Back up Flint → Repair."
+- Honest limit, said in Help: a skilled attacker who changes the initramfs can
+  also fake this check, because the check runs after that initramfs. It
+  catches damage and careless tampering. A trustworthy check runs from the
+  spare (§16.4).
+- Owner: `flint-boot` part 2 (task W3.1). Test UP-24.
+
+### 16.4 Rescue from the spare (decisions N6, changed)
+
+A spare made by Back up Flint has its own start-up chain, so it is the
+independent rescue medium the gap analysis asks for. From the spare, Back up
+Flint offers **"Check or repair another Flint stick"**:
+1. **Check:** unlock the other stick (pairing key or password), compare its
+   ESP and `/boot` against its own `boot-files.sha256`, and report. This check
+   is trustworthy because it runs on the spare's chain.
+2. **Repair start-up files:** mount the other stick's root read-write, and run
+   its own `update-grub`, `dracut` and `install-bootloader --self --force`
+   inside a chroot (its kernel and packages, not the spare's).
+3. **Copy my files to this spare first** if the stick shows read errors.
+Owner: task W4.4 (after W4.1). Tests BK-25 to BK-27 (broken ESP, missing
+initramfs, damaged `grub.cfg`; and a scrub-error stick).
+
+### 16.5 Which apps have stopped getting updates (decisions E10)
+
+`flint-updates-daily` extends §9.2:
+- For each apt source, besides the age of the downloaded lists, it reads the
+  `Date:` field of the source's `InRelease`. A source whose newest `Date:` is
+  over 120 days old while downloads work is treated as **abandoned by its
+  maker** (U-12b: "<App> hasn't received updates from its maker for 4 months").
+- The Proton local repository counts its last accepted release the same way.
+- Flatpak apps on an end-of-life runtime (`flatpak list --columns=application,options`
+  plus `flatpak remote-info` end-of-life fields) post the same notice.
+- **Settings → About this System → "Software updates"** lists each source with
+  "Last update check" and "Newest version from its maker", so the owner can see
+  any app falling behind without a terminal.
+Owner: task W3.2. Test UP-25.
+
+### 16.6 New tests
+
+| ID | Test | Pass |
+|---|---|---|
+| UP-23 | Secure Boot trust variants (§16.1): OVMF db with 2011+2023, 2011 only, 2023 only; Secure Boot off; a dbx/`SbatLevel` revoking the shim | Starts in the first four; refused in the last with the firmware's message; host variables unchanged apart from shim's `SbatLevel` |
+| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image | U-17 appears after the next start; nothing appears after a normal kernel update |
+| UP-25 | Stale sources (§16.5): serve a vendor repo whose `InRelease` `Date:` is 150 days old; put a Flatpak on an EOL runtime | U-12b names the app; About → Software updates lists it |
+| UP-26 | `boot-once` (§7.7): arm an id missing from `grub.cfg`; arm an id `05_flint` never emits; grep Flint packages for direct `grub-reboot` calls | Regenerates and boots the first; refuses the second without restarting; no direct calls |
+| UP-27 | Dormant stick catch-up: start an image built 6 months earlier, with an expired vendor key and an older shim, under OVMF with a newer `SbatLevel` with Secure Boot off; update; then Secure Boot on | Catches up in one Update; starts under Secure Boot afterwards; the stale-key notice appears and clears |

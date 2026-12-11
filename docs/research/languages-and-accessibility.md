@@ -12,9 +12,14 @@
 > mechanisms here are superseded by their owning designs:
 >
 > - **Boot keyboard:** `password-and-unlock.md` §4 owns it (`flint.kbd=` and the
->   dracut module `91flint-unlock`). The `install_items` line for
->   `/etc/default/keyboard` (already merged in `ecae43e`) stays as a harmless
->   default. The "first layout" rule becomes: the **start-up keyboard** is the
+>   dracut module `91flint-unlock`). **Changed after W0.2:** the
+>   `install_items` line for `/etc/default/keyboard` (merged in `ecae43e`) is
+>   **not** harmless today. Through Debian's `09console-setup` dracut module it
+>   *decides* the start-up keymap (cached at initramfs build time), overriding
+>   `flint.kbd=`, and on `us,ru` systems it brings the Alt+Shift toggle, so a
+>   Russian user pressing Alt+Shift at the prompt types Cyrillic. `flint-unlock`
+>   omits that module (`omit_dracutmodules+=" console-setup "`); the line then
+>   has no effect and task W2.6 removes it. The "first layout" rule becomes: the **start-up keyboard** is the
 >   first Latin layout (for example `us` for Russian); the desktop may have
 >   several layouts; passwords use only start-up-keyboard characters.
 > - **Wizard page order:** `first-boot-handover.md` §6 owns it (decisions B2).
@@ -206,7 +211,7 @@ the user's password. It uses Flint's language→packages table. It also runs
    values, and writes the user's `kxkbrc`. The initramfs rebuild it already does
    on Finish picks the file up, and kernel updates keep it.
 3. Add `keyboard.png` and `keymap-render.png` to the Flint Plymouth theme. The
-   two-step plugin then shows the active layout ("DE", "FR"…) beside the
+   two-step plugin then shows the active layout's XKB code ("de", "fr"…; W0.2) beside the
    password box ([two-step plugin.c][ply-twostep], [ply-keymap-icon.c][ply-icon]).
    Debian's `spinner` theme has both images to start from (recolour them).
 4. **Rule:** the boot prompt always starts on the *first* layout. For
@@ -533,7 +538,11 @@ password fields force layout 1 (see §2).
    and others: that's upstream KDE's state.
 4. **Boot screen and GRUB text stay English or wordless.** Signed GRUB has no
    fonts, and Plymouth carries only Latin, Greek and Cyrillic fonts.
-5. **Text-mode Plymouth fallback** (no DRM device) uses the US layout.
+5. ~~Text-mode Plymouth fallback uses the US layout.~~ Fixed by design:
+   W0.2 showed the graphical and text prompts both read the VT keymap that
+   `91flint-unlock` loads, and both unlocked with de, fr, es, gb, pl and tr.
+   The text prompt shows no layout indicator and no hints; W0.2 saw it
+   instead of the theme in 3 of 13 graphical boots (task W1.8).
 6. **Orca on Plasma 6.3:** no Caps Lock announcements, and web structural
    navigation keys are off until Plasma 6.4, which isn't in trixie or backports.
 7. **Mouse keys on Wayland** may be missing (6.4 feature).
