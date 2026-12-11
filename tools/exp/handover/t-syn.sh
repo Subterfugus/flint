@@ -152,7 +152,7 @@ PY
     fi
 fi
 p=${nb}p1; VKD=$D/vk_digest
-st0=$(sudo python3 "$HX/guest/luks-state.py" "$p" "$VKD")
+st0=$(sudo python3 "$HX/guest/luks-state.py" "$p" "$VKD" 2>&1 | tail -n1)
 hot=$(sudo cryptsetup luksDump --dump-json-metadata "$p" | python3 -c 'import json,sys
 j=json.load(sys.stdin); s=j["segments"]
 print(" ".join(f"{k}:{v.get(\"flags\",[\"\"])[0] or \"data\"}@{v[\"offset\"]}+{v[\"size\"]}" for k,v in sorted(s.items())))')
@@ -186,8 +186,11 @@ print(" ".join(k for k,s in j["keyslots"].items() if s["type"]=="luks2" and not 
     case $st2 in reencrypted*) ;; *) verdict="$verdict NOT-SECURED" ;; esac
     result "$TAG recover: without finisher: $(echo "$pre" | tail -n1); finisher: $(echo "$fin" | tail -n1); opened (state $st1); S3 $act rc=$rc; files_bad=$bad scrub: $se; final $st2; reopen $reopen => $verdict"
 else
-    sudo cryptsetup luksHeaderBackup --header-backup-file "$D/hdr-$N-$PT.img" "$p" 2>/dev/null
-    result "$TAG recover: finisher: $(echo "$fin" | tail -n1); PASSWORD DOES NOT OPEN: $(tail -n1 "$D/open-$N.err") (header kept as hdr-$N-$PT.img) => LOCKED-OUT"
+    # before calling it a lockout: re-attach the disk and try once more
+    nbd_detach "$nb"; sleep 2; nb=$(nbd_attach "$OV"); p=${nb}p1
+    again=$(printf '%s' "$PW" | sudo cryptsetup open --test-passphrase --key-file - "$p" 2>&1 && echo "opens after re-attach" || echo "still refused after re-attach")
+    sudo cryptsetup luksHeaderBackup --header-backup-file "$D/hdr-$N.img" "$p" 2>/dev/null
+    result "$TAG recover: finisher: $(echo "$fin" | tail -n1); PASSWORD DOES NOT OPEN: $(tail -n1 "$D/open-$N.err"); $again; state now $(sudo python3 "$HX/guest/luks-state.py" "$p" "$VKD" 2>&1 | tail -n1) (header kept as hdr-$N.img) => LOCKED-OUT"
 fi
 nbd_detach "$nb"
 done_disk "$OV" "$SYS" "$TL" "$D/trace-mark-$N" "$D/kw-$N" "$D/open-$N.err"

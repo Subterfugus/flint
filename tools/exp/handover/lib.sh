@@ -58,7 +58,16 @@ nbd_attach() {  # nbd_attach FILE [ro] -> /dev/nbdN (partitions nbdNpK); skips d
         [ -e "$d/pid" ] || [ "$(cat "$d/size")" != 0 ] && continue
         n=/dev/$(basename "$d")
         sudo qemu-nbd ${2:+-r} -c "$n" "$1" >&2 || continue
-        sudo udevadm settle; sleep 0.5; echo "$n"; return 0
+        # wait until the partitions exist and read (a reused nbd can show stale
+        # or empty partitions for a moment: seen once as a false "locked out")
+        local t
+        for t in $(seq 1 40); do
+            sudo udevadm settle
+            [ -b "${n}p1" ] && sudo dd if="${n}p1" of=/dev/null bs=4096 count=1 status=none 2>/dev/null \
+                && [ "$(sudo blockdev --getsize64 "${n}p1" 2>/dev/null || echo 0)" -gt 0 ] && break
+            sudo partx -u "$n" 2>/dev/null; sleep 0.25
+        done
+        echo "$n"; return 0
     done
     die "no free nbd device"
 }
