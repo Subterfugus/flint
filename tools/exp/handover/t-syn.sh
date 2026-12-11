@@ -191,3 +191,4 @@ else
 fi
 nbd_detach "$nb"
 done_disk "$OV" "$SYS" "$TL" "$D/trace-mark-$N" "$D/kw-$N" "$D/open-$N.err"
+rmdir "$D/mnt-$N" 2>/dev/null
