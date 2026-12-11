@@ -75,6 +75,18 @@ What went wrong in the harness, so nobody mistakes it for a finding:
   any restart failure it now saves the header and **opens it on the host with
   the password** (`cryptsetup open` read-write via `qemu-nbd`), so a harness miss
   ("OPENS … harness missed") can't be confused with a lockout ("does NOT open").
+- **Correction (round 3): the "stalls" were the harness's own leak.** On
+  13:26 a stuck boot was inspected live: QEMU's main loop was idle in
+  `ppoll`, and its QMP socket had one established client, the harness's own
+  `hctl.py unlock` (`ss -xp`), plus a full listen backlog. `vm-ctl.py`'s `QMP`
+  opens the socket in `__init__`; when QEMU greets slowly (host busy), the
+  timeout raises before `with` owns the object, and the half-open connection
+  lives on until Python's cycle collector runs. QEMU serves one QMP client at
+  a time, so every later connect got EAGAIN and the typed password never
+  arrived. `hctl.py` now closes the socket when a connect fails (commit
+  `9adaaff`), and `t-reenc.sh` retries a lost boot once and never leaves a VM
+  behind. Every "harness missed" restart above fits this; none of them is a
+  product fault (each header opened on the host).
 - **Screenshots** (`screendump`) straight to `/mnt/c` stalled QEMU's main loop
   for seconds; they now go to a local file and are copied afterwards.
 - **`nbd` partitions** sometimes weren't readable for a moment after

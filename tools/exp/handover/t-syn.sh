@@ -176,6 +176,21 @@ print(" ".join(k for k,s in j["keyslots"].items() if s["type"]=="luks2" and not 
         *) act=none; rc=0 ;;
     esac
     sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+    # The torn block itself: its plaintext now (final key) against its plaintext on
+    # the pristine stick (syn.raw, opened read-only). Scrub only sees blocks btrfs
+    # uses, so this says whether recovery restored the block, used or not.
+    tb=""
+    toff=$(echo "$tear" | grep -o 'P1+[0-9]*' | cut -c4-)
+    if [ -n "$toff" ] && [ "$toff" -ge "$HDR" ]; then
+        po=$((toff - HDR)); pl=$(sudo losetup -f --show -r -P "$D/syn.raw")
+        if printf '%s' "$PW" | sudo cryptsetup open --readonly --key-file - "${pl}p1" "hxsynorig-$N"; then
+            a=$(sudo dd if="/dev/mapper/hxsynorig-$N" bs=4096 skip=$((po / 4096)) count=1 iflag=direct status=none | sha256sum | cut -c1-16)
+            sudo cryptsetup close "hxsynorig-$N"
+        fi
+        sudo losetup -d "$pl"
+        b=$(sudo dd if="/dev/mapper/$MAP" bs=4096 skip=$((po / 4096)) count=1 iflag=direct status=none | sha256sum | cut -c1-16)
+        [ "${a:-x}" = "$b" ] && tb="torn block restored (plaintext = original)" || tb="TORN BLOCK WRONG (plaintext $b, original ${a:-?})"
+    fi
     bad=$(cd "$M" && sudo sha256sum -c --quiet "$D/fileset.sha256" 2>&1 | grep -c -v '^$')
     sc=$(sudo btrfs scrub start -B -R "$M" 2>&1)
     se=$(echo "$sc" | awk '/csum_errors|uncorrectable_errors|corrected_errors|super_errors/{printf "%s=%s ", $1, $2}')
@@ -183,8 +198,9 @@ print(" ".join(k for k,s in j["keyslots"].items() if s["type"]=="luks2" and not 
     sudo umount "$M"; sudo cryptsetup close "$MAP"
     reopen=$(printf '%s' "$PW" | sudo cryptsetup open --test-passphrase --key-file - "$p" 2>&1 && echo ok || echo FAILED)
     verdict=clean; { [ "$bad" != 0 ] || echo "$se" | grep -qE '=[1-9]'; } && verdict=DAMAGE
+    case $tb in TORN*) verdict="$verdict, torn block not restored" ;; esac
     case $st2 in reencrypted*) ;; *) verdict="$verdict NOT-SECURED" ;; esac
-    result "$TAG recover: without finisher: $(echo "$pre" | tail -n1); finisher: $(echo "$fin" | tail -n1); opened (state $st1); S3 $act rc=$rc; files_bad=$bad scrub: $se; final $st2; reopen $reopen => $verdict"
+    result "$TAG recover: without finisher: $(echo "$pre" | tail -n1); finisher: $(echo "$fin" | tail -n1); opened (state $st1); S3 $act rc=$rc; files_bad=$bad scrub: $se; ${tb:+$tb; }final $st2; reopen $reopen => $verdict"
 else
     # before calling it a lockout: re-attach the disk and try once more
     nbd_detach "$nb"; sleep 2; nb=$(nbd_attach "$OV"); p=${nb}p1
