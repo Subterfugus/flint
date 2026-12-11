@@ -216,7 +216,7 @@ The wording for the guide is in §6, item 1.
 
 For the design editor. Quotes are the current text; "→" is the replacement.
 
-1. **`docs/design/updates-and-recovery.md` §10.3, first help block** (the
+1. **`docs/design/updates-and-recovery.md` §10.3.** Rename the heading "Help text (user guide and the "Security Policy Violation" page)" → "Help text (user guide and the "Flint doesn't start, and the screen talks about security" page)". In the first help block (the
    paragraph starting "**"Security Policy Violation" when starting
    Flint.**" and the one after it). Replace both paragraphs with:
 
@@ -307,14 +307,14 @@ For the design editor. Quotes are the current text; "→" is the replacement.
    (Proven need: W0.7 `next-shim-on-2011pc` is refused.) *The spare part is
    my suggestion, not tested; the coordinator decides.*
 
-7. **UP §16 tests table, row UP-23.** Replace the "Expected" cell → "Starts
+7. **UP §16 tests table, row UP-23.** Replace the "Pass" cell → "Starts
    in (a)–(d); refused in (e) with the firmware's message, in (f) with
    "Security Policy Violation" then power-off, in (g) with "Verification
    failed: (0x1A) Security Violation"; single-signed shim copies refused
    where their CA is missing and started where it is present; firmware
    variables: shim's `SbatLevel` written only when missing or older, PK/KEK/
    db/dbx/MokList unchanged, no Flint boot entry (the firmware's own
-   `Boot####`/`ConOut`/… bookkeeping is ignored)." And in the "Setup" cell
+   `Boot####`/`ConOut`/… bookkeeping is ignored)." And in the "Test" cell
    add "(scripts: `tools/exp/secureboot/`; needs `python3-virt-firmware`,
    `sbsigntool`, `qemu-utils` with `nbd` on the test host)".
 
