@@ -10,8 +10,8 @@ re-encrypting a factory-keyed root in journal mode (HO §4.4)? cryptsetup
 |---|---|---|
 | 0 | how datashift encryption works (cryptsetup 2.7.5 source) | done, below |
 | 1 | mechanics on the real image, initramfs | pending |
-| 2 | power cuts at every phase | pending |
-| 3 | torn writes | pending |
+| 2 | power cuts at every phase | **no data lost, but not safe as shipped by cryptsetup**: two windows need our own repair step (both proven) |
+| 3 | torn writes | **nothing lost** (as safe as journal mode) |
 | 4 | time and responsiveness | pending |
 | 5 | start-up chain cost | pending |
 
@@ -81,3 +81,122 @@ is **the header write in `--init-only`**: once it starts, the head of the
 plain filesystem (its superblock at 64 KiB and its first chunks) is being
 overwritten, and the LUKS2 metadata only becomes usable when the header and
 its keyslot are complete. Item 2 cuts it write by write.
+
+### Two corrections and two additions to item 0, from the recorded writes
+
+`rec.sh` records every write and flush of one whole run (guest kernel 6.12,
+`usb-storage`, QEMU `blklogwrites`); `replay.py LOG map` prints the order:
+
+```
+0–127    copy of the first 16 MiB to the last 16 MiB        128 x 128 KiB
+128–255  the new header over the head: entry 128 = both JSON copies and the start
+         of the password keyslot, 129–130 = the rest of that keyslot, then filler
+256      FLUSH  (the first one)
+then per 16 MiB hotzone: JSON copy 1, F, copy 2, F, 128 data writes, F, copy 1, F, copy 2, F
+13855–13861  last JSON update of the data pass; 13863–13990 random data over the saved
+             copy; 13992–14031 wipe of the reencrypt keyslot; 14033–14039 final JSON
+```
+
+1. **The saved copy isn't flushed before the head is overwritten.**
+   `reencrypt_move_data` has no `fsync`, and the recording shows none between
+   entries 127 and 128. On a stick with a write cache the header could land
+   and the copy be lost.
+2. **The keyslots can't be changed while the encryption is pending.**
+   `luksAddKey`, `luksChangeKey`, `luksUUID --uuid` and `config` answer
+   "Operation incompatible with device marked for LUKS2 reencryption"
+   (`lib/setup.c`: they call `onlyLUKS`/`onlyLUKS2`, which accept no
+   `online-reencrypt` requirement). `luksKillSlot` does work, and will kill
+   the only slot. So **the password that starts the encryption is the
+   password until it has finished.**
+3. `--init-only` together with the password derivation wrote 32 MiB and took
+   2.1 s in the guest at full speed.
+4. After the last block is encrypted only about 16 MiB of writes follow (the
+   saved copy is overwritten, then 40 passes over a 4 KiB slot), not the
+   ~550 MB of W0.3's re-encryption: there is no old key to wipe.
+
+## Item 2: power cuts
+
+Two methods:
+
+- **Live cuts in a VM** (`t-ds.sh`, `sweep.sh`): the second stick of a running
+  guest, QMP `quit` when the K-th write to a range is seen, then recovery and
+  comparison on the host. The cut takes effect some tens of writes after its
+  trigger (QEMU's trace file is buffered), so it can't aim at a window of
+  three writes. Rows "at 0..16M#1" of the first sweep look like cuts at the
+  first header write; by the time QEMU had stopped, the keyslot had been
+  written too.
+- **Exact replay** (`rec.sh`, `t-replay.py`): the recorded writes are applied
+  one by one to a pristine copy, stopped at write K, and the stick as it
+  would be at that moment goes through the next start's steps:
+  `ds-guard.py state`, `cryptsetup open` (runs cryptsetup's recovery), the
+  **whole 1501 MiB filesystem compared bit for bit** with the pristine one,
+  and for a sample the resume to the end and a second comparison.
+
+| Phase | Live cuts | Exact cuts | Opens with the password | Data | Finishes by itself |
+|---|---|---|---|---|---|
+| `--init-only`, copying the head to the end | 3 | 10 | still a plain btrfs | identical | yes: run `--init-only` again |
+| `--init-only`, header write, **before the password keyslot is complete** (entries 129, 130) | not hit | 2 | **NO** | the head is overwritten; a whole copy sits at the end | **no: locked out** without our own step |
+| `--init-only`, rest of the header write | 5 | 15 | yes | identical | yes |
+| first hotzone and its metadata | 6 | DATA1 | yes | identical | yes |
+| middle of the data pass | 3 | DATA2 | yes | identical | yes |
+| last hotzone and its metadata | 3 | DATA3 | yes | identical | yes |
+| **after the last hotzone, before the final metadata** (13859–14035) | 6 | 24 sampled | yes | identical | **no: stuck**, `--resume-only` fails |
+| during and after the last metadata copy | 0 | 10 | yes | identical | yes |
+
+(Live "first hotzone" includes the 3 cuts in its metadata. Torn-write rows are
+in item 3.)
+
+**Window A: locked out for three writes of the header.** Entry 128 puts a
+valid LUKS2 header on the stick; the key it needs is only complete with
+entry 130. A cut in between (384 KiB: about 30 ms on a cheap USB 3 stick,
+75 ms on USB 2) leaves a stick that says "LUKS", refuses every password, and
+has no filesystem at its head. With a cache that reorders writes (point 1
+above) the window is the whole header write, 1.4–3.5 s, and the damage is
+real: in 4 of 4 replays with the unflushed copy lost, the first 16 MiB were
+gone (the password opened 3 of the 4, onto a filesystem with no superblock).
+**Fix, prototyped and proven** (`ds-guard.py`): before `--init-only`, copy the
+head to the end ourselves and flush (`precopy`; cryptsetup then writes the
+same bytes again), and at every start, if no key opens the header, the saved
+copy has a valid btrfs superblock and the 16 MiB in front of it are still
+zero, put the head back and start over (`restore`). It brought back the
+identical filesystem in 4 of 4 states of the window (2 clean cuts, 2 torn).
+
+**Window B: the encryption can't be completed.** After the last block is
+encrypted, cryptsetup first records "one encrypted segment", then overwrites
+the saved copy and only then drops the `online-reencrypt` requirement. A cut
+in between leaves a stick that works (password opens, data identical) but on
+which `reencrypt --resume-only` always ends with "Failed to set device
+segments for next reencryption hotzone." (exit code 1): 14 of 14 resumes in
+the exact replay, 7 of 7 live cuts. `cryptsetup repair` returns 0 and changes
+nothing. The password could then never be changed, and up to 16 MiB of plain
+system data stays at the end of the partition. The window is about 16 MiB of
+writes: 0.3 s on a good stick, 1.4 s on a cheap one, 3 s on USB 2 (plus the
+flushes). **Fix, proven:** W0.3's key-less finisher, extended to wipe the
+saved copy first (`guest/ds-finish.py`): finished the stick and left the data
+identical in 14 of 14. This looks like an upstream bug (the resume should
+treat "nothing left to do" as success) and is worth reporting with W0.3's.
+
+**Verdict:** cryptsetup's own recovery loses nothing during the data pass, but
+it isn't enough at the two ends. With `ds-guard.py` and `ds-finish.py` every
+tested state recovers.
+
+## Item 3: torn writes
+
+In each "torn" state, write K arrived in part: its first half is new, then one
+4 KiB block is half new and half random bytes, the rest is old.
+
+| Where the torn write was | Exact replays | Live | Result |
+|---|---|---|---|
+| copying the head to the end | 9 | 1 | plain filesystem untouched |
+| header write, JSON or keyslot (entries 128, 129) | 2 | – | `restore` (window A), then identical |
+| header write, after the keyslot | 16 | 1 | identical |
+| data and metadata, first / middle / last hotzone | DATAT | 8 | identical |
+| after the last hotzone | 33 | 1 | identical (then window B's finisher) |
+
+**Datashift sits with journal mode, not with checksum mode** (W0.3: checksum
+lost the torn block 8 of 8 times, journal 0 of 8). The reason is in the source
+(item 0, points 4 and 5): while a hotzone is written, its plain source is
+still whole 16 MiB lower down, and recovery writes the whole hotzone again
+from there. It doesn't ask which blocks arrived. Checksum mode has only the
+hash of the old block and no copy of it, so a block that matches neither the
+old nor the new ciphertext can't be rebuilt.

@@ -8,6 +8,8 @@ Variants of each cut:
   cut     writes 0..K-1 arrived whole, K and later not at all
   torn    as cut, and write K arrived in part: its first half, then one 4 KiB block that
           is half new and half random bytes, then the old contents
+  guard   (list) ds-guard.py's own steps: 'restore' cut after N writes with the next one
+          torn, and 'lost' with ds-guard.py precopy done first
   lost    writes 0..K arrived, except those since the last flush that are in region R
           (a stick with a write cache that empties it out of order)
 Check per state: ds-guard.py state; if 'luks', cryptsetup open (runs its recovery), then the
@@ -158,6 +160,10 @@ def build(name, es):
         for g in (mvw, ksw):
             for j in range(0, len(g), max(1, len(g) // 10)): c(g[j], "cut", j % 3 == 0); c(g[j], "torn")
         c(len(es), "cut", True)
+    elif name == "guard":  # our own two steps, cut: restore stopped after n MiB-sized writes; lost writes after precopy
+        for i in (h0 + 1, h0 + 2):
+            for n in (0, 1, 7, 14, 15, 16, 17, 18): L.append((i, f"restorecut:{n}", False))
+        for i in (h0 + 1, h0 + 3, h0 + 64, h0 + 128): L.append((i, "lostpre:moved", True))
     return sorted(set(L))
 
 
@@ -170,7 +176,15 @@ def main():
     for i, v, res in L:
         st.forward(i); dev = st.snap(); note = ""
         if v == "torn" and i < len(st.es): put(dev, torn(st, i))
-        if v.startswith("lost"):
+        if v.startswith("lostpre"):   # precopy had flushed the same bytes before cryptsetup wrote them again
+            head = open(PRIST, "rb").read(16 * M); put(dev, [(S - 16 * M, head)])
+        elif v.startswith("restorecut"):   # ds-guard.py restore's writes, in order, the last one torn
+            w = [(o, M) for o in range(M, 16 * M, M)] + [(32768, M - 32768), (16384, 16384), (0, 16384)]
+            n = int(v.split(":")[1]); fd = os.open(dev, os.O_RDONLY)
+            p = [(o, os.pread(fd, z, S - 16 * M + o)) for o, z in w[:n]]
+            if n < len(w): o, z = w[n]; p.append((o, os.pread(fd, z, S - 16 * M + o)[:z // 2] + os.urandom(512)))
+            os.close(fd); put(dev, p)
+        elif v.startswith("lost"):
             n, p = lost(st, i, v.split(":")[1]); put(dev, p); note = f" ({n} unflushed writes lost)"
         r, ok = recover(dev, st.tag, res); st.drop()
         rg = replay.region(st.es[i][1]) if i < len(st.es) else "end"
