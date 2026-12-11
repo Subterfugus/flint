@@ -315,6 +315,10 @@ def test_mode(mode, args, checks, outdir, bundle):
             info["systemd start-up time"] = found.group(1).decode()
         status, out, _ = guest(mode, "journalctl -b -p warning --no-pager", timeout=60)
         open(os.path.join(mdir, "journal-warnings.txt"), "wb").write(out)
+        # The whole log too: an intermittent failure is often explained by
+        # what happened just before it, at info level.
+        status, out, _ = guest(mode, "journalctl -b --no-pager -o short-monotonic", timeout=60)
+        open(os.path.join(mdir, "journal.txt"), "wb").write(out)
 
         # --- Checks that end the VM (on the build PC, while it still runs) -----------
         for check in checks:

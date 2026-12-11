@@ -24,7 +24,7 @@ saves goes to `out/test/<date-time>/`:
 | `MODE/boot-NNNs.png` | the screen every 10 s while booting (boot menu, start-up screen) |
 | `MODE/checks/*.log` | everything each check printed |
 | `MODE/network.pcap` | all the VM's network traffic (open in Wireshark) |
-| `MODE/journal-warnings.txt`, `boot-time.txt`, `serial.log` | system log warnings, start-up time, firmware messages |
+| `MODE/journal-warnings.txt`, `journal.txt`, `boot-time.txt`, `serial.log` | system log warnings, the whole system log, start-up time, firmware messages |
 
 ## How it reaches inside the VM
 
