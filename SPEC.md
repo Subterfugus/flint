@@ -223,6 +223,15 @@ answering the standard password-store service, so KDE Wallet is the only one
 (`hooks/60-apps.sh`). (Milestone 4 should keep this in mind when it creates
 the real user.)
 
+**Proton VPN split tunneling is off.** Proton VPN's package includes a
+background service for per-app split tunneling that has to compile a kernel
+program using the kernel's build headers, which Flint doesn't ship (no developer
+tools). A systemd drop-in
+(`/etc/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf`)
+skips it when the headers are missing, so it doesn't crash and show as a failed
+service at every boot. The service only does split tunneling (per its code);
+a real VPN connection hasn't been tested yet (it needs a Proton account).
+
 **Default apps** (`/etc/xdg/mimeapps.list`): Brave for web links and pages,
 Okular for PDFs. Users can change them in Settings.
 
