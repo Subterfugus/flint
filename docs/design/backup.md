@@ -99,8 +99,12 @@ what the rest of this document assumes.
 A typical stick holds about 10 GB of data (≈5 GB system, ≈5 GB home), about
 7 GB on disk after zstd. A week of use changes about 0.5–2 GB. Times below are
 estimates (they need test BK-15). "Write speed" is what the target stick sustains
-after its cache fills: 80 MB/s for a good USB 3 stick, 25 MB/s for a budget
-one, 10 MB/s on a USB 2 port.
+after its cache fills. Flint's target is an ordinary USB flash drive (decision
+O5): about 60 MB/s for a good USB 3 stick, 12–15 MB/s for a cheap one (with
+pauses), 5 MB/s on a USB 2 port (W0.3's sourced figures). The times in the
+table were worked out at 80, 25 and 10 MB/s; at the flash-drive figures each
+is about 1.3×, 2× and 2× longer (a first backup of 7 GB: about 2, 9 and
+23 minutes).
 
 | | (a) btrfs send/receive, made safe | (b) block clone, then re-key and new IDs | (c) rsync into a fresh Flint layout | (d) home only, re-create system from image |
 |---|---|---|---|---|
@@ -1091,7 +1095,7 @@ test checks at the end that the host disks' first and last MiB are unchanged
 | BK-12 | Fake capacity: on the host, a dm-linear table that maps a "64 GB" device onto a 16 GB file twice; pass it as the spare | Probe refuses with the real size about 16 GB; compare with `f3probe --destructive` |
 | BK-13 | Initramfs identifiers: `lsinitrd` every `/boot/initrd.img-*` on main and spare; `grep` for the main stick's identifiers and for `etc/fstab`, `etc/crypttab` | None found. If found, the design must add an initramfs rebuild |
 | BK-14 | btrfs semantics on trixie's kernel: writable snapshot of a received subvolume has Received UUID `-`; `exch` swaps two subvolumes atomically (run 1,000 times with a `system_reset` at a random moment; afterwards exactly one of each name exists) | As stated |
-| BK-15 | Timings: full and incremental at 7 GB / 1 GB on QEMU with host-side throttling (`throttling.bps-write` at 80, 25, 10 MB/s) | Record; update §3 |
+| BK-15 | Timings: full and incremental at 7 GB / 1 GB on QEMU with W0.3's `flash-good`, `flash-cheap` and `flash-cheap-usb2` profiles (`tools/exp/handover/env.sh`) | Record; update §3 |
 | BK-16 | Size estimate: `send --no-data | receive --dump`, sum of `update_extent len=` | Within 20 % of bytes actually sent |
 | BK-17 | `btrfs device stats --check` exit code on a healthy and on a corrupted device | Non-zero only with errors |
 | BK-18 | Read error on main: `blkdebug` on the main image injecting EIO at a block inside a home file | Run fails with the "main stick" message; spare unchanged |

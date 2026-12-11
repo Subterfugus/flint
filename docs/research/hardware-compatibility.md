@@ -58,6 +58,7 @@ The gap between stable and backports is now large: kernel 6.12 vs 7.3, Mesa
 6. **Declare Apple T2 Macs (2018–2020 Intel Macs) unsupported in v1.** Recommended: **yes.** Debian's kernel has no driver for their internal keyboard, trackpad or audio.
 7. **Leave fingerprint login out of v1.** Recommended: **yes.** Many readers in recent laptops have no open-source driver.
 8. **Raise the stick requirement to a "USB 3.2 solid-state flash drive" or portable SSD of at least 64 GB, and have the Flint USB Creator test the stick's speed.** Recommended: **yes.** A cheap stick makes a full desktop feel broken (see 5).
+   *(Not adopted. The owner decided on 2026-12-11 that Flint targets ordinary USB flash drives (decisions O5); the stick advice is in `docs/design/usb-creator-and-distribution.md` §5. The point about small writes below still holds and is why Flint keeps writes few.)*
 9. **Turn off PCIe power saving (ASPM) for Realtek rtw88 Wi-Fi cards.** Recommended: **yes.** RTL8821CE cards still hard-freeze whole laptops in 2026. The cost is a little battery life on those laptops only.
 10. **"Save a hardware report" stays local: no upload, written to the stick's FAT partition so Windows or macOS can read it.** Recommended: **yes** (design in section 6).
 11. **The Creator app and the website show a short "before you boot Flint" card:** have your BitLocker recovery key, and here is how to allow third-party Secure Boot on Lenovo/Dell/HP. Recommended: **yes.**
@@ -246,6 +247,7 @@ BitLocker seals its key to PCR 7 (the Secure Boot state and database) and PCR 11
 - **UAS versus Bulk-Only.** Portable SSDs and "solid-state" sticks use UAS (USB Attached SCSI), which queues commands and is much faster for small I/O. Ordinary sticks use Bulk-Only Transport. Some USB-SATA/NVMe bridges have UAS bugs and need `usb-storage.quirks=…:u` ([CNX Software, 2020](https://www.cnx-software.com/2020/08/12/how-to-fix-unreliable-usb-hard-drives-stalled-transfers-linux-windows/)). **TRIM** (Flint passes `discard` through LUKS) only reaches the flash over UAS devices that support UNMAP. On ordinary sticks it's silently ignored, so they slow down as they fill.
 - **Heat.** Small metal sticks reach 60–70 °C during sustained writes and throttle. The worst moments are Flint's own: the first-boot **re-encryption of the whole partition** (SPEC "First boot and encryption handover") reads and rewrites the entire stick. At a throttled 20 MB/s a 128 GB stick takes about 1.8 hours, at 10 MB/s a 256 GB stick about 7 hours. Show realistic time estimates in the wizard and test the real duration in milestone 6.
 - **Counterfeit sticks** (fake capacity) silently corrupt data when they fill. The Creator app could do a quick capacity check.
+- *(Editor's note, 2026-12-11: the list below is the research as written. Flint's target is now an ordinary USB flash drive (decisions O5); SSDs are an optional faster choice.)*
 - **Suitable devices, best first:**
   1. A NVMe SSD in a USB 3.2 Gen 2 enclosure (RTL9210 or ASM2362 bridges are common and work well with UAS *(not re-checked)*).
   2. Branded portable SSDs (Samsung T7, SanDisk/WD, Crucial X-series; UAS and TRIM).

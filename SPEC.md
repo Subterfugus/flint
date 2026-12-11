@@ -170,7 +170,7 @@ in the design documents.
 | External drives | USB drives and SD cards work normally, and can be formatted from Files |
 | Backup | "Back up Flint" makes a spare stick that starts on its own |
 | Making sticks | Raspberry Pi Imager writes the image; a signed manifest proves it's genuine |
-| Sticks | Portable SSD or SSD-type stick, 64–128 GB recommended; 32 GB minimum |
+| Sticks | Ordinary USB 3 flash drives, the target: 64–128 GB from a qualified model recommended; 32 GB minimum. Portable SSDs also work |
 | Languages | About 95 to choose from, 34 pre-installed in full, typing in all major scripts |
 
 ## Disk layout
@@ -955,10 +955,15 @@ O3–O5.
   - Signers are listed in `config/release-signers`.
 - **Images stay private.** They live on the build PC plus one off-PC copy (the
   owner's choice, O4).
-- **Sticks.**
-  - Recommended: a portable SSD or an SSD-type stick of 64–128 GB, with
-    sustained 4K writes of at least 20 MB/s.
-  - The minimum is 32 GB.
+- **Sticks.** Flint is made for an **ordinary USB flash drive** (the owner's
+  decision, O5). Flash drives are slow at small writes and wear out, so Flint
+  keeps writes few, shows honest times for long jobs, and makes a spare easy.
+  - Recommended: a branded USB 3.2 flash drive of 64–128 GB, from a model task
+    W5.2 has qualified (sustained writes of at least 40 MB/s).
+  - The minimum is 32 GB. Portable SSDs and "SSD-type" sticks also work, and
+    are faster, but aren't needed.
+  - Use a USB 3 port (usually blue inside): in a USB 2 port everything is
+    about three times slower, and setup says so.
   - Setup's grow check catches fake sticks, and a slow stick gets a notice.
 - **Guide.** "How to start Flint on a PC" (`docs/how-to-start-flint.md`, drafted
   in UC §8) and a printed card cover:

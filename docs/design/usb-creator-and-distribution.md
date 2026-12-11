@@ -60,9 +60,10 @@ Each one is a single choice. My recommendation comes first.
    by a passphrase and backed up in Proton Pass. A one-click checker then confirms
    that a file is a real Flint release and not a test build or a damaged download.
    *(Recommended.)*
-5. **What stick to buy?** A **small portable SSD or an SSD-type USB stick, 64–128 GB**.
-   Don't use a cheap ordinary stick: Flint will feel slow and wear it out. 32 GB is
-   the bare minimum. *(Recommended.)*
+5. **What stick to buy?** *(Answered by the owner, 2026-12-11: ordinary USB
+   flash drives are the target.)* A **branded USB 3.2 flash drive of 64–128 GB**,
+   ideally a model task W5.2 has qualified; 32 GB is the minimum. Portable SSDs
+   work too but aren't needed (§5).
 6. **Erase what was on a reused stick?** **Yes, always, at first boot**, in the
    background after setup. It costs one full write of the stick, roughly 10–40
    minutes, while you can already use Flint. *(Recommended.)*
@@ -164,8 +165,8 @@ exist, the manual equivalents are given in brackets.
    - **Customisation:** choose **No** or **Skip**. Flint has its own setup.
    - **Write:** confirm that the stick will be erased, then say **Yes** to Windows'
      permission prompt.
-   - Wait for **Writing** and then **Verifying** to finish. About 5–10 minutes on
-     a good stick.
+   - Wait for **Writing** and then **Verifying** to finish. About 5 minutes on
+     a good USB 3 flash drive, 10–15 minutes on a cheap one.
 
    *(Exact button names in Imager 2.x **need a test**. Record them in the M6 dry run.)*
 6. **When Windows says "You need to format the disk in drive X:", click Cancel.**
@@ -299,37 +300,60 @@ larger than our image [S21].
 
 ## 5. Which stick to buy
 
-**What matters.** Flint runs a whole OS from the stick: installing updates, browser
-caches, small file writes. The number that decides whether it feels fine or
-painful is the **4K random write speed** (CrystalDiskMark's "RND4K Q1T1" write),
-not the "up to 400 MB/s" on the box. A fio-based test of portable Linux boot drives
-measured cheap USB 3.0 sticks at **0.27–0.81 MB/s** 4K random writes and graded
-them unusable for `apt` upgrades, while better sticks with real controllers reached
-**23–34 MB/s** [S22]. Jeff Geerling's tests found ordinary flash drives "abysmal"
-at random 4K writes, worse even than microSD cards [S23]. Cheap sticks also usually
-lack TRIM, which Flint uses through LUKS.
+**The target is an ordinary USB flash drive** (the owner, 2026-12-11: "the
+whole point of this is that it's an os that works from a flash drive"). Flint
+must work well enough on the kind of stick people already own or can buy
+anywhere. Portable SSDs and "SSD-type" sticks still work, and work faster, but
+they are an option, not the answer, and Flint's design and tests assume an
+ordinary stick.
 
-| | Minimum (it works) | Recommended |
+**What ordinary flash drives are like** (W0.3's sources, `tools/exp/handover/RESULTS.md`
+item 2):
+
+| Stick | Sustained write | 4 KiB random write |
+|---|---|---|
+| Good USB 3 stick (Samsung BAR Plus 128 GB class) | about 60 MB/s | about 1–2 MB/s |
+| Cheap USB 3 stick (SanDisk Ultra, Kingston Exodia class) | 12–20 MB/s, with pauses of seconds during long writes | 0.1–0.6 MB/s (20–150 small writes a second) |
+| Any stick in a USB 2 port | 5–10 MB/s | lower still |
+
+Three things follow for the design:
+- **Small writes are the bottleneck, not the speed on the box.** Every
+  `fsync` (a browser saving its profile, apt installing a package) waits for
+  the stick. Flint keeps writes few (Brave's cache in memory, names-only file
+  search, a capped log, zram instead of swap on the stick; decision G7) and
+  measures responsiveness on the `flash-cheap` profile, not on a fast disk.
+- **Long jobs take minutes, not seconds.** Setup's securing (22–28 min on a
+  cheap stick), a first backup (about 10 minutes for 7 GB on a cheap stick),
+  a big update: each shows honest progress and survives a pull.
+- **Wear.** A flash drive's controller does little wear levelling compared
+  with an SSD, and cheap ones give no endurance figure. Flint avoids needless
+  rewrites (the reasons above) and makes the spare stick easy (Back up Flint),
+  because a stick can simply wear out. Discard (TRIM) usually doesn't reach an
+  ordinary stick's flash, so it doesn't help there (decision R21).
+
+| | Minimum (it works, slowly) | Recommended |
 |---|---|---|
 | Capacity | 32 GB | 64–128 GB |
-| Interface | USB 3.0 (5 Gbit/s) | USB 3.2 Gen 2 (10 Gbit/s), USB-A or USB-C with an adapter you keep on it |
-| 4K random write, Q1T1 | ≥ 5 MB/s | ≥ 20 MB/s |
-| Kind | A USB 3 stick from a major brand, bought from the brand's own store or a big retailer | **A small portable SSD**, or an **SSD-type USB stick** (one built around an SSD controller, sold as a "solid state flash drive") |
-| TRIM through USB | not expected | Portable SSDs and NVMe enclosures with UASP usually support it, though Linux may need it switched on (`provisioning_mode=unmap`) [S24] |
+| Interface | USB 3.0 (5 Gbit/s), used in a USB 3 port | USB 3.2, USB-A (or USB-C with an adapter you keep on it) |
+| Sustained write (CrystalDiskMark "SEQ1M Q1T1" write, after the first few GB) | ≥ 10 MB/s | ≥ 40 MB/s |
+| 4K random write (CrystalDiskMark "RND4K Q1T1" write) | ≥ 0.1 MB/s | ≥ 1 MB/s |
+| Kind | A USB 3 flash drive from a major brand, bought from the brand's own store or a big retailer | The same, picked from a model W5.2 has qualified |
 
-**Recommended kinds, best first:**
+**Recommended, best first:**
 
-1. **A small portable SSD** from a major brand (Samsung, Crucial, SanDisk, Kingston),
-   or an **NVMe SSD in a USB enclosure** whose bridge chip supports UASP and TRIM
-   [S24]. These are far faster at small writes, handle wear much better and report
-   TRIM. They cost a bit more and are thumb-sized rather than keyring-sized.
-2. **An SSD-type flash drive** such as the SanDisk Extreme PRO USB 3.2 *Solid State*
-   Flash Drive. Check a review that shows its 4K random write figure first. Some
-   older fast sticks, such as the Kingston DataTraveler Max, have been
-   discontinued [S25].
-3. **Not recommended:** generic, unbranded or "2 TB for $20" sticks (often fake, see
-   below). Also avoid cheap mainstream sticks for daily use: they're fine for
-   *writing* Flint, too slow for *living* on it.
+1. **A branded USB 3.2 flash drive of 64–128 GB** from a model that task W5.2
+   has qualified (full capacity, sustained writes, 50 pulls, flush honoured).
+   First candidate: Samsung BAR Plus 128 GB (about 66 MB/s sustained writes in
+   an independent test). Metal sticks get hot during long writes and slow down;
+   W5.2 measures that.
+2. **Any branded USB 3 flash drive of 32 GB or more.** Flint works on it;
+   setup and big updates take longer (the times in `first-boot-handover.md`
+   §6), and the desktop is slower when an app saves a lot at once.
+3. **Optional, faster:** an SSD-type flash drive or a small portable SSD. Not
+   needed, not assumed.
+4. **Not recommended:** generic, unbranded or "2 TB for $20" sticks (often fake,
+   see below), and any stick used in a USB 2 port (black inside), which makes
+   everything about three times slower.
 
 Before trusting a new stick, run ValiDrive (fake capacity) and, optionally,
 CrystalDiskMark (speed).
@@ -439,7 +463,8 @@ These slot into the C1 "secure first, then set up the user" redesign in
    the stick's previous files in plain text (`1-encryption-boot.md` M3).
    - If the stick supports discard (`lsblk -D` shows a non-zero DISC-GRAN, and a
      sample of discarded blocks reads back as zeros), discard the new area **before**
-     step 3 grows into it. That's fast, and portable SSDs usually support it.
+     step 3 grows into it. That's fast, but ordinary flash drives rarely
+     support it, so the overwrite below is the usual path.
    - Otherwise, after step 3, fill the free space with one uncompressed,
      no-copy-on-write file (`chattr +C` on an empty file, `btrfs property set
      compression none`) through dm-crypt, so the old plaintext is overwritten
@@ -540,7 +565,7 @@ outside the current goals, so check in M6 before saying anything to users.
 
 ```markdown
 | Distribution | Raspberry Pi Imager (unmodified) writes the signed `flint-<version>.img.zst` on Windows or Mac; see [Making a Flint stick](#making-a-flint-stick). A Flint-branded creator only if the triggers in `docs/design/usb-creator-and-distribution.md` occur |
-| Min stick | 32 GB, USB 3.0, ≥ 5 MB/s 4K random write. Recommended: 64–128 GB portable SSD or SSD-type stick, ≥ 20 MB/s 4K random write |
+| Min stick | 32 GB USB 3 flash drive. Recommended: 64–128 GB branded USB 3.2 flash drive from a qualified model (sustained write ≥ 40 MB/s, 4K random write ≥ 1 MB/s) |
 ```
 
 **"First boot and encryption handover"**: add these points to whatever the C1

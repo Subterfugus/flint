@@ -7,8 +7,9 @@
 >   fallback if HO-3 shows torn writes; tasks W2.3, W5.1.
 > - **Host isolation and BitLocker:** decision M6; UC "Changed after the gap
 >   analysis"; UP §10.3 help text; tasks W4.2, W5.1 (UC-9).
-> - **Drive qualification:** decision O5 (T7 Shield first); CK "Changed after";
->   task W5.2.
+> - **Drive qualification:** decision O5 (the owner's answer: ordinary USB
+>   flash drives are the target, not the portable SSDs suggested below); CK
+>   "Changed after"; task W5.2.
 > - **Boot-chain verification (2011/2023 CAs, SBAT):** decision E7; UP §16.1;
 >   tasks W0.7 (new), W2.1 build check, UP-23; W5.1.
 > - **Early start-up files outside the signature:** UKI rejected for v1
