@@ -18,9 +18,10 @@
 > 1. **One-time starts** (§9.6): `05_flint_once`, `flint_once` and `$flint_args`
 >    are dropped. A pending change makes `/etc/grub.d/05_flint` (package
 >    `flint-boot`, `updates-and-recovery.md` §7.3) emit the entry `flint-check`:
->    the normal command line with `tries=3` instead of `tries=0`, plus
+>    the normal command line with `tries=4` instead of `tries=0`, plus
 >    `flint.proof=change flint.hint=changed` and `flint.kbd=<new>` when the
->    layout changes. Change password arms it with `grub-reboot flint-check`
+>    layout changes. Change password arms it with `boot-once flint-check`, the
+>    checked `grub-reboot` wrapper
 >    (decisions D3, D4).
 > 2. **Proof result** (§12): stored in the handover's state file
 >    (`/var/lib/flint/handover/state`, phases `proof-ok` / `proof-failed`),
@@ -28,9 +29,10 @@
 >    slot N and offers "Try again" or "Choose a different password"; only
 >    the second kills slot N (`first-boot-handover.md` §4.3, §6 screen 5).
 > 3. **Wrong passwords** (§11): `tries=0` on every normal entry; only the
->    proof entries (`flint-proof`, `flint-check`) use `tries=3`, so their
->    third failure reaches `rd.emergency=reboot` and returns to the saved
->    default (decisions C5, D4).
+>    proof entries (`flint-proof`, `flint-check`) use `tries=4` (3 typed
+>    attempts), and the initramfs drop-in `FailureAction=reboot` restarts the
+>    PC as soon as systemd-cryptsetup gives up, back to the saved default
+>    (decisions C5, D4; W0.2).
 > 4. **Keyslot numbers** (§8.3): after the handover's re-encryption the
 >    surviving slot number is read from `luksDump` (cryptsetup keeps only the
 >    `--key-slot` slot and does not document its final number). Recovery
@@ -47,6 +49,49 @@
 > 7. **Recovery key** (§10): decision 1 is accepted: offered on the first
 >    desktop and in Settings → Password (decisions C8).
 > 8. Test IDs `T-xn` are now `PW-xn`.
+>
+> **W0.2 results applied (2026-12-11).** The start-up experiments
+> (`tools/exp/boot-unlock/RESULTS.md`, proven in QEMU in all three modes)
+> changed this design in these places; the text below already says so:
+>
+> 1. **Keyboard (§3, §4.3).** In Debian 13's initramfs Plymouth reads keys
+>    from the VT, so the **console keymap** decides what the prompt receives,
+>    graphical or text. Debian's dracut has a `09console-setup` module that
+>    loads a keymap cached at build time from `/etc/default/keyboard`, after
+>    Flint's module, and overrides it: as first designed, every non-US user
+>    would have been locked out. Fix, proven: `omit_dracutmodules+="
+>    console-setup "` (shipped by `flint-unlock`), and `kbd_mode -u` before
+>    `loadkeys`. With it every layout tested unlocks (de, fr, es, gb, pl, tr,
+>    us) and Alt+Shift on a `us,ru` system no longer switches the prompt to
+>    Cyrillic. A build check asserts the initramfs has no `setupcon`.
+> 2. **Check starts (§11, §12).** `tries=3` gives only 2 typed attempts
+>    (systemd-cryptsetup's retry of the cached password uses one) and the
+>    restart came only after ~200 s. Now `tries=4` plus
+>    `systemd-cryptsetup@.service.d/flint-failure.conf` (`FailureAction=reboot`)
+>    in the initramfs: 3 typed attempts, restart within seconds.
+>    `HINT_PROOF_GIVEUP` is dropped (it can never show).
+> 3. **One-time entries (§9.6).** `grub-reboot` with an id that isn't in
+>    `grub.cfg` silently boots the default. Every caller uses
+>    `/usr/lib/flint/boot-once <id>` (package `flint-boot`), which checks the
+>    id first, runs `update-grub` once if it's missing, and refuses to restart
+>    otherwise.
+> 4. **Keyring (§3, §8.2, §12).** A root reader needs `KeyringMode=shared`
+>    (required, not optional). Nobody ever unlinks the entry; its 2.5-minute
+>    expiry clears it. Test readability, not presence (an expired key stays
+>    listed as `expd`).
+> 5. **Indicator and prompt text (§4.4, §11.1).** The indicator shows the XKB
+>    code ("fr"), not a name; the hint names the layout in words. systemd's
+>    prompt adds "(luks-<UUID>)", so the Flint theme shows its own label
+>    instead of systemd's sentence.
+> 6. **Characters (§5.1).** Dead keys do work at the prompt (VT keymap). The
+>    one-key rule stays as a conservative choice; its reason changed.
+> 7. **Unlock cost (§6.2).** Measured 0.8–1.5 s in the initramfs at 1.5, 2
+>    and 4 GB with 1–2 vCPUs; ~0.9 GB free at the prompt at 1.5 GB. Slow real
+>    PCs are still to measure (PW-C1 on hardware, task W5.1).
+> 8. **Open:** 3 of 13 graphical boots showed Plymouth's plain text prompt
+>    instead of the Flint theme (no indicator, no hints), under host load.
+>    The password still worked. Nothing essential may rely on the theme or
+>    the hints. Task W1.8 investigates.
 
 ---
 
@@ -70,8 +115,8 @@ Settled here and not owner decisions, because they follow from the facts:
 
 ## 2. The design in brief
 
-- **Startup keyboard.** The layout chosen in setup is saved in `/etc/flint/boot-keyboard` and put on the kernel command line as `flint.kbd=`. A small Flint dracut module turns it into what Plymouth reads (`/etc/default/keyboard` inside the initramfs) and loads a matching console keymap for the text fallback. The splash shows the layout name and a Caps Lock icon.
-- **Characters.** A password may contain only characters made by one key on the startup layout, alone or with Shift or AltGr: no dead-key letters such as ê, no number pad, no input methods. The setup and password screens check this as you type.
+- **Startup keyboard.** The layout chosen in setup is saved in `/etc/flint/boot-keyboard` and put on the kernel command line as `flint.kbd=`. A small Flint dracut module loads the matching console keymap (`kbd_mode -u`, `loadkeys`), which is what Plymouth's prompt reads in graphical and text mode alike, and writes `/etc/default/keyboard` inside the initramfs for the layout indicator. Debian's `console-setup` dracut module is left out, because it would load a different keymap afterwards (W0.2). The splash shows the layout code (for example "fr") and a Caps Lock icon.
+- **Characters.** A password may contain only characters made by one key on the startup layout, alone or with Shift or AltGr: no dead-key letters such as ê, no number pad, no input methods. The setup and password screens check this as you type. (Dead keys actually work at today's prompt; the rule stays as a safety margin, see §5.1.)
 - **Key stretching.** Every password-type keyslot uses `--pbkdf argon2id --pbkdf-memory 524288 --pbkdf-parallel 4 --pbkdf-force-iterations 4`, from one shared file.
 - **Strength.** The strength check estimates guesses with zxcvbn. Under 10^10 guesses is refused. 10^12 or more is shown as strong. The meter states time to guess in plain words.
 - **Proof before anything irreversible.** The handover kills the factory keyslot only after `flint-unlock-sync` has seen a real boot unlocked with the new password. A password change keeps the old keyslot until the new password has opened the stick at a real startup.
@@ -89,16 +134,16 @@ All against the Debian 13 versions: Plymouth 24.004.60-5, dracut 106-6, systemd 
 
 | Fact | Source | Status |
 |---|---|---|
-| Debian's Plymouth reads the XKB layout (`XKBLAYOUT`, `XKBMODEL`, `XKBVARIANT`, `XKBOPTIONS`) from **`/etc/default/keyboard`**. `rd.vconsole.keymap=`/`vconsole.keymap=` only set the console keymap name. With no XKB layout, Plymouth skips evdev input ("Not creating devices for subsystem input because there is no configure XKB layout") and reads keys from the VT instead | `src/libply-splash-core/ply-device-manager.c` in Debian's patched source (patch `fallback-etc-default-keyboard.patch`) | Confirmed in source |
+| **In Debian 13's initramfs Plymouth reads keys from the VT, so the console keymap decides what the prompt receives, graphical or text.** Plymouth's debug log finds the keyboard but creates no evdev device (`ply-terminal … keymap: de`, `listening for keystrokes`). `/etc/default/keyboard` only feeds the layout indicator | W0.2 Q1 (`exp-dbg-de`, Plymouth debug log) | **Measured** (replaces the earlier source reading that Plymouth uses evdev/xkbcommon) |
 | Today's initramfs has no `/etc/default/keyboard`, `/etc/vconsole.conf` or `00-keyboard.conf`, so Plymouth uses the VT path with the kernel's default (US) keymap | Audit 1 M4 (`lsinitrd`) + the above | Confirmed by audit; the effect needs PW-K1 |
-| Plymouth's evdev input uses xkbcommon with a compose table from the locale (LC_ALL/LC_CTYPE/LANG, default "C"). It starts with every lock (Caps, Num) **off** and doesn't read the keyboard LEDs. It writes the LEDs from its own state. Only KP_Enter is special-cased on the keypad | `ply-input-device.c` | Confirmed in source; keypad and dead-key behaviour needs PW-K3/PW-K4 |
+| At the prompt Num Lock is **off**: keypad digits are dropped silently. Dead keys **work** (kernel composition on the VT keymap: `^` then `e` gave `ê` on `fr`) | W0.2 Q1b | Measured |
 | The two-step theme shows a keyboard-layout indicator only if `keyboard.png` **and** `keymap-render.png` are in the theme folder, and a Caps Lock icon from `capslock.png` | `ply-keymap-icon.c`, `ply-capslock-icon.c` | Confirmed. Flint's theme has `capslock.png` only |
 | `plymouth-populate-initrd` puts the XKB data (`symbols/*`, `rules/evdev`…) and the theme's fonts (via `fc-match`) into the initramfs. It doesn't add `/etc/vconsole.conf` | `scripts/plymouth-populate-initrd.in` (Debian 24.004.60-5), dracut `45plymouth` | Confirmed |
-| dracut's i18n module in non-hostonly mode installs all kbd keymaps. With the systemd module it copies `/etc/vconsole.conf` if present. It doesn't read `/etc/default/keyboard`. Debian ships no console-setup module | dracut `10i18n` (Debian 106-6), `20i18n` (upstream) | Confirmed. Where audit 1's `cached_UTF-8_del.kmap` comes from, and whether anything loads it, is unknown (PW-K1) |
+| dracut's i18n module in non-hostonly mode installs all kbd keymaps. **Debian's dracut also has `09console-setup`**: its udev rule runs `setupcon` from the initqueue (after `flint-boot-keyboard`) and loads `/etc/console-setup/cached_UTF-8_del.kmap`, built at initramfs build time from the root's `/etc/default/keyboard`. For a multi-layout file (`us,ru`) it writes a `tmpkbd.*` map instead and brings the Alt+Shift group toggle. It overrides Flint's `loadkeys` | W0.2 Q1 items 2, 7 | **Measured.** Hence `omit_dracutmodules+=" console-setup "` (§4.3) |
 | `crypttab` `tries=`: "The default is 3. If set to 0, the user is queried for a password indefinitely." `timeout=` default 0 (waits indefinitely). `password-echo=` yes/no/masked (default masked). `password-cache=` yes/no/read-only (default yes, added in 257) | systemd 257 `crypttab(5)` | Confirmed. That `rd.luks.options=` accepts `tries=0` is very likely (same parser) but needs PW-B1 |
 | systemd's Plymouth agent ignores the echo flag: `ask_password_plymouth()` checks only HEADLESS and ACCEPT_CACHED | systemd v257 `src/shared/ask-password-api.c`, `tty-ask-password-agent.c` | Confirmed. **The password can't be shown at the boot prompt** |
-| The prompt text is `"Please enter %s for disk %s:"`. The disk name comes from the GPT partition name (`ID_PART_ENTRY_NAME`), not the LUKS label | systemd v257 `src/cryptsetup/cryptsetup.c` | Confirmed. Today it reads "…for disk Flint root:". Whether two-step draws it needs PW-P2 |
-| systemd-cryptsetup caches typed passwords in **root's user keyring** under the key `cryptsetup`, with a 2.5 min timeout (`SYSTEMD_ASK_PASSWORD_KEYRING_TIMEOUT_SEC` overrides it). **Every typed password is pushed, wrong ones too**, as a NUL-separated list; the last one is the newest | `systemd-ask-password(1)`; `ask-password-api.c`; GDM's `pam_gdm.c` reads it with `find_key_by_type_and_desc("user","cryptsetup")` and takes the last entry | Confirmed. Reading it from a Flint boot service needs PW-S1 |
+| The prompt text is `"Please enter %s for disk %s:"`. The disk name comes from the GPT partition name (`ID_PART_ENTRY_NAME`), not the LUKS label, and systemd appends the mapping name when it differs: "…for disk Flint root (luks-b3dba5cc-…):" | systemd v257 `src/cryptsetup/cryptsetup.c`; W0.2 Q1 item 9 | Measured. The Flint theme shows its own label instead (§11.1) |
+| systemd-cryptsetup caches typed passwords in **root's user keyring** under the key `cryptsetup`, with a 2.5 min timeout (`SYSTEMD_ASK_PASSWORD_KEYRING_TIMEOUT_SEC` overrides it). **Every typed password is pushed, wrong ones too**, as a NUL-separated list; the last one is the newest | `systemd-ask-password(1)`; `ask-password-api.c`; GDM's `pam_gdm.c` reads it with `find_key_by_type_and_desc("user","cryptsetup")` and takes the last entry | Measured (W0.2 Q5): **reading needs possession**, i.e. `KeyringMode=shared` or `inherit`; under the default `private` a root service finds the key but `keyctl pipe` is denied. It lasts ~150 s after the last typed attempt. An expired key stays in `/proc/keys` (`expd`) until garbage collection, so test readability, not presence |
 | `systemd.default_device_timeout_sec=` exists (since 254) | systemd 257 `kernel-command-line(7)` | Confirmed |
 | cryptsetup: `--pbkdf-memory` in KiB, max 4 GiB. `--pbkdf-parallel` max 4, lowered automatically to the online CPU count. `--pbkdf-force-iterations` "Avoid PBKDF benchmark and set time cost (iterations) directly", minimum 4 for Argon2. Benchmarked memory is "always in range from 64 MiB to 1 GiB". Forced values "can cause … out-of-memory conditions with unconditional process termination". The source doesn't cap forced memory to physical RAM ("Do not limit by available physical memory if user forced values") | `cryptsetup-luksAddKey(8)` trixie; `lib/utils_pbkdf.c` (main branch) | Confirmed (source read on main, not the 2.7.5 tag) |
 | `config --priority prefer` slots are "tried before *normal* priority". `open --test-passphrase --key-slot N` fails "If the given passphrase would only match a different key-slot". `luksKillSlot`: "Except running in batch-mode (-q) a remaining passphrase must be supplied". `luksAddKey --new-keyfile` / positional key file for the new key | trixie man pages | Confirmed |
@@ -177,14 +222,37 @@ install() {
     done
     # Hint texts in the user's language (generated, see §11).
     [[ -f $dracutsysrootdir/etc/flint/boot-hints ]] && inst_simple /etc/flint/boot-hints
-    inst_multiple loadkeys sed
+    inst_multiple loadkeys kbd_mode sed
     inst_script "$moddir/flint-boot-keyboard.sh" /usr/lib/flint/flint-boot-keyboard
+    # Check starts (tries=4): restart as soon as systemd-cryptsetup gives up,
+    # instead of dracut's rd.retry wait of 180 s (W0.2 Q2).
+    inst_simple "$moddir/flint-failure.conf" \
+        "$systemdsystemunitdir/systemd-cryptsetup@.service.d/flint-failure.conf"
     inst_script "$moddir/flint-boot-hints.sh"    /usr/lib/flint/flint-boot-hints
     inst_simple "$moddir/flint-boot-keyboard.service" "$systemdsystemunitdir/flint-boot-keyboard.service"
     inst_simple "$moddir/flint-boot-hints.service"    "$systemdsystemunitdir/flint-boot-hints.service"
     $SYSTEMCTL -q --root "$initdir" enable flint-boot-keyboard.service flint-boot-hints.service
 }
 ```
+
+`flint-failure.conf` (initrd only; harmless on normal starts, where `tries=0` means the unit never fails because of passwords, and a restart is no worse than the wait-then-restart `rd.emergency=reboot` gives for other failures):
+
+```ini
+[Unit]
+FailureAction=reboot
+```
+
+`/usr/lib/dracut/dracut.conf.d/91-flint-unlock.conf` (also in `flint-unlock`):
+
+```sh
+# Debian's 09console-setup loads a keymap cached at build time from
+# /etc/default/keyboard, after flint-boot-keyboard, overriding it; for
+# multi-layout files (us,ru) it also brings the Alt+Shift toggle (W0.2).
+omit_dracutmodules+=" console-setup "
+add_dracutmodules+=" flint-unlock "
+```
+
+With this in place, the `install_items+=" /etc/default/keyboard "` line in `overlay/etc/dracut.conf.d/10-flint.conf` has no effect on the keymap, and task W2.6 removes it. Until `console-setup` is omitted that line is **not** harmless: through `09console-setup` it decides the keymap and overrides `flint.kbd=`.
 
 `flint-boot-keyboard.service` (initrd only):
 
@@ -229,18 +297,19 @@ map=/etc/flint/kmaps/$XKBLAYOUT${XKBVARIANT:+-$XKBVARIANT}.kmap
 { grep '^FONT' /etc/vconsole.conf 2>/dev/null
   [ -f "$map" ] && echo "KEYMAP=$map"; } > /etc/vconsole.conf.new
 mv /etc/vconsole.conf.new /etc/vconsole.conf
-# The text fallback (VT input), used when Plymouth has no graphics or isn't running.
+# The VT keymap: what Plymouth's prompt (graphical and text) actually reads.
+kbd_mode -u 2>/dev/null
 [ -f "$map" ] && loadkeys -q -u "$map" 2>/dev/null || true
 echo "$XKBLAYOUT${XKBVARIANT:+:$XKBVARIANT}" > /run/flint-boot-keyboard   # for the hints
 ```
 
-**What this guarantees:** Plymouth's graphical prompt (evdev + xkbcommon) and the text fallback both use the same layout. Neither depends on `/etc/default/keyboard` on the root filesystem, which other tools may change.
+**What this guarantees:** Plymouth's graphical prompt and the text fallback both read the same VT keymap, which only this module loads (no `setupcon` in the initramfs). Neither depends on `/etc/default/keyboard` on the root filesystem, which other tools may change.
 
-**Needs a test (PW-K1):** that `plymouth-start.service` starts after this unit inside the initramfs (Plymouth reads the file when its device manager starts), and that `loadkeys` accepts a path (`kbd` 2.7 does).
+**Proven (W0.2 Q1 item 8):** with `console-setup` omitted, `flint.kbd=us` on a `us,ru` system ignores Alt+Shift, and `de`/`fr` unlock in graphical and text mode. The earlier cache-copy idea (`cp "$map" /etc/console-setup/cached_UTF-8_del.kmap`) works only for single-layout files; don't use it. **Build check (W2.2, smoke check):** `lsinitrd | grep -q setupcon` must be false, and the initramfs must contain `systemd-cryptsetup@.service.d/flint-failure.conf`.
 
 ### 4.4 At the prompt
 
-- **Layout indicator.** Add `keyboard.png` and `keymap-render.png` to the Flint Plymouth theme (§14.3). Plymouth then draws the layout's name (for example "French") beside the password box, from its built-in table. **Needs a test (PW-P1)** for the exact name shown for `fr`, `de`, `us`, `gb`, `es`, `it`, `tr`, `jp`. If a layout has no entry in Plymouth's table the code may draw nothing, and the hint text (§11) names the layout anyway.
+- **Layout indicator.** Add `keyboard.png` and `keymap-render.png` to the Flint Plymouth theme (§18.3; task W1.8). Plymouth then draws the layout's **XKB code** ("de", "fr", "us") beside the password box, not a name such as "French" (measured, W0.2 Q1 item 5). The hint text (§11) names the layout in words.
 - **Caps Lock.** `capslock.png` already exists. Plymouth shows it when its own Caps Lock state is on (it starts off).
 - **Num Lock.** It starts off at the prompt, whatever the BIOS did, and Flint doesn't change that. The number pad is excluded from passwords (§5) instead.
 
@@ -263,7 +332,7 @@ No automatic layout switching at the prompt: Plymouth can't do it, and a "try ot
 
 A password may contain **only characters produced by a single key on the startup layout, alone or with Shift, AltGr or Shift+AltGr**, plus the space bar. Therefore:
 
-- **No dead-key letters.** ê on French (`^` then `e`), and `^ ` ´ ~` where they're dead keys, are refused. Plymouth composes them only if its compose table for the "C" locale handles them (PW-K4); not worth betting the data on.
+- **No dead-key letters.** ê on French (`^` then `e`), and `^ ` ´ ~` where they're dead keys, are refused. They do work at today's prompt (W0.2: the prompt uses the VT keymap, where the kernel composes them), so this is a safety margin, not a hard limit: a future Plymouth that switches to evdev input would compose differently, and a password must keep working across updates.
 - **No number pad.** Num Lock is off at the prompt (§3), so number-pad digits would vanish there. The setup and password screens **swallow** key presses that carry `Qt::KeypadModifier` and show: "Use the number keys above the letters. The number pad may not work when Flint starts."
 - **No input methods.** CJK input methods aren't running in the setup screen, and the check would refuse their output anyway.
 - **Length:** 8 to 128 characters.
@@ -321,6 +390,8 @@ Always applied: `luksAddKey` for the password, the change-password slot, the rec
 Note: forcing iterations also sets the LUKS2 *digest* to 1000 pbkdf2 iterations when a volume key is created (audit 1 I4). That's harmless, since the digest only checks a 512-bit random key.
 
 ### 6.2 Unlock time (estimates; PW-C1 measures them)
+
+**Measured in QEMU on an i7-14700F (W0.2 Q6):** 0.8–1.5 s in the initramfs at 1.5, 2 and 4 GB with 1–2 vCPUs, no out-of-memory; about 0.9 GB free at the prompt at 1.5 GB, so the budget below holds. In the booted system the same check takes 1.1–2.5 s with 2 vCPUs and 3.5–6.4 s with 1 vCPU (it competes with the desktop starting), so everything that runs `--test-passphrase` after login (proof check, unlock-sync's slot test, Change password) runs off the UI thread with a progress indicator. Old PCs have 3–4× less memory bandwidth: PW-C1 on the slowest real PC is still required (W5.1).
 
 | PC | Expected time per guess |
 |---|---|
@@ -506,7 +577,7 @@ If the startup password opens N:
 
 ### 9.6 One-shot boot arguments (shared with the handover)
 
-Changing the startup layout needs a single boot with different kernel arguments, while the default boot keeps the old layout, so the old password always stays typeable at the default boot. **Reconciled (decisions D3):** the mechanism is `grub-reboot flint-check`, with the entry emitted by `/etc/grub.d/05_flint` in `flint-boot`. The `flint_once` sketch below is kept only as the rejected alternative.
+Changing the startup layout needs a single boot with different kernel arguments, while the default boot keeps the old layout, so the old password always stays typeable at the default boot. **Reconciled (decisions D3):** the mechanism is `grub-reboot flint-check`, always called through `flint-boot`'s checked wrapper `/usr/lib/flint/boot-once` (W0.2 Q7.2), with the entry emitted by `/etc/grub.d/05_flint` in `flint-boot`. The `flint_once` sketch below is kept only as the rejected alternative.
 
 - `/etc/grub.d/05_flint_once` (in `flint-unlock`) emits:
   ```
@@ -600,7 +671,8 @@ That runs the §9 change without asking for the old password. The recovery key s
 
 - **Unlimited attempts:** add `tries=0` to the LUKS options. A typed guess costs 1–4 s of argon2 anyway, which rate-limits a person at the keyboard. No "too many attempts" failure: with systemd's default of 3 tries, the boot falls to an emergency shell for a locked root account ("Cannot open access to console, the root account is locked"), which a non-technical user can't get out of.
 - **No timeout:** `timeout=` stays 0. **Needs a test (PW-B2):** leave the prompt for 10 minutes. If a device job times out, add `systemd.default_device_timeout_sec=infinity` to the command line. That's acceptable because `/boot` and the ESP are on the same stick and present whenever the prompt is.
-- **Prompt text:** rename GPT partition 4 from "Flint root" to "**Flint**" in `build.sh` (and in Back up Flint's partitioning), so systemd's English prompt reads "Please enter passphrase for disk Flint:". Nothing reads partition names, so this is safe (audit 4 L4: nothing uses labels).
+- **Prompt text:** rename GPT partition 4 from "Flint root" to "**Flint**" in `build.sh` (and in Back up Flint's partitioning). systemd's English prompt then reads "Please enter passphrase for disk Flint (luks-<UUID>):": systemd appends the mapping name when it differs (W0.2). The Flint Plymouth theme therefore doesn't draw systemd's sentence; it shows its own translatable label ("Type your password to start Flint") above the box (task W1.8). Nothing reads partition names, so the rename is safe (audit 4 L4).
+- **Proven (W0.2 Q2):** `tries=0` asked 11 times for 10 wrong passwords, and an untouched prompt waited 7½ minutes without restarting (dracut pauses its `rd.retry` countdown while a password request is pending). Debian's default (3 tries, no `rd.shell=0 rd.emergency=reboot`) ends at "root account is locked", a dead end: hence C5.
 
 ### 11.2 Hints under the password box
 
@@ -623,7 +695,7 @@ while :; do
         seen="$seen$f "; n=$((n + 1))
         msg=
         if [ -n "$proof" ]; then
-            case $n in 1) msg=$HINT_PROOF ;; 2|3) msg=$HINT_WRONG ;; *) msg=$HINT_PROOF_GIVEUP ;; esac
+            case $n in 1) msg=$HINT_PROOF ;; *) msg=$HINT_WRONG ;; esac   # tries=4: 3 typed attempts
         else
             case $n in
                 1) [ "$hint" = changed ] && msg=$HINT_CHANGED ;;
@@ -643,15 +715,15 @@ done
 | Variable | Text (English) |
 |---|---|
 | `HINT_CHANGED` | "You changed your password: type the new one." |
-| `HINT_WRONG` | "That didn't work. Check Caps Lock, then try again." |
+| `HINT_WRONG` | "That didn't work. Check Caps Lock, and use the number keys above the letters." (W0.2: keypad digits vanish silently with Num Lock off) |
 | `HINT_FOREIGN` | "Using a different keyboard? Press the keys where they would be on your {layout} keyboard." |
 | `HINT_RECOVERY` (only if a recovery key exists) | "You can also type your recovery key: 24 letters in groups of 4." |
 | `HINT_PROOF` | "Type the password you just chose, to check it works." |
-| `HINT_PROOF_GIVEUP` | "Not working? Turn the computer off and on again. Setup will start again so you can choose another password." |
+| ~~`HINT_PROOF_GIVEUP`~~ | Dropped: with `tries=4` the PC restarts after the third typed attempt, so a fourth request never appears (W0.2) |
 
 What the hints leave readable on the unencrypted `/boot`: the language, the layout and whether a recovery key exists. Audit 1 I2 already accepts the keymap; the rest says nothing about the data.
 
-**Needs a test (PW-P2):** that `display-message` text is visible while the two-step password dialog is up, and where. If it isn't visible, move the hint into the prompt by renaming the partition per message, which is a poor fallback; ask before doing that.
+**Proven (W0.2 Q2):** `display-message` text shows under the box, and request numbers match typed attempts (the cached-password retry creates no new request). **Caveat (W0.2 Q1 item 6):** in 3 of 13 graphical boots Plymouth drew its plain text prompt instead of the theme, with no indicator and no hints. Hints are a help, never the only way forward.
 
 ---
 
@@ -688,7 +760,7 @@ The handover reads it with `unlock-proof status` (prints `armed|proved|fallback|
 
 ### 12.4 What the user sees during the proof boot
 
-The normal password box with the layout name. Under it: "Type the password you just chose, to check it works." After the second and third failure, "That didn't work. Check Caps Lock, then try again." From the fourth: "Not working? Turn the computer off and on again. Setup will start again so you can choose another password." When it works, the handover's "Securing your stick" screen follows.
+The normal password box with the layout code. Under it: "Type the password you just chose, to check it works." After the first and second failure, "That didn't work. Check Caps Lock, and use the number keys above the letters." After the third typed attempt fails, the PC restarts within seconds (`tries=4` + `FailureAction=reboot`, W0.2) into setup's "That didn't work" screen. When it works, the handover's "Securing your stick" screen follows.
 
 ---
 
@@ -704,7 +776,8 @@ The handover must:
 - get the password for `reencrypt --resume-only` from the same keyring entry (the last NUL-separated entry);
 - order `flint-handover.service` **after** `flint-unlock-sync.service`;
 - not enrol a recovery key (§10.2);
-- use `grub-reboot flint-proof` (the one-time mechanism of decisions D3);
+- use `boot-once flint-proof` (the checked `grub-reboot` wrapper of decisions D3; W0.2 Q7.2);
+- read the keyring only from units with `KeyringMode=shared`, and **never unlink** the keyring entry (`unlock-sync` and a resumed phase need it; its 2.5-minute expiry clears it);
 - add `tries=0` to `rd.luks.options` when it rewrites the command line.
 
 It receives from this design `boot-keyboard`, `password_rules.py` (for the wizard), `unlock-proof`, `unlock-sync`, the dracut module, `luks-params`, and the lock file.
@@ -848,14 +921,16 @@ Design:
 
 ### 18.2 Initramfs (dracut)
 
-- New module `91flint-unlock` (§4.3, §11.2), in `flint-unlock`.
-- `overlay/etc/dracut.conf.d/10-flint.conf`: add `flint-unlock` to `add_dracutmodules+=`, so it's an error if missing.
+- New module `91flint-unlock` (§4.3, §11.2) and `/usr/lib/dracut/dracut.conf.d/91-flint-unlock.conf` (`omit_dracutmodules+=" console-setup "`, `add_dracutmodules+=" flint-unlock "`), both in `flint-unlock` (task W2.2).
+- `overlay/etc/dracut.conf.d/10-flint.conf`: remove `install_items+=" /etc/default/keyboard "` (task W2.6). It is not harmless while `09console-setup` is in the initramfs, and has no effect once it's omitted.
+- Assert after the build (smoke check, W2.2): no `setupcon` in `lsinitrd`; `flint-failure.conf` present.
 - Nothing else; `hostonly="no"` stays.
 
 ### 18.3 Plymouth theme (`flint-theme`)
 
 - `update-boot-splash`: copy `/usr/share/plymouth/themes/spinner/keyboard.png` and `keymap-render.png` into `/usr/share/plymouth/themes/flint/` before computing the fingerprint. Copies, not symlinks, because `plymouth-populate-initrd` may not follow them. They must match the installed Plymouth's keymap table, so add a dpkg trigger: `interest-noawait /usr/share/plymouth/themes/spinner` in `packages/flint-theme/triggers`, handled in `postinst` (`triggered`) by re-running `update-boot-splash`.
-- `flint.plymouth`: no change needed for the indicator. Check its position in PW-P1 and adjust `DialogVerticalAlignment` if it overlaps the mark.
+- `flint.plymouth`: no change needed for the indicator. Check its position in PW-P1 and adjust `DialogVerticalAlignment` if it overlaps the mark. The theme shows its own label instead of systemd's prompt sentence (§11.1).
+- Owner of this subsection: task **W1.8** (Plymouth), which also investigates the text-prompt fallback (W0.2 Q1 item 6).
 - `/etc/xdg/kscreenlockerrc`: add the `[Daemon]` group (§14.1).
 
 ### 18.4 New package `flint-unlock` (system side)
@@ -893,25 +968,25 @@ All tests use `tools/run-vm.sh` on a throwaway overlay. Add to `tools/vm-ctl.py`
 
 | Test | Steps | Pass |
 |---|---|---|
-| **PW-K1 Layout reaches the prompt** | For each startup layout `us`, `fr`, `de`, `gb`, `es`, `tr`, plus `us` chosen with Russian as language: run `boot-keyboard set`, add a test slot with a password using that layout's special keys (`fr`: `azqwmyé2`, `de`: `zyäö@-`, `gb`: `"@#£`, `es`: `ñ¡`, `tr`: `ışğ`), rebuild, reboot, send the physical keys | Unlocks every time. `/run/flint-boot-keyboard` (logged to the journal by a test-only unit) names the layout, and `plymouth-start.service` started after `flint-boot-keyboard.service`. Also record what loads `cached_UTF-8_del.kmap` today, if anything |
+| **PW-K1 Layout reaches the prompt** | For each startup layout `us`, `fr`, `de`, `gb`, `es`, `pl`, `tr`, plus `us` chosen with Russian as language (`/etc/default/keyboard` = `us,ru` + `grp:alt_shift_toggle`): run `boot-keyboard set`, add a test slot with a password using that layout's special keys (`fr`: `azqwmé2@`, `de`: `zyäö@-ß`, `gb`: `"@#£`, `es`: `ñ¡@ç`, `pl`: `ąłż1`, `tr`: `ışğ1`), rebuild, reboot, send the physical keys. Read back what the prompt received from the keyring (W0.2's method, `tools/exp/boot-unlock/t-kbd.sh`) | Unlocks every time with the exact string. On the `us,ru` system, **Alt+Shift at the prompt changes nothing**. `lsinitrd` has no `setupcon`. (Prototype passed in W0.2; this test runs it on the real package) |
 | PW-K2 Text fallback | Same as PW-K1 with `plymouth.enable=0`, and with `plymouth.use-legacy-input` | Unlocks (console keymap path) |
-| PW-K3 Number pad | Password `abc12345`; type the digits on the keypad at the prompt (Num Lock untouched, then toggled on) | Documents the behaviour; expected to fail untoggled (justifies §5.1) |
-| PW-K4 Dead keys | On `fr`, `^` then `e` at the prompt | Documents whether ê arrives (justifies §5.1) |
+| PW-K3 Number pad | Password `abc12345`; type the digits on the keypad at the prompt (Num Lock untouched, then toggled on) | W0.2: untoggled digits are dropped silently, toggled they work. Re-run on the package to keep it documented |
+| PW-K4 Dead keys | On `fr`, `^` then `e` at the prompt | W0.2: ê arrives. Re-run after every Plymouth major update; if it ever stops, §5.1 already refuses dead keys |
 | PW-K5 One-shot keyboard | Arm `flint.kbd=de` once; boot twice | First boot uses `de`, second uses the default |
 | **PW-C1 Unlock cost** | 2 GiB RAM, 2 vCPU (`-m 2048 -smp 2`, KVM, `-cpu Haswell-noTSX`), and 1.5 GiB as a margin check: slot made with `FLINT_PBKDF_ARGS`. Measure time from Enter to `systemd-cryptsetup@…: Finished` (journal) and log `MemAvailable` at the prompt (test-only initrd unit). Repeat with a slot made by cryptsetup's own benchmark on the owner's PC. Then on the slowest real PC available | ≤ 5 s, no OOM at 2 GiB; numbers recorded in `info.md` |
 | **PW-S1 Keyring** | Type one wrong then the right password; in the booted system, as a root unit with `KeyringMode=shared`, `keyctl search @u user cryptsetup` and `pipe` it | Last NUL-separated entry = right password; record seconds from typing to `unlock-sync` start on the slowest profile |
 | PW-S2 Sync | Change the account password with `chpasswd` behind Flint's back; reboot | The lock screen takes the startup password; the journal says "re-synced" |
 | PW-S3 Bookkeeping mismatch | Edit `keyslots.json` to name a wrong slot | No action, M41 shown |
-| **PW-PR1 Proof (handover)** | Run the handover to the proof boot. (a) Right password → `proved`. (b) Wrong ×4, power off, power on → factory fallback → `fallback`, wizard shows M10. (c) Right password, but `unlock-sync` delayed 3 min (test drop-in) → `proved` by elimination | All three as described; the factory slot still exists until (a) completes |
+| **PW-PR1 Proof (handover)** | Run the handover to the proof boot. (a) Right password → `proved`. (b) Wrong ×3 → the PC restarts by itself within 15 s → factory fallback → `fallback`, wizard shows M10. (c) Right password, but `unlock-sync` delayed 3 min (test drop-in) → `proved` by elimination | All three as described; the factory slot still exists until (a) completes |
 | **PW-CH1 Change transaction** | Script a change and hard-reset the VM (`system_reset`) after each of steps 3–10, and again in §9.4 between steps 1 and 2. 20 runs | After each: the stick opens with at least one of the two passwords; after the next boot the state matches F7–F10; never zero working slots; `keyslots.json` matches `luksDump` |
 | PW-CH2 Old password used | Change, then boot with the old one | M23; "Go back" restores the old one; the new one no longer opens |
 | PW-CH3 Keyboard change | Change `us` → `fr` with a password using `a`/`q`; (a) type correctly; (b) type it wrong in the one-shot boot, power cycle | (a) finishes, the default command line now has `flint.kbd=fr`; (b) old layout, old password, M23 |
 | PW-R1 Recovery key | Create, then boot typing it (spaces included), with the startup layout `fr` and with `de` | Unlocks; M30; the account password unchanged; a change without the old password works |
 | PW-X1 Other paths | `systemsettings kcm_users`; KRunner "Users"; `busctl call org.freedesktop.Accounts … SetPassword` as the user; the Start menu's account picture | Disabled / denied / opens the Password app |
-| PW-B1 Unlimited tries | 10 wrong, then right | Unlocks; hints change at attempts 2, 4 and 6 (screenshots) |
+| PW-B1 Unlimited tries | 10 wrong, then right | Unlocks; hints change at attempts 2, 4 and 6 (screenshots). Passed as a prototype in W0.2 |
 | PW-B2 No timeout | Leave the prompt 10 minutes, then type | Unlocks. If not, add `systemd.default_device_timeout_sec=infinity` and repeat |
-| PW-P1 Indicator | Screenshots at the prompt for each PW-K1 layout, Caps Lock on and off | Layout name and Caps Lock icon visible, not overlapping the mark |
-| PW-P2 Prompt text and hints | Screenshot | "Please enter passphrase for disk Flint:" visible (or not, record it); hint lines visible |
+| PW-P1 Indicator | Screenshots at the prompt for each PW-K1 layout, Caps Lock on and off | Layout code ("fr") and Caps Lock icon visible, not overlapping the mark |
+| PW-P2 Prompt text and hints | Screenshot | Flint's own label visible, not systemd's "(luks-…)" sentence; hint lines visible |
 | PW-P3 Hint languages | Language fr, ru, ja | French and Cyrillic rendered; Japanese falls back to English |
 | PW-G1 One-time entry (reconciled; run with HO-4) | `grub-reboot flint-check`; boot twice under each firmware mode | `flint-check` used once, then the saved default; grubenv still 1024 bytes |
 | PW-L1 Lock screen | `loginctl lock-session`; unlock; wrong password ×3; suspend (`stop`/`system_wakeup` in QMP) | Locks; about 2 s delay per failure; locked after waking; no Hibernate in the power menu |
@@ -920,6 +995,8 @@ All tests use `tools/run-vm.sh` on a throwaway overlay. Add to `tools/vm-ctl.py`
 ---
 
 ## 20. Replacement text for `SPEC.md`
+
+*(Historical: SPEC.md was rewritten in reconciliation and again after W0.2. SPEC is the source of truth; the text below is not current.)*
 
 (The handover design replaces the rest of *First boot*. The texts below cover only this design's parts and should be merged with it.)
 

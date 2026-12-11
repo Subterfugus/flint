@@ -35,15 +35,16 @@
 >    pre-selected from the country, look, privacy summary) → finishing.
 > 4. **Wrong password:** `tries=0` is permanent (`rd.luks.options`), together
 >    with `rd.shell=0 rd.emergency=reboot`. Only the proof start, the
->    dedicated entry `flint-proof` with `flint.proof=handover` and `tries=3`,
->    restarts after 3 wrong tries (decisions C5, D4). `05_flint_setup` is folded into
+>    dedicated entry `flint-proof` with `flint.proof=handover` and `tries=4`
+>    (3 typed attempts, W0.2), restarts after 3 wrong tries (decisions C5, D4). `05_flint_setup` is folded into
 >    `/etc/grub.d/05_flint` in `flint-boot`, which emits both `flint-setup`
->    and `flint-proof`; phase A runs `grub-reboot flint-proof` (decisions D3).
+>    and `flint-proof`; phase A runs `boot-once flint-proof`, the checked
+>    `grub-reboot` wrapper (decisions D3).
 > 5. **Keyslots:** factory key in slot 0, password added with
 >    `--new-key-slot 1`. After re-encryption the surviving slot is read from
 >    `luksDump` and written to `keyslots.json`; nothing later assumes a slot
->    number (decisions C6). `flint-setupd` unlinks the keyring entry after
->    reading it in setup mode; `flint-unlock-sync` does so in normal mode.
+>    number (decisions C6). *(Changed after W0.2:)* nobody unlinks the
+>    keyring entry; its 2.5-minute expiry clears it (decisions C13).
 > 6. **Key stretching:** `` from `/usr/lib/flint/luks-params`.
 > 7. **Sizes:** `/boot` is 2 GiB (`updates-and-recovery.md` §4.1); the
 >    shipped image is about 9.5 GB (decisions D6).
@@ -53,6 +54,31 @@
 >    image attached at start-up (decisions B10).
 > 10. Paths are `/usr/lib/flint` (packaging rule); tests H0–H16 are now
 >     HO-0–HO-16.
+>
+> **W0.2 results applied (2026-12-11)** (`tools/exp/boot-unlock/RESULTS.md`,
+> proven in QEMU):
+>
+> 1. **Proof entry:** `tries=4`, not `tries=3`. systemd-cryptsetup's retry of
+>    the cached password uses one try, so `tries=N` gives N−1 typed attempts.
+> 2. **Restart after the third wrong password:** `91flint-unlock` installs
+>    `systemd-cryptsetup@.service.d/flint-failure.conf` (`FailureAction=reboot`)
+>    in the initramfs. Without it dracut first waits `rd.retry` (180 s, measured
+>    ~200 s). With it the PC restarts within seconds (HO-5 now expects 15 s).
+> 3. **Arming the proof:** `/usr/lib/flint/boot-once flint-proof` checks that
+>    `grub.cfg` contains `--id flint-proof` (running `update-grub` once if
+>    not) and refuses to restart otherwise. A plain `grub-reboot` with a
+>    missing id silently boots the default, which here is the setup entry: the
+>    proof would be reported as failed with no prompt ever shown.
+> 4. **Keyring:** `KeyringMode=shared` is required (the default denies the
+>    read even to root); P2 no longer unlinks the entry.
+> 5. **Keyboard at the proof** comes from `91flint-unlock` with Debian's
+>    `console-setup` dracut module omitted (`password-and-unlock.md` §4.3);
+>    without that omission every non-US proof would fail.
+> 6. **Proven in the prototype (W0.2 Q4):** the proof via the one-shot entry,
+>    detection from `/proc/cmdline` plus the keyring, safe return on failure
+>    with all slots and data intact, P4's `luksKillSlot` refusing a wrong
+>    passphrase from stdin or an fd, and HO-6 (a stale key file falls back to
+>    the prompt).
 
 ---
 
@@ -374,15 +400,15 @@ runs the following steps, each one idempotent.
 5. Record `phase=proof-pending`, then:
 
    ```
-   update-grub
-   grub-reboot flint-proof
+   /usr/lib/flint/boot-once flint-proof   # checks the id is in grub.cfg (update-grub once if not), then grub-reboot
    systemctl reboot
    ```
 
    `grub-reboot` picks the **proof** entry `flint-proof` for one boot only
    (emitted by `/etc/grub.d/05_flint` in `flint-boot`, see section 8.3). It is
-   the normal entry with two differences: `flint.proof=handover`, and `tries=3`
-   in place of the permanent `tries=0`. It has no key file, so the unlock path
+   the normal entry with two differences: `flint.proof=handover`, and `tries=4`
+   in place of the permanent `tries=0` (`tries=4` gives 3 typed attempts,
+   because systemd-cryptsetup's cached-password retry uses one; W0.2). It has no key file, so the unlock path
    is exactly the one the user will have for the life of the stick.
 
 On disk after phase A, under the public key: `S`, the locale and keyboard files,
@@ -396,13 +422,14 @@ boots (test HO-4). The kernel command line has no `rd.luks.key=`, and has
 `rd.shell=0 rd.emergency=reboot` (section 8.3). Plymouth shows the password box,
 with the keymap from phase A.
 
-- **Wrong 3 times** (the proof entry's `tries=3`; normal entries use `tries=0`): the cryptsetup unit fails, the
-  initrd reaches its emergency action, and the PC restarts (test HO-5). GRUB's
+- **Wrong 3 times** (the proof entry's `tries=4`, i.e. 3 typed attempts; normal entries use `tries=0`): the cryptsetup unit fails,
+  its initramfs drop-in `FailureAction=reboot` restarts the PC within seconds
+  (test HO-5; without the drop-in dracut would wait `rd.retry`, 180 s, first). GRUB's
   default is still the setup entry, so the stick comes back to the wizard through
   the factory key. The helper sees `phase=proof-pending` and that the key was
   used (`rd.luks.key=` is in `/proc/cmdline`). It records `phase=proof-failed`,
   and the wizard shows the failure screen (section 6, screen 5).
-  - **Try again:** `grub-reboot` and reboot as in step 5.
+  - **Try again:** `boot-once flint-proof` and reboot as in step 5.
   - **Choose a different password:** back to A3. Step 2 then removes the old
     user slot.
 - **Unlocked:** systemd-cryptsetup caches the typed passphrase in root's kernel
@@ -426,7 +453,9 @@ mistyped first. It tests each entry:
 
 If the cache has expired or is missing, the wizard asks once: "Type your
 password once more to continue" (`SupplyPassphrase`), and the same test is run.
-The helper then unlinks the keyring entry (`keyctl unlink`).
+The helper does **not** unlink the keyring entry: `flint-unlock-sync` and a
+resumed phase may need it, and it expires by itself 2.5 minutes after the last
+typed attempt (W0.2 Q4/Q5; decisions C13).
 
 **P3.** Record `phase=proof-ok`. Then make the normal entry the default:
 `grub-set-default "gnulinux-simple-…"` (through `flint-boot`'s wrapper). From here on, an interruption brings the
@@ -702,7 +731,7 @@ on it is the normal entry (password prompt). In both cases setup mode runs while
 | First start, before any answer | as built | setup entry | wizard from the start |
 | A1/A2 (writing locale or keyboard) | maybe partial locale files | setup entry | `phase=factory` or `locale-set`: rewrite both, idempotent |
 | A3 steps 1–4 (`preparing`) | maybe a user slot; maybe a new initramfs (old one intact thanks to rename) | setup entry | the password was only in RAM: the wizard asks again. Step 2 removes stale user slots with the factory key, then redoes steps 3–5 |
-| After `proof-pending` was recorded, before `grub-reboot` ran | the check isn't armed | setup entry (key used) | sees `proof-pending` and that the key was used, records `proof-failed`: "Flint didn't get to check your password. Restart to try again, or choose a different one." |
+| After `proof-pending` was recorded, before `boot-once` ran | the check isn't armed | setup entry (key used) | sees `proof-pending` and that the key was used, records `proof-failed`: "Flint didn't get to check your password. Restart to try again, or choose a different one." |
 | Proof boot, at the prompt (pulled, powered off, 3 wrong tries) | `next_entry` already used up by GRUB | setup entry | same as the row above |
 | Proof boot, unlocked, before `proof-ok` recorded | same | setup entry | same. The user types the password once more on the next attempt. Harmless |
 | P3 (after `proof-ok`, before `grub-set-default` finished) | factory slot still there | setup entry (key used) | `proof-ok` already holds: redo P3, then continue P4 with the passphrase from the wizard (the keyring doesn't have it because no password was typed) |
@@ -869,7 +898,7 @@ setup user no longer exists and the services are masked.
 | `SetLocale(s locale)` | `factory`, `locale-set` | `locale` must be in `/usr/share/i18n/SUPPORTED` |
 | `SetKeyboard(s layout, s variant)` | same | must be in `/usr/share/X11/xkb/rules/evdev.lst`. Also writes `/run/flint-setup.env` and restarts the kiosk |
 | `PrepareCheck(ay passphrase)` | `locale-set`, `preparing`, `proof-failed` | 1–512 bytes, valid UTF-8, no NUL, CR or LF. Strength is the password design's job, already checked by its page. Runs A3 steps 1–5 asynchronously and signals `JobFinished`. The last step reboots |
-| `RetryCheck()` | `proof-failed` | re-arms `grub-reboot` and reboots (the slot is kept) |
+| `RetryCheck()` | `proof-failed` | re-arms with `boot-once flint-proof` and reboots (the slot is kept) |
 | `SupplyPassphrase(ay)` | when `NeedsPassphrase` | tested against the user slot. Wrong: `JobFinished(false, "wrong")` |
 | `SetPersonal(a{sv})` | any phase from `proof-ok` | keys: `full_name` (1–64 chars, no control characters, `:` or `,`); `user_name` (`^[a-z][a-z0-9-]{0,30}$`, not an existing account, not reserved); `timezone` (from `timedatectl list-timezones`); `look` (`light` or `dark`); `recovery_key` (`b`). Kept in RAM only |
 | `Finish()` | `grown`, `configured`, `finalized` | runs phases C and F with the stored answers, then reboots |
@@ -985,7 +1014,14 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
   ```
 - `hooks/90-initramfs.sh` keeps its "key is present" check for release builds
   (the setup entry needs it).
-- The keymap files come from the password design (PW-3).
+- The keymap files come from the password design (PW-3). Its
+  `91-flint-unlock.conf` omits Debian's `console-setup` dracut module, and
+  `install_items+=" /etc/default/keyboard "` is removed from `10-flint.conf`
+  (task W2.6; W0.2).
+- `91flint-unlock` installs `systemd-cryptsetup@.service.d/flint-failure.conf`
+  with `[Unit] FailureAction=reboot` in the initramfs, so a check start
+  restarts within seconds of the third wrong password. Without it, dracut
+  waits `rd.retry` (180 s) first (W0.2 Q2).
 - Nothing else changes. `crypt`, `systemd-cryptsetup`, `plymouth` and `btrfs`
   are already listed. `rd.emergency` is handled by dracut's existing
   `dracut-emergency` and needs `rd.shell=0` (`dracut.cmdline(7)`).
@@ -996,7 +1032,7 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
   (`updates-and-recovery.md` §7.3 lists every Flint entry). It emits
   "Flint – first-time setup" (`--id flint-setup`) and, while the phase is
   `proof-pending`, "Check the password" (`--id flint-proof`: the normal command
-  line with `tries=0` replaced by `tries=3`, plus `flint.proof=handover`). The
+  line with `tries=0` replaced by `tries=4`, plus `flint.proof=handover`). The
   setup entry is emitted only while the phase is one
   of `factory`, `locale-set`, `preparing`, `proof-pending`, `proof-failed` or
   `proof-ok`. Its command line is the normal one plus
@@ -1023,8 +1059,10 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
   echo "}"
   ```
 - The normal `10_linux` entry is the final entry (the proof uses `flint-proof`). Its ID
-  `gnulinux-simple-<root fs UUID>` is used with `grub-reboot` and
-  `grub-set-default` (test HO-4 checks the exact ID).
+  `gnulinux-simple-<root fs UUID>` is used with `boot-once` and
+  `grub-set-default` (test HO-4 checks the exact ID). W0.2 confirmed that
+  Debian's `00_header` spends the one-time entry (`set next_entry=; save_env`)
+  before booting it, so a failed or power-cut proof can't repeat.
 - During setup the GRUB menu shows two entries. Picking the normal one early is
   harmless: before the user slot exists it can't be unlocked (the prompt repeats
   because of `tries=0`; power off, and setup comes back), and after it exists
@@ -1168,9 +1206,10 @@ there's nothing personal to find under `VK0`, at any moment, in any copy.
 | HO-2 | Interrupt everywhere | 25 runs. In each, power-cut or pull at a random moment, including at least once inside every row of section 5. Restart and finish setup. | setup always completes or ends in `damaged` with screen 8. Never a stick that neither unlocks nor reaches setup. `btrfs scrub` clean at the end except in `damaged` runs |
 | HO-3 | Torn re-encryption | 10 power cuts during S2 with checksum mode, then 10 with journal. | S4 scrub results recorded. Report how often `damaged` occurs |
 | HO-4 | GRUB one-time boot and IDs | After A3: `grub-editenv list` shows `next_entry`. The proof boot clears it (check from setup mode after a forced fail). The IDs `flint-setup` and `gnulinux-simple-…` match `grub.cfg`. `05_flint_setup`'s entry matches `10_linux`'s lines apart from the command line. | in all 3 modes, including Secure Boot (signed GRUB writes `grubenv` on ext4) |
-| HO-5 | 3 wrong passwords | On the proof boot, type a wrong password 3 times. | the PC restarts by itself within 60 s (else add `rd.timeout=`), lands in setup, and shows screen 5. "Try again" with the right password proceeds |
+| HO-5 | 3 wrong passwords | On the proof boot, type a wrong password 3 times. | the password box is still there after the 2nd wrong one; after the 3rd the PC restarts by itself within 15 s (`tries=4` + `FailureAction=reboot`), lands in setup, and shows screen 5. "Try again" with the right password proceeds. Prototype passed in W0.2 |
 | HO-6 | Key file no longer matches a slot | After P4, choose the old setup entry by hand (if a test build keeps it). | the Plymouth prompt appears (systemd-cryptsetup falls back) and the password works |
-| HO-7 | Keyring cache | On the proof boot, check `keyctl show @u` as root from the engine (debug build) and time the gap from unlock to `flint-setupd` start. Repeat with the first try wrong and the second right. | the cache is read with `KeyringMode=shared`; the wrong entry is skipped; the fallback prompt appears when the cache is gone (simulate with `keyctl clear`) |
+| HO-7 | Keyring cache | On the proof boot, check `keyctl show @u` as root from the engine (debug build) and time the gap from unlock to `flint-setupd` start. Repeat with the first try wrong and the second right. | the cache is read with `KeyringMode=shared`; the wrong entry is skipped; the fallback prompt appears when the cache is gone (simulate by waiting out the 150 s expiry, not with `keyctl clear`). W0.2 measured the read with `shared`, 2.5 min lifetime, newest entry last |
+| HO-18 | Missing proof entry | Arm `boot-once flint-proof` with `05_flint`'s output removed from `grub.cfg`. | `boot-once` regenerates `grub.cfg` and the proof entry boots; with `05_flint` broken so it never emits the id, `boot-once` refuses and setup shows an error instead of restarting (W0.2 Q7.2) |
 | HO-8 | Grow on an in-use disk | Run G4 on a 32 GiB, a 64 GiB and a 256 GiB virtual stick. Check the exit codes of `sgdisk` and `partx`, `lsblk` sizes, `cryptsetup status` and `btrfs filesystem show`. Power-cut between every command, 5 runs. | sizes are right after every resume; the backup GPT is at the end (`sgdisk -v`); 4 KiB alignment holds |
 | HO-9 | Writing to the mapping while mounted | `grep BLK_DEV_WRITE_MOUNTED /boot/config-*` on the image, then run the G7 sentinel test. | `=y`, and the test passes. If `=n`: switch the cleaner to a fill file with a reserve and redesign 4.8 |
 | HO-10 | Reused stick | Prefill a 32 GiB raw file with a text pattern, `dd` the image over its start, and run setup. Check KDE's low-space notifier threshold. | `tail_state=dirty`; the cleaner finishes; `grep -c PATTERN` on the raw file returns 0; free space grows; no low-space warning. A zero-filled file gives `blank` and an immediate full grow |
@@ -1354,7 +1393,7 @@ Renumber the old step 4 ("compressed") as step 5.
 |---|---|
 | Re-encryption times and torn-write behaviour | HO-1, HO-3 |
 | GRUB clears `next_entry` under Secure Boot and BIOS, and the exact `10_linux` entry ID | HO-4 |
-| Time from the 3rd wrong password to the restart | HO-5 |
+| Time from the 3rd wrong password to the restart (W0.2: ~8 s with the drop-in) | HO-5 |
 | Key-file-to-prompt fallback | HO-6 |
 | The keyring cache reaches the engine with `KeyringMode=shared` | HO-7 |
 | `sgdisk` exit code when the table reread fails, and `partx -u` on the mounted root partition | HO-8 |
