@@ -76,6 +76,15 @@ IMPORT{program}="/usr/lib/flint/hostguard-classify"
 # nothing reads this property later; cryptsetup reads the disk itself. Only
 # the running stick: a second Flint stick keeps "crypto" and can be unlocked.
 ENV{FLINT_DISK_CLASS}=="flint", ENV{ID_FS_USAGE}=="crypto", ENV{ID_FS_USAGE}="other"
+#
+# A copy of this stick (a spare, or the stick this one was copied from)
+# carries the same UUIDs and labels until it is re-keyed. Plugged in while
+# Flint runs, its partitions would take over /dev/disk/by-uuid/... and
+# /dev/disk/by-label/..., so anything looking up "Flint's /boot" or "Flint's
+# EFI partition" by UUID (a GRUB or kernel update, for example) would reach
+# the other stick. The running stick's links get a higher priority (the
+# default is 0), so they always stay with it. Test: TESTS.md T16.
+ENV{FLINT_DISK_CLASS}=="flint", OPTIONS+="link_priority=10"
 ENV{FLINT_DISK_CLASS}=="flint", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_SYSTEM}="1", \
     ENV{UDISKS_AUTO}="0", GOTO="flint_hostguard_end"
 
