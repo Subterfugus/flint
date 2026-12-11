@@ -105,7 +105,8 @@ run)
         TAG="twostick $A(HXSTICK1)+$B(HXSTICK2) firmware-first=$F:"
         sleep 25; "$HCTL" "$N" screenshot "$SHOTS/two-$A+$B-first-$F.png" >/dev/null
         how=""
-        if "$HCTL" "$N" agent 5; then how="no prompt (key file)"
+        aw=5; [ -z "$(pwof "$A")$(pwof "$B")" ] && aw=120   # two fresh sticks: nothing to type, wait
+        if "$HCTL" "$N" agent $aw; then how="no prompt (key file)"
         else
             for s in "$F" "$O"; do
                 p=$(pwof "$s"); [ -z "$p" ] && continue
@@ -120,9 +121,33 @@ run)
               echo "kernel-from=$(grep -o "hx.img=[a-z0-9]*" /proc/cmdline) root=$r($(ser $r)) boot=$b($(ser $b)) esp=$e($(ser $e))"
               echo "by-uuid/luks->$(readlink -f /dev/disk/by-uuid/$(cryptsetup luksUUID $r)) by-uuid/boot->$(readlink -f /dev/disk/by-uuid/$(blkid -s UUID -o value $b))"
               journalctl -b -o cat | grep -iE "duplicate|already|multiple" | head -3' | tr '\n' ' ')"
+            # Same btrfs fsid on both sticks: unlock and mount the other stick too
+            # (what a user does by clicking it in the file manager), write on both, scrub both.
+            if [ "${OPEN_OTHER:-1}" = 1 ] && [ -n "$(pwof "$A")" ] && [ -n "$(pwof "$B")" ]; then
+                result "$TAG other stick mounted: $(grun "$N" 300 'm=$(findmnt -no SOURCE / | sed "s/\[.*//"); r=$(cryptsetup status $m | awk "/device:/{print \$2}")
+                  rd=$(lsblk -ndo PKNAME $r); rs=$(lsblk -ndo SERIAL /dev/$rd)
+                  for d in sda sdb; do [ $d != $rd ] && o=/dev/${d}4; done
+                  [ "$rs" = HXSTICK1 ] && pw="'"$(pwof "$B")"'" || pw="'"$(pwof "$A")"'"
+                  printf %s "$pw" | cryptsetup open --key-file - $o hxother || { echo "other stick $o did not open"; exit; }
+                  mkdir -p /mnt/o; dmesg -C
+                  if mount -o subvol=@ /dev/mapper/hxother /mnt/o; then
+                    echo "mounted $o: $(dmesg | grep -iE "btrfs.*(temp|fsid|devid)" | head -2 | tr "\n" " ")"
+                    echo "fsid /: $(btrfs filesystem show / | awk "/uuid/{print \$NF}"), other: $(btrfs filesystem show /mnt/o | awk "/uuid/{print \$NF}")"
+                    head -c 64M /dev/urandom > /mnt/o/hx-other.bin; head -c 64M /dev/urandom > /root/hx-this.bin; sync
+                    a=$(sha256sum < /mnt/o/hx-other.bin); b=$(sha256sum < /root/hx-this.bin)
+                    echo 3 > /proc/sys/vm/drop_caches
+                    [ "$a" = "$(sha256sum < /mnt/o/hx-other.bin)" ] && [ "$b" = "$(sha256sum < /root/hx-this.bin)" ] && echo "64 MiB written to each, both read back" || echo "READBACK MISMATCH"
+                    echo "scrub /: $(btrfs scrub start -B -R / | grep -E "csum_errors|uncorrectable" | tr -s " " | tr "\n" " ") other: $(btrfs scrub start -B -R /mnt/o | grep -E "csum_errors|uncorrectable" | tr -s " " | tr "\n" " ")"
+                    rm -f /mnt/o/hx-other.bin /root/hx-this.bin; umount /mnt/o
+                  else echo "mount of the other stick refused: $(dmesg | tail -3 | tr "\n" " ")"; fi
+                  cryptsetup close hxother; dmesg | grep -iE "btrfs.*(error|corrupt)" | head -3' | tr '\n' ' ')"
+            fi
         else
             "$HCTL" "$N" screenshot "$SHOTS/two-$A+$B-first-$F-stuck.png" >/dev/null
-            result "$TAG DID NOT BOOT with either password (screenshot two-$A+$B-first-$F-stuck.png)"
+            # Esc switches Plymouth to the text console: the boot messages show where it hangs
+            "$HCTL" "$N" qmp human-monitor-command '{"command-line":"sendkey esc"}' >/dev/null 2>&1; sleep 4
+            "$HCTL" "$N" screenshot "$SHOTS/two-$A+$B-first-$F-stuck-text.png" >/dev/null
+            result "$TAG DID NOT BOOT with either password (screenshots two-$A+$B-first-$F-stuck.png, -stuck-text.png)"
         fi
         vm_kill "$N"
     done
