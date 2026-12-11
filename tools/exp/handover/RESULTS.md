@@ -414,7 +414,7 @@ the header area: the multi-pass wipe of the old keyslot areas (item 1 round
 | Mode | Cuts with a torn write | Data after recovery | Torn block |
 |---|---|---|---|
 | journal | 8: data writes #40, #300, #700, #1100, #1400; header-area writes #6, #20, #60 | all clean (0 bad files, scrub 0 errors, one slot, final key) | restored to its original plaintext in all 4 data cuts that had the check (#300–#1400) |
-| checksum | 8: the same points | all clean | not checked in the first round (the check was added after it); ITEM1_CT2 |
+| checksum | 8: the same points; then 8 more data cuts with the check (#40, #200, #300, #700, #900, #1100, #1250, #1400) | files and scrub clean (each torn block lay in space btrfs did not use) | **wrong in 8 of 8**: after recovery the torn block decrypts to random bytes, not its original plaintext |
 
 **The final phase, cut write by write** (checksum, no tear; the lockout
 window of round 2):
@@ -431,7 +431,33 @@ window of round 2):
 requirement. Every point tested, from the first old-slot write to the last
 JSON write, locks a stick without the finisher and recovers with it.
 
-ITEM1_TORN_VERDICT
+**Torn writes, what it means.** In checksum mode cryptsetup recovers the
+hotzone by comparing each block's checksum with the old and the new
+ciphertext. A torn block matches neither, so it is left as it is and later
+decrypted under the new key: 4 KiB of garbage. On the synthetic stick those
+blocks happened to be unused, so the file checksums and scrub stayed clean,
+but any torn block inside a file or btrfs metadata is lost (a file read
+error at best; a broken tree at worst). In journal mode the hotzone's
+plaintext is in the journal, so recovery rewrites the torn block correctly
+(4 of 4 checked). QEMU cannot tell whether a real stick tears a 4 KiB write
+on power loss; NAND pages are 4–16 KiB and cheap controllers give no
+guarantee, so the risk cannot be ruled out.
+
+**Resilience mode (decision R2): journal.** R2 says setup switches to
+journal mode if HO-3 shows any damage with the chosen mode. Checksum mode
+damaged the torn block in 8 of 8 cuts; journal mode restored it every time.
+The handover must run S2 with `--resilience journal`. Its cost in time is in
+item 2 (about twice as long on a cheap stick); it also keeps the desktop far
+more usable during S2, because the journal limits the hotzone to about
+15 MiB.
+
+**Item 1 verdict: FAILED as written, fixed by three proven changes:** the
+S3 row for the unbound early slot, the key-less finisher for cuts after the
+data pass, and journal resilience instead of checksum. With the fix for its
+state in place, every cut tested (22 real-image cuts in round 1, 13 so far in
+round 2, 29 synthetic in round 3) ended with the password opening the stick
+and S2 finishing by itself; the data was intact in every cut except the
+checksum-mode torn blocks, which journal mode fixes.
 
 ## Item 2: time, and whether the desktop stays usable (HO-1)
 
