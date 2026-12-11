@@ -50,3 +50,9 @@ Pin-Priority: -1
 Package: fonts-noto
 Pin: release *
 Pin-Priority: -1
+
+# Snap apps. Discover offers to add this second app format; Flathub already
+# covers the same ground, and two app formats would only confuse.
+Package: plasma-discover-backend-snap snapd
+Pin: release *
+Pin-Priority: -1

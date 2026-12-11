@@ -206,10 +206,22 @@ can't bring them back either): Firefox and Konqueror (one browser is enough;
 the Firefox add-on `webext-plasma-browser-integration` too, since it would
 pull in Chromium), Plasma Welcome (Flint has its own wizard), fwupd and its
 Discover backend (it would offer to flash the *host PC's* firmware),
-`plasma-disks` (it would warn about the host's internal drives), and the
+`plasma-disks` (it would warn about the host's internal drives), Snap support
+(Flathub covers the same ground), and the
 `fonts-noto` bundle's ~620 MB of extra font weights (the parts that cover every
 script plus colour emoji are installed directly). No developer, partition or
 disk tools.
+
+**Saved app logins (KDE Wallet).** Brave, Element, Signal and the Proton apps
+keep their logins in KWallet, which is normally unlocked by the login password.
+Flint auto-logs in, so a login helper (`/usr/libexec/flint/kwallet-unlock`,
+started from `/etc/xdg/autostart/`) opens the wallet with an empty wallet
+password, the same way `pam_kwallet` does. The stick's encryption is what
+protects it; without this, each app would pop up wallet dialogs. Proton VPN's
+packages drag in gnome-keyring too; it's kept from starting at login and from
+answering the standard password-store service, so KDE Wallet is the only one
+(`hooks/60-apps.sh`). (Milestone 4 should keep this in mind when it creates
+the real user.)
 
 **Default apps** (`/etc/xdg/mimeapps.list`): Brave for web links and pages,
 Okular for PDFs. Users can change them in Settings.
