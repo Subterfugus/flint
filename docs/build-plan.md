@@ -274,8 +274,8 @@ Each block is a complete brief. "Read" lists what to read before starting;
 
 - **Build:** apply every "Needs in shared files" section. Add the new packages
   to the lists and `55-languages.list` to the build. Block `kde-inotify-survey`,
-  `kwin-x11`, `plasma-vault`, `kup`, `zutty`, `ssmtp`, `esmtp-run` (decision
-  I7). Remove the moved overlay files' references from hooks. Compile
+  `kwin-x11`, `plasma-vault`, `kup`, `zutty` (`ssmtp` and `esmtp-run` are
+  already blocked since W0.1, decision I7). Remove the moved overlay files' references from hooks. Compile
   `flint-unplugd` inside the build chroot (W0.1 A6). Full build and smoke
   test; screenshots. Update `info.md` and the `SPEC.md` status lines.
 - **Owns:** `build.sh`, `config/**` (except `55-languages.list`'s contents),

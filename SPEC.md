@@ -1,6 +1,7 @@
 # Flint: design spec
 
-> **Status:** v2, 2026-12-11. This is the single source of truth for what Flint
+> **Status:** v2.1, 2026-12-11 (after the integrated build W0.1, the start-up
+> unlock experiment W0.2 and the outside gap analysis). This is the single source of truth for what Flint
 > is. Change it here first, then in code.
 > - **Every decision** behind it, in plain words: [`docs/decisions.md`](docs/decisions.md).
 >   Seven items there are the owner's to decide; everything else is decided.
@@ -53,13 +54,22 @@ dialled back.
 **Limits (said plainly, here and in the Help page)**
 
 - **Pulling the stick out while Flint runs** loses up to about 30 seconds of
-  saved work plus anything not yet saved. On a cheap stick it can damage the
-  filesystem. Flint powers off at once when its stick disappears, but that
+  saved work plus anything not yet saved, on a stick that writes in order.
+  Flint makes no stronger promise: a cheap stick may not really finish writing
+  when asked, and a pull can damage its filesystem. Flint powers off at once when its stick disappears, but that
   protects nothing already lost. That's why Back up Flint exists.
 - **A tampered or infected PC** can capture the password as it's typed.
   Someone who secretly changes the stick's unencrypted start-up files can do
   the same. Those files are not covered by Secure Boot's signature check (the
-  initramfs is unsigned).
+  initramfs is unsigned, and Debian ships no signed alternative, decision D8).
+  Flint checks them after every start and says if they changed outside Flint,
+  but a skilled attacker could fake that check too. Only the check run from
+  your spare can't be faked. If someone may have altered the stick, leave it
+  locked and start from your spare.
+- **Sleep keeps the stick unlocked.** While a laptop sleeps, the disk key is in
+  its memory. Shut down when you leave the PC somewhere.
+- **The PC still sees you.** Flint leaves the PC's drives alone, but the PC,
+  its firmware and the network may still record that it was used.
 - **A forgotten password** means the data is gone, unless you made the
   optional recovery key.
 - **Anonymity, nation-state attackers and "evil maid" tampering are
@@ -67,12 +77,20 @@ dialled back.
 - **Before setup has finished,** an image is protected only by a public
   factory key. It's a blank system and holds nothing personal by design.
 
+In Help these read, in short: "When Flint is shut down, its encryption protects
+your files from someone who finds the stick. Use it on computers you trust. If
+someone may have altered the stick, leave it locked and use your spare. Flint
+leaves the computer's drives alone; the computer, its firmware and the network
+may still record that it was used." (decision K8)
+
 ## Goals and non-goals
 
 **Goals**
 
-- Boots on most 64-bit (x86_64) PCs and laptops from about the last 10 years:
-  UEFI with Secure Boot on or off, and legacy BIOS.
+- Aims to start on most 64-bit (x86_64) PCs and laptops from about the last
+  10 years: UEFI with Secure Boot on or off, and legacy BIOS. What has really
+  been tested is listed by model in `docs/hardware-tested.md` (decision M7);
+  there is no promise beyond that list.
 - Fully persistent: everything saved, installed or changed stays.
 - Whole-stick encryption with one password.
 - Usable by someone who has never heard of Linux.
@@ -83,23 +101,30 @@ dialled back.
 - Anonymity or Tor. There is no Tor switch and no Tor routing, and Brave
   Origin has no Tor window.
 - Protection against tampering with the start-up files ("evil maid").
-- Apple Silicon Macs, Intel Macs with the T2 chip, ARM boards, 32-bit PCs.
+- Apple Silicon Macs, Intel Macs with the T2 chip, ARM PCs and boards, 32-bit
+  PCs, PCs with 32-bit UEFI firmware (some cheap tablets), and Chromebooks
+  without replacement firmware.
 - Cloud backup.
-- A/B system images. A simple "Undo the last update" exists instead.
+- A/B system images. A simple "Undo the last update" exists instead
+  (reconsidered at the move to Debian 14).
+- A signed "unified kernel image" for the start-up files (decision D8).
 - Public distribution: Flint is for personal use and images stay private.
 - Fingerprint login. Broadcom Wi-Fi that needs the `wl` driver.
 
 **Support period.**
-- v1 follows Debian 13 "trixie": security support until about mid-2028, and
-  long-term support until about mid-2030.
+- v1 follows Debian 13 "trixie": full security support until 9 August 2028,
+  and long-term support until 30 June 2030
+  ([Debian releases](https://www.debian.org/releases/stable/)).
 - Flint plans its move to Debian 14 within a year of Debian 14's release.
 - The Help page states the date.
 
 ## Status: what is built, designed, or not started
 
-"Built" means the code is merged on `m2-integration`. **The merged tree has
-not yet been built and booted as one image.** That integrated build and smoke
-test is task W0.1 in the build plan.
+"Built" means the code is merged on `m2-integration`. The merged tree was
+built and booted as one image on 2026-12-11 (task W0.1): the smoke test is
+green in all three VM modes, including the destructive pull test. The start-up
+unlock experiment (W0.2) showed the password designs work, with three fixes now
+in the design documents.
 
 | Area | State | Where |
 |---|---|---|
@@ -112,10 +137,10 @@ test is task W0.1 in the build plan.
 | Host-PC protection (disk classifier, polkit refusal, read-only firmware variables, no pstore) | **Built**, untested on hardware | `packages/flint-hostguard` |
 | Network privacy (firewall, per-network identity, DNS, sign-in pages, no telemetry, log cap) | **Built**, untested on networks | `packages/flint-privacy` |
 | Pull-to-shutdown, trigger A | **Built**, tested in VM | `packages/flint-unplugd` |
-| VM smoke test (three modes, guest command channel, checks) | **Built** | `tools/test/` |
+| VM smoke test (three modes, guest command channel, checks, destructive pull test) | **Built**, green on the integrated image | `tools/test/` |
 | Package versions by date, conffiles, signed-repo builder | **Built** (the repository is not live) | `packages/build-debs.sh`, `tools/repo/` |
 | First setup (handover) and setup screens | **Designed** | `docs/design/first-boot-handover.md` |
-| Password, start-up keyboard, Change password, recovery key | **Designed** | `docs/design/password-and-unlock.md` |
+| Password, start-up keyboard, Change password, recovery key | **Designed**; start-up parts proven by prototype in VM (W0.2) | `docs/design/password-and-unlock.md`, `tools/exp/boot-unlock/` |
 | Start-up code ownership (`flint-boot`), updates at restart, repair, Undo | **Designed** | `docs/design/updates-and-recovery.md` |
 | Back up Flint | **Designed** | `docs/design/backup.md` |
 | Clock, sleep, stick health, single notifier, fewer writes, pull triggers B and C | **Designed** | `docs/design/clock-power-health.md` |
@@ -195,8 +220,12 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - Only `/usr/lib/flint/install-bootloader` writes the ESP:
     - shim goes in last, using atomic renames;
     - it never downgrades;
-    - it refuses a shim not signed with Microsoft's 2023 CA, and the shipped
-      shim is signed with both the 2011 and 2023 CAs;
+    - it refuses a shim not signed with Microsoft's 2023 CA. Debian 13.6
+      (11 July 2026) ships a shim signed with both the 2011 and 2023 CAs; the
+      2011 CA expired in June 2026, so later shims will carry only the 2023
+      signature, and a PC that trusts only 2011 will need a firmware update
+      (decision E7, UP §16.1). The build checks the signatures with
+      `sbverify --list`;
     - it never writes firmware boot entries;
     - a `fbx64.efi` next to the removable shim fails the build.
 - **BIOS.** GRUB `i386-pc` lives in the BIOS boot partition. After every GRUB
@@ -209,11 +238,14 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
     doesn't need them, and it keeps `/boot` small.
   - The `dracut` and `update-grub` wrappers replace files only by atomic rename.
   - Flint's dracut modules are `91flint-unlock` (start-up keyboard and hints)
-    and `91flint-undo`.
+    and `91flint-undo`. Debian's `console-setup` dracut module is left out:
+    in W0.2 it replaced Flint's keyboard at the password prompt.
 - **Kernel command line**, in `/etc/default/grub.d/20-flint-root.cfg`:
   - `rd.luks.uuid=<U>`
   - `rd.luks.options=<U>=discard,tries=0`: TRIM through the encryption, and
-    the password prompt repeats without limit
+    the password prompt repeats without limit. The two check entries use
+    `tries=4` (3 typed attempts) plus an initramfs drop-in with
+    `FailureAction=reboot`, so they restart within seconds.
   - `rd.shell=0 rd.emergency=reboot`: any other start-up failure restarts
     instead of dropping to a dead screen
   - `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
@@ -231,7 +263,9 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - "Undo the last update";
   - "Flint with basic graphics".
 
-  Every "start this once" goes through `grub-reboot <id>`.
+  Every "start this once" goes through `/usr/lib/flint/boot-once <id>`. It
+  first checks that `grub.cfg` has the entry, because `grub-reboot` with a
+  missing entry silently starts the default (W0.2).
 - **When a start fails.**
   - GRUB counts starts. A start counts as good when the sign-in screen or
     desktop has been up for 2 minutes.
@@ -241,7 +275,13 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - A graphics watchdog switches a PC to basic graphics within 60 seconds of
     a failed display.
 - **Boot splash.** Plymouth with the Flint theme. The password box is part of
-  the splash and shows the start-up keyboard's name.
+  the splash, with Flint's own label and the start-up keyboard's short code
+  (for example "fr"). In 3 of 13 VM starts Plymouth showed its plain text
+  prompt instead; the keyboard and password still worked there. Nothing
+  essential depends on the theme (decision D9); task W1.8 looks for the cause.
+- **Start-up file check.** After each start, `flint-boot-verify` compares the
+  start-up files with the checksums Flint recorded when it wrote them, and
+  says plainly if they changed outside Flint (decision D8).
 
 ## First setup (the "handover")
 
@@ -275,8 +315,9 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    4. **Check.** Setup adds the password as keyslot 1 and restarts once into
       `flint-proof`, which has no key file. You type the password at the real
       start-up prompt.
-      - After 3 wrong tries the PC restarts back into setup: "That didn't
-        work", with **Try again** and **Choose a different password**.
+      - After 3 wrong tries the PC restarts back into setup within seconds:
+        "That didn't work", with **Try again** and **Choose a different
+        password**.
       - Nothing can be lost here, because the factory key still exists.
 3. **Securing (blocking, with progress).** Once the password has worked:
    1. The factory keyslot is removed.
@@ -287,7 +328,8 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    3. Setup checks the stick isn't counterfeit, then grows partition 4, LUKS and
       btrfs to fill it.
 
-   A pull or power cut at any point resumes at the next start.
+   A pull or power cut at any point resumes at the next start, and the
+   filesystem is checked afterwards.
 4. **"About you"**, asked *while* securing runs and kept in memory only:
    - your name;
    - your time zone, pre-selected from the country; a city is asked only for
@@ -314,7 +356,7 @@ the encryption, so the stick's old contents become unreadable.
 
 ## Password and unlocking
 
-Owner: `docs/design/password-and-unlock.md`. Decisions C1–C12.
+Owner: `docs/design/password-and-unlock.md`. Decisions C1–C13.
 
 - **One password.** The password typed at start-up:
   - unlocks the stick and logs in automatically;
@@ -324,20 +366,29 @@ Owner: `docs/design/password-and-unlock.md`. Decisions C1–C12.
   reading the start-up password from the kernel keyring, where
   systemd-cryptsetup leaves it (entry `cryptsetup` in root's user keyring;
   [`pam_systemd_loadkey(8)`](https://manpages.debian.org/trixie/systemd/pam_systemd_loadkey.8.en.html)
-  documents it).
+  documents it). Only root services with `KeyringMode=shared` can read it.
+  Nobody removes it; it expires about 2.5 minutes after the last attempt
+  (W0.2).
 - **Fixed key-stretching.** Every typed-password keyslot uses argon2id with
   512 MiB, 4 passes and 4 threads. The settings live in
   `/usr/lib/flint/luks-params`, and setup, Change password and Back up Flint
-  all use them. Unlocking takes about 1–5 s; the minimum PC memory is 2 GB.
+  all use them. Unlocking took 0.8–1.5 s in a VM at 1.5, 2 and 4 GB; slow
+  real PCs are measured in W5.1. The minimum PC memory is 2 GB.
 - **Start-up keyboard.**
   - `flint.kbd=` plus Flint's dracut module make the password prompt use the
     keyboard chosen in setup, on any PC.
   - It changes only through Change password, which checks it.
-  - Copying `/etc/default/keyboard` into the initramfs, as already merged,
-    stays as a harmless default.
+  - Debian's `console-setup` dracut module is left out, and the copy of
+    `/etc/default/keyboard` into the initramfs is removed: in W0.2 they
+    overrode Flint's keymap and would have locked out every non-US user. With
+    the fix every layout tested (de, fr, es, gb, pl, tr, us) unlocks, at the
+    graphical and at the plain text prompt.
+  - Dead keys do work at the prompt, but passwords still allow only characters
+    typed with one key, as a safety margin.
 - **At the prompt.**
   - Wrong passwords simply ask again, with no limit and no timeout.
-  - After 3 wrong tries a hint names Caps Lock and the start-up keyboard.
+  - After 3 wrong tries a hint names Caps Lock and the start-up keyboard, and
+    says to use the number keys above the letters.
   - Only the two check starts (`flint-proof`, `flint-check`) restart after 3
     wrong tries.
 - **Keyslots.**
@@ -348,7 +399,7 @@ Owner: `docs/design/password-and-unlock.md`. Decisions C1–C12.
   - All slot changes share one lock.
 - **Change password** is in Settings → **Password**. It works as a transaction:
   1. Add the new slot.
-  2. Restart once into `flint-check`.
+  2. Restart once into `flint-check` (through `boot-once`).
   3. Remove the old slot only after the new password worked at the real prompt.
 
   KDE's Users page is hidden, and its password action is refused by polkit.
@@ -416,6 +467,9 @@ first login.
   - Old names stay searchable.
   - Each copy keeps the app's own translated names for other languages.
   - Brand names (Brave, LibreOffice, VLC, Signal, Element, Proton) stay.
+  - The same mechanism adds start-up options where an app needs one: Element
+    runs through XWayland (`--ozone-platform=x11`, decision J10). Its look on
+    high-DPI screens is checked in task W1.4.
 - **Hidden from the Start menu.** The same mechanism writes `NoDisplay` copies
   for:
   - Konsole (still installed: Ctrl+Alt+T for a helper)
@@ -583,7 +637,8 @@ first login.
   - plasma-disks and smartmontools
   - Snap
   - the extra `fonts-noto` weights
-  - KDE Connect; exim and other mail servers; cups-browsed
+  - KDE Connect; exim and every other mail program, including `ssmtp` and
+    `esmtp-run`; cups-browsed
   - popularity-contest, gnome-keyring's PAM module
   - LVM, RAID, bcache, ZFS and firmware tools
   - developer, partition and disk tools
@@ -621,8 +676,14 @@ first login.
   - Split tunnelling is unavailable: its daemon needs kernel headers, so it's
     skipped cleanly, and its D-Bus name is locked.
   - Help says split tunnelling isn't available.
-  - Proton's optional Tor servers stay as Proton ships them (off unless picked
-    in Proton's app). Flint adds no Tor feature.
+  - Proton's app lists Proton's own Tor servers (marked with an onion, paid
+    plans only) and has no setting to hide them. Flint leaves the app as
+    Proton ships it, never picks or suggests those servers, and adds no Tor
+    feature of its own. A test checks that Quick connect doesn't land on one
+    (PV-8; decision I8).
+- **Proton Mail** sends crash and usage reports to `reports.proton.me`. They
+  are switched off in the app's own settings if it has one; otherwise this is
+  documented, and the host is not blocked (decision J11).
 
 ## Privacy defaults (invisible)
 
@@ -657,7 +718,8 @@ may cause a "why doesn't this work?" moment.
     hides that.
 - **Sign-in pages** (hotels, cafés) pop up by themselves. Debian's connectivity
   check runs on each network, and Debian learns only that a Debian system is
-  online.
+  online. If one doesn't pop up, the Start menu's **Wi-Fi sign-in page** opens
+  Debian's plain check address in Brave Origin (decision I9).
 - **No telemetry.**
   - No popularity-contest.
   - KDE User Feedback is off system-wide.
@@ -699,7 +761,7 @@ Owner: `packages/flint-hostguard` (its `TESTS.md` has the checks).
 ## Sleep, clock and stick health
 
 Owner: `docs/design/clock-power-health.md`. Package: `flint-system`, new.
-Decisions G1–G8.
+Decisions G1–G9.
 
 - **Clock.**
   - Flint reads the PC's hardware clock as local time, as Windows does
@@ -712,8 +774,11 @@ Decisions G1–G8.
     screen password.
   - Hibernation is off everywhere.
   - Long jobs (setup, backup, updates) block idle sleep but never the lid.
+  - The disk key stays in memory while asleep. Help says to shut down when
+    leaving the PC somewhere.
 - **What a pull loses.**
-  - Up to about 30 s of saved data (`commit=10` plus a cap on unsaved data).
+  - Up to about 30 s of saved data (`commit=10` plus a cap on unsaved data), on
+    a stick that writes in order. No stronger promise is made.
   - btrfs usually survives. Cheap sticks that reorder writes can lose the
     filesystem.
   - After an unclean shutdown, a note is shown the first three times.
@@ -721,6 +786,8 @@ Decisions G1–G8.
   - A monthly scrub runs on mains power only, with limited speed.
   - Error counters are watched.
   - A 1 GiB space reserve is kept.
+  - If the stick's USB connection keeps resetting (more than 5 times in 10
+    minutes, on two days within a week), a notice suggests another USB port.
 - **One notifier, `flint-health`.** It shows every Flint notice, for:
   - stick errors, low space and a stale backup;
   - interrupted or postponed updates and expired keys;
@@ -761,7 +828,7 @@ Owner: `packages/flint-unplugd` (built); triggers B and C in
 ## Updates and recovery
 
 Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
-`flint-updates`. Decisions D1–D7 and E1–E8.
+`flint-updates`. Decisions D1–D9 and E1–E10.
 
 - **One button.**
   - Discover's notifier checks daily and shows "Updates available".
@@ -773,7 +840,9 @@ Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
     a "Installing updates. Don't unplug the stick" screen (PackageKit offline
     updates).
   - Afterwards a soft restart goes straight back to the desktop, with no second
-    password. A new kernel starts at the next full start.
+    password. A new kernel starts at the next full start. Until a full start
+    with it has counted as good, About this System calls it installed, not
+    active, and the previous kernel and newest Undo snapshot are kept.
   - Updates wait if the battery is under 30% and not charging.
 - **Safe against a pull.**
   - Pre-flight checks cover space, battery and `/boot`.
@@ -793,7 +862,10 @@ Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
 - **Old sticks.**
   - Keys are renewed as described under Apps.
   - A daily check says in plain words when an app's source has failed for
-    30 days, a key has expired, or Debian support is ending.
+    30 days or published nothing for 4 months, a Flatpak's runtime has reached
+    its end of life, a key has expired, or Debian support is ending.
+  - Settings → About this System → **Software updates** lists every source
+    with its last check and newest version.
   - Once the Flint repository is live, `flint-vendor-keys` carries replacement
     maker keys.
 - **Secure Boot revocations.** A stick refused with "Security Policy
@@ -801,11 +873,15 @@ Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
   - an update started on another PC, or with Secure Boot off for one start; or
   - starting from a spare.
 
-  Help explains both.
+  Help explains both, and warns that changing Secure Boot can make a BitLocker
+  PC ask for its recovery key.
+- **Repair from the spare.** When the main stick won't start at all, a spare
+  can check its start-up files, repair them, or copy your files off it (UP
+  §16.4, decision F12).
 
 ## Back up Flint
 
-Owner: `docs/design/backup.md`. Package: `flint-backup`. Decisions F1–F11.
+Owner: `docs/design/backup.md`. Package: `flint-backup`. Decisions F1–F12.
 
 The app says: "Plug in a second stick (same size or bigger), then Back up."
 
@@ -832,14 +908,18 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
     on its own.
   - The guide suggests two spares used in turn.
   - After the first backup to a stick: "Try starting from your spare once."
+    Until it has started once, the app shows the spare as not yet proven.
+  - Keep the spare apart from the main stick, so one loss doesn't take both.
 - **Header copy.** Each run stores a copy of each stick's LUKS header inside
   the *other* stick's encrypted space. If a header is ever damaged, Back up
   Flint offers the repair. No unencrypted header copy exists anywhere.
+- **Rescue from the spare.** Started from a spare, Back up Flint offers
+  **Check or repair another Flint stick** (decision F12).
 - **No cloud backup.**
 
 ## Making a Flint stick
 
-Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N6 and
+Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N8 and
 O3–O5.
 
 - **Write it.** Use **Raspberry Pi Imager** (2.x, Windows or Mac):
@@ -867,8 +947,16 @@ O3–O5.
   - the boot-menu keys;
   - BitLocker recovery keys and Fast Startup;
   - allowing the Microsoft third-party UEFI CA on some laptops;
-  - "Security Policy Violation";
-  - "start with one Flint stick plugged in".
+  - "Security Policy Violation", a black screen, and a keyboard that doesn't
+    work at the password prompt (try a USB keyboard), each with its own fix;
+  - having the BitLocker recovery key before the first start;
+  - which PCs can't start Flint;
+  - "start with one Flint stick plugged in";
+  - on the card: use Flint on computers you trust; if the stick may have been
+    tampered with, start from your spare; what to do when a stick is lost
+    (decision N7).
+- **Bill of materials.** Each release lists every package, its version, origin
+  and licence field (decision N8).
 
 ## Languages and accessibility
 
@@ -895,12 +983,11 @@ Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L8 and O6.
     for its own fields.
 - **v1 limits.**
   - No speech at the start-up password prompt.
-  - The text-mode fallback prompt uses the US layout.
   - No on-screen keyboard on the desktop.
 
 ## Hardware
 
-Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M6.
+Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
 
 - **Kernel.**
   - Debian 13's 6.12 kernel today.
@@ -915,9 +1002,13 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M6.
   - The menu entry "Flint with basic graphics" (`nomodeset`,
     `gfxpayload=keep`) is used automatically after failed starts or a failed
     display.
-  - It's remembered per PC only if signed GRUB can read the SMBIOS ID (HW-T3).
+  - It's remembered per PC, using the SMBIOS ID that Debian's signed GRUB can
+    read (confirmed in W0.2).
 - **Quirks.** `rtw88_pci disable_aspm=y` for Realtek RTL8821CE Wi-Fi.
-- **Not supported:** `wl`-only Broadcom Wi-Fi, T2 Macs and fingerprint readers.
+- **Not supported:** `wl`-only Broadcom Wi-Fi, T2 Macs and fingerprint readers;
+  and the PCs listed under non-goals.
+- **Tested models.** `docs/hardware-tested.md` lists every model tested, with
+  what worked (task W5.1). Others may work; nothing is promised for them.
 - **Hardware report.** Settings → "Save a hardware report" writes a text file
   to Documents for a helper to read. Nothing is uploaded.
 
@@ -960,7 +1051,9 @@ distro (`tools/wsl-setup.sh` sets it up):
   - `grub.cfg` has the hostguard options;
   - no `fbx64.efi`;
   - vendor keys valid for 120 days;
-  - no world-writable files under `/usr`, `/opt` or `/etc`.
+  - no world-writable files under `/usr`, `/opt` or `/etc`;
+  - from W2.1: the shim's signatures (`sbverify --list`), and an initramfs
+    without `setupcon` (W2.2).
 
 **Why not mkosi or live-build:** Flint needs Debian's normal apt kernel-update
 flow, and it is a real install, not a live system with overlays.
@@ -972,12 +1065,15 @@ flow, and it is a real install, not a live system with overlays.
   - `bios`
 - `tools/test/smoke.py` runs all three modes. In each it runs the checks in
   `tools/test/checks/` through a dev-only virtio-serial agent (never on a real
-  PC), and prints a pass/fail table. It takes about 5 minutes.
+  PC), and prints a pass/fail table. All three modes take about 11–12 minutes.
+- Checks named `*.host.sh` or `*.host.py` run on the build PC (for example the
+  network capture). A `*.last.host.py` check is destructive and runs last in
+  each mode: `99-pull-stick` pulls the stick and expects the VM to power off.
 - Checks are numbered files, so adding one means adding a file.
 - Extra disks (`--disk FILE:nvme|sata|usb`) and a network capture per run
   support the host-disk and privacy checks.
 - Every design test becomes an automatic check as soon as its feature is
-  built (`docs/build-plan.md` §3 lists them).
+  built (`docs/build-plan.md` §6 lists merged tests; each task names its own).
 
 ### Flint's own packages
 
@@ -994,7 +1090,7 @@ Everything Flint makes is a small Debian package built from
 | `flint-unplugd` | pull-to-shutdown (compiled, `amd64`) | built |
 | `flint-apps` | overlay app settings moved into a package: Brave policies, `mimeapps.list`, wallet helper, Flathub remote, first-start answers, Proton updater | planned |
 | `flint-system` | clock, sleep, zram/oomd/sysctl, scrub, `flint-health`, apt conffile behaviour | planned |
-| `flint-boot` | all start-up code: `install-bootloader`, `own-disk`, wrappers, GRUB scripts, start counter, graphics watchdog | planned |
+| `flint-boot` | all start-up code: `install-bootloader`, `own-disk`, `boot-once`, wrappers, GRUB scripts, start counter, graphics watchdog, `flint-boot-verify` | planned |
 | `flint-unlock` | password rules, start-up keyboard, unlock-sync, Password app, recovery key, wallet key | planned |
 | `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, cleaner | planned |
 | `flint-welcome` | first-desktop tour and Help page | planned |
@@ -1047,7 +1143,7 @@ docs/decisions.md        # every decision, plain words
 docs/build-plan.md       # ordered build tasks with file ownership and tests
 docs/audit-2026-12.md    # consolidated security and design audit
 docs/design/             # one owning document per mechanism
-docs/research/           # hardware, languages and accessibility research
+docs/research/           # hardware, languages and accessibility research; the outside gap analysis
 out/                     # build output (git-ignored)
 ```
 
@@ -1064,9 +1160,10 @@ whose boxes must all be ticked. Task numbers (W…) refer to `docs/build-plan.md
 Image with Debian, Plasma, LUKS (factory key) and btrfs, booting in QEMU under
 UEFI with Secure Boot, plain UEFI and BIOS.
 
-### 2. Looks like Flint, with apps: **done on branches, merged, not yet built as one**
-- [ ] One integrated build of `m2-integration`, the smoke test green in all
-      three modes, and screenshots shown to the owner (W0.1).
+### 2. Looks like Flint, with apps: **done**
+- [x] One integrated build of `m2-integration`, the smoke test green in all
+      three modes, and screenshots shown to the owner (W0.1, 2026-12-11;
+      screenshots in `out/screenshots/integration/`).
 
 ### 3. Behaves: host safety, privacy, health, ease of use, languages
 **Test first:**
@@ -1091,6 +1188,9 @@ UEFI with Secure Boot, plain UEFI and BIOS.
   - [ ] the `.exe` explainer
   - [ ] the Help page
   - [ ] the own stick hidden from Files
+  - [ ] Help additions from the gap analysis, and the Wi-Fi sign-in entry
+- [ ] Plymouth: indicator, Flint's label, the text fallback and the
+      `plymouthd` crashes (W1.8).
 - [ ] Languages (W1.5):
   - [ ] the 34 languages
   - [ ] Fcitx5
@@ -1099,25 +1199,27 @@ UEFI with Secure Boot, plain UEFI and BIOS.
   - [ ] the SDDM and Plymouth text and contrast fixes
 - [ ] Overlay files moved into `flint-apps` (W1.3).
 - [ ] `flint-unplugd` triggers B and C (W1.7).
-- [ ] Backports kernel switched on if R3 passed (W3.4).
+- [ ] Backports kernel switched on if R3 passed (W3.3).
 
 ### 4. First setup and the password (the first stick that is really yours)
 **Test first:** these are the lockout and data-exposure risks.
-- [ ] **R4. Start-up keyboard.** `flint.kbd=` plus `91flint-unlock` makes the
-      Plymouth prompt type correctly for `us`, `de`, `fr`, `ru`→`us` and `es`
-      (PW-K1 with HO-14). `tries=0` repeats the prompt forever (PW-B1). Check
-      that the openSUSE report of `tries=` being ignored doesn't apply.
-- [ ] **R5. The check start's `tries=3` reaches `rd.emergency=reboot`** and comes
-      back to the saved default (HO-5).
-- [ ] **R6. One-time starts.** `grub-reboot` and `save_env` work with Debian's
-      signed GRUB on the ext4 `/boot`, under Secure Boot, plain UEFI and BIOS;
-      `next_entry` is used exactly once (HO-4 with PW-G1).
+- [x] **R4. Start-up keyboard** (W0.2). Works once Debian's `console-setup`
+      dracut module is left out and `kbd_mode -u` runs first; every layout
+      tested unlocks, and `us,ru` no longer toggles. `tries=0` repeats the
+      prompt forever (PW-B1).
+- [x] **R5. Check starts** (W0.2). `tries=3` gave only 2 typed attempts and a
+      restart after ~200 s, so `tries=4` gives 3 typed attempts and its
+      drop-in restarts within seconds.
+- [x] **R6. One-time starts** (W0.2). `grub-reboot` and `save_env` work with
+      Debian's signed GRUB on the ext4 `/boot` in all three modes, once, also
+      after a power cut. A missing entry silently starts the default, so
+      every caller uses `boot-once`.
 - [ ] **R7. Online re-encryption** of the mounted root on a USB stick finishes,
       survives pulls and resumes. Measure the times, and read the surviving
       slot number from `luksDump` (HO-1, HO-2, HO-3).
-- [ ] **R8. The kernel keyring** holds the start-up password for a root
-      service (`KeyringMode=shared`) during setup and at every normal start
-      (PW-S1 with HO-7).
+- [x] **R8. The kernel keyring** holds the start-up password for a root
+      service with `KeyringMode=shared` (required) for about 2.5 minutes, at
+      the graphical and the text prompt (W0.2; during setup: W0.3).
 - [ ] **R9. Grow on a live stick,** and the fake-stick check (HO-8, HO-13).
 - [ ] **R10. Two sticks from one image** attached at start-up (HO-17).
 
@@ -1131,7 +1233,7 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 - [ ] `flint-welcome`: tour, recovery-key card, Help (W2.5).
 - [ ] Release build mode makes a factory image: root = system + 1 GiB,
       `/boot` 2 GiB, factory-key dracut config, `tries=0` command line (W2.6).
-- [ ] Handover tests HO-0 to HO-17, and the password tests PW-*, pass.
+- [ ] Handover tests HO-0 to HO-18, and the password tests PW-*, pass.
 - [ ] **HO-0 passes:** nothing personal is ever written under the public key.
 
 ### 5. Updates and recovery
@@ -1144,10 +1246,12 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 
 **Checklist:**
 - [ ] `flint-boot`, part 2: `01_flint_tries`, `41_flint` (previous, undo, safe
-      graphics), `flint-boot-ok`, the graphics watchdog, BIOS refresh (W3.1).
+      graphics), `flint-boot-ok`, the graphics watchdog, BIOS refresh,
+      `flint-boot-verify` (W3.1).
 - [ ] `flint-updates`: drop-in, preflight, finish, repair, Undo, retention,
-      daily checks (W3.2).
-- [ ] Tests UP-1 to UP-22, HW-T2 and HW-T3 pass.
+      daily checks including stale sources, installed vs active, the Software
+      updates page (W3.2).
+- [ ] Tests UP-1 to UP-28, HW-T2 and HW-T3 pass.
 
 ### 6. Back up Flint
 **Test first:**
@@ -1155,15 +1259,19 @@ UEFI with Secure Boot, plain UEFI and BIOS.
       swap of subvolumes on trixie's kernel (BK-14).
 
 **Checklist:**
-- [ ] `flint-backup`, with the header copy and repair (W4.1).
-- [ ] Tests BK-1 to BK-24 pass, including restore from a spare and starting
+- [ ] `flint-backup`, with the header copy and repair, and the spare's
+      "proven" status (W4.1).
+- [ ] Rescue from the spare (W4.4).
+- [ ] Tests BK-1 to BK-28 pass, including restore from a spare and starting
       from the spare.
 
 ### 7. Real hardware and real sticks
 **Test first:**
 - [ ] **R14.** Secure Boot start on firmware with only the Microsoft 2011
-      certificates, and on firmware with only the 2023 ones (UP-15, gap
-      analysis).
+      certificates, and on firmware with only the 2023 ones: in VM first
+      (W0.7, UP-23), then on real PCs (UP-15, W5.1).
+- [ ] No real personal data on a stick until HO-0 and HO-2 pass on a release
+      image (decision Q4).
 
 **Checklist:**
 - [ ] The machine list in `hardware-compatibility.md` §6: Intel, AMD and
@@ -1174,19 +1282,22 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 - [ ] Sleep and lid on at least three laptops. Decide per model whether lid
       close stays "sleep".
 - [ ] Real sign-in pages (hotel or café), USB printers with and without
-      `flint.local` (PV-4), Proton VPN with an account.
+      `flint.local` (PV-4), Proton VPN with an account (PV-8), scanning,
+      Bluetooth calls, phone transfers, Office files, an input method (W5.3).
+- [ ] `docs/hardware-tested.md` published (W5.1).
 
 ### 8. Release: the stick you could hand to someone
 - [ ] Owner decisions O1–O5 answered: repository live, keys made and backed up,
       image storage, sticks bought.
 - [ ] `flint-archive-keyring` switched on; one update published and installed
       from the live repository on a test stick.
-- [ ] `tools/sign-release.sh`, the manifest, `Check Flint image.cmd` and
-      `docs/how-to-start-flint.md` (W4.2).
+- [ ] `tools/sign-release.sh`, the manifest and bill of materials,
+      `Check Flint image.cmd` and `docs/how-to-start-flint.md` (W4.2).
 - [ ] A `FLINT_DEV=0` image written with Raspberry Pi Imager on Windows 11
       (UC-1). Then on a real PC: setup, password check, update, Undo, backup,
       start from the spare.
-- [ ] The Help page and printed card checked by someone new to Linux.
+- [ ] The Help page and printed card checked by someone new to Linux, including
+      the next-day loss drill (UC-10, W5.4).
 
 ## Builder work plan
 
@@ -1198,15 +1309,20 @@ is done, and the merged test list.
 ## Open items: still unverified
 
 These are decided, but rest on a claim nobody has tested yet. Each has a named
-test above.
-- The start-up keyboard at Plymouth (R4).
-- `tries=0` behaviour in systemd 257 (R4).
-- `grub-reboot` with signed GRUB (R6).
-- Re-encryption timing (R7).
-- Keyring access (R8).
+test or task. (Settled on 2026-12-11: the integrated image, W0.1; the start-up
+keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
+- Re-encryption timing and torn writes (R7; W0.3 is running).
 - Soft restart after offline updates (R11).
 - btrfs `exch` (R13).
-- The SMBIOS lookup in signed GRUB (HW-T3).
+- Why Plymouth sometimes shows its plain text prompt, and the `plymouthd`
+  crashes, including one that ended a desktop session (W1.8).
+- Secure Boot on firmware that trusts only the 2023 CA, and the exact shim in
+  the image (W0.7, W5.1).
+- Unlock time on slow real PCs (PW-C1, W5.1).
+- Element under XWayland on a high-DPI screen (W1.4).
+- Listening sockets while the apps are running (W1.3, check 98).
+- Whether Proton Mail can switch off its reports, and whether Proton VPN's
+  Quick connect ever picks a Tor server (J11, PV-8).
 - Sleep on real laptops (R2).
 - The backports kernel under Secure Boot (R3).
 - `flint.local` and USB printers (PV-4).
