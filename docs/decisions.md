@@ -723,7 +723,7 @@ If you disagree with one, say which, by number.
     - No hostname sent.
     - USB phone tethering is left alone. (A3 report)
 - **I4. Q:** Is the name `flint.local` announced on the network?
-  - **Decided:** it is switched off if test PV-1 shows USB printers still work
+  - **Decided:** it is switched off if test PV-4 shows USB printers still work
     without it. Otherwise it stays, as now. Nothing else is announced. (A3 report)
 - **I5. Q:** Is the firewall strict enough, and does it break anything?
   - **Decided:** incoming connections are refused except printer and scanner
@@ -971,7 +971,8 @@ If you disagree with one, say which, by number.
     rest unreadable (B8). (UC decision 6)
 - **N5. Q:** What are image files called, and how is a dev build kept apart?
   - **Decided:**
-    - Releases are named `flint-<YYYY.MM.DD>.img.zst`.
+    - Release images are named `flint-<YYYYMMDD>-<HHMMSS>.img.zst`, as built;
+      the signed manifest carries the version.
     - Dev images are named `flint-DEV-<date>…`. They carry `/etc/flint/build-info`
       and a visible notice on the desktop.
     - The built `FLINT_DEV` switch stays; UC's `FLINT_CHANNEL` is dropped.
@@ -1027,8 +1028,8 @@ If you disagree with one, say which, by number.
     | `UC-n` | USB creator |
     | `HW-Tn` | hardware |
     | `LA-n` | languages |
-    | `PV-n` | privacy package TESTS.md |
-    | `HG-n` | hostguard TESTS.md |
+    | `PV-n` | the n-th section of `packages/flint-privacy/TESTS.md` (PV-4 = printing, with the `flint.local` experiment) |
+    | `HG-n` | section `Tn` of `packages/flint-hostguard/TESTS.md` |
 
     Duplicates are merged in `docs/build-plan.md` §3.
 - **Q2. Q:** Which tests run on every build?

@@ -1,202 +1,488 @@
-# Flint — Design Spec
+# Flint: design spec
 
-> **Status:** v1 draft, 2026-12-10. This is the source of truth for what Flint is.
-> Change it here first, then in code.
+> **Status:** v2, 2026-12-11. This is the single source of truth for what Flint
+> is. Change it here first, then in code.
+> - **Every decision** behind it, in plain words: [`docs/decisions.md`](docs/decisions.md).
+>   Seven items there are the owner's to decide; everything else is decided.
+> - **Exact mechanisms:** the design documents in `docs/design/`. Each section
+>   below names the one document that owns its mechanism.
+> - **The order of building:** [`docs/build-plan.md`](docs/build-plan.md).
 
 ## In plain words
 
-Flint is a whole computer on a USB stick. Plug it into almost any PC, choose it
-in the boot menu, type your password, and you're on your own desktop with your
-files, apps and settings, exactly as you left them. The stick is encrypted, so a
-lost stick is just a lost stick. Flint never touches the PC's own drives. It
-looks and works like Windows 11, so nobody needs a terminal.
+Flint is a whole computer on a USB stick. Plug it into almost any PC, choose
+it in the boot menu, type your password, and you're on your own desktop:
 
-It's private by default (no tracking, no telemetry, no leaking which networks it
-joined) but it **doesn't** force Tor or anything else that makes ordinary
-use painful.
+- your files, apps and settings are exactly as you left them;
+- the stick is encrypted, so a lost stick is just a lost stick;
+- Flint never touches the PC's own drives.
+
+It's as easy to use as Windows. It doesn't copy Windows' looks, but a Windows
+user finds things where they expect them:
+
+- a taskbar along the bottom and a Start menu;
+- the usual shortcuts;
+- plain app names such as "Files", "Photos" and "App Store";
+- one Update button;
+- nothing that ever needs a terminal.
+
+It's private by default: no tracking, no telemetry, and no announcing who you
+are on networks. It **doesn't** use Tor or anything else that makes ordinary
+use painful. If a privacy setting ever gets in the way of normal use, it gets
+dialled back.
+
+## What Flint promises, and its honest limits
+
+**Promises**
+
+1. **A lost or stolen stick reveals nothing,** once first setup has finished.
+   Everything except the start-up files is encrypted with a key only your
+   password opens.
+2. **The PC's own disks and firmware settings are never written.**
+   - Its internal drives are hidden, refused and set read-only.
+   - Flint writes no firmware boot entries and no firmware variables.
+   - One exception is inherent to Secure Boot: Debian's shim may raise the
+     PC's SBAT revocation level, as every Linux stick does.
+3. **Nobody is ever stranded.**
+   - A wrong password can always be retried.
+   - Every start-up failure leads to a restart or a plain screen with a way
+     forward.
+   - An interrupted update or setup finishes by itself.
+   - Undo and a spare stick are the rescue paths.
+
+**Limits (said plainly, here and in the Help page)**
+
+- **Pulling the stick out while Flint runs** loses up to about 30 seconds of
+  saved work plus anything not yet saved. On a cheap stick it can damage the
+  filesystem. Flint powers off at once when its stick disappears, but that
+  protects nothing already lost. That's why Back up Flint exists.
+- **A tampered or infected PC** can capture the password as it's typed.
+  Someone who secretly changes the stick's unencrypted start-up files can do
+  the same. Those files are not covered by Secure Boot's signature check (the
+  initramfs is unsigned).
+- **A forgotten password** means the data is gone, unless you made the
+  optional recovery key.
+- **Anonymity, nation-state attackers and "evil maid" tampering are
+  non-goals.** That's Tails' job.
+- **Before setup has finished,** an image is protected only by a public
+  factory key. It's a blank system and holds nothing personal by design.
 
 ## Goals and non-goals
 
 **Goals**
-- Boots on most 64-bit (x86_64) PCs and laptops from the last ~10 years, both
-  UEFI (Secure Boot on or off) and legacy BIOS.
+
+- Boots on most 64-bit (x86_64) PCs and laptops from about the last 10 years:
+  UEFI with Secure Boot on or off, and legacy BIOS.
 - Fully persistent: everything saved, installed or changed stays.
 - Whole-stick encryption with one password.
 - Usable by someone who has never heard of Linux.
 - Quiet, invisible privacy that never gets in the way.
 
 **Non-goals (v1)**
-- Anonymity or nation-state-level threats. That's Tails' job.
-- Tor integration. There's no Tor switch. (Brave's built-in "Private window with Tor"
-  stays available because it's part of Brave, but we don't promote it.)
-- Protection against someone tampering with the stick's boot files ("evil maid").
-- Apple Silicon Macs, ARM boards, 32-bit PCs.
-- Cloud backup. (Revisit if Proton ships a Linux Drive client.)
-- Rollback/A-B system updates.
-- Public distribution. Flint is for personal use.
+
+- Anonymity or Tor. There is no Tor switch and no Tor routing, and Brave
+  Origin has no Tor window.
+- Protection against tampering with the start-up files ("evil maid").
+- Apple Silicon Macs, Intel Macs with the T2 chip, ARM boards, 32-bit PCs.
+- Cloud backup.
+- A/B system images. A simple "Undo the last update" exists instead.
+- Public distribution: Flint is for personal use and images stay private.
+- Fingerprint login. Broadcom Wi-Fi that needs the `wl` driver.
+
+**Support period.**
+- v1 follows Debian 13 "trixie": security support until about mid-2028, and
+  long-term support until about mid-2030.
+- Flint plans its move to Debian 14 within a year of Debian 14's release.
+- The Help page states the date.
+
+## Status: what is built, designed, or not started
+
+"Built" means the code is merged on `m2-integration`. **The merged tree has
+not yet been built and booted as one image.** That integrated build and smoke
+test is task W0.1 in the build plan.
+
+| Area | State | Where |
+|---|---|---|
+| Image build (mmdebstrap, LUKS2 with factory key, btrfs, hybrid BIOS and UEFI) | **Built**, boots in all three VM modes (milestone 1) | `build.sh`, `hooks/`, `overlay/`, `config/` |
+| Build safety: lock, own mapper names, `--cleanup`, path checks, `FLINT_DEV` switch | **Built** | `build.sh` |
+| Desktop look and layout | **Built** (milestone 2) | `packages/flint-theme`, `packages/flint-desktop` |
+| Apps, Brave Origin, first-start answers | **Built** | `config/`, `hooks/60-apps.sh`, `overlay/` |
+| Proton Mail and Pass through the Update button (checked local repository) | **Built** | `overlay/usr/lib/flint/proton-apps-update`, `config/apt/` |
+| Maker repos pinned to their own packages; key refresh; sandbox permissions | **Built** | `config/apt/flint-vendors.pref`, `overlay/usr/lib/flint/` |
+| Host-PC protection (disk classifier, polkit refusal, read-only firmware variables, no pstore) | **Built**, untested on hardware | `packages/flint-hostguard` |
+| Network privacy (firewall, per-network identity, DNS, sign-in pages, no telemetry, log cap) | **Built**, untested on networks | `packages/flint-privacy` |
+| Pull-to-shutdown, trigger A | **Built**, tested in VM | `packages/flint-unplugd` |
+| VM smoke test (three modes, guest command channel, checks) | **Built** | `tools/test/` |
+| Package versions by date, conffiles, signed-repo builder | **Built** (the repository is not live) | `packages/build-debs.sh`, `tools/repo/` |
+| First setup (handover) and setup screens | **Designed** | `docs/design/first-boot-handover.md` |
+| Password, start-up keyboard, Change password, recovery key | **Designed** | `docs/design/password-and-unlock.md` |
+| Start-up code ownership (`flint-boot`), updates at restart, repair, Undo | **Designed** | `docs/design/updates-and-recovery.md` |
+| Back up Flint | **Designed** | `docs/design/backup.md` |
+| Clock, sleep, stick health, single notifier, fewer writes, pull triggers B and C | **Designed** | `docs/design/clock-power-health.md` |
+| Making and checking sticks (Raspberry Pi Imager, signed manifests, guide) | **Designed** | `docs/design/usb-creator-and-distribution.md` |
+| Flint apt repository | **Designed**; owner decisions O1/O2 pending | `docs/design/flint-apt-repo.md` |
+| Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format…, `.exe` explainer, Help) | **Decided, not started** | `docs/decisions.md` K, J |
+| Languages beyond the build's defaults, input methods, Orca, high contrast | **Researched and decided, not started** | `docs/research/languages-and-accessibility.md` |
+| Backports kernel and safe graphics | **Researched and decided, not started** | `docs/research/hardware-compatibility.md` |
+| Real-hardware testing | **Not started** | build plan W5 |
 
 ## Decisions at a glance
 
 | Area | Decision |
 |---|---|
 | Base | Debian 13 "trixie" (stable), amd64 |
-| Build | `mmdebstrap` + our own build script producing a raw disk image (see [Build system](#build-system)) |
+| Build | `mmdebstrap` plus Flint's build script, producing a raw disk image |
 | Install model | A real, normal Debian install on the stick, not a live image with overlays |
-| Encryption | LUKS2 on the root partition, one password, unlocked at boot |
-| Filesystem | btrfs (zstd compression, crash-safe COW) |
-| Desktop | KDE Plasma 6 laid out like Windows 11 |
-| Login | After the stick is unlocked, auto-login. The same password locks the screen. |
-| Browser | Brave (privacy-tuned via policy) |
-| App store | KDE Discover with Flathub and Debian packages |
-| Updates | Discover notifier: "Updates available" → one click |
-| Drivers | All non-free firmware and codecs. Open-source NVIDIA driver (nouveau/NVK), so Secure Boot always works. |
-| Host disks | Never mounted, never shown, never written to. Not even EFI boot entries. |
-| External drives | Work normally (USB drives, SD cards) |
-| Backup | "Back up Flint" clones the stick onto a second stick, making a working spare |
-| Distribution | A Windows/Mac "Flint USB Creator" app (last milestone) |
-| Min stick | 32 GB, USB 3.0+ |
-| Languages | Multilingual, chosen in the setup wizard |
+| Encryption | LUKS2 on the root partition, argon2id with fixed settings, one password |
+| Filesystem | btrfs (zstd, copy-on-write), subvolumes `@`, `@home`, `@snapshots` |
+| Desktop | KDE Plasma 6, set up to be familiar and simple |
+| Login | Unlocking the stick logs you in. The same password locks the screen and approves changes. |
+| Browser | Brave Origin |
+| App store | KDE Discover ("App Store") with Debian packages first and Flathub |
+| Updates | One button; installed at the next restart; Undo the last update |
+| Drivers | Non-free firmware and codecs; open NVIDIA driver (nouveau/NVK) so Secure Boot always works; trixie-backports kernel and Mesa once tested |
+| Host PC | Never written to; internal disks hidden, refused and read-only |
+| External drives | USB drives and SD cards work normally, and can be formatted from Files |
+| Backup | "Back up Flint" makes a spare stick that starts on its own |
+| Making sticks | Raspberry Pi Imager writes the image; a signed manifest proves it's genuine |
+| Sticks | Portable SSD or SSD-type stick, 64–128 GB recommended; 32 GB minimum |
+| Languages | About 95 to choose from, 34 pre-installed in full, typing in all major scripts |
 
 ## Disk layout
 
-GPT, hybrid BIOS + UEFI:
+GPT, hybrid BIOS + UEFI. `docs/design/updates-and-recovery.md` §4 owns the
+layout; `first-boot-handover.md` §4.5 owns the grow step.
 
 | # | Partition | Size | Contents |
 |---|---|---|---|
 | 1 | BIOS boot | 1 MiB | GRUB core for legacy BIOS |
-| 2 | EFI System (FAT32) | 512 MiB | Signed shim + GRUB at the removable path `EFI/BOOT/BOOTX64.EFI` |
-| 3 | `/boot` (ext4) | 1 GiB | Kernels and initramfs (not encrypted) |
-| 4 | Root (LUKS2 → btrfs) | rest of stick | Subvolumes `@` (/), `@home` (/home), `@snapshots` |
+| 2 | EFI System (FAT32) | 512 MiB | Signed shim + GRUB at the removable path `EFI/BOOT/BOOTX64.EFI` only |
+| 3 | `/boot` (ext4) | **2 GiB** | Kernels and initramfs (not encrypted) |
+| 4 | "Flint": LUKS2 → btrfs | system + 1 GiB as shipped; grown at setup | `@` (/), `@home` (/home), `@snapshots` (/.snapshots) |
 
-- The shipped image is about 10–12 GB (currently 11 GiB, sparse). Partition 4 grows to fill the stick after
-  setup (see [First boot](#first-boot-and-encryption-handover)).
-- btrfs mount options: `noatime,compress=zstd:1,commit=10`. A short commit
-  interval limits how much is lost if the stick is pulled out.
-- No swap on the stick. Use zram (compressed RAM swap) instead.
-- `/tmp` lives in RAM (tmpfs). journald is capped (e.g. 50 MB) to spare the
-  stick from wear.
+- **Image size.** The image is about 9.5 GB (about 3.5 GB compressed). The
+  build computes it from the system size. Setup grows partition 4 to fill the
+  stick. A fake stick is detected first and is not grown.
+- **IDs.**
+  - Setup gives every stick new random GPT disk and partition IDs.
+  - `/boot` and the ESP are found by partition ID (PARTUUID).
+  - Spares made by Back up Flint get all-new disk, partition and filesystem IDs.
+- **btrfs mount options:** `noatime,compress=zstd:1,commit=10`.
+  `/var/cache/apt/archives` is its own subvolume, so update snapshots never keep
+  downloaded packages.
+- **Mounts:** `/boot` is mounted `noatime,nofail`. The ESP is mounted only when
+  needed (automount, `umask=0077`) and unmounted after 60 s idle.
+- **Memory:** no swap on the stick; compressed RAM swap (zram) instead. `/tmp`
+  lives in RAM.
+- **Space reserve:** a 1 GiB file is kept in `@snapshots`, so updates and
+  backups can always run.
 
-## Booting on any PC
+## Starting on any PC
 
-- **UEFI:** Debian's signed `shim` → signed GRUB → signed Debian kernel, so Secure
-  Boot works with no setup. The stick boots **only** from the removable-media
-  fallback path (`grub-install --removable --no-nvram`). Debconf has
-  `grub2/force_efi_extra_removable=true` and `grub2/update_nvram=false`, so
-  kernel updates never write to the host's firmware boot entries.
-  - Debian's GRUB package update also puts a second copy in `EFI/flint/` on the
-    stick's own ESP (with shim's `fbx64.efi`). Nothing points at that copy, so
-    it's never used. That's harmless as long as `fbx64.efi` never sits next to
-    the removable shim in `EFI/BOOT/`, because the fallback loader would then
-    write boot entries into the PC's firmware. `build.sh` checks for this.
-- **BIOS:** GRUB `i386-pc` in the BIOS boot partition. (Debian can't have
-  `grub-pc` and `grub-efi-amd64` installed together, so GRUB updates refresh only
-  the UEFI side. Re-running `grub-install --target=i386-pc` after GRUB updates is
-  a milestone 3 TODO.)
-- **Initramfs:** `dracut` in generic mode (`hostonly=no`) with all storage, USB
-  and GPU drivers, so it isn't tied to the PC it was built on. The root
-  device is found by UUID on the kernel command line (`rd.luks.uuid=…`), so
-  the initramfs doesn't hard-code `crypttab`. That keeps cloned spare sticks simple.
-- **Kernel command line:** `rd.luks.uuid=<U>` plus, while the factory key is in
-  use, `rd.luks.key=<U>=/etc/flint/factory.key`. Also `rd.luks.options=<U>=discard`
-  (TRIM through the encryption) and `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
-  (don't auto-mount host partitions or assemble host LVM/RAID). It's set in
-  `/etc/default/grub.d/20-flint-root.cfg`.
-- **Boot splash:** Plymouth with a Flint theme. The LUKS password prompt is
-  inside the splash, not on a text console.
+**Owners:**
+- `docs/design/updates-and-recovery.md` §5 and §7 own the start-up code: the
+  ESP, the BIOS core, the start-up menu entries and the start counter. All of it
+  is in the package **`flint-boot`** (decisions D1).
+- `password-and-unlock.md` §4 and §11 own the start-up keyboard and the
+  password prompt.
 
-## First boot and encryption handover
+- **UEFI.**
+  - The chain is Debian's signed shim → signed GRUB → signed Debian kernel, so
+    Secure Boot works with no setup.
+  - Flint starts **only** from the removable path `EFI/BOOT`.
+  - Debconf has `grub2/force_efi_extra_removable=false` and
+    `grub2/update_nvram=false`, and `EFI/flint` is deleted.
+  - Only `/usr/lib/flint/install-bootloader` writes the ESP:
+    - shim goes in last, using atomic renames;
+    - it never downgrades;
+    - it refuses a shim not signed with Microsoft's 2023 CA, and the shipped
+      shim is signed with both the 2011 and 2023 CAs;
+    - it never writes firmware boot entries;
+    - a `fbx64.efi` next to the removable shim fails the build.
+- **BIOS.** GRUB `i386-pc` lives in the BIOS boot partition. After every GRUB
+  update `install-bootloader` refreshes the core, and only onto the disk that
+  `own-disk` identifies: found from the running root through
+  `/dev/disk/by-diskseq`, never by name. `grub-pc` stays blocked.
+- **Initramfs.** `dracut`, generic (`hostonly=no`), with all storage and USB
+  drivers.
+  - GPU drivers (nouveau, amdgpu, radeon) are left out. The start-up screen
+    doesn't need them, and it keeps `/boot` small.
+  - The `dracut` and `update-grub` wrappers replace files only by atomic rename.
+  - Flint's dracut modules are `91flint-unlock` (start-up keyboard and hints)
+    and `91flint-undo`.
+- **Kernel command line**, in `/etc/default/grub.d/20-flint-root.cfg`:
+  - `rd.luks.uuid=<U>`
+  - `rd.luks.options=<U>=discard,tries=0`: TRIM through the encryption, and
+    the password prompt repeats without limit
+  - `rd.shell=0 rd.emergency=reboot`: any other start-up failure restarts
+    instead of dropping to a dead screen
+  - `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
+  - `flint.kbd=<layout>`, the start-up keyboard
+  - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`
 
-The downloaded image has to be encrypted *before* anyone has chosen a password,
-so it ships with a **factory key** that's the same in every copy. This sequence
-replaces it with the user's own key:
+  `rd.lvm=0 rd.md=0` act only in the initramfs. The blocked packages cover the
+  running system.
+- **Start-up menu.** It shows for 3 seconds, in the Flint theme.
+  `GRUB_DEFAULT=saved`. Flint's entries are listed in
+  `updates-and-recovery.md` §7.3:
+  - the one-time entries `flint-setup`, `flint-proof` and `flint-check`, used
+    only during setup and a password change;
+  - "Flint with the previous version of Linux";
+  - "Undo the last update";
+  - "Flint with basic graphics".
 
-1. **Factory boot:** the factory keyfile (`config/factory.key` →
-   `/etc/flint/factory.key`) is embedded in the factory initramfs by
-   `/etc/dracut.conf.d/90-flint-factory-key.conf`, so the first boot asks for no
-   password. The factory keyslot uses the cheapest PBKDF (pbkdf2, 1000
-   iterations): the key is public, so stretching it would only slow down boot.
-   LUKS uses 4 KiB sectors. SDDM auto-logs into a locked-down
-   `flint-setup` kiosk session running the setup wizard full-screen.
-2. **Setup wizard (Flint Welcome)** steps:
-   1. Language and keyboard (offers every language Debian/KDE supports)
-   2. Wi-Fi (optional, skippable)
-   3. Your name + password (strength meter; warning that a forgotten password
-      means lost data, with no recovery)
-   4. Light or dark look (live preview)
-   5. A one-screen privacy summary in plain language
-   6. A short tour: start menu, app store, files, backup
-3. **On "Finish"** a privileged helper:
-   - creates the user account
-   - adds a LUKS keyslot with the user's password and removes the factory keyslot
-   - starts an **online LUKS2 re-encryption** (`cryptsetup reencrypt`) to a
-     new random volume key. It runs in the background on the ~10 GB system area,
-     survives interruption, and shows progress in the tray.
-   - deletes `/etc/flint/factory.key` and `90-flint-factory-key.conf`, drops
-     `rd.luks.key=` from the kernel command line, and rebuilds the initramfs
-     **without** the factory keyfile
-   - switches SDDM auto-login to the new user and removes the `flint-setup` session
-4. **When re-encryption finishes:** grow partition 4 → LUKS mapping → btrfs to
-   fill the stick. The new space never held factory-key data, so it doesn't need
-   re-encrypting.
-5. **Every later boot:** Plymouth password prompt → desktop.
+  Every "start this once" goes through `grub-reboot <id>`.
+- **When a start fails.**
+  - GRUB counts starts. A start counts as good when the sign-in screen or
+    desktop has been up for 2 minutes.
+  - On the third start in a row that doesn't count as good, GRUB shows its menu
+    for 10 seconds. The default is the previous kernel if there is one,
+    otherwise basic graphics.
+  - A graphics watchdog switches a PC to basic graphics within 60 seconds of
+    a failed display.
+- **Boot splash.** Plymouth with the Flint theme. The password box is part of
+  the splash and shows the start-up keyboard's name.
 
-Password changes go through Flint's own "Change password" page, which updates
-the LUKS keyslot and the account password together so they never drift apart.
+## First setup (the "handover")
 
-## Desktop: Windows 11 layout
+Owner: `docs/design/first-boot-handover.md`. Decisions B1–B11.
 
-KDE Plasma 6 (as shipped in trixie), preconfigured system-wide by Flint's own
-packages `flint-theme` (the look) and `flint-desktop` (layout and behaviour);
-see [Flint's own packages](#flints-own-packages). Nothing is written into
-users' home folders at build time: every new user, including the dev user,
-gets the defaults on their first login.
+Every image is encrypted before anyone has chosen a password, so it ships with
+a **factory key** that is the same in every copy. That key is public: it's
+committed in `config/factory.key`. First setup replaces it, in this order:
+**secure first, then personalise.**
 
-- **Taskbar:** one full-width bottom panel, 48 px, not floating. The Start
-  button and the icon-only task manager sit in the middle (two flexible
-  spacers centre them); system tray (network, sound, battery...), clock with
-  date, and a "show desktop" strip on the right. It's a Plasma panel template
-  (`org.flint.desktop.taskbar`), so it also appears under *Add Panel > Flint
-  Taskbar* if someone deletes it.
-- **Start menu:** Kickoff with the Flint mark as its icon; search field first,
-  pinned apps as a grid, *All Applications* as a list. The Windows key opens it.
-- **Pinned apps** (Start menu and taskbar, in this order): Brave, Files,
-  LibreOffice Writer, Proton Mail, Signal, App Store, Settings (Back up Flint
-  joins in milestone 5). The list is one file,
-  `packages/flint-desktop/root/usr/share/flint/pinned-apps` (one `.desktop`
-  name per line). The package build copies it into the taskbar layout, and on
-  install `/usr/lib/flint/pin-apps` makes it the Start menu's default pinned
-  list. (Kickoff reads its pinned list before the first-login layout can set
-  it, so its built-in default has to change: a copy of Debian's Kickoff with
-  only that default changed goes into `/usr/share/flint/xdg`, searched first;
-  a dpkg trigger refreshes the copy whenever Kickoff is upgraded.) Apps that
-  aren't installed are skipped on the taskbar and hidden in the Start menu
-  until installed. A change applies to users who log in for the first time
-  afterwards; people can pin and unpin apps themselves.
-- **App names** a Windows user looks for: Discover is **App Store**, Dolphin
-  **Files**, System Settings **Settings**, System Monitor **Task Manager**.
-  Renamed copies of their `.desktop` files are generated in
-  `/usr/share/flint/xdg/applications` (searched first; the originals are
-  untouched and the old names stay searchable). A dpkg trigger regenerates
-  them whenever an app is installed, updated or removed.
-- **Behaviour:** double-click to open; minimise/maximise/close on the right
-  (window menu on the left); Alt+Tab shows a grid of window thumbnails; no hot
-  corner. Shortcuts: Win (Start), Alt+Tab, Win+E (Files), Win+I (Settings),
-  Win+L (lock), Win+D (desktop), Win+Tab (all windows), Win+Up/Down
-  (maximise/minimise), Win+Left/Right (snap), Win+R (search/run), Win+V
-  (clipboard), Win+. (emoji), Win+Shift+S and Print (screenshot), Win+P
-  (displays), Ctrl+Shift+Esc (Task Manager), Alt+F4. Most are Plasma's own
-  defaults; the rest are written once per user at session start by
-  `/usr/lib/flint/user-setup` (KDE reads global shortcuts only from the
-  user's own file, and app shortcuts only from Debian's original `.desktop`
-  files, not the renamed copies). Its steps are numbered, so a later version
-  can add shortcuts for existing users without touching their own changes.
-- **Look:** Breeze styled by the Flint colour schemes, *Flint Dark* (the
-  default) and *Flint Light*: warm charcoal neutrals with an ember accent.
-  Each is a complete Plasma global theme (`org.flint.dark.desktop`,
-  `org.flint.light.desktop`) with matching icons, splash and wallpaper. The
-  palette lives in `tools/art/palette.py`; `tools/art/make-colors.py` writes
-  the colour schemes from it and checks every text colour meets WCAG AA
-  contrast (4.5:1).
+1. **Factory start.** The factory key is built into the factory initramfs, so
+   the first start asks for no password. A locked-down full-screen kiosk runs
+   the setup screens as an unprivileged `flint-setup` user. One root helper
+   (`flint-setupd`, D-Bus `org.flint.Setup1`) does the privileged work through
+   fixed calls. Secrets never appear on a command line.
+2. **Screens before securing:**
+   1. **Language.** About 95 languages, each in its own name. An
+      Accessibility button on every screen offers larger text, high contrast
+      and the screen reader.
+   2. **Country and keyboard.**
+      - The country is guessed from the language; it sets formats, paper size
+        and the time zone guess.
+      - The keyboard comes with a test box.
+      - The **start-up keyboard** is named on screen. It is the first Latin
+        layout.
+   3. **Password.**
+      - A strength meter and **Suggest one**, which gives four words.
+      - Only characters typeable on the start-up keyboard are allowed.
+      - A plain warning: a forgotten password means lost data unless you make a
+        recovery key.
+   4. **Check.** Setup adds the password as keyslot 1 and restarts once into
+      `flint-proof`, which has no key file. You type the password at the real
+      start-up prompt.
+      - After 3 wrong tries the PC restarts back into setup: "That didn't
+        work", with **Try again** and **Choose a different password**.
+      - Nothing can be lost here, because the factory key still exists.
+3. **Securing (blocking, with progress).** Once the password has worked:
+   1. The factory keyslot is removed.
+   2. An online `cryptsetup reencrypt` gives the stick a new random volume key
+      (`--resilience checksum`, the password's settings). It takes 2–4 minutes
+      on a good USB 3 stick and up to about 35 minutes on a cheap stick in a
+      USB 2 port.
+   3. Setup checks the stick isn't counterfeit, then grows partition 4, LUKS and
+      btrfs to fill it.
+
+   A pull or power cut at any point resumes at the next start.
+4. **"About you"**, asked *while* securing runs and kept in memory only:
+   - your name;
+   - your time zone, pre-selected from the country; a city is asked only for
+     countries with several zones;
+   - light or dark look;
+   - a one-screen privacy summary.
+5. **Finishing.** Only now does setup write the account, settings, autologin
+   and a new machine ID. It deletes the factory key, the setup user and their
+   permissions, rebuilds the initramfs without the key, and restarts.
+6. **First desktop.** A short welcome tour covers:
+   - joining Wi-Fi (setup never asks for it);
+   - the Help page;
+   - **Create a recovery key** (optional);
+   - "Back up Flint".
+
+Reused sticks get a background cleaner that overwrites the grown area through
+the encryption, so the stick's old contents become unreadable.
+
+**Build modes.**
+- `FLINT_DEV=1`, the default for now, keeps the dev user `flint`/`flint` with
+  autologin and the VM test agent.
+- Release builds (`FLINT_DEV=0`) fail if any of those exist. They produce the
+  factory image described here.
+
+## Password and unlocking
+
+Owner: `docs/design/password-and-unlock.md`. Decisions C1–C12.
+
+- **One password.** The password typed at start-up:
+  - unlocks the stick and logs in automatically;
+  - is the same password the lock screen and permission prompts ask for.
+
+  `flint-unlock-sync` keeps the account password equal to it at every start,
+  reading the start-up password from the kernel keyring, where
+  systemd-cryptsetup leaves it (entry `cryptsetup` in root's user keyring;
+  [`pam_systemd_loadkey(8)`](https://manpages.debian.org/trixie/systemd/pam_systemd_loadkey.8.en.html)
+  documents it).
+- **Fixed key-stretching.** Every typed-password keyslot uses argon2id with
+  512 MiB, 4 passes and 4 threads. The settings live in
+  `/usr/lib/flint/luks-params`, and setup, Change password and Back up Flint
+  all use them. Unlocking takes about 1–5 s; the minimum PC memory is 2 GB.
+- **Start-up keyboard.**
+  - `flint.kbd=` plus Flint's dracut module make the password prompt use the
+    keyboard chosen in setup, on any PC.
+  - It changes only through Change password, which checks it.
+  - Copying `/etc/default/keyboard` into the initramfs, as already merged,
+    stays as a harmless default.
+- **At the prompt.**
+  - Wrong passwords simply ask again, with no limit and no timeout.
+  - After 3 wrong tries a hint names Caps Lock and the start-up keyboard.
+  - Only the two check starts (`flint-proof`, `flint-check`) restart after 3
+    wrong tries.
+- **Keyslots.**
+  - `/var/lib/flint/keyslots.json` records the slot roles (password, recovery,
+    pending change) and a `generation` counter. It is checked against the
+    header before every change.
+  - The slot numbers after setup are read from the header, never assumed.
+  - All slot changes share one lock.
+- **Change password** is in Settings → **Password**. It works as a transaction:
+  1. Add the new slot.
+  2. Restart once into `flint-check`.
+  3. Remove the old slot only after the new password worked at the real prompt.
+
+  KDE's Users page is hidden, and its password action is refused by polkit.
+- **Recovery key** (optional): 24 letters in six groups. Back up Flint adds the
+  same recovery key to every spare.
+- **Saved app logins.**
+  - KDE Wallet opens silently with a random key stored inside the encrypted
+    stick.
+  - The key is passed over D-Bus, never on a command line.
+  - gnome-keyring is kept out entirely.
+- **Lock screen.** It locks after 5 minutes idle and always on waking from sleep.
+- **Not in v1:** changing the volume key after setup.
+
+## Desktop: familiar and easy
+
+KDE Plasma 6 (as shipped in trixie), set up system-wide by Flint's packages
+`flint-theme` (the look) and `flint-desktop` (layout and behaviour). Nothing
+is written into home folders at build time; every new user gets the defaults at
+first login.
+
+- **Taskbar.**
+  - One full-width bottom panel, 48 px. The Start button and icon-only task
+    manager are centred.
+  - The tray, clock with date and a "show desktop" strip are on the right.
+  - The panel template is `org.flint.desktop.taskbar`, so it's also under *Add
+    Panel*.
+- **Start menu.** Kickoff with the Flint mark: search first, pinned apps as a
+  grid, then *All Applications*. The Windows key opens it. The power buttons
+  are Lock, Sleep, Restart and Shut Down; "Switch user" is hidden.
+- **Pinned apps** (Start menu and taskbar), in order:
+  1. Brave Origin
+  2. Files
+  3. LibreOffice Writer
+  4. Proton Mail (`proton-mail.desktop`)
+  5. Signal
+  6. App Store
+  7. Settings
+  8. Back up Flint, once it exists
+
+  The list is one file,
+  `packages/flint-desktop/root/usr/share/flint/pinned-apps`. The build fails
+  if a pinned app is missing. `/usr/lib/flint/pin-apps` makes it Kickoff's
+  default.
+- **Plain app names.**
+  - Renamed `.desktop` copies are generated in
+    `/usr/share/flint/xdg/applications`, which is searched first. A dpkg
+    trigger keeps them current.
+
+    | Original | Plain name |
+    |---|---|
+    | Discover | App Store |
+    | Dolphin | Files |
+    | System Settings | Settings |
+    | System Monitor | Task Manager |
+    | Gwenview | Photos |
+    | Elisa | Music |
+    | Okular | PDF Viewer |
+    | Ark | Archive Manager |
+    | KWrite | Text Editor |
+    | KCalc | Calculator |
+    | KolourPaint | Paint |
+    | Spectacle | Screenshot |
+    | Skanlite | Scanner |
+
+  - Old names stay searchable.
+  - Each copy keeps the app's own translated names for other languages.
+  - Brand names (Brave, LibreOffice, VLC, Signal, Element, Proton) stay.
+- **Hidden from the Start menu.** The same mechanism writes `NoDisplay` copies
+  for:
+  - Konsole (still installed: Ctrl+Alt+T for a helper)
+  - Vim, Kate, KFind
+  - KWalletManager, Info Center, Menu Editor
+  - Help Center (replaced by Flint's **Help**)
+  - Crashed Processes Viewer, Xwayland Video Bridge
+  - LibreOffice Math
+
+  Files' "Open Terminal" actions are hidden too.
+- **Settings, trimmed.** `[KDE Control Module Restrictions]` in `kdeglobals`
+  hides these pages:
+  - Users (replaced by **Password**)
+  - Login Screen, Firewall, Global Theme, Plasma Style, Splash Screen,
+    Application Style, Window Decorations, Colours
+  - Background Services, Plasma Renderer, Legacy X11 App Support, KWin Scripts,
+    Window Rules, Desktop Effects, Task Switcher, Window Behaviour, Activities
+  - the search-plugin pages, Desktop Session, Device Actions, Locations,
+    Connection Preferences, Web Search Keywords
+  - User Feedback, Gamma, Kamera
+
+  Kup and Plasma Vault are not installed. Light/dark stays in Quick Settings,
+  which offers only Flint Light and Flint Dark. The full list is in
+  `docs/decisions.md` K3.
+- **Flint's own Settings entries:** Password, Back up Flint, and "Save a
+  hardware report".
+- **Formatting a stick.** Right-click a USB drive or SD card in Files, then
+  **Format…**. Choose a name and exFAT (the default) or FAT32. Only removable
+  drives are offered; never Flint's own stick or the PC's disks. It calls
+  udisks' `Format` over D-Bus.
+- **Windows programs.** Opening a `.exe` or `.msi` shows: "This is a Windows
+  program. Windows programs don't run on Flint. Most popular apps have a Flint
+  version in the App Store." It offers [Search the App Store] and [Close].
+- **Help.** A Start-menu entry **Help** opens "Getting started with Flint". It
+  is also opened from the welcome tour. It covers:
+  - your stick is your computer, and don't pull it out
+  - one password, and the recovery key
+  - Start menu and taskbar
+  - files and Trash
+  - formatting a stick
+  - apps and `.exe` files
+  - updates and Undo
+  - Wi-Fi, sign-in pages and VPN
+  - Office files
+  - screenshots and displays
+  - printers and Bluetooth
+  - familiar shortcuts
+  - backups and the spare stick
+  - what to do when stuck
+  - the support end date
+
+  The draft text is in the ease-of-use audit (`out/audit/5-ease-of-use.md` §6).
+- **Behaviour.**
+  - Double-click to open. Window buttons are on the right. Alt+Tab shows a
+    thumbnail grid.
+  - Shortcuts: Win, Win+E, Win+I, Win+L, Win+D, Win+Tab, Win+arrows, Win+R,
+    Win+V, Win+., Win+Shift+S and Print, Win+P, Win+Space (next keyboard
+    layout), Ctrl+Shift+Esc and Alt+F4.
+  - `/usr/lib/flint/user-setup` writes these once per user, in numbered steps,
+    so later versions can add more.
+- **Look.**
+  - Breeze, styled by the Flint colour schemes: *Flint Dark* (default) and
+    *Flint Light*. Each is a complete Plasma global theme with icons, splash
+    and wallpaper.
+  - *Flint High Contrast* is offered from the Accessibility settings.
+  - `tools/art/make-colors.py` writes the schemes from `tools/art/palette.py`
+    and checks that every text colour meets WCAG AA (4.5:1).
 
   | | Dark | Light |
   |---|---|---|
@@ -207,309 +493,724 @@ gets the defaults on their first login.
   | Accent (ember) | `#f26b3a`, dark text on it | `#c2410c`, white text on it |
   | Links | `#ff8a5c` | `#a8380a` |
 
-- **Switching light/dark** is one action: *Settings > Quick Settings > Theme*
-  offers exactly Flint Light and Flint Dark (kdeglobals
-  `DefaultLightLookAndFeel` / `DefaultDarkLookAndFeel`), or one command in the
-  user's session, `flint-look light` / `flint-look dark` (it runs
-  `plasma-apply-lookandfeel`; takes about a second, no logout). The
-  milestone 4 wizard calls the command.
-- **Wallpaper:** "Strata", original generated artwork (`tools/art/make-art.py`):
-  layers of stone with one glowing ember edge and a burst of sparks. One
-  Plasma wallpaper package (`/usr/share/wallpapers/Flint`) holds the light and
-  dark pictures (3840x2160); Plasma shows the one matching the colour scheme
-  on the desktop. The lock screen and the sign-in screen always use the dark
-  picture, because their text is always white.
-- **Boot to desktop:** the Plymouth theme `flint` (two-step engine): charcoal
-  background, the Flint mark at 40% height, an ember spinner, and its own
-  password box for the disk password. The desktop-loading splash (KSplash)
-  repeats the mark in the same spot, so boot, unlock and login feel like one
-  screen. The SDDM theme `flint` is a Windows 11 style sign-in screen
-  (dimmed wallpaper, initial or photo, name, password box, time and date,
-  restart and shut down; SDDM's pop-up on-screen keyboard is switched off).
-  The GRUB menu (shown for 3 seconds at every start) uses the theme `flint`:
-  the mark, an ember highlight bar and a countdown. Once an entry starts,
-  GRUB's own "Loading Linux ..." lines appear on a plain charcoal background
-  (`GRUB_BACKGROUND`), not black, and Linux keeps GRUB's graphics mode
-  (`GRUB_GFXPAYLOAD_LINUX=keep`) so the splash also works on BIOS PCs. With
-  Secure Boot, Debian's signed GRUB refuses to load font files, so it draws
-  the menu in its small built-in font; the layout is made to work with
-  either. The terminal (Konsole) gets a matching colour scheme and Noto Sans
-  Mono.
-- **Hide the scary stuff:** no Konsole in favourites. Developer, partition and
-  disk tools are left out of the image or hidden. (Trimming System Settings to
-  sensible pages is still to do.)
-- **Fonts:** Noto Sans 10 pt for the interface, Noto Sans Mono for code;
-  fontconfig prefers Noto for every app that asks for sans-serif, serif or
-  monospace.
+- **Wallpaper.** "Strata", original generated artwork (`tools/art/make-art.py`),
+  with light and dark versions. The lock and sign-in screens always use the
+  dark picture.
+- **Boot to desktop.** Everything uses the Flint mark in the same spot, so boot,
+  unlock and login feel like one screen:
+  - Plymouth theme `flint`;
+  - KSplash;
+  - the SDDM theme `flint`: name, password box, time and date, restart and shut
+    down;
+  - the GRUB theme `flint`. Under Secure Boot, signed GRUB uses its built-in
+    font, and the layout works with either.
+
+  Fixes from the languages research:
+  - the sign-in screen's field border and the Plymouth password box get a
+    `#8a7f77` outline (3:1 contrast);
+  - "Caps Lock is on", the date format and right-to-left mirroring are
+    translated and localised.
+- **Small tidy-ups.**
+  - No Public or Templates folders.
+  - About this System says "Flint (based on Debian 13)".
+  - `kde-inotify-survey` and the X11 session are not installed.
+  - Dev images show a "Development build" notice.
+  - The running stick's own partitions are hidden from Files and the tray, so
+    there is no eject button for the running system. Other drives show
+    normally.
+- **Fonts.**
+  - Noto Sans 10 pt for the interface, Noto Sans Mono for code.
+  - Carlito, Caladea and Liberation 2 keep Word and PowerPoint layouts intact.
+  - Noto CJK and the script fonts cover every language offered.
 
 ## Apps
 
-| Need | App | Source |
+| Need | App (shown as) | Source |
 |---|---|---|
-| Web (default browser) | Brave | Brave's apt repo |
-| Files | Dolphin | Debian |
-| Office | LibreOffice Writer, Calc, Impress, Draw, Math (+ menus and spell checking in the top ~15 languages) | Debian |
+| Web (default browser) | Brave Origin | Brave's apt repo |
+| Files | Dolphin (Files) | Debian |
+| Office | LibreOffice Writer, Calc, Impress, Draw (Math hidden); menus and spelling for the pre-installed languages | Debian |
 | Video | VLC | Debian |
-| Music | Elisa | Debian |
-| Photos | Gwenview (view + basic edits), KolourPaint | Debian |
-| Messaging | Signal Desktop | Signal's apt repo |
-| Messaging | Element | Element's apt repo |
-| Email | Proton Mail | Proton's official `.deb` |
-| Passwords | Proton Pass | Proton's official `.deb` |
-| VPN | Proton VPN (separate app, not in the network panel) | Proton's apt repo |
-| App store | Discover (apt + Flathub backends) | Debian |
-| Everyday tools | Ark (zip/7z/rar), Okular (PDF), KWrite (text), Spectacle (screenshots), KCalc | Debian |
-| Printing, scanning | CUPS + KDE printer settings (driverless, Gutenprint, HP), Skanlite | Debian |
-| Bluetooth | BlueZ + KDE Bluetooth settings | Debian |
-| Backup | Back up Flint | ours |
-| Setup | Flint Welcome | ours |
+| Music | Elisa (Music) | Debian |
+| Photos | Gwenview (Photos), KolourPaint (Paint) | Debian |
+| Messaging | Signal Desktop; Element | Signal's and Element's apt repos |
+| Email, passwords | Proton Mail, Proton Pass | Proton's `.deb`s via Flint's checked local repo |
+| VPN | Proton VPN (its own app) | Proton's apt repo |
+| App store | Discover (App Store): Debian first, then Flathub | Debian |
+| Everyday tools | Ark (Archive Manager), Okular (PDF Viewer), KWrite (Text Editor), Spectacle (Screenshot), KCalc (Calculator) | Debian |
+| Printing, scanning | CUPS with driverless, Gutenprint and HP drivers; Skanlite (Scanner) | Debian |
+| Bluetooth | BlueZ + Bluedevil | Debian |
+| Screen reader, input methods | Orca (off until started), Fcitx5 (on only for languages that need it) | Debian |
+| Flint's own | Setup, Help, Password, Back up Flint, Format…, Windows-program explainer | `flint-*` packages |
 
-Where things live: Debian apps in `config/packages/50-apps.list`; the makers'
-own repos in `config/apt/sources/` with their signing keys in
-`config/apt/keys/` (fingerprints and origins in its `README`); those apps in
-`config/apps/vendor.list`, installed by `hooks/bootstrap/vendor-apps.sh`.
-The vendor repos stay configured on the stick, so the Update button covers them.
-Brave, Element and Proton also install their own small keyring package, so a
-rotated signing key arrives as a normal update.
+- **Where things live.**
+  - Debian apps: `config/packages/*.list`.
+  - Makers' repos: `config/apt/sources/`, with their keys in `config/apt/keys/`
+    (fingerprints in its `README`).
+  - Maker apps: `config/apps/vendor.list`, installed by
+    `hooks/bootstrap/vendor-apps.sh`.
+- **Makers' repos are fenced.**
+  - `config/apt/flint-vendors.pref` lets each maker supply only its own
+    packages.
+  - Regular Brave is blocked, so only Brave Origin exists.
+  - Keys are renewed by their keyring packages and by
+    `/usr/lib/flint/vendor-keys-refresh`. It accepts a key only with the
+    fingerprint Flint already trusts, and only if it lasts at least as long.
+  - The build fails if a trusted key expires within 120 days; dev builds warn.
+- **Proton Mail and Pass update through the Update button.**
+  - Proton has no apt repo for them. A root timer
+    (`/usr/lib/flint/proton-apps-update`, 10 minutes after start, then every
+    6 hours) reads Proton's release list. It downloads the newest fully
+    rolled-out Stable version and refuses it unless:
+    - every address is `https://proton.me`;
+    - the SHA-512 matches;
+    - the package name, version, architecture and maintainer are as expected;
+    - it claims nothing outside `proton-*`.
+  - Accepted packages go into `/var/lib/flint/proton-apps`, a local apt
+    repository that may supply only `proton-mail` and `proton-pass`.
+  - It doesn't download on metered connections, and deletes the file once
+    installed.
+  - Trust still rests on proton.me's HTTPS, because Proton signs nothing.
+- **App sandboxes.** Proton's, Signal's, Element's and Brave Origin's
+  `chrome-sandbox` is not setuid while the kernel allows user namespaces, and
+  world-writable vendor files are fixed. Both are enforced after every install
+  and at every start.
+- **Left out on purpose** (blocked in `config/apt/*.pref`, so updates can't bring
+  them back):
+  - Firefox and Konqueror; regular Brave
+  - Plasma Welcome
+  - fwupd and its Discover backend
+  - plasma-disks and smartmontools
+  - Snap
+  - the extra `fonts-noto` weights
+  - KDE Connect; exim and other mail servers; cups-browsed
+  - popularity-contest, gnome-keyring's PAM module
+  - LVM, RAID, bcache, ZFS and firmware tools
+  - developer, partition and disk tools
+- **Brave Origin.**
+  - Origin is built without Rewards, Wallet, VPN, Leo, News, Tor windows, P3A,
+    the usage ping and Web Discovery.
+  - Flint's policy (`/etc/brave/policies/managed/flint.json`) only locks crash
+    reports off.
+  - `flint-secure-dns.json` sets encrypted DNS (see Privacy).
+  - Brave's cache lives in RAM (`DiskCacheDir`).
+  - `/etc/skel/.config/BraveSoftware/Brave-Origin/` holds `First Run` and a
+    one-line `Local State` that accepts the "free on Linux" screen, so the first
+    window is the new-tab page.
+- **Other first-start questions, answered in advance:**
+  - LibreOffice: no welcome, tips or donate bars (`flint.xcd`).
+  - VLC: no network metadata lookups (`/etc/skel/.config/vlc/vlcrc`).
+  - KDE Wallet: no first-use assistant.
+- **Default apps** (`/etc/xdg/mimeapps.list`; the build checks each one is
+  installed):
 
-**Proton Mail and Pass are not Flatpaks.** The plan was Flathub, but only if
-Proton publishes them there itself. On 2026-12-10 Flathub's `me.proton.Mail`
-and `me.proton.Pass` were packaged by volunteers and not verified, so Flint
-installs Proton's own `.deb` downloads instead (newest Stable release, SHA-512
-checked against Proton's `version.json`). Proton has no apt repo for them, so
-**the Update button doesn't cover these two**; the apps announce new versions
-themselves. Switch to Flathub if Proton ever verifies them there.
-
-**Left out on purpose** (blocked in `config/apt/flint.pref`, so later updates
-can't bring them back either): Firefox and Konqueror (one browser is enough;
-the Firefox add-on `webext-plasma-browser-integration` too, since it would
-pull in Chromium), Plasma Welcome (Flint has its own wizard), fwupd and its
-Discover backend (it would offer to flash the *host PC's* firmware),
-`plasma-disks` (it would warn about the host's internal drives), Snap support
-(Flathub covers the same ground), and the
-`fonts-noto` bundle's ~620 MB of extra font weights (the parts that cover every
-script plus colour emoji are installed directly). No developer, partition or
-disk tools.
-
-**Saved app logins (KDE Wallet).** Brave, Element, Signal and the Proton apps
-keep their logins in KWallet, which is normally unlocked by the login password.
-Flint auto-logs in, so a login helper (`/usr/libexec/flint/kwallet-unlock`,
-started from `/etc/xdg/autostart/`) opens the wallet with an empty wallet
-password, the same way `pam_kwallet` does. The stick's encryption is what
-protects it; without this, each app would pop up wallet dialogs. Proton VPN's
-packages drag in gnome-keyring too; it's kept from starting at login and from
-answering the standard password-store service, so KDE Wallet is the only one
-(`hooks/60-apps.sh`). (Milestone 4 should keep this in mind when it creates
-the real user.)
-
-**Proton VPN split tunneling is off.** Proton VPN's package includes a
-background service for per-app split tunneling that has to compile a kernel
-program using the kernel's build headers, which Flint doesn't ship (no developer
-tools). A systemd drop-in
-(`/etc/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf`)
-skips it when the headers are missing, so it doesn't crash and show as a failed
-service at every boot. The service only does split tunneling (per its code);
-a real VPN connection hasn't been tested yet (it needs a Proton account).
-
-**Default apps** (`/etc/xdg/mimeapps.list`): Brave for web links and pages,
-Okular for PDFs. Users can change them in Settings.
-
-**Brave policy** (`/etc/brave/policies/managed/flint.json`, explained in
-`/etc/brave/policies/README.flint`): Rewards, Wallet, Brave VPN, Leo AI, P3A,
-the usage ping, Web Discovery and crash/diagnostic reports off. Shields stay on
-by default. Tor windows are left as Brave ships them (no policy touches Tor).
-
-**First-start questions, answered in advance**, so each app opens straight to
-its window (users can change every one of these in the app's settings):
-- Brave: no "Welcome / set Brave as default browser" pages (Brave already is
-  the default); the first window is the new-tab page. Done with Chromium's
-  own "first run already happened" marker, an empty file
-  `/etc/skel/.config/BraveSoftware/Brave-Browser/First Run`.
-- LibreOffice: no "Welcome to LibreOffice / What's New" dialog, no Tip of the
-  Day, no "Get involved"/"Donate" bars
-  (`/usr/lib/libreoffice/share/registry/flint.xcd`).
-- VLC: its "Privacy and Network Access Policy" question is answered the private
-  way: no looking up cover art or track details online
-  (`/etc/skel/.config/vlc/vlcrc`).
-
-The Brave and VLC answers live in `/etc/skel` because neither app has a
-system-wide place for them, so they reach only accounts created after the
-build copies them in: the dev user and Milestone 4's real user both are.
+  | File type | Opens in |
+  |---|---|
+  | Web | Brave Origin |
+  | PDF | PDF Viewer |
+  | Folders | Files |
+  | Text | Text Editor |
+  | Pictures | Photos |
+  | Music | Music |
+  | Video | VLC |
+  | Archives | Archive Manager |
+  | Office documents | LibreOffice |
+  | `.deb` | App Store |
+  | `.exe` and `.msi` | the explainer |
+- **Proton VPN.**
+  - Split tunnelling is unavailable: its daemon needs kernel headers, so it's
+    skipped cleanly, and its D-Bus name is locked.
+  - Help says split tunnelling isn't available.
+  - Proton's optional Tor servers stay as Proton ships them (off unless picked
+    in Proton's app). Flint adds no Tor feature.
 
 ## Privacy defaults (invisible)
 
-None of these should ever cause a "why doesn't this work?" moment. Anything that does
-gets dialled back.
+Owner: `packages/flint-privacy` (its `TESTS.md` has the checks). None of these
+may cause a "why doesn't this work?" moment.
 
-- **MAC address:** NetworkManager `wifi/ethernet.cloned-mac-address=stable`
-  (a different address per network that stays the same on that network, so
-  hotel and café login pages keep working) plus randomised Wi-Fi scanning.
-- **Hostname:** a generic `flint`, so it doesn't reveal the user's name to the network.
-- **Firewall:** firewalld, incoming blocked, outgoing allowed. The tray icon
-  is hidden.
-- **DNS:** systemd-resolved with DNS-over-TLS to Quad9 in `opportunistic` mode,
-  falling back automatically so captive portals and strict networks still
-  work. Must be checked on real hotel/café Wi-Fi before v1.
-- **No telemetry:** no `popularity-contest`, KDE User Feedback off, Brave
-  pings off, no crash-reporter uploads.
-- **Pull-to-shutdown:** see below.
+- **Per-network identity.**
+  - A made-up MAC address per saved network, for Wi-Fi and Ethernet, stable on
+    that network so sign-ins persist.
+  - Random addresses while scanning.
+  - Made-up DHCP client ID, DUID and IAIDs.
+  - IPv6 privacy addresses.
+  - No hostname in DHCP.
+  - USB phone tethering is left alone.
+- **Hostname:** `flint`.
+  - LLMNR and mDNS responding are off.
+  - Avahi only browses, for printers and Chromecasts.
+  - `flint.local` is still announced until test PV-4 shows USB printers work
+    without it.
+- **Firewall.**
+  - firewalld refuses all incoming traffic except mDNS replies (printer,
+    scanner and Chromecast discovery) and DHCPv6.
+  - IPv6 reverse-path filtering is `loose`, so WireGuard (Proton VPN) works.
+  - The tray icon and Settings page are hidden.
+- **DNS.**
+  - The system uses each network's own DNS server, so sign-in pages, home
+    router names and Proton VPN's DNS work.
+  - Brave looks names up encrypted to Quad9 (DNS over HTTPS, automatic mode,
+    falling back on failure). With Proton VPN on, those lookups travel inside
+    the tunnel.
+  - The network can still see which addresses are contacted; only the VPN
+    hides that.
+- **Sign-in pages** (hotels, cafés) pop up by themselves. Debian's connectivity
+  check runs on each network, and Debian learns only that a Debian system is
+  online.
+- **No telemetry.**
+  - No popularity-contest.
+  - KDE User Feedback is off system-wide.
+  - Brave Origin has no pings.
+  - Crash dumps are not kept, and DrKonqi can't upload.
+- **System log.**
+  - 50 MB and two weeks at most.
+  - NetworkManager, wpa_supplicant and Avahi log warnings only, so the list of
+    joined networks isn't kept. The kernel still logs the access point's
+    address, which helps with Wi-Fi faults.
+- **Debian sources** use HTTPS, with components `main non-free-firmware` only.
+- **TRIM through LUKS** reveals which blocks are in use, but not their contents.
+  This is accepted.
 
-## Host disks: hands off
+## Host PC: hands off
 
-- A udev rule marks every disk that isn't USB- or MMC-attached (SATA, NVMe,
-  virtio, SCSI) with `UDISKS_IGNORE=1`, so it never shows up in Dolphin and
-  can't be mounted from the GUI.
-- `systemd.gpt_auto=0`. LVM `event_activation=0` and no auto-activation. mdadm
-  auto-assembly off. No host swap is ever used.
-- GRUB `os-prober` disabled (Flint never scans host OSes).
-- External USB drives and SD cards (including internal SD readers) mount
-  normally on click.
+Owner: `packages/flint-hostguard` (its `TESTS.md` has the checks).
+
+- **Disks are classified by how they are connected:**
+  - **removable:** USB, FireWire and SD cards;
+  - **host:** eMMC, SATA, NVMe (Thunderbolt included), virtio, SCSI, and USB
+    disks on a port the firmware calls fixed.
+  - Flint's own disk is found from what is mounted at `/`, `/boot` and
+    `/boot/efi`; nothing uses labels.
+- **Host disks** are hidden (`UDISKS_IGNORE`). They are refused by polkit even
+  with the password. They are set read-only in the kernel, but only once Flint's
+  own disk has been positively identified.
+- **Never installed:** the RAID, LVM, bcache, ZFS, multipath and SMART tools.
+  Assembly rules and timers are masked too, and `systemd.gpt_auto=0` is set.
+- **Firmware variables** are read-only while Flint runs. Crash records never go
+  to firmware (`efi_pstore` off, `systemd-pstore` masked).
+  - `fwupd`, `efibootmgr`, `systemd-boot`, `refind` and `grub-pc` are blocked.
+  - `systemd-hibernate-clear` is masked.
+  - `ntfs-3g` loses its setuid bit.
+- **The one exception:** shim's `SbatLevel` update.
+- **GRUB:** `os-prober` is disabled.
+- **External USB drives and SD cards** mount normally on click.
+
+## Sleep, clock and stick health
+
+Owner: `docs/design/clock-power-health.md`. Package: `flint-system`, new.
+Decisions G1–G8.
+
+- **Clock.**
+  - Flint reads the PC's hardware clock as local time, as Windows does
+    (`/etc/adjtime` LOCAL), and never writes it: the kernel's 11-minute sync is
+    off.
+  - Time comes from Debian's NTP pool through `systemd-timesyncd`.
+  - When the network suggests another time zone, a notice offers to switch.
+- **Sleep.**
+  - Lid close and the sleep button suspend the laptop. Waking asks for the
+    screen password.
+  - Hibernation is off everywhere.
+  - Long jobs (setup, backup, updates) block idle sleep but never the lid.
+- **What a pull loses.**
+  - Up to about 30 s of saved data (`commit=10` plus a cap on unsaved data).
+  - btrfs usually survives. Cheap sticks that reorder writes can lose the
+    filesystem.
+  - After an unclean shutdown, a note is shown the first three times.
+- **Stick health.**
+  - A monthly scrub runs on mains power only, with limited speed.
+  - Error counters are watched.
+  - A 1 GiB space reserve is kept.
+- **One notifier, `flint-health`.** It shows every Flint notice, for:
+  - stick errors, low space and a stale backup;
+  - interrupted or postponed updates and expired keys;
+  - low memory, a slow port, a time-zone hint, and the support end date.
+
+  KDE's own low-space warner is off.
+- **Fewer writes.**
+  - Brave's cache is in RAM.
+  - File search indexes names only.
+  - Downloaded packages are deleted after install.
+  - zram is sized to the PC's memory, up to 8 GB.
+- **Low memory.** `systemd-oomd` closes the browser before the desktop
+  freezes. PCs under 4 GB, and sticks in a USB 2 port, get a plain notice.
 
 ## Pull-to-shutdown
 
-`flint-unplugd`, a tiny C daemon that locks itself into RAM (`mlockall`) at
-boot, finds the USB device behind the root filesystem and watches it. The moment
-it disappears, the daemon calls `reboot(LINUX_REBOOT_CMD_POWER_OFF)` straight
-away, with no disk access, because the disk is already gone.
+Owner: `packages/flint-unplugd` (built); triggers B and C in
+`clock-power-health.md` §8.
 
-What protects the data:
-- btrfs copy-on-write: the filesystem is always consistent, with no fsck and no corruption.
-- `commit=10`: at most ~10 seconds of very recent writes can be lost.
-- The LUKS2 re-encryption is resilient to power loss.
+`flint-unplugd` is a small static C daemon, locked into RAM.
 
-## Updates
+- **What it watches.** It finds the USB device behind the root filesystem:
+  btrfs → LUKS → partition → disk → USB, also behind hubs. It listens to kernel
+  device events.
+- **When it acts.** When the kernel deletes that disk, and only then, it powers
+  off at once (`reboot(LINUX_REBOOT_CMD_POWER_OFF)`): no `sync` and no disk
+  access. In the VM it took 162 ms.
+- **What it ignores.**
+  - other disks and sticks, partition re-reads and replayed events;
+  - systems whose root isn't on USB;
+  - everything once a clean shutdown starts.
+- **Planned triggers.**
+  - The disk is gone after waking from sleep.
+  - The kernel has given up on the disk for 10 seconds.
+- **Limits.** It is best effort. It saves nothing, and it can't clear keys
+  from memory any faster than powering off does.
 
-- Discover's notifier checks daily and shows "Updates available" with one
-  "Update" button covering Debian packages, vendor repos and Flatpaks.
-  (Exception: Proton Mail and Proton Pass, see [Apps](#apps).)
-- No automatic installs. The user clicks, and that click is enough: no
-  password prompt for updating what's already installed (a polkit rule in
-  `hooks/60-apps.sh`, matching what Debian already allows for full upgrades).
-  Installing or removing Debian packages still asks for the password.
-- Flint's own pieces are `flint-*` packages (see
-  [Flint's own packages](#flints-own-packages)), so once a Flint apt
-  repository is published, Flint improvements arrive through the same button.
-- Kernel updates go through Debian's normal flow (`update-grub`, dracut) with
-  the removable-only/no-NVRAM settings above.
-- Nice-to-have, invisible: a btrfs snapshot of `@` before each update, so a broken
-  update can be fixed by hand (not a user-facing rollback feature).
+## Updates and recovery
+
+Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
+`flint-updates`. Decisions D1–D7 and E1–E8.
+
+- **One button.**
+  - Discover's notifier checks daily and shows "Updates available".
+  - The App Store's Update covers Debian, the makers' repos, Proton Mail and
+    Pass, Flatpaks, and later Flint's own packages.
+  - Updating needs no password. Installing new apps asks for it.
+- **Installed at restart.**
+  - Updates are downloaded and prepared, then installed at the next restart on
+    a "Installing updates. Don't unplug the stick" screen (PackageKit offline
+    updates).
+  - Afterwards a soft restart goes straight back to the desktop, with no second
+    password. A new kernel starts at the next full start.
+  - Updates wait if the battery is under 30% and not charging.
+- **Safe against a pull.**
+  - Pre-flight checks cover space, battery and `/boot`.
+  - The initramfs and `grub.cfg` are only ever replaced by atomic rename.
+  - Start-up code is written only by `install-bootloader`.
+  - An interrupted update is finished automatically at the next start
+    (`flint-update-repair`) before the desktop appears.
+- **Undo the last update.**
+  - Before each update round, a read-only snapshot of `@` is kept: at most two,
+    at most 30 days old, deleted first when space is short.
+  - **Undo the last update** appears in the Start menu, and in the start-up menu
+    for when the desktop won't start.
+  - It swaps the system back atomically in the initramfs. Your files, accounts,
+    passwords, Wi-Fi and Flint's own state are kept.
+- **Previous kernel.** If a new kernel doesn't start on a PC, the third start
+  uses the previous one, and Flint stays on it until the next kernel update.
+- **Old sticks.**
+  - Keys are renewed as described under Apps.
+  - A daily check says in plain words when an app's source has failed for
+    30 days, a key has expired, or Debian support is ending.
+  - Once the Flint repository is live, `flint-vendor-keys` carries replacement
+    maker keys.
+- **Secure Boot revocations.** A stick refused with "Security Policy
+  Violation" is fixed by:
+  - an update started on another PC, or with Secure Boot off for one start; or
+  - starting from a spare.
+
+  Help explains both.
 
 ## Back up Flint
 
-A simple app: "Plug in a second stick (same size or bigger) → Back up".
+Owner: `docs/design/backup.md`. Package: `flint-backup`. Decisions F1–F11.
 
-1. The first run on a new target formats it with the Flint layout and the
-   **same password**. Copies get **new UUIDs** so both sticks can be plugged in
-   at once without confusion.
-2. It takes a read-only btrfs snapshot of `@` and `@home` and copies it with
-   `btrfs send | receive` (a consistent copy even while running). Later runs
-   send only what changed.
-3. It fixes the copy's bootloader, `fstab` and kernel command line for the new
-   UUIDs, and installs GRUB/shim.
-4. The result is a spare Flint that boots on its own.
+The app says: "Plug in a second stick (same size or bigger), then Back up."
 
-## Flint USB Creator (last milestone)
+- **What it makes.** A complete spare Flint that starts on its own.
+- **How it copies.**
+  - The first backup to a stick formats it fresh: its own volume key, your
+    same password, and the same recovery key if you made one.
+  - Each run takes read-only snapshots and copies them with
+    `btrfs send | receive` into a staging area. One atomic swap then makes the
+    new copy live, so an interrupted backup never damages the last good one.
+  - Later runs send only what changed.
+  - The spare's start-up code is written by `install-bootloader --disk`.
+- **Checked every time.** The whole copy is read back. That catches bad and
+  fake sticks.
+- **Identity.** The spare has all-new disk, partition and filesystem IDs, so
+  both sticks can be plugged in together. For you it's the same computer: the
+  same settings, Wi-Fi and apps.
+- **Passwords.** The password is asked only the first time and after a
+  password change; a pairing key opens the spare otherwise. Until the next
+  backup, a spare opens with the old password, and the app says so.
+- **Reminders.**
+  - A reminder after 14 days without a backup, then weekly.
+  - Plugging in a known spare asks "Update your backup now?". Nothing starts
+    on its own.
+  - The guide suggests two spares used in turn.
+  - After the first backup to a stick: "Try starting from your spare once."
+- **Header copy.** Each run stores a copy of each stick's LUKS header inside
+  the *other* stick's encrypted space. If a header is ever damaged, Back up
+  Flint offers the repair. No unencrypted header copy exists anywhere.
+- **No cloud backup.**
 
-A Windows + macOS app (planned as a rebrand of the GPL Fedora Media Writer,
-which already writes raw images safely on both). It picks the Flint image file,
-picks the stick, warns that the stick will be erased, then writes and verifies.
+## Making a Flint stick
 
-The image is a compressed raw disk image (`flint-<version>.img.zst`).
+Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N6 and
+O3–O5.
+
+- **Write it.** Use **Raspberry Pi Imager** (2.x, Windows or Mac):
+  1. Choose "Use custom" and pick `flint-<date>-<time>.img.zst`.
+  2. Pick the stick, then write and verify.
+
+  Imager reads `.zst` directly
+  ([Raspberry Pi docs](https://www.raspberrypi.com/documentation/computers/imager.html)).
+  Flint makes no creator app of its own.
+- **Check it's genuine.**
+  - Each release has a manifest with sizes and SHA-256 sums, signed with the
+    owner's release key (`ssh-keygen -Y`, namespace `flint-image`).
+  - On Windows, `Check Flint image.cmd` verifies it with Windows' own
+    `ssh-keygen`.
+  - Signers are listed in `config/release-signers`.
+- **Images stay private.** They live on the build PC plus one off-PC copy (the
+  owner's choice, O4).
+- **Sticks.**
+  - Recommended: a portable SSD or an SSD-type stick of 64–128 GB, with
+    sustained 4K writes of at least 20 MB/s.
+  - The minimum is 32 GB.
+  - Setup's grow check catches fake sticks, and a slow stick gets a notice.
+- **Guide.** "How to start Flint on a PC" (`docs/how-to-start-flint.md`, drafted
+  in UC §8) and a printed card cover:
+  - the boot-menu keys;
+  - BitLocker recovery keys and Fast Startup;
+  - allowing the Microsoft third-party UEFI CA on some laptops;
+  - "Security Policy Violation";
+  - "start with one Flint stick plugged in".
+
+## Languages and accessibility
+
+Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L8 and O6.
+
+- **Languages.**
+  - Setup lists about 95 languages, each in its own name. Under about 80%
+    translated shows a note.
+  - 34 languages are pre-installed in full, adding about 390 MB: translations,
+    LibreOffice menus and spelling.
+  - The country sets formats, paper size and the time-zone guess. Locales are
+    generated as `<lang>_<country>` when glibc has it.
+- **Flint's own screens.** Setup, Password, Back up Flint, notices and Help are
+  **English only in v1** and written to be translatable. Which languages to add
+  is the owner's (O6). Renamed apps keep KDE's translated names.
+- **Typing.** Fcitx5 with Chinese, Japanese, Korean, Vietnamese and m17n
+  engines is pre-installed (about 169 MB). It is switched on only for those
+  languages. Win+Space switches layouts.
+- **Accessibility.**
+  - Orca is pre-installed and off. Ctrl+Win+Enter or Meta+Alt+S starts it,
+    including in setup, where Qt accessibility is always on.
+  - Setup's Accessibility button offers larger text, Flint High Contrast and
+    the screen reader. Setup has an on-screen keyboard (Qt Virtual Keyboard)
+    for its own fields.
+- **v1 limits.**
+  - No speech at the start-up password prompt.
+  - The text-mode fallback prompt uses the US layout.
+  - No on-screen keyboard on the desktop.
+
+## Hardware
+
+Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M6.
+
+- **Kernel.**
+  - Debian 13's 6.12 kernel today.
+  - Planned: trixie-backports kernel, firmware and Mesa, pinned, as the default
+    once test HW-T1 passes on the test machines.
+  - The 6.12 kernel stays installed as a fallback and is never removed by
+    the kernel tidy.
+- **NVIDIA.** The open nouveau/NVK driver with GSP firmware; no proprietary
+  driver, so Secure Boot always works. Hybrid laptops get
+  `module_blacklist=nouveau` in safe graphics.
+- **Safe graphics.**
+  - The menu entry "Flint with basic graphics" (`nomodeset`,
+    `gfxpayload=keep`) is used automatically after failed starts or a failed
+    display.
+  - It's remembered per PC only if signed GRUB can read the SMBIOS ID (HW-T3).
+- **Quirks.** `rtw88_pci disable_aspm=y` for Realtek RTL8821CE Wi-Fi.
+- **Not supported:** `wl`-only Broadcom Wi-Fi, T2 Macs and fingerprint readers.
+- **Hardware report.** Settings → "Save a hardware report" writes a text file
+  to Documents for a helper to read. Nothing is uploaded.
 
 ## Build system
 
-`mmdebstrap` + a Bash build script, run as root on a Debian/Ubuntu build host:
+`mmdebstrap` plus a Bash build script, run as root in a dedicated WSL Debian 13
+distro (`tools/wsl-setup.sh` sets it up):
 
-1. `mmdebstrap` builds a trixie rootfs with all packages. A customize hook
-   (`hooks/bootstrap/vendor-apps.sh`) then adds the vendor repos (Brave,
-   Signal, Element, Proton VPN) and their apps, plus Proton's Mail and Pass
-   `.deb`s, before the apt cache is saved.
-2. Our config files are copied in from `overlay/`, then `hooks/*.sh` run in the
-   chroot (theme, Plasma defaults, policies, users, services). Downloaded
-   packages are kept in `out/cache/apt/`, so rebuilds don't download them again.
-3. A sparse raw image is created and partitioned on a loop device. LUKS2 is set up
-   with the factory key, btrfs subvolumes are created, the rootfs is copied in,
-   and GRUB (BIOS + removable UEFI/shim) is installed.
-4. The output is compressed to `out/flint-<date>.img.zst`.
+1. `mmdebstrap` builds a trixie root filesystem with the package lists. A
+   customise hook, `hooks/bootstrap/vendor-apps.sh`, adds the makers' repos and
+   apps, plus Proton Mail and Pass through the same checks as on the stick.
+2. Every `config/apt/*.pref` is installed root-owned before the first package.
+   Flint's own `.deb`s (`out/debs/`) are installed with `--force-confnew`. Files
+   from `overlay/` are copied in. The build checks that no overlay file is also
+   a package file.
+3. `hooks/*.sh` run in the chroot: theme, policies, services, the dev user
+   (dev builds only) and the initramfs. `99-cleanup.sh` clears seeds, keys,
+   logs and histories.
+4. A sparse raw image is partitioned on a loop device. LUKS2 is set up with the
+   factory key, btrfs subvolumes are created, the root filesystem is copied in,
+   and the start-up code is installed. From milestone 5 this goes through
+   `install-bootloader`.
+5. The image is checked, then compressed to `.img.zst` with a SHA-256 sum.
 
-**Why not mkosi:** it builds image-based systems whose kernel and boot handling
-don't follow Debian's normal `apt` kernel-update flow, and we need that flow
-for "click to update". **Why not live-build:** that makes live/overlay systems,
-which is exactly the Tails-style persistence we're avoiding.
+**Safety and modes.**
+- `build.sh` takes its own lock, uses per-run mapper and file names, runs in a
+  private mount namespace, and refuses paths with spaces or under `/mnt`.
+- It deletes only inside `out/work`. It keeps the newest 3 images
+  (`KEEP_IMAGES`). `sudo ./build.sh --cleanup` releases what a killed build left
+  behind.
+- `FLINT_DEV=1` (default) makes `out/flint-DEV-<date>-<time>.img` with the dev
+  user, autologin, the test agent and `/etc/flint/build-info`.
+- `FLINT_DEV=0` makes `out/flint-<date>-<time>.img` and fails if any dev-only
+  piece, user account, sudo member, root password, user-owned system file or
+  build-PC name is found.
+- `SKIP_COMPRESS=1` skips compression; `REUSE_ROOTFS=1` is dev-only.
+- **Checks at the end of every build:**
+  - blocked packages absent, every built Flint package installed, pinned apps
+    present;
+  - `grub.cfg` has the hostguard options;
+  - no `fbx64.efi`;
+  - vendor keys valid for 120 days;
+  - no world-writable files under `/usr`, `/opt` or `/etc`.
 
-**Testing:** `tools/run-vm.sh` boots the image in QEMU/KVM. It covers UEFI +
-Secure Boot (OVMF with Microsoft keys), plain UEFI and legacy BIOS, and runs
-on a throwaway copy of the image. Screenshots are taken over QMP for automated
-checks.
+**Why not mkosi or live-build:** Flint needs Debian's normal apt kernel-update
+flow, and it is a real install, not a live system with overlays.
+
+**Testing.**
+- `tools/run-vm.sh` boots an image in QEMU/KVM:
+  - `uefi-sb` (OVMF with Microsoft keys)
+  - `uefi`
+  - `bios`
+- `tools/test/smoke.py` runs all three modes. In each it runs the checks in
+  `tools/test/checks/` through a dev-only virtio-serial agent (never on a real
+  PC), and prints a pass/fail table. It takes about 5 minutes.
+- Checks are numbered files, so adding one means adding a file.
+- Extra disks (`--disk FILE:nvme|sata|usb`) and a network capture per run
+  support the host-disk and privacy checks.
+- Every design test becomes an automatic check as soon as its feature is
+  built (`docs/build-plan.md` §3 lists them).
 
 ### Flint's own packages
 
-Everything Flint makes (look, desktop layout, and later the wizard, backup
-app and pull-to-shutdown daemon) is a small Debian package built from
-`packages/flint-NAME/` by `packages/build-debs.sh` with plain `dpkg-deb` (no
-build dependencies). Each directory has a `control` file, a `root/` tree of
-files and optional maintainer scripts; `packages/README.md` explains it.
+Everything Flint makes is a small Debian package built from
+`packages/flint-NAME/` by `packages/build-debs.sh`, which uses `dpkg-deb`.
+`packages/README.md` explains the format.
 
-- **Now:** `flint-theme` (the look) and `flint-desktop` (layout and
-  behaviour; depends on `flint-theme`). Split because `flint-desktop` is tiny
-  and changes often, while `flint-theme` carries the wallpapers and rebuilds
-  the initramfs when the boot splash changes.
-- **Versions:** `BASE+gitN.gHASH`, where N counts the commits that touched
-  that package, so every change is a higher version and unchanged packages
-  keep theirs. Uncommitted builds get `.dirtyTIMESTAMP`.
-- **Defaults, not user files:** packages put defaults in `/etc/xdg` (which
-  KDE reads for anything a user hasn't changed), in Plasma packages and in
-  first-login scripts. Package updates replace those freely; users' own
-  choices live in their home folders and are never touched.
-- **Publishing (later):** a `flint-archive-keyring` package will add Flint's
-  signing key and `/etc/apt/sources.list.d/flint.sources`, and a publish step
-  will put `out/debs/*.deb` from a clean `main` build into a signed apt
-  repository (e.g. `reprepro`) on static hosting. Discover then offers new
-  `flint-*` versions like any other update. Nothing in the packages needs to
-  change for that.
+| Package | What | State |
+|---|---|---|
+| `flint-theme` | look: colour schemes, global themes, wallpapers, Plymouth, SDDM, GRUB theme | built |
+| `flint-desktop` | layout, pinned apps, renames, shortcuts, first-login setup | built; ease-of-use work adds to it |
+| `flint-hostguard` | host-disk and firmware protection | built |
+| `flint-privacy` | network and privacy defaults | built |
+| `flint-unplugd` | pull-to-shutdown (compiled, `amd64`) | built |
+| `flint-apps` | overlay app settings moved into a package: Brave policies, `mimeapps.list`, wallet helper, Flathub remote, first-start answers, Proton updater | planned |
+| `flint-system` | clock, sleep, zram/oomd/sysctl, scrub, `flint-health`, apt conffile behaviour | planned |
+| `flint-boot` | all start-up code: `install-bootloader`, `own-disk`, wrappers, GRUB scripts, start counter, graphics watchdog | planned |
+| `flint-unlock` | password rules, start-up keyboard, unlock-sync, Password app, recovery key, wallet key | planned |
+| `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, cleaner | planned |
+| `flint-welcome` | first-desktop tour and Help page | planned |
+| `flint-updates` | offline-update drop-in, preflight, repair, Undo | planned |
+| `flint-backup` | Back up Flint app and helper | planned |
+| `flint-archive-keyring` | trust in Flint's repository | ready in `tools/repo/keyring-package/`, inactive until O1 |
+
+- **Versions** are `BASE+YYYYMMDD.HHMMSS.gHASH`.
+  - The date is that of the newest commit touching the package, its `sources`
+    paths or `build-debs.sh`, so versions only go up.
+  - Building the same commit twice gives identical contents.
+  - Uncommitted builds get `.dirty` and can't be published.
+- **Rules.**
+  - Helpers live in `/usr/lib/flint`; `/usr/libexec/flint` is refused.
+  - Executable bits come from git.
+  - Every `/etc` file is a conffile, so a user's edit is kept. Files Flint must
+    always control go under `/usr`, in vendor folders where the program reads
+    them.
+  - Setup and helpers write their own `zz-*` or `90-*` files.
+  - Runtime state lives under `/var/lib/flint`.
+  - Sticks get `--force-confdef --force-confold`, so an upgrade never stops to
+    ask.
+- **Publishing.** Owner: `docs/design/flint-apt-repo.md`.
+  - `tools/repo/build-repo.sh` signs a repository from a clean `main` build on
+    the owner's PC.
+  - It is hosted as static files, GitHub Pages recommended.
+  - Sticks trust it through `flint-archive-keyring`: `Signed-By` for this source
+    only, a pin allowing only `flint-*`, and no `Valid-Until`.
+  - Going live needs the owner's account and key (O1, O2).
 
 ### Repo layout
 
 ```
-SPEC.md
-build.sh                 # one command → out/flint-*.img.zst
-config/                  # package lists, repo keys, debconf preseeds
-overlay/                 # files copied verbatim into the rootfs
-hooks/                   # numbered chroot scripts (hooks/bootstrap/: run during mmdebstrap)
-packages/                # Flint's own .deb packages (flint-theme, flint-desktop...)
+SPEC.md                  # this file
+info.md                  # status, the owner's preferences, session log
+build.sh                 # one command → out/flint-*.img(.zst)
+config/                  # package lists, apt sources/pins/keys, debconf, factory key, vendor app list
+overlay/                 # files copied verbatim (shrinking as they move into packages)
+hooks/                   # numbered chroot scripts (hooks/bootstrap/: during mmdebstrap)
+packages/                # Flint's own .deb packages, one folder each
   build-debs.sh          #   builds them into out/debs/
 assets/icon.svg          # the Flint mark
-tools/art/               # palette + generators for wallpapers, splash images, colour schemes
-src/flint-welcome/       # setup wizard (Python + PySide6/QML), packaged as packages/flint-welcome
-src/flint-unplugd/       # pull-to-shutdown daemon (C)
-src/flint-backup/        # Back up Flint app
-src/flint-firstboot/     # privileged helpers (LUKS handover, grow)
-tools/run-vm.sh          # QEMU test runner (modes: uefi-sb, uefi, bios)
-tools/vm-ctl.py          # screenshots / power off for a headless test VM (QMP)
-docs/
+tools/art/               # palette and generators for wallpapers, splash, colour schemes
+tools/repo/              # signed apt repository builder and keyring package
+tools/test/              # VM smoke test: smoke.py, checks/, test disks, pcap summary
+tools/run-vm.sh          # QEMU runner (uefi-sb, uefi, bios)
+tools/vm-ctl.py          # QMP control and the guest command channel
+tools/wsl-setup.sh       # sets up the WSL build distro
+docs/decisions.md        # every decision, plain words
+docs/build-plan.md       # ordered build tasks with file ownership and tests
+docs/audit-2026-12.md    # consolidated security and design audit
+docs/design/             # one owning document per mechanism
+docs/research/           # hardware, languages and accessibility research
 out/                     # build output (git-ignored)
 ```
 
-## Milestones
+Program sources live inside their package (for example
+`packages/flint-unplugd/src/`), not in a top-level `src/`.
 
-1. **Boots:** build script → image with Debian + Plasma + LUKS (factory key) +
-   btrfs, booting in QEMU under UEFI+Secure Boot and BIOS to a Plasma desktop.
-   Uses a temporary **dev-only** user `flint`/`flint` with SDDM auto-login
-   (`hooks/50-dev-user.sh`, `zz-flint-dev-autologin.conf`), which milestone 4 removes.
-2. **Looks like Flint:** Windows 11 layout, Flint theme, wallpapers, Plymouth,
-   SDDM, all v1 apps preinstalled, Brave policies.
-3. **Behaves:** privacy defaults, host-disk hiding, firmware/codecs,
-   zram/tmpfs/journald tuning, pull-to-shutdown.
-4. **First boot:** Flint Welcome wizard, LUKS handover, re-encryption, grow to fill.
-5. **Back up Flint.**
-6. **Real hardware:** test on several real laptops/desktops (Intel/AMD/NVIDIA,
-   Wi-Fi chipsets, Secure Boot on/off), then fix what breaks.
-7. **Flint USB Creator** for Windows and macOS.
+## Milestones: to "a stick you could hand to someone"
 
-## Open questions
+Each milestone lists the **risky assumptions to test first**. They run as VM
+experiments before any feature work depends on them. Then comes a checklist
+whose boxes must all be ticked. Task numbers (W…) refer to `docs/build-plan.md`.
 
-- Whether Quad9 DoT `opportunistic` behaves well on real captive portals.
-- Proton Mail and Pass come from Proton's `.deb`s (not verified on Flathub as
-  of 2026-12-10), so the Update button doesn't cover them. Recheck Flathub
-  verification now and then, or give Flint a small updater for the two.
-- Where to keep the built image (likely >4 GB) if GitHub's 2 GB release-file limit gets in the way.
+### 1. Boots: **done**
+Image with Debian, Plasma, LUKS (factory key) and btrfs, booting in QEMU under
+UEFI with Secure Boot, plain UEFI and BIOS.
+
+### 2. Looks like Flint, with apps: **done on branches, merged, not yet built as one**
+- [ ] One integrated build of `m2-integration`, the smoke test green in all
+      three modes, and screenshots shown to the owner (W0.1).
+
+### 3. Behaves: host safety, privacy, health, ease of use, languages
+**Test first:**
+- [ ] **R1. Read-only firmware variables don't break updates.** Upgrade shim and
+      GRUB with read-only efivarfs, under Secure Boot (audit gap 2, UP-19).
+- [ ] **R2. Sleep and resume with the root on USB** don't trigger
+      pull-to-shutdown or lose the stick (CK-S2, CK-S3). QEMU first, then two
+      real laptops.
+- [ ] **R3. The backports kernel** is Debian-signed, starts under Secure Boot,
+      and works with nouveau+GSP (HW-T1).
+
+**Checklist:**
+- [ ] Host-guard and privacy checks pass in the VM, including the host-disk and
+      NTFS cases (`HG-*`, `PV-*`) (W0.1, W1.6).
+- [ ] `flint-system`: clock LOCAL and never written, sleep settings, zram/oomd,
+      scrub, `flint-health`, fewer writes (W1.2).
+- [ ] Ease-of-use fixes, mapped to task W1.4:
+  - [ ] hidden launchers and Settings pages
+  - [ ] default apps
+  - [ ] renamed apps with translations kept
+  - [ ] Format…
+  - [ ] the `.exe` explainer
+  - [ ] the Help page
+  - [ ] the own stick hidden from Files
+- [ ] Languages (W1.5):
+  - [ ] the 34 languages
+  - [ ] Fcitx5
+  - [ ] Orca
+  - [ ] high contrast
+  - [ ] the SDDM and Plymouth text and contrast fixes
+- [ ] Overlay files moved into `flint-apps` (W1.3).
+- [ ] `flint-unplugd` triggers B and C (W1.7).
+- [ ] Backports kernel switched on if R3 passed (W3.4).
+
+### 4. First setup and the password (the first stick that is really yours)
+**Test first:** these are the lockout and data-exposure risks.
+- [ ] **R4. Start-up keyboard.** `flint.kbd=` plus `91flint-unlock` makes the
+      Plymouth prompt type correctly for `us`, `de`, `fr`, `ru`→`us` and `es`
+      (PW-K1 with HO-14). `tries=0` repeats the prompt forever (PW-B1). Check
+      that the openSUSE report of `tries=` being ignored doesn't apply.
+- [ ] **R5. The check start's `tries=3` reaches `rd.emergency=reboot`** and comes
+      back to the saved default (HO-5).
+- [ ] **R6. One-time starts.** `grub-reboot` and `save_env` work with Debian's
+      signed GRUB on the ext4 `/boot`, under Secure Boot, plain UEFI and BIOS;
+      `next_entry` is used exactly once (HO-4 with PW-G1).
+- [ ] **R7. Online re-encryption** of the mounted root on a USB stick finishes,
+      survives pulls and resumes. Measure the times, and read the surviving
+      slot number from `luksDump` (HO-1, HO-2, HO-3).
+- [ ] **R8. The kernel keyring** holds the start-up password for a root
+      service (`KeyringMode=shared`) during setup and at every normal start
+      (PW-S1 with HO-7).
+- [ ] **R9. Grow on a live stick,** and the fake-stick check (HO-8, HO-13).
+- [ ] **R10. Two sticks from one image** attached at start-up (HO-17).
+
+**Checklist:**
+- [ ] `flint-boot`, part 1: `05_flint` (setup, proof and check entries), the
+      wrappers, `own-disk`, `install-bootloader --self` (W2.1).
+- [ ] `flint-unlock`: rules, start-up keyboard, `unlock-sync`, `keyslots.json`,
+      Password app, recovery key, wallet key (W2.2).
+- [ ] `flint-firstboot`: kiosk, `flint-setupd`, the state machine, securing,
+      grow, cleaner (W2.3). Setup screens (W2.4).
+- [ ] `flint-welcome`: tour, recovery-key card, Help (W2.5).
+- [ ] Release build mode makes a factory image: root = system + 1 GiB,
+      `/boot` 2 GiB, factory-key dracut config, `tries=0` command line (W2.6).
+- [ ] Handover tests HO-0 to HO-17, and the password tests PW-*, pass.
+- [ ] **HO-0 passes:** nothing personal is ever written under the public key.
+
+### 5. Updates and recovery
+**Test first:**
+- [ ] **R11.** PackageKit offline update followed by a soft restart keeps the
+      stick unlocked, needs no second password, and reaches the desktop
+      (UP-1, UP-13).
+- [ ] **R12.** A pull at every stage of a kernel update is repaired at the next
+      start (UP-2, UP-21).
+
+**Checklist:**
+- [ ] `flint-boot`, part 2: `01_flint_tries`, `41_flint` (previous, undo, safe
+      graphics), `flint-boot-ok`, the graphics watchdog, BIOS refresh (W3.1).
+- [ ] `flint-updates`: drop-in, preflight, finish, repair, Undo, retention,
+      daily checks (W3.2).
+- [ ] Tests UP-1 to UP-22, HW-T2 and HW-T3 pass.
+
+### 6. Back up Flint
+**Test first:**
+- [ ] **R13.** btrfs `send/receive` into a staging area, plus an atomic `exch`
+      swap of subvolumes on trixie's kernel (BK-14).
+
+**Checklist:**
+- [ ] `flint-backup`, with the header copy and repair (W4.1).
+- [ ] Tests BK-1 to BK-24 pass, including restore from a spare and starting
+      from the spare.
+
+### 7. Real hardware and real sticks
+**Test first:**
+- [ ] **R14.** Secure Boot start on firmware with only the Microsoft 2011
+      certificates, and on firmware with only the 2023 ones (UP-15, gap
+      analysis).
+
+**Checklist:**
+- [ ] The machine list in `hardware-compatibility.md` §6: Intel, AMD and
+      NVIDIA graphics, the main Wi-Fi chipsets, Secure Boot on and off, a
+      BitLocker laptop, the owner's PC. Run the 15-minute session on each.
+- [ ] Two or three candidate stick models qualified: speed, 50 pulls under
+      load with scrub after each (CK R-tests), and the fake-capacity check.
+- [ ] Sleep and lid on at least three laptops. Decide per model whether lid
+      close stays "sleep".
+- [ ] Real sign-in pages (hotel or café), USB printers with and without
+      `flint.local` (PV-4), Proton VPN with an account.
+
+### 8. Release: the stick you could hand to someone
+- [ ] Owner decisions O1–O5 answered: repository live, keys made and backed up,
+      image storage, sticks bought.
+- [ ] `flint-archive-keyring` switched on; one update published and installed
+      from the live repository on a test stick.
+- [ ] `tools/sign-release.sh`, the manifest, `Check Flint image.cmd` and
+      `docs/how-to-start-flint.md` (W4.2).
+- [ ] A `FLINT_DEV=0` image written with Raspberry Pi Imager on Windows 11
+      (UC-1). Then on a real PC: setup, password check, update, Undo, backup,
+      start from the spare.
+- [ ] The Help page and printed card checked by someone new to Linux.
+
+## Builder work plan
+
+`docs/build-plan.md` lists the build tasks in dependency order. Each task is
+sized for one agent and names the exact files and folders it owns, so tasks in
+the same wave can run in parallel. It also names the tests that prove each task
+is done, and the merged test list.
+
+## Open items: still unverified
+
+These are decided, but rest on a claim nobody has tested yet. Each has a named
+test above.
+- The start-up keyboard at Plymouth (R4).
+- `tries=0` behaviour in systemd 257 (R4).
+- `grub-reboot` with signed GRUB (R6).
+- Re-encryption timing (R7).
+- Keyring access (R8).
+- Soft restart after offline updates (R11).
+- btrfs `exch` (R13).
+- The SMBIOS lookup in signed GRUB (HW-T3).
+- Sleep on real laptops (R2).
+- The backports kernel under Secure Boot (R3).
+- `flint.local` and USB printers (PV-4).
+- Brave's DNS fallback for local names such as `fritz.box` (privacy `TESTS.md`).
+- Whether the see-through Start menu is readable without blur on real
+  hardware.
+- The integrated `m2-integration` image itself (W0.1).

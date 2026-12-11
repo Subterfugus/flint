@@ -29,7 +29,8 @@
 >    means rewriting the stick) is the planned fallback if test HO-17 fails.
 >    Any rewrite of start-up code uses `install-bootloader --self --force`.
 > 4. **Build switch:** `FLINT_DEV` (built by the build-safety work) replaces
->    `FLINT_CHANNEL`. Release images are `flint-<YYYY.MM.DD>.img.zst`; dev images
+>    `FLINT_CHANNEL`. Release images are `flint-<YYYYMMDD>-<HHMMSS>.img.zst` (as
+>    built in `build.sh`); dev images
 >    are `flint-DEV-…` (decisions N5).
 > 5. **Image size:** root partition = system + 1 GiB, `/boot` 2 GiB, about
 >    9.5 GB in total (decisions D6), replacing "used + 1.5 GiB".
