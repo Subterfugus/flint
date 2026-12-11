@@ -50,8 +50,11 @@ flock /run/lock/flint-build.lock sudo SKIP_COMPRESS=1 ./build.sh
   branches are all visible in the main checkout, which is why we clone that.)
 - The `flock` waits for any other build to finish first: builds share a fixed
   device-mapper name and are heavy, so only one runs at a time.
-- Run `wsl` commands from your Linux home (`wsl --cd ~ ...`): git inside a
-  Windows worktree folder fails.
+- To run a Linux command from Windows, use
+  `wsl -d Debian --cd ~ -e bash -lc '<command>'`. Start in the Linux home
+  (`--cd ~`), because git inside a Windows worktree folder fails. Use `-e`, not
+  `--`: with `--`, `$VARIABLES` get expanded too early and come out empty.
+- A first build took about 9 minutes on a 28-thread PC.
 - `tools/run-vm.sh` opens its window on the Windows desktop (WSLg).
 
 ## Test it in a virtual machine
