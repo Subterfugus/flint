@@ -229,10 +229,12 @@ gets the defaults on their first login.
   The GRUB menu (shown for 3 seconds at every start) uses the theme `flint`:
   the mark, an ember highlight bar and a countdown. Once an entry starts,
   GRUB's own "Loading Linux ..." lines appear on a plain charcoal background
-  (`GRUB_BACKGROUND`), not black. With Secure Boot, Debian's signed GRUB
-  refuses to load font files, so it draws the menu in its small built-in
-  font; the layout is made to work with either. The terminal (Konsole) gets a
-  matching colour scheme and Noto Sans Mono.
+  (`GRUB_BACKGROUND`), not black, and Linux keeps GRUB's graphics mode
+  (`GRUB_GFXPAYLOAD_LINUX=keep`) so the splash also works on BIOS PCs. With
+  Secure Boot, Debian's signed GRUB refuses to load font files, so it draws
+  the menu in its small built-in font; the layout is made to work with
+  either. The terminal (Konsole) gets a matching colour scheme and Noto Sans
+  Mono.
 - **Hide the scary stuff:** no Konsole in favourites. Developer, partition and
   disk tools are left out of the image or hidden. (Trimming System Settings to
   sensible pages is still to do.)
