@@ -1,9 +1,14 @@
 #!/bin/bash
-# Each kind of file opens in the app decision J4 names: the running desktop
-# is asked ("xdg-mime query default", which in Plasma asks KDE's own app
-# ranking, the one Files uses on a double-click) for every line of
-# /etc/xdg/mimeapps.list (package flint-apps), and must answer that line's
-# app. Also checks the J4 table itself is covered: one sample type per row.
+# Each kind of file opens in the app decision J4 names (package flint-apps,
+# /etc/xdg/mimeapps.list):
+#   1. one sample kind per row of the J4 table is in the file;
+#   2. "xdg-mime query default" in the desktop session answers each line's
+#      app (on Flint this is xdg-utils' own lookup, since KDE's
+#      ktraderclient6 isn't installed, so it proves the file is read);
+#   3. one sample file per J4 row is really opened the way a double-click in
+#      Files does (kde-open, KDE's own app ranking) and the app that started
+#      is the right one.
+# smoke-timeout: 300
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 LIST=/etc/xdg/mimeapps.list
@@ -63,7 +68,77 @@ while IFS='=' read -r kind app; do
 done < <(sed -n '/^\[Default Applications\]/,/^\[/{/^[a-z].*=/p}' "$LIST")
 [ "$checked" -ge 60 ] || problems+=("only $checked kinds found in $LIST")
 
+# --- 3. A real double-click for one sample file per J4 row --------------------------
+# kde-open opens a file the way Files does on a double-click (KIO's
+# OpenUrlJob, with KDE's own app ranking). Plasma starts each app as a
+# systemd user unit named after its launcher, e.g.
+# app-org.kde.kwrite@<id>.service, so the new unit says which app opened.
+samples=$(runuser -u "$FLINT_USER" -- mktemp -d)
+trap 'rm -rf "$samples"' EXIT
+runuser -u "$FLINT_USER" -- python3 - "$samples" <<'PY'
+import sys, os, zipfile
+d = sys.argv[1]
+for name in ["text.txt", "picture.jpg", "music.mp3", "video.mp4", "document.pdf", "package.deb",
+             "program.exe", "installer.msi"]:
+    open(os.path.join(d, name), "w").write("Flint test file\n")
+for name in ["archive.zip", "letter.docx", "sheet.xlsx", "slides.pptx"]:
+    with zipfile.ZipFile(os.path.join(d, name), "w") as z:
+        z.writestr("test.txt", "Flint test file\n")
+os.mkdir(os.path.join(d, "folder"))
+PY
+units() { as_user systemctl --user list-units --plain --no-legend --all 'app-*' | awk '{print $1}' | sort; }
+# "app-org.kde.kwrite@1234.service" / "app-libreoffice\x2dwriter-1234.scope" -> launcher file name
+unit_app() {
+    local n=${1#app-}
+    n=${n%%@*}; n=${n%.service}; n=${n%.scope}; n=$(sed -E 's/-[0-9a-f]{6,}$//; s/-[0-9]+$//' <<< "$n")
+    echo "$(systemd-escape -u "$n").desktop"
+}
+#   sample                   app
+clicks=("folder                  org.kde.dolphin.desktop"
+        "text.txt                org.kde.kwrite.desktop"
+        "picture.jpg             org.kde.gwenview.desktop"
+        "music.mp3               org.kde.elisa.desktop"
+        "video.mp4               vlc.desktop"
+        "archive.zip             org.kde.ark.desktop"
+        "letter.docx             libreoffice-writer.desktop"
+        "sheet.xlsx              libreoffice-calc.desktop"
+        "slides.pptx             libreoffice-impress.desktop"
+        "document.pdf            org.kde.okular.desktop"
+        "package.deb             org.kde.discover.desktop"
+        "program.exe             $EXPLAINER"
+        "installer.msi           $EXPLAINER"
+        "https://www.debian.org/ brave-origin.desktop")
+opened=0
+for row in "${clicks[@]}"; do
+    read -r sample app <<< "$row"
+    if [ "$app" = "$EXPLAINER" ] && [ ! -f "/usr/share/applications/$EXPLAINER" ] \
+            && [ "$EXPLAINER_REQUIRED" = no ]; then
+        printf 'LATER %-24s (explainer not installed yet)\n' "$sample"; continue
+    fi
+    case "$sample" in https:*) target=$sample ;; *) target=$samples/$sample ;; esac
+    before=$(units)
+    as_user timeout 30 kde-open "$target" >/dev/null 2>&1 &
+    new=""
+    for _ in $(seq 1 20); do
+        sleep 1
+        new=$(comm -13 <(echo "$before") <(units) | head -n 1)
+        [ -z "$new" ] || break
+    done
+    got=""; [ -z "$new" ] || got=$(unit_app "$new")
+    if [ "$got" = "$app" ]; then
+        printf 'ok    %-24s opened in %s\n' "$sample" "$got"; opened=$((opened + 1))
+    else
+        printf 'WRONG %-24s opened in %s (wanted %s)\n' "$sample" "${got:-nothing}" "$app"
+        problems+=("double-click on $sample opened ${got:-nothing}, not $app")
+    fi
+    sleep 2
+    # Close it again (the VM has little memory).
+    [ -z "$new" ] || as_user systemctl --user stop "$new" >/dev/null 2>&1
+    as_user systemctl --user stop 'app-*kde-open*' >/dev/null 2>&1
+    wait 2>/dev/null
+done
+
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} wrong: $(IFS=';'; echo "${problems[*]:0:5}")"
 extra=""
 [ ${#notes[@]} -eq 0 ] || extra=" (${#notes[@]} Windows-program kinds wait for flint-desktop's $EXPLAINER)"
-pass "all $checked file kinds open in the J4 app$extra"
+pass "all $checked file kinds resolve to the J4 app; $opened sample files opened in the right app$extra"
