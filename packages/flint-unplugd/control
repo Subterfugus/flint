@@ -1,0 +1,21 @@
+# flint-unplugd: powers the PC off when the Flint stick is pulled out.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends +gitN.gHASH.)
+# Unlike the other Flint packages this one contains a compiled program, so it
+# is built for one processor type (amd64) and needs gcc to build (see
+# prepare.sh). The program is static, so it depends on no libraries.
+Package: flint-unplugd
+Version: 1.0
+Architecture: amd64
+Section: admin
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Depends: systemd
+Description: Power the PC off the moment the Flint stick is pulled out
+ A tiny daemon, locked into RAM, that finds the USB device holding Flint's
+ root filesystem and switches the PC off as soon as the kernel reports that
+ device gone, so the desktop and open documents don't stay on the screen.
+ .
+ It does nothing when the root filesystem is not on a USB device (for
+ example in a virtual machine with a virtio disk). Boot with
+ flint.unplugd=off to switch it off, or flint.unplugd=dry-run to only log.

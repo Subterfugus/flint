@@ -1,0 +1,18 @@
+#!/bin/sh
+# flint-unplugd: runs after removal. Forgets the service.
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+fi
+case "$1" in
+    remove)
+        deb-systemd-helper mask flint-unplugd.service >/dev/null || true
+        ;;
+    purge)
+        deb-systemd-helper purge flint-unplugd.service >/dev/null || true
+        deb-systemd-helper unmask flint-unplugd.service >/dev/null || true
+        ;;
+esac
+
+exit 0

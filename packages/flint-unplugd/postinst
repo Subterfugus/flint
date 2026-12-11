@@ -1,0 +1,24 @@
+#!/bin/sh
+# flint-unplugd: runs after install/upgrade. Enables the service (the same
+# steps Debian's own packaging tools would generate) and (re)starts it if
+# the system is running (not while the image is being built in a chroot).
+set -e
+
+case "$1" in
+    configure|abort-upgrade|abort-deconfigure|abort-remove)
+        deb-systemd-helper unmask flint-unplugd.service >/dev/null || true
+        # "was-enabled" is true on a first install, so this enables it then,
+        # and keeps the user's choice (enabled or disabled) on upgrades.
+        if deb-systemd-helper --quiet was-enabled flint-unplugd.service; then
+            deb-systemd-helper enable flint-unplugd.service >/dev/null || true
+        else
+            deb-systemd-helper update-state flint-unplugd.service >/dev/null || true
+        fi
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+            deb-systemd-invoke restart flint-unplugd.service >/dev/null || true
+        fi
+        ;;
+esac
+
+exit 0
