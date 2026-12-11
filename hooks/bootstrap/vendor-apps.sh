@@ -36,6 +36,22 @@ in_root() {
 # installers below need them.
 [ -e "$ROOT/proc/self" ] || { echo "vendor-apps.sh: $ROOT/proc is not mounted" >&2; exit 1; }
 
+# Name lookups (DNS) inside the new system. Installing systemd-resolved turned
+# its /etc/resolv.conf into a link to a file that only exists while the
+# system is running, so borrow the build PC's for the downloads below and put
+# the link back afterwards.
+RESOLV=$ROOT/etc/resolv.conf
+if [ ! -e "$RESOLV" ]; then
+    RESOLV_LINK=$(readlink "$RESOLV" || true)
+    rm -f "$RESOLV"
+    cp -L /etc/resolv.conf "$RESOLV"
+    restore_resolv() {
+        rm -f "$RESOLV"
+        if [ -n "$RESOLV_LINK" ]; then ln -s "$RESOLV_LINK" "$RESOLV"; fi
+    }
+    trap restore_resolv EXIT
+fi
+
 # --- 1. The makers' signing keys and package sources ---------------------------
 # Same file names and places each maker's instructions use (see
 # config/apt/keys/README for where each key came from and its fingerprint).
