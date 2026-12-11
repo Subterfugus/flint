@@ -98,4 +98,4 @@ mdadm --create "$MD" --run --quiet --level=1 --raid-devices=2 --metadata=1.2 \
 mkfs.ext4 -q -L HOSTRAID "$MD"
 mdadm --stop "$MD" >/dev/null
 echo "made $DIR/host-md-a.img and $DIR/host-md-b.img (RAID1)"
-[ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:$SUDO_GID" "$DIR"/host-*.img
+[ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:$SUDO_GID" "$DIR" "$DIR"/host-*.img

@@ -1,0 +1,57 @@
+# The system units switched on in Flint (checks/94-system-policy.sh):
+# `systemctl list-unit-files --state=enabled` for services, sockets, timers,
+# paths and mounts. One per line; a second word "dev" = only in dev images.
+# Reviewed 2026-12-11 on the integrated image (m2-integration). Something new
+# here runs on every boot of every stick: add it only on purpose.
+
+# Booting, the console, the keyboard.
+console-setup.service
+keyboard-setup.service
+getty@.service
+grub-common.service
+apparmor.service
+e2scrub_reap.service
+# Sign-in screen and desktop services.
+sddm.service
+accounts-daemon.service
+udisks2.service
+power-profiles-daemon.service
+switcheroo-control.service
+bluetooth.service
+# KDE's crash handler (it only saves reports; uploads are masked, see 92-privacy-settings).
+drkonqi-coredump-processor@.service
+# Network (flint-privacy): NetworkManager, firewall, DNS, time.
+NetworkManager.service
+NetworkManager-dispatcher.service
+NetworkManager-wait-online.service
+networking.service
+wpa_supplicant.service
+ModemManager.service
+firewalld.service
+systemd-resolved.service
+systemd-timesyncd.service
+# Local-network printer discovery (avahi does not announce, see 92-privacy-settings).
+avahi-daemon.service
+avahi-daemon.socket
+# Printing (started on demand).
+cups.service
+cups.socket
+cups.path
+# Smart cards (on demand).
+pcscd.socket
+# Flint's own: pull-to-power-off, vendor app permissions and updates.
+flint-unplugd.service
+flint-vendor-app-permissions.service
+flint-vendor-refresh.timer
+# Proton VPN's split-tunnelling daemon: enabled by Proton's package, but
+# Flint's drop-in skips it (no kernel headers), see docs/audit-2026-12.md L-44.
+me.proton.vpn.split_tunneling.service
+# Housekeeping.
+cron.service
+apt-daily.timer
+apt-daily-upgrade.timer
+dpkg-db-backup.timer
+e2scrub_all.timer
+fstrim.timer
+logrotate.timer
+man-db.timer

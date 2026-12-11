@@ -7,6 +7,17 @@
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
+# "VERSION PRIORITY" for each version of package $1 that a source matching
+# $2 offers, as apt-cache policy shows it ($3... = extra apt options). The
+# priority that counts is the one on the version line; the number on the
+# source line below it is only the default for that source's other packages.
+offered() {
+    local pkg=$1 src=$2; shift 2
+    apt-cache "$@" policy "$pkg" | awk -v src="$src" '
+        /^ +(\*\*\* )?[^ ]+ -?[0-9]+$/ { ver = $(NF - 1); prio = $NF; next }
+        index($0, src) { print ver, prio }' | sort -u
+}
+
 echo "=== apt-get update"
 upd=$(timeout 300 apt-get update -q -o Acquire::Retries=2 2>&1); status=$?
 tail -n 25 <<< "$upd"
@@ -16,11 +27,9 @@ grep -E '^(W|E):' <<< "$upd" && problems+=("apt-get update printed warnings or e
 # --- 1. Proton's copy of a Debian library is never used --------------------------
 echo "=== apt-cache policy python3-dbus-fast"
 apt-cache policy python3-dbus-fast
-if ! apt-cache policy python3-dbus-fast | awk '
-        $1 == "***" { prio = $3 }
-        NF == 2 && $2 ~ /^-?[0-9]+$/ { prio = $2 }
-        /repo\.protonvpn\.com/ { seen = 1; if (prio != -1) bad = 1 }
-        END { exit (bad || !seen) }'; then
+got=$(offered python3-dbus-fast repo.protonvpn.com)
+echo "from repo.protonvpn.com: ${got:-nothing}"
+if [ -z "$got" ] || awk '$2 != -1 { bad = 1 } END { exit !bad }' <<< "$got"; then
     problems+=("python3-dbus-fast from repo.protonvpn.com is not at priority -1 (or not offered at all)")
 fi
 
@@ -31,7 +40,11 @@ for spec in signal-desktop=updates.signal.org element-desktop=packages.element.i
     pol=$(apt-cache policy "$pkg")
     echo "=== $pkg"; echo "$pol"
     grep -q 'Candidate: (none)' <<< "$pol" && problems+=("$pkg has no install candidate")
-    grep -Eq "^ +500 https://$host" <<< "$pol" || problems+=("$pkg is not offered at priority 500 by $host")
+    got=$(offered "$pkg" "https://$host")
+    echo "--- versions from $host: $(awk '{print $1 "@" $2}' <<< "$got" | head -n 5 | xargs) ..."
+    if [ -z "$got" ] || awk '$2 != 500 { bad = 1 } END { exit !bad }' <<< "$got"; then
+        problems+=("$pkg is not offered at priority 500 by $host")
+    fi
 done
 
 # --- 3. Regular Brave can't be installed --------------------------------------------
@@ -47,7 +60,10 @@ for pkg in proton-mail proton-pass; do
 done
 grep -q '^Origin: flint-proton-apps' /var/lib/flint/proton-apps/Release 2>/dev/null \
     || problems+=("/var/lib/flint/proton-apps/Release doesn't say Origin: flint-proton-apps")
-apt-cache policy | grep -A1 'file:/var/lib/flint/proton-apps' || problems+=("apt doesn't use /var/lib/flint/proton-apps")
+# apt reads the folder. (While it holds no packages, apt keeps only its
+# Release file, so "apt-cache policy" doesn't list it; the update does.)
+grep -E '^(Get|Hit):.* file:/var/lib/flint/proton-apps .*Release' <<< "$upd" \
+    || problems+=("apt-get update doesn't read /var/lib/flint/proton-apps")
 # The repo is empty until Proton releases a newer version, so prove the pin
 # with a throwaway repo of the same origin, read on its own: a newer
 # "proton-mail" from it must be the candidate at 500, any other package -1.
@@ -77,7 +93,7 @@ aptopts=(-o Dir::Etc::SourceList="$fake/test.list" -o Dir::Etc::SourceParts=/non
 apt-get "${aptopts[@]}" update -q >/dev/null 2>&1 || problems+=("the throwaway pin-test repo didn't load")
 pm=$(apt-cache "${aptopts[@]}" policy proton-mail); echo "$pm"
 other=$(apt-cache "${aptopts[@]}" policy flint-smoke-other); echo "$other"
-grep -q 'Candidate: 99:1.0' <<< "$pm" && grep -Eq '^ +500 file:' <<< "$pm" \
+grep -q 'Candidate: 99:1.0' <<< "$pm" && [ "$(offered proton-mail "file:$fake/repo" "${aptopts[@]}")" = "99:1.0 500" ] \
     || problems+=("a newer proton-mail from the flint-proton-apps repo would not be offered at 500")
 grep -q 'Candidate: (none)' <<< "$other" \
     || problems+=("the flint-proton-apps repo could supply other packages")

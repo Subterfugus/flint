@@ -65,12 +65,16 @@ class Check:
 
     NN-name.sh / NN-name.py            runs INSIDE the VM, as root
     NN-name.host.sh / NN-name.host.py  runs on the build PC, after the VM stopped
+    NN-name.last.host.sh / .py         runs on the build PC while the VM still runs,
+                                       after every other check; it may end the VM
+                                       (e.g. by pulling the stick out)
     """
 
     def __init__(self, path):
         self.path = path
         self.file = os.path.basename(path)
         self.on_host = ".host." in self.file
+        self.last = self.on_host and ".last." in self.file
         self.interpreter = "python3" if self.file.endswith(".py") else "bash"
         # "10-desktop-session.sh" -> "desktop-session"
         self.name = re.sub(r"^\d+-", "", self.file.split(".")[0])
@@ -146,7 +150,8 @@ def guest(mode, script, timeout=60):
 
 def make_bundle():
     """The parts of the repo the checks need, as a .tar.gz (base64 text)."""
-    paths = ["build.sh", "config/packages", "config/apps", "config/apt", "tools/test"]
+    paths = ["build.sh", "config/packages", "config/apps", "config/apt", "config/debconf.preseed",
+             "tools/test"]
     paths += [os.path.relpath(p, FLINT_DIR)
               for p in glob.glob(os.path.join(FLINT_DIR, "packages/*/root/usr/share/flint"))]
 
@@ -216,6 +221,21 @@ def wait_for_memory(megabytes):
 # =============================================================================
 #  Testing one mode
 # =============================================================================
+def run_host_check(check, mode, args, mdir, pcap):
+    """Run one check on the build PC; returns its outcome()."""
+    log = os.path.join(mdir, "checks", check.file + ".log")
+    env = dict(os.environ, FLINT_MODE=mode, FLINT_USER=args.user, FLINT_DIR=FLINT_DIR,
+               FLINT_RESULTS=mdir, FLINT_PCAP=pcap if pcap and os.path.exists(pcap) else "")
+    try:
+        p = subprocess.run([check.interpreter, check.path], env=env, capture_output=True,
+                           timeout=check.timeout)
+        status, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        status, out, err = vmctl.EXIT_TIMEOUT, e.stdout or b"", e.stderr or b""
+    save_log(log, out, err)
+    return outcome(status, out, err, log, check.timeout)
+
+
 def test_mode(mode, args, checks, outdir, bundle):
     """Boot, check, stop. Returns (results, info, problem):
     results: {check name: (PASS/FAIL/SKIP, summary, log path)}
@@ -295,6 +315,12 @@ def test_mode(mode, args, checks, outdir, bundle):
             info["systemd start-up time"] = found.group(1).decode()
         status, out, _ = guest(mode, "journalctl -b -p warning --no-pager", timeout=60)
         open(os.path.join(mdir, "journal-warnings.txt"), "wb").write(out)
+
+        # --- Checks that end the VM (on the build PC, while it still runs) -----------
+        for check in checks:
+            if check.last:
+                results[check.name] = run_host_check(check, mode, args, mdir, pcap)
+                say(f"[{mode}] {results[check.name][0]}  {check.name}: {results[check.name][1]}")
     except VMError as e:
         return results, info, f"lost contact with the VM: {e}"
     finally:
@@ -306,19 +332,9 @@ def test_mode(mode, args, checks, outdir, bundle):
 
     # --- 4. Checks on the build PC (the VM has stopped, its recording is complete) --
     for check in checks:
-        if not check.on_host:
+        if not check.on_host or check.last:
             continue
-        log = os.path.join(mdir, "checks", check.file + ".log")
-        env = dict(os.environ, FLINT_MODE=mode, FLINT_USER=args.user, FLINT_DIR=FLINT_DIR,
-                   FLINT_RESULTS=mdir, FLINT_PCAP=pcap if pcap and os.path.exists(pcap) else "")
-        try:
-            p = subprocess.run([check.interpreter, check.path], env=env, capture_output=True,
-                               timeout=check.timeout)
-            status, out, err = p.returncode, p.stdout, p.stderr
-        except subprocess.TimeoutExpired as e:
-            status, out, err = vmctl.EXIT_TIMEOUT, e.stdout or b"", e.stderr or b""
-        save_log(log, out, err)
-        results[check.name] = outcome(status, out, err, log, check.timeout)
+        results[check.name] = run_host_check(check, mode, args, mdir, pcap)
         say(f"[{mode}] {results[check.name][0]}  {check.name}: {results[check.name][1]}")
     return results, info, None
 

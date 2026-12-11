@@ -13,23 +13,23 @@ shell=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n 1)
 mapfile -d '' session_env < "/proc/$shell/environ"
 as_user() { runuser -u "$FLINT_USER" -- env -i "${session_env[@]}" "$@"; }
 
-# The windows KWin manages, as "PID<TAB>caption" lines, via KWin's own
-# window search (the one behind KRunner's "Windows" results).
+# The windows KWin manages, one per line: "resourceClass desktopFile<TAB>caption"
+# (lower case), via KWin's own window search (the one behind KRunner's
+# "Windows" results; the query "window" lists every window).
 windows() {
     as_user python3 - <<'PY'
 import dbus
 bus = dbus.SessionBus()
 kwin = bus.get_object("org.kde.KWin", "/KWin")
 runner = bus.get_object("org.kde.KWin", "/WindowsRunner")
-# An empty-ish query that matches every window: KWin's runner lists all
-# windows for the special query "window" (its trigger word).
 for m in runner.Match("window", dbus_interface="org.kde.krunner1"):
-    win_id = str(m[0])
+    uuid = str(m[0]).split("_", 1)[-1]          # "0_{uuid}" -> "{uuid}"
     try:
-        info = kwin.getWindowInfo(win_id.split("_")[-1], dbus_interface="org.kde.KWin")
+        info = kwin.getWindowInfo(uuid, dbus_interface="org.kde.KWin")
     except dbus.DBusException:
         info = {}
-    print(f"{info.get('pid', '?')}\t{m[1]}")
+    ident = f"{info.get('resourceClass', '')} {info.get('desktopFile', '')}".lower()
+    print(f"{ident}\t{m[1]}")
 PY
 }
 
@@ -43,25 +43,42 @@ pids_under() {
 }
 
 problems=() started=()
-for spec in brave-origin.desktop=/opt/brave.com/brave-origin \
-            signal-desktop.desktop=/opt/Signal \
-            element-desktop.desktop=/opt/Element \
-            proton-mail.desktop=/usr/lib/proton-mail \
-            proton-pass.desktop=/usr/lib/proton-pass; do
-    desktop=${spec%%=*} dir=${spec#*=}
+# Its window: KWin's window class or desktop-file name equals this word
+# (seen 2026-12-11: brave-origin, signal, element-desktop, proton-mail, proton-pass).
+app_window() {
+    windows 2>/dev/null | awk -F'\t' -v w="$1" '
+        { n = split($1, id, " "); for (i = 1; i <= n; i++) if (id[i] == w) { print ($2 == "" ? "(no title)" : $2); exit } }'
+}
+stop_app() {   # $1 = the folder its program lives in
+    local pids
+    pids=$(pids_under "$1"); [ -z "$pids" ] || kill $pids 2>/dev/null
+    sleep 3
+    pids=$(pids_under "$1"); [ -z "$pids" ] || kill -9 $pids 2>/dev/null
+    sleep 1
+}
+
+# .desktop file = folder its program lives in = its window's class.
+for spec in brave-origin.desktop=/opt/brave.com/brave-origin=brave-origin \
+            signal-desktop.desktop=/opt/Signal=signal \
+            element-desktop.desktop=/opt/Element=element-desktop \
+            proton-mail.desktop=/usr/lib/proton-mail=proton-mail \
+            proton-pass.desktop=/usr/lib/proton-pass=proton-pass; do
+    IFS== read -r desktop dir word <<< "$spec"
     file=/usr/share/applications/$desktop
     [ -f "$file" ] || { problems+=("$desktop is missing"); continue; }
     # The Exec line, minus the %u/%U/%f... placeholders a launcher fills in.
     cmd=$(sed -n 's/^Exec=//p' "$file" | head -n 1 | sed 's/ *%[a-zA-Z]//g')
     echo "=== $desktop: $cmd"
+    # Not running already (say, started by itself at login): only a window
+    # opened by this start counts.
+    stop_app "$dir"
+    old=$(app_window "$word")
+    [ -z "$old" ] || { problems+=("${desktop%.desktop} still had a window before the test: $old"); continue; }
     as_user setsid sh -c "exec $cmd" >"/tmp/flint-app-$desktop.log" 2>&1 < /dev/null &
     ok=""
     for _ in $(seq 1 45); do
         sleep 2
-        mine=" $(pids_under "$dir" | xargs) "
-        while IFS=$'\t' read -r pid caption; do
-            if [[ "$mine" == *" $pid "* ]]; then ok="$caption"; break; fi
-        done < <(windows 2>/dev/null)
+        ok=$(app_window "$word")
         [ -z "$ok" ] || break
     done
     if [ -n "$ok" ]; then
@@ -74,11 +91,7 @@ for spec in brave-origin.desktop=/opt/brave.com/brave-origin \
         problems+=("${desktop%.desktop} showed no window")
     fi
     # Close it again before the next one (the VM has little memory).
-    pids=$(pids_under "$dir")
-    [ -z "$pids" ] || kill $pids 2>/dev/null
-    sleep 3
-    pids=$(pids_under "$dir")
-    [ -z "$pids" ] || kill -9 $pids 2>/dev/null
+    stop_app "$dir"
 done
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"

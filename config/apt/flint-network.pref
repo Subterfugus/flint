@@ -29,8 +29,10 @@ Pin-Priority: -1
 # A mail server. Debian's "cron" recommends one so that system jobs can mail
 # root; a desktop never sends mail that way, and it would carry the build
 # PC's name in /etc/mailname. The other names are the alternatives apt would
-# otherwise pick instead once exim is blocked. (Audit 3, L3; audit 2, L3.)
-Package: exim4 exim4-base exim4-config exim4-daemon-light exim4-daemon-heavy bsd-mailx postfix nullmailer dma msmtp-mta sendmail-bin opensmtpd courier-mta
+# otherwise pick instead once exim is blocked: every provider of
+# "mail-transport-agent" in trixie (the integrated build showed apt falling
+# back to ssmtp when it was missing here). (Audit 3, L3; audit 2, L3.)
+Package: exim4 exim4-base exim4-config exim4-daemon-light exim4-daemon-heavy bsd-mailx postfix nullmailer dma msmtp-mta sendmail-bin opensmtpd courier-mta ssmtp esmtp-run
 Pin: release *
 Pin-Priority: -1
 

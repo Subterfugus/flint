@@ -1,0 +1,35 @@
+# The setuid/setgid programs Flint is allowed to have (checks/94-system-policy.sh).
+# One path per line; a second word "dev" = only in dev images. Reviewed
+# 2026-12-11 on the integrated image (m2-integration). A new entry needs a
+# reason: each one is a program any user can run with extra rights.
+
+# Passwords and accounts (passwd, login.defs tools).
+/usr/bin/chage
+/usr/bin/chfn
+/usr/bin/chsh
+/usr/bin/expiry
+/usr/bin/gpasswd
+/usr/bin/newgrp
+/usr/bin/passwd
+/usr/sbin/unix_chkpwd
+/usr/bin/su
+/usr/bin/sudo
+# Mounting USB drives and FUSE file systems (Files, Proton/AppImage-style apps).
+/usr/bin/mount
+/usr/bin/umount
+/usr/bin/fusermount3
+# NTFS drives. W1.6 (flint-hostguard) removes this bit with dpkg-statoverride
+# (audit H4); then delete this line.
+/usr/bin/ntfs-3g
+# The desktop's plumbing: D-Bus system services, polkit password prompts.
+/usr/lib/dbus-1.0/dbus-daemon-launch-helper
+/usr/lib/polkit-1/polkit-agent-helper-1
+# The sign-in screen (SDDM's greeter) runs on X11.
+/usr/lib/xorg/Xorg.wrap
+# Mobile broadband and VPN dial-up (NetworkManager's PPP plugin).
+/usr/sbin/pppd
+# setgid helpers: cron's crontab (group crontab), ssh-agent (group _ssh),
+# ssh-keysign.
+/usr/bin/crontab
+/usr/bin/ssh-agent
+/usr/lib/openssh/ssh-keysign

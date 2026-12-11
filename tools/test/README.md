@@ -74,9 +74,12 @@ Each check is one small file in `checks/`, run in name order:
 | `86-host-disks-guarded.sh` | extra disks are classed `host`, hidden from Files, read-only in the kernel, root's raw writes fail; polkit refuses the desktop user outright (no password prompt); no RAID/LVM assembled (skipped without `--disk`) |
 | `90-listening-sockets.py` | nothing listens on the network except what `allowed-listeners.txt` allows |
 | `91-firewall.sh` | firewalld runs, zone `public` is active and lets in only `dhcpv6-client` and `mdns` |
+| `93-unplugd-armed.sh` | `flint-unplugd` is active, found the stick under `/` (`--check`), is not in test mode and is locked into RAM |
+| `94-system-policy.sh` | the setuid/setgid programs and the enabled system units are exactly `setuid-allowed.txt` and `enabled-units.txt`; no file outside `/home` owned by a user; no shim fallback (`fbx64.efi`) on the EFI partition; GRUB's debconf answers match `config/debconf.preseed` |
 | `92-privacy-settings.sh` | no LLMNR/mDNS answering, per-network MAC in use, no hostname in DHCP, NTP on, journal capped, no core dumps, DrKonqi uploads masked, OpenVPN idle service off, hostname/mailname `flint`, Brave's DNS policy readable |
 | `95-network-traffic.host.sh` | report only: DNS names and addresses the VM contacted (from the pcap) |
 | `97-apps-start.sh` | Brave Origin, Signal, Element, Proton Mail and Proton Pass each start in the session and show a window |
+| `99-pull-stick.last.host.py` | **destructive, runs last:** pulling the stick out (QMP `device_del`) powers the VM off within 5 s |
 
 ### Adding a check
 
@@ -108,6 +111,11 @@ Each check is one small file in `checks/`, run in name order:
 A check named `NN-name.host.sh` (or `.host.py`) runs **on the build PC**
 instead, after the VM has stopped, with `$FLINT_PCAP` (the network recording),
 `$FLINT_RESULTS` (that mode's results folder) and `$FLINT_DIR` (the repo).
+
+A check named `NN-name.last.host.sh` (or `.py`) also runs on the build PC, but
+**while the VM still runs, after every other check** (and after the system log
+is saved). It may end the VM: `99-pull-stick.last.host.py` pulls the stick
+out. It can reach the VM with `tools/vm-ctl.py $FLINT_MODE ...`.
 
 Turning a `TESTS.md` row into a check: the "command → expected" rows that
 need nothing outside the VM become guest checks almost word for word (for

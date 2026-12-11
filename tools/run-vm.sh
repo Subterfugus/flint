@@ -146,10 +146,11 @@ if [ -n "$PCAP" ]; then
     ARGS+=(-object "filter-dump,id=pcap0,netdev=net0,file=$PCAP")
 fi
 
-# The "USB stick" (or a virtio disk with --virtio).
+# The "USB stick" (or a virtio disk with --virtio). Its id "stick-dev" lets a
+# test pull it out (QMP device_del), see tools/test/checks/99-pull-stick.last.host.py.
 ARGS+=(-drive "if=none,id=stick,file=$OVERLAY,format=qcow2,discard=unmap")
 if [ "$DISK" = usb ]; then
-    ARGS+=(-device usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=0)
+    ARGS+=(-device usb-storage,bus=xhci.0,drive=stick,id=stick-dev,removable=on,bootindex=0)
 else
     ARGS+=(-device virtio-blk-pci,drive=stick,bootindex=0)
 fi
