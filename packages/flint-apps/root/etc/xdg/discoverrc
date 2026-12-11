@@ -1,0 +1,16 @@
+# The App Store (Discover), for every user (SPEC.md "Apps", decision J7).
+#
+# When an app is offered both by Debian and by Flathub, the App Store shows
+# Debian's version first: it gets security fixes together with the rest of
+# the system. Flathub is for apps Debian doesn't have. ("packagekit-backend"
+# is Discover's name for the Debian source; "flatpak-backend" is Flathub's.)
+# This is also Discover's own default today (plasma-discover 6.3,
+# ResourcesModel::applicationSourceName); writing it down keeps it if that
+# default ever changes. A user who picks another default source in the App
+# Store's settings keeps their choice (it is saved in their home folder).
+#
+# Other packages must not ship a second discoverrc: KDE reads only one per
+# folder. Later Flint settings for Discover (updates design, [Software]
+# UseOfflineUpdates) belong in this file.
+[ResourcesModel]
+currentApplicationBackend=packagekit-backend

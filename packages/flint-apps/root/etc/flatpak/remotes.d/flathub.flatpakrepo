@@ -4,7 +4,8 @@
 # Flathub's signing key:
 #   6E5C 05D9 79C7 6DAF 93C0  8135 4184 DD4D 907A 7CAE
 #   "Flathub Repo Signing Key <flathub@flathub.org>" (expires 2027-06-14)
-# hooks/60-apps.sh adds it system-wide at build time, so it works for every
+# The flint-apps package adds it system-wide when installed (also in the image
+# build) and imports a renewed key from it on updates, so it works for every
 # user. (Flatpak also reads this folder by itself, as a fallback.)
 [Flatpak Repo]
 Title=Flathub

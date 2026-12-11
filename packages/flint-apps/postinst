@@ -1,0 +1,55 @@
+#!/bin/sh
+# flint-apps: runs after install and upgrade, on a stick (as part of an
+# update) and in the image build's chroot (no services running, no network).
+set -e
+
+# The units this package ships in /usr/lib/systemd/system (see each file):
+#   flint-vendor-refresh.timer             renewed signing keys + new Proton
+#                                          Mail/Pass versions, every 6 hours
+#   flint-vendor-app-permissions.service   safe permissions at every start-up
+UNITS="flint-vendor-refresh.timer flint-vendor-app-permissions.service"
+
+case "$1" in
+    configure|abort-upgrade|abort-deconfigure|abort-remove)
+        # --- Turn the units on (Debian's usual way, as dh_installsystemd writes it)
+        # deb-systemd-helper only makes the symlinks, so it works in the
+        # build's chroot too. "was-enabled" is true on a first install, and
+        # false if someone turned a unit off on purpose: that is then kept.
+        for unit in $UNITS; do
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
+        if [ -d /run/systemd/system ]; then
+            # On a running stick: read the new unit files and start the timer.
+            # (deb-systemd-invoke does nothing in the build, where a
+            # policy-rc.d forbids starting services.)
+            systemctl --system daemon-reload >/dev/null || true
+            deb-systemd-invoke start flint-vendor-refresh.timer >/dev/null || true
+            # (The D-Bus rule in /usr/share/dbus-1/system.d needs nothing:
+            # the system bus notices new rule files by itself.)
+        fi
+
+        # --- Flathub, the App Store's source for apps Debian doesn't have ----
+        # Added system-wide, so every user sees it without being asked. The
+        # .flatpakrepo file carries Flathub's signing key. --if-not-exists:
+        # a stick that already has Flathub keeps it as it is.
+        REPO_FILE=/etc/flatpak/remotes.d/flathub.flatpakrepo
+        if command -v flatpak >/dev/null && [ -f "$REPO_FILE" ]; then
+            flatpak remote-add --system --if-not-exists --from flathub "$REPO_FILE" || true
+            # A newer flint-apps may carry a renewed Flathub key (the current
+            # one expires 2027-06-14). Changing the file alone doesn't update
+            # an existing remote, so import the key into it too. Importing
+            # the same key again changes nothing.
+            key=$(mktemp)
+            if sed -n 's/^GPGKey=//p' "$REPO_FILE" | base64 -d > "$key" 2>/dev/null && [ -s "$key" ]; then
+                flatpak remote-modify --system --gpg-import="$key" flathub >/dev/null 2>&1 || true
+            fi
+            rm -f "$key"
+        fi
+        ;;
+esac
+
+exit 0

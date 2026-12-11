@@ -1,0 +1,5 @@
+{
+  "MetricsReportingEnabled": false,
+  "DiskCacheDir": "/tmp/brave-cache-${user_name}",
+  "DiskCacheSize": 268435456
+}

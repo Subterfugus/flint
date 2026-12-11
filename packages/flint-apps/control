@@ -1,0 +1,37 @@
+# flint-apps: how Flint's apps are set up (SPEC.md "Apps", decisions J1-J11).
+# Everything here used to be loose files in overlay/; as a package, a newer
+# version reaches sticks through the Update button. TESTS.md lists the checks.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends the date and commit.)
+#
+# Depends: only what the helpers and the maintainer scripts need. The apps
+# themselves are not dependencies: mimeapps.list names them, but someone
+# removing VLC must not be forced to remove Flint's settings too.
+#   python3, python3-dbus  kwallet-unlock, proton-apps-update, vendor-keys-refresh
+#   gnupg                  vendor-keys-refresh checks renewed signing keys
+#   flatpak                postinst adds the Flathub source
+#   init-system-helpers    deb-systemd-helper/-invoke (postinst, postrm)
+Package: flint-apps
+Version: 1.0
+Architecture: all
+Section: misc
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Depends: python3, python3-dbus, gnupg, flatpak, init-system-helpers
+Description: Flint's app setup: defaults, first-start answers, app updates
+ How Flint's apps are set up, so they open the right files and start
+ without questions:
+ .
+  * which app opens which kind of file (web pages in Brave Origin, PDFs in
+    PDF Viewer, music in Music, videos in VLC, Windows programs in a short
+    explainer...), and the App Store prefers Debian's apps over Flathub's
+  * Brave Origin's settings: crash reports locked off, its cache kept in
+    memory instead of on the stick, no "free on Linux" or welcome screens
+  * first-start questions answered for LibreOffice, VLC and KDE Wallet; the
+    wallet opens by itself at login
+  * Flathub as an app source in the App Store
+  * Proton Mail and Proton Pass updates through the Update button, renewed
+    signing keys for the app makers' sources, and safe file permissions for
+    their apps after every update
+  * Proton VPN's split tunnelling (which can't work on Flint) kept quiet and
+    its system service name locked

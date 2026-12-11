@@ -1,0 +1,28 @@
+#!/bin/sh
+# flint-apps: runs after removal and purge. Undoes what postinst set up for
+# the units (Debian's usual way, as dh_installsystemd writes it). The Flathub
+# source stays: removing it would hide every Flathub app already installed.
+set -e
+
+UNITS="flint-vendor-refresh.timer flint-vendor-app-permissions.service"
+
+case "$1" in
+    remove)
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+        fi
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            for unit in $UNITS; do deb-systemd-helper mask "$unit" >/dev/null || true; done
+        fi
+        ;;
+    purge)
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            for unit in $UNITS; do
+                deb-systemd-helper purge "$unit" >/dev/null || true
+                deb-systemd-helper unmask "$unit" >/dev/null || true
+            done
+        fi
+        ;;
+esac
+
+exit 0

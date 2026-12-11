@@ -1,0 +1,30 @@
+Proton Mail's crash and usage reports (decision J11)
+====================================================
+
+What happens: the Proton Mail app sends crash reports and usage statistics
+to Proton: W0.1's network recording saw it contact reports.proton.me, and
+per its code the crash reporter posts to
+mail-api.proton.me/core/v4/reports/sentry. Both are Proton's, which
+already holds the account and its mail.
+
+Checked 2026-12-11 on proton-mail 1.16.1 (the app's code is public:
+github.com/ProtonMail/WebClients, applications/inbox-desktop):
+
+  - The desktop app itself has no setting for this. Its crash reporting
+    (Sentry, in src/utils/sentry.ts) starts whenever the app was built with
+    a report address, and is not tied to any setting; nothing the app keeps
+    on the computer turns it off. Its local settings (theme, spell checker,
+    hardware acceleration, update channel...) have no such switch either.
+  - The only switch is in the Proton account, so it can't be set in
+    advance for a new user: after signing in, Settings > All settings >
+    Security and privacy > Privacy and data collection > "Collect usage
+    diagnostics". Per Proton's
+    help page (proton.me/support/share-usage-statistics), turning it off
+    stops usage statistics from all Proton apps; they are kept 30 days.
+
+So Flint does nothing here: it doesn't block Proton's addresses, because a
+blocked report address can break an app in ways nobody would connect to it.
+Help's privacy section says the above in plain words.
+
+Re-check this whenever Proton Mail adds a local privacy setting: then it
+belongs in /etc/skel of this package, like VLC's and Brave's answers.

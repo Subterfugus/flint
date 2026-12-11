@@ -2,15 +2,28 @@ Flint's settings for Brave Origin (SPEC.md "Apps" and "Privacy defaults")
 =========================================================================
 
 Flint's browser is Brave Origin (package brave-origin), the pared-down
-edition of Brave. Origin reads its rules from this same folder as regular
-Brave: every .json file in managed/ is read at start-up and enforced, and
-the user can't switch it back. (JSON has no comments, so the explanation
-lives here.) To see them working, open brave://policy.
+edition of Brave. Origin reads its rules from the same folder as regular
+Brave, /etc/brave/policies/managed/: every .json file there is read at
+start-up and enforced, and the user can't switch it back. (JSON has no
+comments, so the explanation lives here.) To see them working, open
+brave://policy.
 
-managed/flint.json:
+managed/flint.json (from the flint-apps package):
   MetricsReportingEnabled: false  no automatic crash/diagnostic reports.
                                   Already off in a new profile; this keeps
                                   the switch locked off.
+  DiskCacheDir: "/tmp/brave-cache-${user_name}"
+                                  the web cache (copies of pages and
+                                  pictures, the browser's biggest and most
+                                  frequent writes) goes to /tmp, which on
+                                  Debian 13 is in memory, instead of onto the
+                                  stick: less wear, faster on slow sticks.
+                                  Pages load from the internet again after a
+                                  restart. ${user_name} is Chromium's own
+                                  policy variable, so each account gets its
+                                  own folder (decision G7; docs/design/
+                                  clock-power-health.md §6).
+  DiskCacheSize: 268435456        at most 256 MiB of memory for that cache.
 
 managed/flint-secure-dns.json (from the flint-privacy package):
   DnsOverHttpsMode: "automatic"   look up web addresses encrypted (DNS over
