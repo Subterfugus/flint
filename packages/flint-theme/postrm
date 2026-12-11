@@ -11,6 +11,12 @@ case "$1" in
             plymouth-set-default-theme --reset || true
         fi
         rm -f /var/lib/flint/boot-splash.sha256
+        # The boot menu look copied to /boot (dpkg has already removed the
+        # setting that pointed GRUB at it).
+        rm -rf /boot/grub/themes/flint
+        if ! systemd-detect-virt --chroot >/dev/null 2>&1 && command -v update-grub >/dev/null 2>&1; then
+            update-grub || true
+        fi
         rmdir /var/lib/flint 2>/dev/null || true
         ;;
 esac

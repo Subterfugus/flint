@@ -324,6 +324,24 @@ def make_plymouth():
 
 
 # =============================================================================
+#  Boot menu (GRUB) images
+# =============================================================================
+def make_grub():
+    """The highlight behind the selected menu entry, cut into 9 pieces (GRUB
+    stretches the edges and middle to fit), plus the Flint mark."""
+    os.makedirs(GRUB_DIR, exist_ok=True)
+    r = 10                                   # corner radius, px
+    size = 2 * r + 1
+    box = rounded_box(size, size, r, rgb(DARK["accent"]) + (255,))
+    pieces = {"nw": (0, 0, r, r), "n": (r, 0, r + 1, r), "ne": (r + 1, 0, size, r),
+              "w": (0, r, r, r + 1), "c": (r, r, r + 1, r + 1), "e": (r + 1, r, size, r + 1),
+              "sw": (0, r + 1, r, size), "s": (r, r + 1, r + 1, size), "se": (r + 1, r + 1, size, size)}
+    for name, b in pieces.items():
+        box.crop(b).save(os.path.join(GRUB_DIR, f"select_{name}.png"))
+    mark(88).save(os.path.join(GRUB_DIR, "mark.png"))
+
+
+# =============================================================================
 #  Previews (thumbnails shown in System Settings)
 # =============================================================================
 def preview(wall, variant, size):
@@ -390,6 +408,8 @@ def main():
 
     print("plymouth ...", flush=True)
     make_plymouth()
+    print("grub ...", flush=True)
+    make_grub()
 
     print("previews ...", flush=True)
     for variant in ("dark", "light"):

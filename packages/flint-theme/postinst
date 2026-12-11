@@ -7,6 +7,8 @@ case "$1" in
         # Make the Flint boot splash active (and rebuild the initramfs if
         # the splash changed).
         /usr/lib/flint/update-boot-splash
+        # Copy the boot menu look to /boot, where GRUB can read it.
+        /usr/lib/flint/update-boot-menu
         ;;
 esac
 

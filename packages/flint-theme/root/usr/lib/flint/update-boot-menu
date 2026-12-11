@@ -1,0 +1,46 @@
+#!/bin/sh
+# Puts Flint's boot menu look (GRUB theme) where GRUB can read it, and
+# refreshes GRUB's menu. Run by flint-theme's postinst.
+#
+# GRUB starts before the encrypted part of the stick is unlocked, so it can
+# only read /boot. The theme is copied from /usr/share/grub/themes/flint to
+# /boot/grub/themes/flint, together with GRUB's own font files made from the
+# Noto fonts. /etc/default/grub.d/30-flint-theme.cfg tells GRUB to use it.
+set -eu
+
+SRC=/usr/share/grub/themes/flint
+DST=/boot/grub/themes/flint
+FONTS=/usr/share/fonts/truetype/noto
+
+[ -d /boot/grub ] || exit 0          # no GRUB on this system
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -a "$SRC/." "$tmp/"
+if command -v grub-mkfont >/dev/null 2>&1 && [ -f "$FONTS/NotoSans-Regular.ttf" ]; then
+    # GRUB needs its own bitmap fonts, one file per size.
+    for size in 14 20; do
+        grub-mkfont -s "$size" -o "$tmp/noto-sans-$size.pf2" "$FONTS/NotoSans-Regular.ttf"
+    done
+    if [ -f "$FONTS/NotoSansMono-Regular.ttf" ]; then
+        grub-mkfont -s 16 -o "$tmp/noto-sans-mono-16.pf2" "$FONTS/NotoSansMono-Regular.ttf"
+    fi
+fi
+
+# Only replace the copy in /boot (and refresh GRUB) when something changed.
+if [ -d "$DST" ] && diff -r -q "$tmp" "$DST" >/dev/null 2>&1; then
+    exit 0
+fi
+rm -rf "$DST"
+mkdir -p "$(dirname "$DST")"
+cp -a "$tmp" "$DST"
+chmod -R u=rwX,go=rX "$DST"
+
+# While the image is being built (in a chroot), build.sh runs update-grub
+# itself once the disk is set up.
+if systemd-detect-virt --chroot >/dev/null 2>&1; then
+    exit 0
+fi
+if command -v update-grub >/dev/null 2>&1; then
+    update-grub
+fi

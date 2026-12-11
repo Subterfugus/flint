@@ -1,0 +1,64 @@
+# Flint's boot menu look (GRUB). Shown for a few seconds before Flint starts.
+#
+# GRUB can only read the unencrypted /boot partition, so the flint-theme
+# package copies this folder to /boot/grub/themes/flint and makes the fonts
+# there (see /usr/lib/flint/update-boot-menu). Images are made by
+# tools/art/make-art.py. Positions can mix percentages and pixels ("50%-44").
+
+title-text: ""
+desktop-color: "#141210"
+terminal-font: "Noto Sans Mono Regular 16"
+terminal-left: "10%"
+terminal-top: "10%"
+terminal-width: "80%"
+terminal-height: "80%"
+
+# The Flint mark, in the same place as on the boot splash that follows.
++ image {
+    file = "mark.png"
+    left = 50%-44
+    top = 40%-44
+}
+
+# The menu: centred, the selected entry on an ember highlight.
++ boot_menu {
+    left = 50%-260
+    top = 40%+80
+    width = 520
+    height = 25%
+    item_font = "Noto Sans Regular 20"
+    selected_item_font = "Noto Sans Regular 20"
+    item_color = "#a69c94"
+    selected_item_color = "#1a1210"
+    item_height = 44
+    item_padding = 16
+    item_spacing = 8
+    icon_width = 0
+    icon_height = 0
+    item_icon_space = 0
+    selected_item_pixmap_style = "select_*.png"
+    scrollbar = false
+}
+
+# Countdown: a thin ember line that runs out, and a hint.
++ progress_bar {
+    id = "__timeout__"
+    left = 50%-120
+    top = 85%
+    width = 240
+    height = 4
+    fg_color = "#f26b3a"
+    bg_color = "#2e2a27"
+    border_color = "#2e2a27"
+    show_text = false
+}
++ label {
+    left = 0
+    top = 85%+16
+    width = 100%
+    height = 24
+    align = "center"
+    color = "#a69c94"
+    font = "Noto Sans Regular 14"
+    text = "Starting Flint. Use the arrow keys and Enter to choose."
+}
