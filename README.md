@@ -19,7 +19,40 @@ sudo ./build.sh
 
 This produces `out/flint-<date>.img` (raw disk image) and `out/flint-<date>.img.zst`
 (compressed). The first build downloads ~1.5 GB of packages and takes 30–40 min;
-later builds reuse the downloads in `out/cache/apt/`.
+later builds reuse the downloads in `out/cache/apt/`. Add `SKIP_COMPRESS=1`
+(`sudo SKIP_COMPRESS=1 ./build.sh`) to skip the `.zst` when you only want to
+test in a VM.
+
+### On Windows 11 (WSL2)
+
+Everything above works inside a Debian WSL2 distro; the stock WSL kernel has
+KVM, btrfs, dm-crypt and loop devices. One-time setup, from PowerShell
+(no admin needed):
+
+```powershell
+wsl --install Debian --no-launch
+wsl -d Debian -u root -- bash /mnt/c/Users/Owner/flint/tools/wsl-setup.sh
+wsl --shutdown
+```
+
+Then build in a clone in the Linux home (never under `/mnt/c`: it is very
+slow and loses file permissions), sharing one apt download cache:
+
+```sh
+cd ~
+git clone -b main /mnt/c/Users/Owner/flint flint && cd flint
+mkdir -p out/cache && ln -s /var/cache/flint-apt out/cache/apt
+flock /run/lock/flint-build.lock sudo SKIP_COMPRESS=1 ./build.sh
+```
+
+- To pick up new commits: `git fetch origin && git reset --hard origin/<branch>`.
+  (Git worktrees made on Windows can't be used from Linux directly; their
+  branches are all visible in the main checkout, which is why we clone that.)
+- The `flock` waits for any other build to finish first: builds share a fixed
+  device-mapper name and are heavy, so only one runs at a time.
+- Run `wsl` commands from your Linux home (`wsl --cd ~ ...`): git inside a
+  Windows worktree folder fails.
+- `tools/run-vm.sh` opens its window on the Windows desktop (WSLg).
 
 ## Test it in a virtual machine
 
