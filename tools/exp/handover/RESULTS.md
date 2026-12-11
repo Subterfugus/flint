@@ -336,6 +336,19 @@ is automatic; the harness only waits for `S3-AUTO END` and then runs
 ¹ The harness retyped (QMP stalls, see harness notes); one password was
 enough once the keys arrived.
 
+**Reboot during S2, repeated** (row 16's hang): `p30` reboot again, in
+checksum mode (shutdown reached the firmware 15 s after `systemctl reboot`,
+header at a clean hotzone boundary, the first password opened it,
+`--resume-only` 28 s, clean) and in journal mode (6 s, the same, 71 s,
+clean). So 1 of 3 reboots during S2 hung (checksum, default 617 MiB hotzone;
+its header was cut *inside* a hotzone, 5 segments, which a SIGTERM'd
+cryptsetup does not leave), and the one journal reboot was clean. Without a
+console log the hang's cause is open; the first refused password after it
+is the only other place a correct password was refused in this work. In
+journal mode a refused password would re-prompt (`tries=0`) and the next
+attempt opens it, as here. W2.3 should repeat reboot-during-S2 ten times in
+journal mode (HO-3's list has no reboot point).
+
 Lost or uncut runs, kept for the record: `p30` pull, `hdrB@70` and `p50`
 reboot each lost their first restart to the harness; the host check opened
 every one of those headers with the password, and each point was run again.
@@ -544,7 +557,7 @@ test's 1 GiB file set.
 | cheap USB 3 | journal | **35.9 min** (2154 s) | 2056 s, 3.8 MB/s | 3 s | 98 s | **31.2 min** |
 | cheap USB 3 | checksum, `--hotzone-size 16M` | **16.5 min** (990 s) | 922 s, 8.4 MB/s | 2 s | 68 s | 14.4 min |
 | cheap stick, USB 2 port (`flash-cheap-usb2`) | checksum | **41.7 min** (2499 s) | 2293 s, 3.4 MB/s | 182 s | 206 s | 36.4 min |
-| cheap stick, USB 2 port | journal | ITEM2_UJ |
+| cheap stick, USB 2 port | journal | about **78 min** (projected from the first 25 %: 1128 s) | 1.73 MB/s | 8 s | ~200 s (as checksum) | **about 68 min** |
 
 Journal mode writes every hotzone twice (journal, then data; round 3 counts
 2,154 MiB of header-area writes for a 1.5 GiB stick), so its data pass is
@@ -563,6 +576,7 @@ Idle on the same stick before S2: 4 KiB read 11 ms, 4 KiB write + fsync
 | cheap USB 2, checksum | 68 / 2499 s | 372 ms / 4.5 s / **200 s** | 1.2 s / **188 s** / **199 s** | 1.0 / 6.8 / 6.8 s |
 | cheap USB 2, checksum, hotzone 16 MiB (first 25 %) | 130 / 762 s | 206 ms / 3.3 s / 9.8 s | 3.8 s / 8.5 s / 21 s | 216 ms / 2.3 s / 8.6 s |
 | cheap USB 2, checksum, `--use-directio` (first 33 %) | 37 / 997 s | 79 ms / 2.5 s / 3.0 s | 0.2 s / **183 s** / **365 s** | 303 / 566 / 566 ms |
+| cheap USB 2, journal (first 25 %) | 107 / 1128 s | 545 ms / 3.9 s / 5.0 s | **6.2 s** / 18 s / **34 s** | 158 ms / 1.4 s / 3.2 s |
 | cheap USB 3, checksum, hotzone 16 MiB | 507 / 990 s | 234 ms / 778 ms / 4.5 s | 0.46 s / 1.7 s / 6.9 s | 28 ms / 324 ms / 2.6 s |
 | good, journal | 264 / 316 s | 49 / 105 / 896 ms | 127 ms / 311 ms / 1.6 s | 14 / 79 / 359 ms |
 
@@ -589,7 +603,50 @@ What this means for the screens:
   display after the idle timeout, so only the measured I/O latency above is
   used.
 
-ITEM2_MITIGATION
+**The latency probe slows S2.** Its 4 KiB write + `fsync` every second
+forces a flush each time. Without it (`NOPROBE=1`) the journal run on the
+cheap USB 3 stick did the first 34 % in 550 s, **4.8 MB/s** instead of
+3.8 MB/s: a full run of about 28.6 min, about **25 min** for the shipped
+root. A user answering the wizard's questions syncs far less often than once
+a second, so the table's times are upper bounds and the no-probe figure is
+closer to what a user sees.
+
+**Over 30 minutes: what would cut it.** In journal mode (item 1, R2) the
+cheap USB 3 stick is at 25–31 min for the shipped root (without/with the
+probe) and the cheap stick on USB 2 at about 68 min.
+
+| Change | Tested? | Effect |
+|---|---|---|
+| Smaller shipped root | projected (the data pass rate is flat across the run, so time scales with size) | allocated + 1 GiB = 6.71 GB: cheap USB 3 journal 25–31 min; allocated + 256 MiB = 5.95 GB: **22–28 min**. USB 2: 61 min. |
+| `--hotzone-size 16M` | yes (checksum only) | cheap USB 3: −11 % (990 s against 1114 s) and no more freezes; USB 2: same rate. Journal mode already has a ~15.5 MiB hotzone (the journal's size). |
+| `--use-directio` | yes | none |
+| Resilience `checksum` | yes | half the time of journal, but ruled out by R2 (item 1, torn blocks) |
+| A larger LUKS2 keyslot area at build (`--luks2-keyslots-size 64M`, a 64 MiB journal) | no | little to gain: the journal data pass took almost exactly twice the checksum one (2056 s against 2 × 1002 s), so the double write, not flushing, sets the time. Needs a new header layout at build. |
+| Re-encrypt only used space | not proposed | not provably safe (rule given in the brief) |
+
+No setting brings a cheap stick in a USB 2 port under 30 min in journal
+mode: it writes every block twice, and 2 × 6.71 GB at 5 MB/s is 45 min of
+writes alone. **Proposal (untested):** detect the port before S2. The helper
+reads the stick's USB link speed (`/sys/bus/usb/devices/<dev>/speed`: 480 =
+USB 2, 5000 or more = USB 3; the guest here reported 5000). If it is 480, the
+Check screen (screen 4), which restarts the PC anyway, says "This stick is
+in a slow USB port. Securing it will take about an hour here, or 5–30
+minutes in a USB 3 port (often blue). You can move it now, while Flint
+restarts." Moving the stick during that restart costs nothing; moving it
+during S2 is an interruption (safe, but it restarts).
+
+**Verdict: CONFIRMED with changes.** Times (journal mode, shipped root): a
+good USB 3 stick **about 5 min**, a cheap USB 3 stick **25–31 min**, a cheap
+stick on USB 2 **about 68 min** (over the 30-minute bar; mitigation: the USB 2
+notice above and the smaller root). The desktop stays usable in journal
+mode: `fsync` p50 0.13 s on a good stick, 1.9 s on a cheap one, 6 s on USB 2;
+starting programs and opening documents stays under 1.5 s at p95 on every
+stick. Checksum mode with the default hotzone, as the design wrote it,
+**froze** the desktop for 16 s to over 3 min at a time; that's moot with
+journal mode. The progress bar moves every few seconds in journal mode.
+After it reaches 100 %, 18 s (good) to about 100 s (cheap) still follow.
+Real sticks could not be tested (QEMU throttling stands in for them, with
+the measured figures and sources above).
 
 ## Item 3: keyslots through re-encryption
 
