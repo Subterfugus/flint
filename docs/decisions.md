@@ -372,9 +372,9 @@ is decided. If you disagree with one, say which, by number.
     - It simply asks again, without limit and without a timeout.
     - After a wrong try, a hint appears: "That didn't work. Check Caps Lock,
       and use the number keys above the letters." Later hints name the
-      start-up keyboard ("…your French keyboard"). Hints are a help only: in
-      3 of 13 test starts Plymouth showed its plain text prompt without them
-      (W1.8 investigates).
+      start-up keyboard ("…your French keyboard"). Hints are a help only:
+      Plymouth sometimes shows its plain text prompt without them (W0.2: 3 of
+      13 starts; W1.8: 2 of 35 BIOS starts, 0 of 20 Secure Boot starts; D9).
     - Other start-up failures restart the PC rather than drop to an expert
       screen.
     - Only the check restarts (B5, C7) restart after 3 wrong tries. (PW §11, M-22)
@@ -600,15 +600,37 @@ is decided. If you disagree with one, say which, by number.
 - **D9. Q:** What if Plymouth shows its plain text prompt instead of the Flint
   look, or crashes?
   - **Decided:** nothing essential depends on the Flint look: the plain prompt
-    still takes the right keyboard and the password (W0.2: 3 of 13 test
-    starts, all unlocked). Task W1.8 owns Plymouth: it tries to reproduce the
-    plain prompt with `plymouth.debug`, checks whether waiting for the
-    graphics device fixes it, and chases two crashes (`plymouthd` crashed when
-    quitting after the unlock in W0.2, and once the desktop session ended about
-    95 seconds after login with a `plymouthd` crash in W0.1). A smoke check
-    then fails the build on any `plymouthd` crash. W3.3 repeats the count
-    once graphics drivers leave the start-up files (M3).
-  - **You'll notice:** at worst, a plainer password screen.
+    still takes the right keyboard and the password. W1.8's findings:
+    - **The desktop that logged itself out** about 100 s after start-up:
+      the sign-in screen (SDDM) started while the boot splash (`plymouthd`)
+      was still closing. When the splash crashed or froze while closing, the
+      switch to the desktop's screen hung; after 30 s SDDM decided the
+      session had failed and closed it 60 s later. **Fixed** in
+      `flint-theme` (commit `362355f`): an SDDM drop-in
+      `10-flint-after-boot-splash.conf` with `After=plymouth-quit.service`
+      (upstream SDDM has this line; Debian comments it out), plus
+      `ExecStartPre=-/usr/bin/pkill -KILL -x plymouthd`, which kills a splash
+      that froze and never exited. With faults injected on purpose: 14 of 14
+      boots hung without the fix, 0 of 16 with it. The kill line is proven
+      only with injected faults (2 of 2 hung without it, 0 of 2 with it); the
+      wave 1 integration's full smoke run is its first ordinary test.
+    - **`plymouthd` crashes by itself** in about 16 % of boots (14 of 90,
+      under host load; 0 of 43 without), always before the splash closes.
+      The user sees the splash vanish a little early, then the normal
+      desktop. It looks like Plymouth issue 288, fixed upstream (commits
+      `63597f92`, `5c10072a`) and in Ubuntu but not in Debian's
+      24.004.60-5; unconfirmed, as there is no stack trace. Once SDDM waits
+      for the splash, the crash does no harm, so check 33 notes a crash and
+      fails only on the hang, a too-early screen switch or a closed session.
+    - **The plain text prompt** appears in some BIOS starts (2 of 35; 0 of 20
+      with Secure Boot; W0.2 saw 3 of 13). Cause: a timing race inside
+      Plymouth: the graphics output isn't ready, so Plymouth falls back to
+      text and keeps it for the whole start. Not a theme problem. **Open,
+      with two untested ideas:** a short `ShowDelay=` in Plymouth's
+      settings, or a Plymouth patch. W3.3 repeats the count once graphics
+      drivers leave the start-up files (M3).
+  - **You'll notice:** at worst, a plainer password screen, or a splash that
+    ends a moment early.
 
 ## E. Updates and recovery
 
@@ -1079,10 +1101,23 @@ is decided. If you disagree with one, say which, by number.
     languages (fixes the languages research's `rename-apps` bug). (ease-of-use
     decision 5)
 - **J6. Q:** What happens when someone opens a Windows program (`.exe`)?
-  - **Decided:** a small window explains: "This is a Windows program. Windows
-    programs don't run on Flint. Most popular apps have a Flint version in the
-    App Store." It offers **Search the App Store** and **Close**. Wine isn't
-    offered. (ease-of-use decision 8)
+  - **Decided:** a small window explains: "“SpotifySetup.exe” is a Windows
+    program. Windows programs don't run on Flint, but most popular apps have
+    a Flint version in the App Store. Search the App Store for “Spotify”?" It
+    offers **Search the App Store** and **Close**. Wine isn't offered.
+    (ease-of-use decision 8)
+  - **Words:** the window says nothing about Flathub links or `.deb` files;
+    those are jargon to someone coming from Windows. Help's "Apps" section
+    says instead: "If an app isn't in the App Store, its own website may
+    offer a download for Linux. If you see a button saying **Get it on
+    Flathub**, use that. Otherwise choose the download for **Debian or
+    Ubuntu**, then open the downloaded file: the App Store installs it. Only
+    do this for apps from makers you trust." (W1.11 changes the built text.)
+  - **How (W1.4):** KDE treats `.exe` files as programs and refuses to open
+    them before it looks for a default app, so Flint gives `*.exe` its own
+    "Windows program" file type; `.msi` works through `mimeapps.list`. The
+    App Store opens with only the Debian and Flathub sources, so the search
+    shows apps, not KDE add-ons.
 - **J7. Q:** When an app is both in Debian and on Flathub, which does the App
   Store prefer?
   - **Decided:** Debian. It gets security fixes along with the system. Flathub
@@ -1101,12 +1136,14 @@ is decided. If you disagree with one, say which, by number.
   - **You'll notice:** nothing; on fractional scaling Element may look a little
     softer than other apps.
 - **J11. Q:** Proton Mail contacts `reports.proton.me`. Block it?
-  - **Decided:** use the app's own setting if it has one: W1.3 looks for a
-    crash-report or usage-data switch in Proton Mail's settings and pre-answers
-    it "off" for new users. If there is no switch, accept it and say so in
-    the privacy section of Help: it goes to Proton, which already holds the
-    account. Flint does not block Proton's addresses, because a blocked report
-    address can break an app in ways you'd never connect to it.
+  - **Decided:** accept it and say so in the privacy section of Help: it
+    goes to Proton, which already holds the account. W1.3 found no setting in
+    the app; its code posts crash reports to
+    `mail-api.proton.me/core/v4/reports/sentry` (W0.1 saw `reports.proton.me`).
+    The only switch is the account-wide "Collect usage diagnostics" on
+    Proton's website, which Help names. Flint does not block Proton's
+    addresses, because a blocked report address can break an app in ways
+    you'd never connect to it.
 - **J9. Q:** Which fonts are added for Office files?
   - **Decided:** Carlito, Caladea and Liberation 2, as already merged. Word and
     PowerPoint files in Calibri or Cambria then keep their layout. (ease-of-use M4)
@@ -1138,15 +1175,29 @@ is decided. If you disagree with one, say which, by number.
   - **Decided:** No. Only Flint Light and Flint Dark. (ease-of-use decision 9)
 - **K5. Q:** How do you format a USB stick or SD card?
   - **Decided:**
-    - Right-click it in Files, then **Format…**.
-    - Choose a name, then exFAT (works on Windows and Mac; the default) or FAT32.
-    - Only removable drives are offered, never Flint's own stick or the PC's
-      disks. (ease-of-use B2, decision 6)
+    - **Format drive** is in the Start menu, in the tray's pop-up for a
+      plugged-in drive, and in Files' right-click menu. KDE can't attach an
+      entry to the drives in Files' sidebar, so it appears on any folder's
+      menu and explains when the place can't be formatted.
+    - Choose exFAT (works on Windows and Mac; the default) or FAT32, then a
+      name of at most 11 letters, then "Erase everything?".
+    - Only USB drives and SD cards are offered, never Flint's own stick, the
+      PC's disks or CD/DVD drives. (ease-of-use B2, decision 6)
+    - **How (W1.4):** it unmounts and locks the drive itself, then asks
+      udisks for a plain Format. udisks' own `tear-down` and `mkfs-args`
+      options need the "modify system configuration" permission, which the
+      host guard refuses to everyone by design.
 - **K6. Q:** Is there help written for Flint?
   - **Decided:** yes. A **Help** entry in the Start menu opens a short "Getting
     started with Flint" page. It is opened from the welcome tour too, and
     covers the topics in SPEC. KDE's manuals stay reachable from inside apps.
     (ease-of-use M11)
+  - **Only what is switched on (W1.4):** Help describes a feature only when
+    its package ships an empty file
+    `/usr/share/flint/help/features/<password|updates|backup|rescue>`
+    (W2.2, W3.2, W4.1, W4.4 each ship theirs). A dpkg trigger in
+    `flint-desktop` rebuilds the page; check 83 confirms each feature's
+    wording appears exactly when it is on.
 - **K7. Q:** What else gets tidied?
   - **Decided:**
     - "Switch user" is hidden.
@@ -1159,6 +1210,12 @@ is decided. If you disagree with one, say which, by number.
     - Popups become opaque if the real-hardware test shows the see-through
       Start menu is hard to read.
     - No Trash icon on the desktop. (ease-of-use mi2–mi14)
+    - The lock screen asks only for the password: no fingerprint or smartcard
+      hint. Blocking `fprintd` isn't enough; Flint's PAM files
+      `kde-fingerprint` and `kde-smartcard` fail at once and silently (W1.4).
+    - Plasma's "lock the desktop layout" (`unlockedDesktop=false`) isn't
+      used: it also removes Pin and Unpin from taskbar icons, which Help
+      promises (W1.4).
 
 - **K8. Q:** What does Help add after the gap analysis?
   - **Decided:** short sections on: the honest limits in plain words (from the

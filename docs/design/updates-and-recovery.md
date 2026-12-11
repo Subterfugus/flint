@@ -188,7 +188,9 @@ this safely instead, and Debian's scripts are kept off the ESP.
 
 ### 3.2 Configuration
 
-`/etc/xdg/discoverrc` (new; in `flint-updates`):
+`/etc/xdg/discoverrc` (owned by `flint-apps`, which already ships this file;
+two packages can't ship the same path, so the task building updates adds
+these lines to `flint-apps`' file; W1.3 left a note there saying so):
 
 ```ini
 [Software]
@@ -1346,7 +1348,7 @@ usr/lib/systemd/system/flint-boot-ok.{service,timer}
 usr/lib/systemd/system/flint-updates-daily.{service,timer}
 etc/systemd/system/packagekit-offline-update.service.d/flint.conf
 etc/apt/apt.conf.d/80flint-updates     (Pre/Post-Invoke, §5.2, §6.1)
-etc/xdg/discoverrc                     (§3.2)
+(etc/xdg/discoverrc is flint-apps'; §3.2)
 etc/default/grub.d/40-flint-updates.cfg  GRUB_DEFAULT=saved
 etc/grub.d/01_flint_tries, etc/grub.d/41_flint
 etc/kernel/postinst.d/zz-flint-default

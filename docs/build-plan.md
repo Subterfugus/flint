@@ -292,6 +292,26 @@ Each block is a complete brief. "Read" lists what to read before starting;
   disk mounts read-write as before; internal disks still hidden (checks 85,
   86).
 
+### W1.11 Plain words for downloads, and Help's app notes *(new, small)*
+
+- **Build** in `flint-desktop`:
+  - The Windows-program explainer (`usr/lib/flint/windows-program`) drops
+    "Many websites also offer a Linux download: choose the Flathub link or
+    the .deb file." Its text becomes exactly decision J6's.
+  - Help's "Apps" section (`usr/share/flint/help/page.html` and its
+    template) replaces "choose its Flathub link or the .deb file" with J6's
+    paragraph ("If an app isn't in the App Store, its own website may offer
+    a download for Linux…").
+  - Help gets the Proton Mail sentence from `flint-apps`'
+    `README.proton-mail` (J11) and "Proton VPN's split tunnelling isn't
+    available on Flint" (J8), as W1.3 asked.
+- **Read:** decisions J6, J8, J11; the W1.4 and W1.3 reports.
+- **Owns:** `packages/flint-desktop/**`; check 83's text assertions.
+- **Depends:** W1.4 (done). About 30 minutes.
+- **Proven by:** check 83 finds the new wording and no "Flathub link" or
+  ".deb file" anywhere in the explainer or Help; a screenshot of the
+  explainer.
+
 ### W1.9 Integration, wave 1 *(last)*
 
 - **Build:** apply every "Needs in shared files" section. Add the new packages
@@ -309,7 +329,7 @@ Each block is a complete brief. "Read" lists what to read before starting;
   `packages/build-debs.sh`, `tools/test/smoke.py`, `tools/test/lib/**`,
   `tools/test/*.txt`, the unowned existing checks, `info.md`, `SPEC.md`
   status lines.
-- **Depends:** W1.2–W1.8 and W1.10.
+- **Depends:** W1.2–W1.8, W1.10 and W1.11.
 - **Proven by:** whole smoke test green in three modes, test disks attached;
   owner screenshots in `out/screenshots/wave1/`.
 

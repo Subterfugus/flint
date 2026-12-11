@@ -542,7 +542,8 @@ password fields force layout 1 (see §2).
    W0.2 showed the graphical and text prompts both read the VT keymap that
    `91flint-unlock` loads, and both unlocked with de, fr, es, gb, pl and tr.
    The text prompt shows no layout indicator and no hints; W0.2 saw it
-   instead of the theme in 3 of 13 graphical boots (task W1.8).
+   instead of the theme in 3 of 13 graphical boots, W1.8 in 2 of 35 BIOS
+   boots (a timing race inside Plymouth; decision D9).
 6. **Orca on Plasma 6.3:** no Caps Lock announcements, and web structural
    navigation keys are off until Plasma 6.4, which isn't in trixie or backports.
 7. **Mouse keys on Wayland** may be missing (6.4 feature).

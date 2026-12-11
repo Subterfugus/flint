@@ -149,7 +149,10 @@ in the design documents.
 | Clock, sleep, stick health, single notifier, fewer writes, pull triggers B and C | **Designed** | `docs/design/clock-power-health.md` |
 | Making and checking sticks (Raspberry Pi Imager, signed manifests, guide) | **Designed** | `docs/design/usb-creator-and-distribution.md` |
 | Flint apt repository | **Designed**; owner answered O1/O2 (public on GitHub; key on the owner's PC); not live | `docs/design/flint-apt-repo.md` |
-| Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format…, `.exe` explainer, Help) | **Decided, not started** | `docs/decisions.md` K, J |
+| Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format drive, `.exe` explainer, Help) | **Built** (W1.4), tested in VM; joins the image at W1.9 | `packages/flint-desktop` |
+| Host guard follow-ups: own stick hidden, `ntfs-3g` not setuid | **Built** (W1.6), tested in VM | `packages/flint-hostguard` |
+| App settings package (`flint-apps`) | **Built** (W1.3), tested in VM | `packages/flint-apps` |
+| Boot splash: SDDM waits for it; layout indicator and outline | **Built** (W1.8), tested in VM | `packages/flint-theme` |
 | Languages beyond the build's defaults, input methods, Orca, high contrast | **Researched and decided, not started** | `docs/research/languages-and-accessibility.md` |
 | Backports kernel and safe graphics | **Researched and decided, not started** | `docs/research/hardware-compatibility.md` |
 | Real-hardware testing | **Not started** | build plan W5 |
@@ -284,10 +287,19 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - A graphics watchdog switches a PC to basic graphics within 60 seconds of
     a failed display.
 - **Boot splash.** Plymouth with the Flint theme. The password box is part of
-  the splash, with Flint's own label and the start-up keyboard's short code
-  (for example "fr"). In 3 of 13 VM starts Plymouth showed its plain text
-  prompt instead; the keyboard and password still worked there. Nothing
-  essential depends on the theme (decision D9); task W1.8 looks for the cause.
+  the splash, with the start-up keyboard's short code (for example "fr") and
+  systemd's prompt sentence, which names the disk "Flint" because partition 4
+  is called that (W2.6).
+  - The sign-in screen waits until the splash has quit
+    (`After=plymouth-quit.service`, and a leftover frozen `plymouthd` is
+    killed). Without that, a splash that crashed or froze while closing made
+    the desktop log itself out about 100 s after start-up (decision D9).
+  - Debian's `plymouthd` crashes by itself in about 1 in 6 VM starts, before
+    the splash closes; the splash just ends early. It looks like a Plymouth
+    bug fixed upstream but not in Debian 13.
+  - In some BIOS starts (2 of 35 in VMs) Plymouth shows its plain text prompt
+    instead, because of a timing race inside Plymouth; the keyboard and
+    password still work there. Nothing essential depends on the theme.
 - **Start-up file check.** After each start, `flint-boot-verify` compares the
   start-up files with the checksums Flint recorded when it wrote them, and
   says plainly if they changed outside Flint (decision D8).
@@ -517,13 +529,17 @@ first login.
   `docs/decisions.md` K3.
 - **Flint's own Settings entries:** Password, Back up Flint, and "Save a
   hardware report".
-- **Formatting a stick.** Right-click a USB drive or SD card in Files, then
-  **Format…**. Choose a name and exFAT (the default) or FAT32. Only removable
-  drives are offered; never Flint's own stick or the PC's disks. It calls
-  udisks' `Format` over D-Bus.
-- **Windows programs.** Opening a `.exe` or `.msi` shows: "This is a Windows
-  program. Windows programs don't run on Flint. Most popular apps have a Flint
-  version in the App Store." It offers [Search the App Store] and [Close].
+- **Formatting a stick.** **Format drive** is in the Start menu, the tray's
+  pop-up for a plugged-in drive, and Files' right-click menu. Choose exFAT
+  (the default) or FAT32, then a name. Only USB drives and SD cards are
+  offered; never Flint's own stick or the PC's disks. It unmounts and locks
+  the drive itself, then calls udisks' plain `Format` (decision K5).
+- **Windows programs.** Opening a `.exe` or `.msi` shows: "“SpotifySetup.exe”
+  is a Windows program. Windows programs don't run on Flint, but most popular
+  apps have a Flint version in the App Store. Search the App Store for
+  “Spotify”?" It offers [Search the App Store] and [Close]. It doesn't mention
+  Flathub or `.deb` files; Help explains downloads from a maker's website in
+  plain words (decision J6).
 - **Help.** A Start-menu entry **Help** opens "Getting started with Flint". It
   is also opened from the welcome tour. It covers:
   - your stick is your computer, and don't pull it out
@@ -616,7 +632,7 @@ first login.
 | Printing, scanning | CUPS with driverless, Gutenprint and HP drivers; Skanlite (Scanner) | Debian |
 | Bluetooth | BlueZ + Bluedevil | Debian |
 | Screen reader, input methods | Orca (off until started), Fcitx5 (on only for languages that need it) | Debian |
-| Flint's own | Setup, Help, Password, Back up Flint, Format…, Windows-program explainer | `flint-*` packages |
+| Flint's own | Setup, Help, Password, Back up Flint, Format drive, Windows-program explainer | `flint-*` packages |
 
 - **Where things live.**
   - Debian apps: `config/packages/*.list`.
@@ -701,9 +717,10 @@ first login.
     plans only). That is fine: the rule is that Flint never forces traffic
     through Tor, and these are used only if you pick one. Flint leaves the app
     as Proton ships it (decision I8).
-- **Proton Mail** sends crash and usage reports to `reports.proton.me`. They
-  are switched off in the app's own settings if it has one; otherwise this is
-  documented, and the host is not blocked (decision J11).
+- **Proton Mail** sends crash and usage reports to Proton. The app has no
+  setting for it; Help says so and names the account-wide "Collect usage
+  diagnostics" switch on Proton's website. The address is not blocked
+  (decision J11).
 
 ## Privacy defaults (invisible)
 
@@ -1143,7 +1160,7 @@ Everything Flint makes is a small Debian package built from
 | `flint-hostguard` | host-disk and firmware protection | built |
 | `flint-privacy` | network and privacy defaults | built |
 | `flint-unplugd` | pull-to-shutdown (compiled, `amd64`) | built |
-| `flint-apps` | overlay app settings moved into a package: Brave policies, `mimeapps.list`, wallet helper, Flathub remote, first-start answers, Proton updater | planned |
+| `flint-apps` | app settings: Brave policies, `mimeapps.list`, wallet helper, Flathub remote, first-start answers, Proton updater, Discover's `discoverrc` | built (W1.3) |
 | `flint-system` | clock, sleep, zram/oomd/sysctl, scrub, `flint-health`, apt conffile behaviour | planned |
 | `flint-boot` | all start-up code: `install-bootloader`, `own-disk`, `boot-once`, wrappers, GRUB scripts, start counter, graphics watchdog, `flint-boot-verify` | planned |
 | `flint-unlock` | password rules, start-up keyboard, unlock-sync, Password app, recovery key, wallet key | planned |
@@ -1246,7 +1263,7 @@ UEFI with Secure Boot, plain UEFI and BIOS.
   - [ ] hidden launchers and Settings pages
   - [ ] default apps
   - [ ] renamed apps with translations kept
-  - [ ] Format…
+  - [ ] Format drive
   - [ ] the `.exe` explainer
   - [ ] the Help page
   - [ ] the own stick hidden from Files
@@ -1385,16 +1402,17 @@ keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
   HO-3; W2.3, W5.2).
 - Soft restart after offline updates (R11).
 - btrfs `exch` (R13).
-- Why Plymouth sometimes shows its plain text prompt, and the `plymouthd`
-  crashes, including one that ended a desktop session (W1.8).
+- Plymouth's plain text prompt in some BIOS starts: two untested ideas,
+  `ShowDelay=` or a Plymouth patch (D9). The kill of a frozen `plymouthd`
+  before the sign-in screen is proven only with injected faults (W1.9's
+  smoke run).
+- Whether Debian's `plymouthd` crash is Plymouth issue 288 (no stack trace
+  yet).
 - Secure Boot on firmware that trusts only the 2023 CA, and the exact shim in
   the image (W0.7, W5.1).
 - Unlock time on slow real PCs (PW-C1, W5.1).
 - Element under XWayland on a high-DPI screen (W1.4).
 - Listening sockets while the apps are running (W1.3, check 98).
-- Proton Mail's crash reports: W1.3 found no setting in the app; the only
-  switch is the account-wide "Collect usage diagnostics" on Proton's website
-  (J11; Help says so).
 - Sleep on real laptops (R2).
 - The backports kernel under Secure Boot (R3).
 - `flint.local` and USB printers (PV-4).

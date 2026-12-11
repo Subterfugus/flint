@@ -88,10 +88,13 @@
 > 7. **Unlock cost (§6.2).** Measured 0.8–1.5 s in the initramfs at 1.5, 2
 >    and 4 GB with 1–2 vCPUs; ~0.9 GB free at the prompt at 1.5 GB. Slow real
 >    PCs are still to measure (PW-C1 on hardware, task W5.1).
-> 8. **Open:** 3 of 13 graphical boots showed Plymouth's plain text prompt
->    instead of the Flint theme (no indicator, no hints), under host load.
->    The password still worked. Nothing essential may rely on the theme or
->    the hints. Task W1.8 investigates.
+> 8. **Open:** Plymouth sometimes shows its plain text prompt instead of the
+>    Flint theme (no indicator, no hints): W0.2 3 of 13 boots; W1.8 2 of 35
+>    BIOS boots and 0 of 20 Secure Boot boots. W1.8 traced it to a timing
+>    race inside Plymouth (graphics not ready, so it falls back to text for
+>    the whole start); `ShowDelay=` or a Plymouth patch are untested ideas
+>    (decision D9). The password still works. Nothing essential may rely on
+>    the theme or the hints.
 > 9. **Wallet (§8.2, §15).** PW-W1 passed: the wallet opened from the random
 >    key with no dialog. Two implementation notes for W2.2: `flint-unlock-sync`
 >    must run step 5 (create the wallet key file) even when no password was
@@ -678,7 +681,7 @@ That runs the §9 change without asking for the old password. The recovery key s
 
 - **Unlimited attempts:** add `tries=0` to the LUKS options. A typed guess costs 1–4 s of argon2 anyway, which rate-limits a person at the keyboard. No "too many attempts" failure: with systemd's default of 3 tries, the boot falls to an emergency shell for a locked root account ("Cannot open access to console, the root account is locked"), which a non-technical user can't get out of.
 - **No timeout:** `timeout=` stays 0. **Needs a test (PW-B2):** leave the prompt for 10 minutes. If a device job times out, add `systemd.default_device_timeout_sec=infinity` to the command line. That's acceptable because `/boot` and the ESP are on the same stick and present whenever the prompt is.
-- **Prompt text:** rename GPT partition 4 from "Flint root" to "**Flint**" in `build.sh` (and in Back up Flint's partitioning). systemd's English prompt then reads "Please enter passphrase for disk Flint (luks-<UUID>):": systemd appends the mapping name when it differs (W0.2). The Flint Plymouth theme therefore doesn't draw systemd's sentence; it shows its own translatable label ("Type your password to start Flint") above the box (task W1.8). Nothing reads partition names, so the rename is safe (audit 4 L4).
+- **Prompt text:** rename GPT partition 4 from "Flint root" to "**Flint**" in `build.sh` (and in Back up Flint's partitioning). systemd's English prompt then reads "Please enter passphrase for disk Flint (luks-<UUID>):": systemd appends the mapping name when it differs (W0.2). Plymouth's two-step theme, which Flint uses, always draws systemd's sentence (W1.8); a theme with its own label would need Plymouth's script plugin and would lose the layout indicator. So the label the user sees is systemd's sentence, and the partition rename is what makes it name Flint. The rename is task W2.6's (the factory image layout). Nothing reads partition names, so the rename is safe (audit 4 L4).
 - **Proven (W0.2 Q2):** `tries=0` asked 11 times for 10 wrong passwords, and an untouched prompt waited 7½ minutes without restarting (dracut pauses its `rd.retry` countdown while a password request is pending). Debian's default (3 tries, no `rd.shell=0 rd.emergency=reboot`) ends at "root account is locked", a dead end: hence C5.
 
 ### 11.2 Hints under the password box
@@ -730,7 +733,7 @@ done
 
 What the hints leave readable on the unencrypted `/boot`: the language, the layout and whether a recovery key exists. Audit 1 I2 already accepts the keymap; the rest says nothing about the data.
 
-**Proven (W0.2 Q2):** `display-message` text shows under the box, and request numbers match typed attempts (the cached-password retry creates no new request). **Caveat (W0.2 Q1 item 6):** in 3 of 13 graphical boots Plymouth drew its plain text prompt instead of the theme, with no indicator and no hints. Hints are a help, never the only way forward.
+**Proven (W0.2 Q2):** `display-message` text shows under the box, and request numbers match typed attempts (the cached-password retry creates no new request). **Caveat (W0.2 Q1 item 6, W1.8):** Plymouth sometimes draws its plain text prompt instead of the theme, with no indicator and no hints (W0.2: 3 of 13 boots; W1.8: 2 of 35 BIOS boots, 0 of 20 Secure Boot boots; decision D9). Hints are a help, never the only way forward.
 
 ---
 
@@ -936,8 +939,9 @@ Design:
 ### 18.3 Plymouth theme (`flint-theme`)
 
 - `update-boot-splash`: copy `/usr/share/plymouth/themes/spinner/keyboard.png` and `keymap-render.png` into `/usr/share/plymouth/themes/flint/` before computing the fingerprint. Copies, not symlinks, because `plymouth-populate-initrd` may not follow them. They must match the installed Plymouth's keymap table, so add a dpkg trigger: `interest-noawait /usr/share/plymouth/themes/spinner` in `packages/flint-theme/triggers`, handled in `postinst` (`triggered`) by re-running `update-boot-splash`.
-- `flint.plymouth`: no change needed for the indicator. Check its position in PW-P1 and adjust `DialogVerticalAlignment` if it overlaps the mark. The theme shows its own label instead of systemd's prompt sentence (§11.1).
-- Owner of this subsection: task **W1.8** (Plymouth), which also investigates the text-prompt fallback (W0.2 Q1 item 6).
+- `flint.plymouth`: no change needed for the indicator. Check its position in PW-P1 and adjust `DialogVerticalAlignment` if it overlaps the mark. The label is systemd's prompt sentence, naming the disk "Flint" once W2.6
+renames partition 4 (§11.1; the two-step theme can't draw its own).
+- Owner of this subsection: task **W1.8** (Plymouth), done 2026-12-11: indicator, outline, the SDDM wait for the splash (decision D9), check 33; the text-prompt race stays open (W0.2 Q1 item 6).
 - `/etc/xdg/kscreenlockerrc`: add the `[Daemon]` group (§14.1).
 
 ### 18.4 New package `flint-unlock` (system side)

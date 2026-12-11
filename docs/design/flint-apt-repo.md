@@ -350,35 +350,27 @@ so their packages have exactly the published versions.
 
 Files in `overlay/` belong to no package, so the Update button can't fix
 them, and a package that later ships the same path silently takes it over.
-These should move into packages (not done now). When moving one, delete the
-overlay copy in the same commit.
+When moving one, delete the overlay copy in the same commit.
+
+**Moved by W1.3 into `flint-apps`** (done 2026-12-11): `/etc/xdg/mimeapps.list`;
+the wallet helper `/usr/lib/flint/kwallet-unlock` and its autostart entry;
+`/etc/brave/policies/managed/flint.json` (a conffile: Brave reads only this
+folder); the Brave notes, now `/usr/share/doc/flint-apps/README.brave`;
+`/etc/flatpak/remotes.d/flathub.flatpakrepo` (Flathub's key expires
+2027-06-14: the package can deliver the renewed key, but its `postinst` must
+also run `flatpak remote-modify --gpg-import`); the new-user files under
+`/etc/skel/.config/BraveSoftware/Brave-Origin/` and `/etc/skel/.config/vlc/`;
+LibreOffice's `flint.xcd`; the Proton VPN split-tunnelling drop-in, now under
+`/usr/lib/systemd/system/`; and `/etc/xdg/discoverrc`. The bootstrap hook
+(`hooks/bootstrap/vendor-apps.sh`) runs the helpers in build step 1, before
+any Flint package is installed, so it reads them from the package's folder
+in the source tree.
+
+**Still in `overlay/`:**
 
 | Overlay file | Recommended package | Notes |
 |---|---|---|
-| `etc/xdg/mimeapps.list` | `flint-apps` (new) | Brave for web links, Okular for PDFs |
-| `etc/xdg/autostart/flint-kwallet-unlock.desktop` | `flint-apps` | silent wallet unlock at login |
-| `usr/libexec/flint/kwallet-unlock` | `flint-apps` | moves to `/usr/lib/flint/kwallet-unlock` |
-| `etc/brave/policies/managed/flint.json` | `flint-apps` | Brave reads only this folder, so it stays in `/etc` (conffile) |
-| `etc/brave/policies/README.flint` | `flint-apps` | becomes `/usr/share/doc/flint-apps/` text |
-| `etc/flatpak/remotes.d/flathub.flatpakrepo` | `flint-apps` | Flathub's key expires 2027-06-14: a package can deliver the renewed key, but its `postinst` must also run `flatpak remote-modify --gpg-import` (changing the file alone doesn't update the remote) |
-| `etc/skel/.config/BraveSoftware/Brave-Browser/First Run` | `flint-apps` | only affects new users |
-| `etc/skel/.config/vlc/vlcrc` | `flint-apps` | only affects new users |
-| `usr/lib/libreoffice/share/registry/flint.xcd` | `flint-apps` | already under `/usr` |
-| `etc/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf` | `flint-apps` | move to `/usr/lib/systemd/system/…service.d/` (vendor place; `/etc/systemd` is the admin's) |
 | `etc/xdg/PlasmaDiscoverUpdates` | `flint-desktop` | update notifier behaviour |
-| `etc/apt/apt.conf.d/10-flint-recommends` | `flint-system` (new) | with the conffile setting above |
+| `etc/apt/apt.conf.d/10-flint-recommends` | `flint-system` | with the conffile setting above |
 | `etc/default/grub.d/10-flint.cfg` | `flint-hostguard` if it covers "never scan host disks", else `flint-system` | needs `update-grub` outside a chroot after changes |
 | `etc/dracut.conf.d/10-flint.conf` | `flint-system` | needs an initramfs rebuild after changes, like `flint-theme` |
-
-Written by hooks rather than overlay, same idea: the polkit rule
-`/etc/polkit-1/rules.d/50-flint-updates.rules` (`hooks/60-apps.sh`) can go to
-`/usr/share/polkit-1/rules.d/` in `flint-apps` or `flint-system`, which also
-ends its file-mode workaround; the `org.freedesktop.secrets` D-Bus override
-and its `dpkg-divert` fit `flint-apps` (`dpkg-divert --package flint-apps`
-in its `preinst`); and `config/apt/flint.pref` (the "never install" list)
-fits `flint-system`.
-
-Stay in `overlay/` or `build.sh` on purpose: `etc/dracut.conf.d/90-flint-factory-key.conf`
-(per stick, the wizard deletes it), `etc/sddm.conf.d/zz-flint-dev-autologin.conf`
-(development images only), and the per-stick files `build.sh` writes
-(`fstab`, `grub.d/20-flint-root.cfg`).
