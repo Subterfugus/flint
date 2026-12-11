@@ -570,7 +570,7 @@ password from the keyring, with no second prompt.
 | the same read from a unit **without** `KeyringMode=shared` (the test agent) | EACCES, as expected |
 | S3 resume (`reencrypt --resume-only`) and S2-again, run with `systemd-run -p KeyringMode=shared` | `pw-from=keyring` in every run; no prompt needed |
 
-**Verdict: CONFIRMED.** (Times on a throttled stick: see item 2.)
+**Verdict: CONFIRMED.** (Times on slow sticks: see "Extra A" below.)
 
 Notes for the design:
 
@@ -579,3 +579,62 @@ Notes for the design:
   `keyctl(KEYCTL_SEARCH/READ)` syscall), which avoids a package if wanted.
 - HO §4.3 P2 already says the helper must not unlink the entry (decisions
   C13); this test never unlinked it.
+
+## Extra A: the keyring read on a slow stick (`t-slowboot.sh`)
+
+**Why.** P2 relies on systemd-cryptsetup's keyring cache, which lives 150 s
+after the last typed attempt. On a slow stick, the time from the unlock to
+the moment the setup helper reads the cache grows. If it passed 150 s, every
+first start after an interruption would ask for the password twice (P2's
+fallback), and an automatic resume (item 1, round 2) would wait for the user.
+
+**Setup.** `t-slowboot.sh NAME PROFILE` boots an overlay of `base.img`
+(release command line) with the stick throttled **from power-on**, including
+the profile's stalls (`hctl.py stalls`), types the password once, and reads
+from the guest: when systemd-cryptsetup finished, when `hx-keyring.service`
+(`KeyringMode=shared`, `After=local-fs.target`) read the cache, when
+`multi-user.target`, `graphical.target` and the first session were reached.
+These three runs used the **first, harsher flash model** (see item 2: every
+write under 1 MiB charged as a random write), so they are an upper bound.
+
+| Profile | Unlocked at (s after power-on)¹ | Keyring read | First session | Read, s after unlock | Session, s after unlock |
+|---|---|---|---|---|---|
+| flash-good | 34.7 | 44.4 | 48.5 | 9.7 | 13.8 |
+| flash-cheap | 35.6 | 59.5 | 65.1 | 23.9 | 29.5 |
+| flash-cheap-usb2 | 35.3 | 76.0 | 89.8 | 40.7 | 54.5 |
+
+¹ Dominated by when the harness typed (it waits 40 s); the useful numbers are
+the two right-hand columns.
+
+The cache held one entry that opened the user's slot in all three runs; the
+remaining lifetime at the read was over a minute in every case.
+
+**Verdict: CONFIRMED, with margin.** Even on the slowest stick the read comes
+55 s (session) after the unlock, under 40 % of the 150 s lifetime. The design
+should still read the cache as early as possible: `flint-setupd` reads it once
+when it starts at boot (P1), not when the wizard first asks for it, because
+the wizard starts after the session and a resumed S2 slows everything (item
+2).
+
+## Extra B: a password typed at the prompt that does not unlock (`t-flake.sh`)
+
+**Why.** In earlier rounds some restarts sat at the Plymouth prompt after the
+harness had typed the password. If Plymouth or systemd-cryptsetup lost a
+correctly typed password, users would see it too.
+
+**Setup.** `t-flake.sh fl base.img 8`: 8 boots of a fresh overlay, a
+screenshot 14 s after power-on (just before typing), one typing, and on a
+failure a screenshot, Escape, and up to two more typings.
+
+**Result.** 7 of 8 unlocked on the first typing. Boot 3 did not: its
+screenshot at the moment of typing (`flake-fl-3-prompt.png`) still shows GRUB
+"Loading initial ramdisk …", so the keys were sent before the prompt existed
+and went nowhere; the next screenshot shows the prompt with an empty box, and
+one more typing unlocked it. The host was heavily loaded at the time (load
+average 14–17, four VMs of two agents).
+
+**Verdict: no product fault found.** Every miss seen is keys typed before the
+prompt was drawn, which a person doesn't do. The harness now checks for the
+agent before each retype (round 2) and the scripts retry a lost first boot.
+Keys typed into Plymouth *while* it starts are not buffered; that is
+Plymouth's behaviour and needs no design change.
