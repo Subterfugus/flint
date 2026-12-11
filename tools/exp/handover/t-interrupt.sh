@@ -95,7 +95,15 @@ if [ "$METHOD" = reboot ]; then
     SER=$EXP/vm/$N-serial.log; b0=$(grep -c "BdsDxe: starting" "$SER" 2>/dev/null)
     ts=$(date +%s); while "$HCTL" "$N" agent 1 >/dev/null 2>&1; do sleep 1; done
     ag=$(( $(date +%s) - ts ))
-    while [ "$(grep -c "BdsDxe: starting" "$SER" 2>/dev/null)" -le "$b0" ] && [ $(( $(date +%s) - ts )) -lt 300 ]; do sleep 1; done
+    shot=0
+    while [ "$(grep -c "BdsDxe: starting" "$SER" 2>/dev/null)" -le "$b0" ] && [ $(( $(date +%s) - ts )) -lt "${REBOOT_WAIT:-300}" ]; do
+        if [ $shot = 0 ] && [ $(( $(date +%s) - ts )) -ge 90 ]; then   # still shutting down: show the console
+            shot=1; "$HCTL" "$N" screenshot "$SHOTS/int-$N-shutdown-90s.png" >/dev/null 2>&1
+            "$HCTL" "$N" qmp human-monitor-command '{"command-line":"sendkey esc"}' >/dev/null 2>&1; sleep 3
+            "$HCTL" "$N" screenshot "$SHOTS/int-$N-shutdown-90s-text.png" >/dev/null 2>&1
+        fi
+        sleep 1
+    done
     gone="rebooting, agent gone after ${ag}s, firmware restarted after $(( $(date +%s) - ts ))s; stopped there"
     vm_kill "$N"; METHOD=reboot-done
 else

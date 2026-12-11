@@ -331,7 +331,7 @@ is automatic; the harness only waits for `S3-AUTO END` and then runs
 | 13 | `end#1` kill | 1st header-area write after the 100 % line | stranded | 27 s, finisher | S3: reencrypted | clean |
 | 14 | `end#2` kill | 2nd | stranded | 29 s, finisher | S3: reencrypted | clean |
 | 15 | `p99.9` pull, journal | 100 % (322 s) | stranded | 27 s, finisher | S3: reencrypted | clean |
-| 16 | JOB2_REBOOT |
+| 16 | `p50` reboot (`systemctl reboot`) | 40.8 s, 33 % (mid-hotzone) | in progress (5 segments) | **the shutdown had not reached the firmware after 300 s**; the harness then cut power. On the restart the **first correct password was refused** (`LUKS2 reencryption recovery failed … Passphrase incorrect?`), the second opened it (66 s) | `--resume-only`, 39 s | clean |
 
 ¹ The harness retyped (QMP stalls, see harness notes); one password was
 enough once the keys arrived.
