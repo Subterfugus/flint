@@ -1,6 +1,6 @@
 # Helpers for the boot tests. Source after env.sh.
 . "$EXP/layouts.sh"
-DISK=${DISK:-$WORK/prep.qcow2}
+DISK=${DISK:-$WORK/prep2.qcow2}   # prep.qcow2 + install-tests.sh (see README)
 
 # vm_start MODE [MEMORY_MB]: fresh throwaway overlay on the prepared disk; boots
 # the saved default (flint-setup: factory key, no prompt) and waits for the agent.

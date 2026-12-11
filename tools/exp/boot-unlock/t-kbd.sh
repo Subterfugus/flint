@@ -21,3 +21,4 @@ for c in "$@"; do
     kb=$(grun $M 'journalctl -b -o cat --no-pager -t flint-boot-keyboard | head -1')
     kv "kbd $M $E layout=$L: $res; prompt received: '$got' (want '$(eval echo "\$PW_$L")'); $kb"
 done
+vmquit $M

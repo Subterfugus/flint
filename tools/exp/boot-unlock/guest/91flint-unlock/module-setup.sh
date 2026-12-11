@@ -21,5 +21,6 @@ install() {
     inst_simple "$moddir/flint-boot-keyboard.service" "$systemdsystemunitdir/flint-boot-keyboard.service"
     inst_simple "$moddir/flint-boot-hints.service"    "$systemdsystemunitdir/flint-boot-hints.service"
     inst_simple "$moddir/flint-exp-probe.service"     "$systemdsystemunitdir/flint-exp-probe.service"
+    [[ ${FLINT_EXP_NO_FAILURE_DROPIN:-} ]] || inst_simple "$moddir/flint-cryptsetup-failure.conf" "$systemdsystemunitdir/systemd-cryptsetup@.service.d/flint-failure.conf"
     $SYSTEMCTL -q --root "$initdir" enable flint-boot-keyboard.service flint-boot-hints.service flint-exp-probe.service
 }
