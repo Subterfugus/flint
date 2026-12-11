@@ -9,6 +9,10 @@
 #                  English variants (en_GB...) always get Name=.
 #   Keywords=      extra search words, usually what Windows calls it. The old
 #                  name is added by itself.
+#   Comment=       optional: the line under the name in the Start menu, for
+#   Comment[LANG]= apps whose own line says something like "KDE Text
+#                  Editor". Languages not listed here then get the English
+#                  Comment= instead of the app's own.
 #
 # Brand names (Brave, LibreOffice, VLC, Signal, Element, Proton) are kept, so
 # they are not in this list. To change a name, edit this file in the Flint
@@ -183,6 +187,23 @@ Name[zh_TW]=壓縮檔管理員
 Name=Text Editor
 Fallback=GenericName
 Keywords=Notepad;Text;Editor;
+Comment=Write and edit plain text files
+Comment[de]=Einfache Textdateien schreiben und bearbeiten
+Comment[fr]=Écrire et modifier des fichiers texte
+Comment[es]=Escribir y editar archivos de texto
+Comment[it]=Scrivi e modifica file di testo
+Comment[pt]=Escrever e editar ficheiros de texto
+Comment[pt_BR]=Escrever e editar arquivos de texto
+Comment[nl]=Tekstbestanden schrijven en bewerken
+Comment[pl]=Pisz i edytuj pliki tekstowe
+Comment[sv]=Skriv och redigera textfiler
+Comment[ru]=Создание и правка текстовых файлов
+Comment[uk]=Створення й редагування текстових файлів
+Comment[tr]=Metin dosyaları yazın ve düzenleyin
+Comment[ja]=テキスト ファイルの作成と編集
+Comment[ko]=텍스트 파일 작성 및 편집
+Comment[zh_CN]=编写和编辑纯文本文件
+Comment[zh_TW]=撰寫及編輯純文字檔案
 Name[de]=Texteditor
 Name[fr]=Éditeur de texte
 Name[es]=Editor de texto

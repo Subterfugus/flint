@@ -5,7 +5,7 @@
 Type=Application
 Name=Help
 GenericName=Getting started with Flint
-Comment=How to use Flint: files, apps, updates, Wi-Fi, backups and what to do when stuck
+Comment=How to use Flint: files, apps, updates, Wi-Fi and what to do when stuck
 Icon=help-browser
 Exec=kde-open /usr/share/flint/help/index.html
 Terminal=false

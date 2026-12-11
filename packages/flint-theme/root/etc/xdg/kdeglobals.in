@@ -81,6 +81,27 @@ kcm_kamera=false
 # KDE Wallet: Flint unlocks the password wallet by itself (its manager app is
 # hidden from the Start menu for the same reason).
 kcm_kwallet5=false
+# Info Center's hardware pages (decision K2 hides Info Center itself). Without
+# these lines they still turn up in Start-menu search ("format" finds
+# "OpenGL", "Vulkan", "X-Server"...). About this System and Energy stay.
+kcm_audio_information=false
+kcm_block_devices=false
+kcm_cpu=false
+kcm_edid=false
+kcm_egl=false
+kcm_firmware_security=false
+kcm_glx=false
+kcm_interrupts=false
+kcm_kwinsupportinfo=false
+kcm_memory=false
+kcm_network=false
+kcm_opencl=false
+kcm_pci=false
+kcm_samba=false
+kcm_usb=false
+kcm_vulkan=false
+kcm_wayland=false
+kcm_xserver=false
 
 # ---- Actions taken away (decisions K1, K7) -------------------------------------
 [KDE Action Restrictions]
@@ -92,3 +113,7 @@ action/start_new_session=false
 action/open_terminal=false
 action/open_terminal_here=false
 action/show_terminal_panel=false
+# "Get New..." buttons (wallpapers, icons, cursors, fonts, sounds): they
+# download add-ons from KDE's store, written by anyone and never reviewed by
+# Flint or Debian. Apps come from the App Store instead.
+ghns=false

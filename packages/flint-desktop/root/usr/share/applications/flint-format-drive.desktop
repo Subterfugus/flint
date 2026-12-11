@@ -1,0 +1,16 @@
+[Desktop Entry]
+# Start > System > Format drive (decision K5): the same helper as Files'
+# right-click "Format drive..." and the tray's device pop-up. Started from
+# here it asks which USB drive or SD card to format (only those are offered,
+# never Flint's own stick or the PC's disks). It is here because searching
+# the Start menu for "format" is what a Windows user tries, and because KDE
+# can't add the entry to the drives in Files' sidebar.
+Type=Application
+Name=Format drive
+GenericName=Erase a USB drive or SD card
+Comment=Erase a USB drive or SD card and prepare it for use on Windows, Mac or a TV
+Icon=drive-removable-media
+Exec=/usr/lib/flint/format-drive
+Terminal=false
+Categories=System;
+Keywords=Format;Erase;Wipe;USB;USB drive;USB stick;Flash drive;SD card;Memory card;exFAT;FAT32;Drive;

@@ -123,6 +123,14 @@ def rename(lines, spec):
                    for m in [LOCALIZED.match(k + "=" + v)] if m and m.group(1) == "Name"}
     generic = entry_values(lines, "GenericName")
     use_generic = spec.get("Fallback") == "GenericName"
+    # The line under the name in the Start menu. Usually the app's own; with
+    # Comment= in the table (an app whose own says "KDE Text Editor"), the
+    # table's, in the languages it has. Other languages fall back to the
+    # table's English line rather than keep a translation naming KDE.
+    comment = spec.get("Comment")
+    table_comments = {m.group(2): m.group(3) for k, v in spec.items()
+                      for m in [LOCALIZED.match(k + "=" + v)] if m and m.group(1) == "Comment"}
+    seen_comments = set()
 
     def name_for(lang, own):
         if lang in table_langs:
@@ -140,6 +148,12 @@ def rename(lines, spec):
         for lang, value in table_langs.items():
             if lang not in seen_langs:
                 out.append(f"Name[{lang}]={value}\n")
+        if comment is not None:
+            if "" not in seen_comments:
+                out.append(f"Comment={comment}\n")
+            for lang, value in table_comments.items():
+                if lang not in seen_comments:
+                    out.append(f"Comment[{lang}]={value}\n")
         if not had_keywords:
             out.append(f"Keywords={keywords(old, extra)}\n")
 
@@ -159,6 +173,19 @@ def rename(lines, spec):
             if m and m.group(1) == "Name":
                 seen_langs.add(m.group(2))
                 out.append(f"Name[{m.group(2)}]={name_for(m.group(2), m.group(3))}\n")
+                continue
+            if comment is not None and bare.startswith("Comment="):
+                seen_comments.add("")
+                out.append(f"Comment={comment}\n")
+                continue
+            if comment is not None and m and m.group(1) == "Comment":
+                lang = m.group(2)
+                if lang in table_comments:
+                    seen_comments.add(lang)
+                    out.append(f"Comment[{lang}]={table_comments[lang]}\n")
+                elif lang.startswith("en"):
+                    out.append(f"Comment[{lang}]={comment}\n")
+                # Other languages: dropped, so the English line shows.
                 continue
             if bare.startswith("Keywords="):
                 had_keywords = True

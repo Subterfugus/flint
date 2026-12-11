@@ -5,3 +5,6 @@
 [Show]
 # "Run In Konsole" on programs: no terminal in Files' menus (decision K1).
 runInKonsole=false
+# "Activities" (link a file to a KDE Activity): Activities are switched off in
+# Settings (decision K3), so the entry would only show KDE jargon.
+kactivitymanagerd_fileitem_linking_plugin=false
