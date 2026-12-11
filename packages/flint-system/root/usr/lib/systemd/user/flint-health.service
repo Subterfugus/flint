@@ -7,3 +7,6 @@ Description=Flint: notices about the stick, backups, updates and the clock
 Type=oneshot
 ExecStart=/usr/lib/flint/flint-health
 Nice=10
+# Runs every 2 minutes: keep its routine start/finish lines out of the
+# journal on the stick (fewer writes). Errors are still logged.
+LogLevelMax=notice

@@ -379,14 +379,9 @@ def gather():
                          for p in glob.glob("/sys/bus/usb/devices/usb*/speed"))
     f["zone"] = zone_now()
     f["zone_offset"] = time.localtime().tm_gmtoff
-    synced = ""
-    try:
-        synced = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized",
-                                 "--value"], capture_output=True, text=True,
-                                timeout=10).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    f["ntp_synced"] = synced == "yes"
+    # timesyncd creates this file once the clock is set from the network.
+    # (Asking timedated instead would start that service every 2 minutes.)
+    f["ntp_synced"] = os.path.exists("/run/systemd/timesync/synchronized")
     rtc = read("/sys/class/rtc/rtc0/since_epoch")
     f["rtc_offset"] = (int(rtc) - f["now"]) if rtc and rtc.isdigit() else None
     f["dmi"] = None  # computed from salt in decide()

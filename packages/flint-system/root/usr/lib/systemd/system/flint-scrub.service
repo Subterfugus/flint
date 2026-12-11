@@ -16,4 +16,6 @@ ExecStart=/usr/lib/flint/stick-check
 ExecStop=-/usr/bin/btrfs scrub cancel /
 TimeoutStopSec=20
 Nice=19
+# Runs every hour: keep routine lines out of the journal on the stick.
+LogLevelMax=notice
 IOSchedulingClass=idle
