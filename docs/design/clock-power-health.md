@@ -255,8 +255,9 @@ and never asks again for it.
   when the kernel has `CONFIG_USB_DEFAULT_PERSIST` (`drivers/usb/core/quirks.c`
   line 716–718). **Needs a test:** `cat /sys/bus/usb/devices/*/power/persist`
   shows `1` for the stick. If the stick did not come back, its block device is
-  removed and `flint-unplugd` powers off (§8). Unsaved work is lost; saved files
-  are safe.
+  removed and `flint-unplugd` powers off (§8). Unsaved work is lost; files
+  saved before sleep are normally kept (the kernel syncs first; a cheap stick
+  can still lose them, so no guarantee is made).
 - **Swapping sticks during sleep.** The persist doc warns that a *different*
   stick of the same model in the same port may be taken for the original
   (*"manufacturers frequently omit serial numbers"*), with *"data corruption"*.
@@ -390,7 +391,7 @@ constantly (browser databases) already use `fsync`.
 | Free space | `statvfs` (`df`) | Good; btrfs includes unallocated space | **Yes** |
 | Backup age | Back up Flint's state file (H4) | Exact | **Yes** |
 | SMART | `smartctl` | Almost no USB sticks implement it; smartmontools is to be removed (audit 3) | No |
-| Kernel I/O errors and USB resets in the log | journal | Noisy: resets happen on healthy sticks and hubs | No (errors that matter show up in the btrfs counters) |
+| Kernel I/O errors and USB resets in the log | journal | Noisy: resets happen on healthy sticks and hubs | **Yes, rate-limited (changed after the gap analysis):** resets of the root stick's own USB device are counted (`usb <port>: reset` lines matched to the port `flint-unplugd` watches). More than 5 in 10 minutes, twice in a week, posts H-9. Treated as link trouble (port, hub, cable), not a failing stick |
 | Write speed | timing | Varies with port, host and temperature | No |
 | Fake capacity | read-back probe | Exact, but it's a one-time check | Belongs to grow and USB Creator (M6) |
 
@@ -459,7 +460,8 @@ says "Copy your important files to another drive now."
 | H-5 ⚠ | Emergency space released | **Flint has used its emergency space so you can keep working.** Free up at least 3 GB, and Flint will set it aside again. | Open Files | Once per release |
 | H-6 | No backup ever, and Flint used on 3 different days | **You haven't backed up Flint yet.** If this stick is lost or breaks, everything on it is gone. Back up to a second USB stick? | Back up now · Remind me in a week | Weekly at most |
 | H-7 | Last successful backup ≥ 14 days old | **Your last backup was 15 days ago.** Back up Flint to your spare stick? | Back up now · Remind me in a week | Weekly at most |
-| H-8 | The previous session ended without a shutdown (§8.4) | **Flint wasn't shut down properly last time** (the stick was removed or the power went off). Files saved more than about 30 seconds before that are safe; anything unsaved is lost. Next time, use Start → Power → Shut down. | OK | First 3 times ever (decision 8) |
+| H-8 | The previous session ended without a shutdown (§8.4) | **Flint wasn't shut down properly last time** (the stick was removed or the power went off). Anything unsaved, or saved in the last half minute or so, may be lost. Next time, use Start → Power → Shut down. | OK | First 3 times ever (decision 8). *Changed after the gap analysis:* no "files are safe" promise; a written save, a filesystem commit and a flush the stick really honours are different things |
+| H-9 | The root stick's USB connection reset more than 5 times in 10 minutes, on two days within a week | **Your Flint stick keeps losing its connection.** Try a different USB port, ideally one on the computer itself rather than a hub or front panel. If it keeps happening, back up Flint. | Back up now | Once a week at most |
 
 The baseline for the counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of
@@ -970,8 +972,8 @@ last time…" (first three times only).
   locked on wake. Hibernation is off (`AllowHibernation=no`, `noresume`), and
   `systemd-hibernate-clear.service` is masked so a host Linux's hibernation
   record in NVRAM is never touched. The disk key stays in RAM while asleep. If
-  the stick is gone on wake, Flint powers off; saved files are safe because the
-  kernel syncs before sleeping. Long jobs block idle sleep, not lid sleep.
+  the stick is gone on wake, Flint powers off; files saved before sleep are
+  normally kept because the kernel syncs before sleeping. Long jobs block idle sleep, not lid sleep.
 - **Time zone:** chosen in the setup wizard (preselected from the language's
   country). A one-off hint appears when a PC's own clock shows a different zone.
 - **Stick health:** a monthly scrub (on mains power, throttled) and the btrfs
@@ -1034,3 +1036,25 @@ the `/etc/xdg` files (CK-W2, CK-S1); `LockOnResume` default (CK-S2);
 `DiskCacheDir` with `${user_name}` on Linux (CK-W1); USB-persist enabled in
 Debian's kernel (R-2); oomd's choice of victim (CK-M1); whether a given stick
 model survives pulls (R-3).
+
+---
+
+## Changed after the gap analysis (2026-12-11)
+
+- **No time-bound "your saves are safe" promise** (H-8 reworded, §2 sleep
+  wording): durability depends on the stick honouring flushes, which cheap
+  sticks may not. Stick qualification (task W5.2) measures it per model.
+- **USB link resets** of the root stick are now watched, rate-limited (H-9),
+  in `flint-health` (task W1.2). Test CK-H6: `usbreset` the stick's device 6
+  times within 10 minutes on two simulated days → H-9 once; resets of another
+  USB device → nothing.
+- **Discard (TRIM):** kept on (`discard` through LUKS, btrfs `discard=async`,
+  the kernel default). The leak (which blocks are in use) is already accepted
+  in SPEC. Stick qualification checks each recommended model for discard
+  problems; a model that misbehaves goes on a `discard`-off quirk list in
+  `flint-system` rather than turning TRIM off for everyone.
+- **LUKS 4 KiB sectors stay.** cryptsetup warns that a sector size above the
+  stick's hardware sector can tear on power loss. btrfs never overwrites data
+  in place (copy-on-write) and checks every block, so a torn block shows up
+  as a checksum error instead of silent damage; the superblock has copies.
+  The 50-pull qualification (W5.2) checks this on real sticks.

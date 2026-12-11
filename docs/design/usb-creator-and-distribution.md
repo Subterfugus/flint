@@ -498,9 +498,14 @@ These slot into the C1 "secure first, then set up the user" redesign in
 > - **Every time after:** the Flint logo appears and asks for your password.
 >
 > **If something goes wrong**
-> - **"Secure Boot violation" or a red security message:** don't switch Secure Boot
->   off. Write down the message and ask for help. Flint is built to work *with*
->   Secure Boot on.
+> - **"Secure Boot violation" or a red security message:** start Flint on another
+>   computer and install updates, or start from your spare stick. Only on your
+>   own PC, and only with its BitLocker recovery key at hand (see below), turn
+>   Secure Boot off for one start and back on afterwards.
+> - **The Flint logo appears, then the screen goes black:** restart, and in the
+>   menu that appears for a few seconds choose **"Flint with basic graphics"**.
+> - **The keyboard does nothing at the password box** (some tablets and
+>   Surface covers): plug in a USB keyboard.
 > - **The computer starts Windows instead:** you missed the key. Restart and try
 >   again, or use Way 1.
 > - **The stick isn't in the list:** try another port, ideally on the computer's
@@ -692,3 +697,40 @@ docs/design/             # design notes such as usb-creator-and-distribution.md
 - [S32] Tom's Hardware, BIOS keys by manufacturer: https://www.tomshardware.com/reviews/bios-keys-to-access-your-firmware,5732.html
 - [S33] Booting from USB via Advanced startup "Use a device": https://pureinfotech.com/boot-pc-from-usb-windows-11/ ; https://www.tomshardware.com/software/windows/when-and-why-to-use-windows-advanced-startup
 - [S34] Microsoft, BitLocker recovery known issues (PCR 7/11, suspend before changes): https://learn.microsoft.com/en-us/troubleshoot/windows-client/windows-security/bitlocker-recovery-known-issues
+
+---
+
+## Changed after the gap analysis (2026-12-11)
+
+Decisions M6 (extended), N7, N8. Task W4.2 owns all of it.
+
+1. **The guide and card name four different symptoms with different steps:**
+   the stick isn't in the boot menu (port, hub, "USB boot" setting); "Security
+   Violation" (update elsewhere or use the spare; Secure Boot off only as the
+   last resort, with the BitLocker warning); the PC opens Windows instead
+   (missed the key, or use Windows' "Use a device"); the screen goes black
+   after the Flint logo (basic graphics). Plus the USB-keyboard tip.
+2. **Before the first start on any PC:** "If the PC uses BitLocker, have its
+   recovery key on another device (phone, paper). Use the one-time boot menu;
+   never change the PC's permanent start-up order." (Verified: Microsoft lists
+   boot-order changes on TPM 1.2 PCs and Secure Boot changes as recovery
+   triggers, [recovery overview](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/recovery-overview).)
+3. **Trust and loss, on the card (off the stick):** "Use Flint on computers you
+   trust. If someone may have tampered with your stick, don't type your
+   password into it: start from your spare. If you lose your stick: remove it
+   from Signal's linked devices on your phone, sign out of other sessions in
+   Proton's settings, and make a new spare from your remaining one."
+4. **Which PCs:** Apple silicon Macs, ARM Windows laptops, Chromebooks with
+   stock firmware and 32-bit-UEFI tablets **cannot** start Flint; Intel Macs
+   without T2 are model-dependent (hold ⌥ at start); T2 Macs are unsupported.
+   A list of PCs actually tested (from task W5.1) goes in
+   `docs/hardware-tested.md` and the guide links to it instead of promising
+   "most PCs".
+5. **Bill of materials (N8).** `tools/export-image.sh` writes
+   `flint-<version>.bom.tsv` next to the manifest: every installed package with
+   version, origin (Debian, Brave, Signal, Element, Proton, Flathub, Flint) and
+   licence field from its copyright file, and the manifest lists its SHA-256.
+   It is for the owner's records; images stay private (N3).
+6. **New test UC-10:** the guide and card are tried by someone new to Linux on
+   their own PC, without help: start, unlock, join Wi-Fi, print a page, make a
+   video call, restore a file from the spare the next day (task W5.4).

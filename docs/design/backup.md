@@ -1110,8 +1110,6 @@ stick if one can be bought, BK-15 on three real sticks.
 
 - Merging two used copies; browsing older generations; more than one generation
   per backup stick (two sticks in rotation cover the common case, decision 5).
-- A file-level "rescue my files" copy (rsync of `/home`, skipping unreadable
-  files) for a main stick that can no longer complete a `send`.
 - "Restore from backup stick" in the setup wizard of a fresh stick.
 - Backups to a hard drive or folder instead of a bootable stick.
 
@@ -1202,3 +1200,40 @@ kernel), BK-6 (generation stability), BK-16 (size estimate), BK-17
 `grub-install` accepts a `/dev/disk/by-diskseq/…` path as the install device
 (otherwise the helper passes the resolved `/dev/sdX` right after
 `assert_target`; covered by BK-1).
+
+---
+
+## Changed after W0.2 and the gap analysis (2026-12-11)
+
+Decisions F8 (changed), F12, N6 (changed). Tasks: W4.1 (main app), W4.4
+(rescue from the spare).
+
+1. **"Started from" status (F8).** A spare records its own first successful
+   start: when `flint-boot-ok` (`updates-and-recovery.md` §7.4) runs on a
+   stick whose `origin.json` says it is a spare, it writes `proven=<date>` to
+   `/var/lib/flint/spare-proven` on that spare. The next backup run reads it.
+   The main window shows each spare as **"Started OK on <date>"** or **"Not yet
+   tried: start your PC from it once"**. `flint-health` reminds once a month
+   while any spare is untried. Never forced.
+2. **Keep it apart.** The first-backup screen and Help say: "Keep your spare
+   somewhere else than your main stick, not in the same bag."
+3. **Lost spare.** Help: "A lost spare is protected by the password it had at
+   its last backup. If someone might know that password, make a new spare and
+   erase the lost one if you find it." (A changed password does not change an
+   old spare's key; decisions C10.)
+4. **Rescue from the spare** (`updates-and-recovery.md` §16.4; task W4.4).
+   Started from a spare, the app offers **"Check or repair another Flint
+   stick"**: check the other stick's start-up files against its own record;
+   repair its start-up files from inside its own system (chroot); and
+   **"Copy my files to this spare"**, a file-level copy of the other stick's
+   `/home` that skips unreadable files, for a main stick that can no longer
+   complete a `send` (moved here from §17 "Not in v1").
+5. **New tests:**
+   - BK-25: break the main stick's ESP (delete `EFI/BOOT`), start from the
+     spare, Repair → the main stick starts again.
+   - BK-26: delete the newest `initrd.img-*` and corrupt `grub.cfg` on the
+     main stick → Check reports both; Repair fixes both.
+   - BK-27: make 50 MiB of the main stick's `/home` unreadable (dm `error`
+     target) → "Copy my files" copies the rest and lists the files it skipped.
+   - BK-28: start from a spare once → the main stick's next backup shows
+     "Started OK on <date>".

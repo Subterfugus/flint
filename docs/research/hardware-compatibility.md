@@ -367,3 +367,25 @@ The RTX 4070 Ti Super is an **AD103** (Ada). Nouveau has run it on GSP firmware 
 - Blackwell display fixes for Linux 7.3: [Phoronix](https://phoronix.com/news/Nouveau-Blackwell-Display-Fixes).
 - NVIDIA 590 drops Maxwell/Pascal/Volta: [TechPowerUp, 2025-12-04](https://www.techpowerup.com/343612/nvidia-deprecates-geforce-gtx-900-series-maxwell-and-gtx-10-series-pascal-with-590-driver).
 - Ubuntu on the CA rotation: [Ubuntu Discourse](https://discourse.ubuntu.com/t/microsoft-uefi-ca-rotation-what-it-means-for-ubuntu-users-and-vendors/82652).
+
+---
+
+## Changed after the gap analysis (2026-12-11)
+
+- **Cannot start Flint at all (say so plainly):** Apple silicon Macs, ARM
+  Windows laptops (Flint is amd64), Chromebooks with their stock firmware, and
+  tablets with 32-bit UEFI on a 64-bit CPU (trixie dropped 32-bit UEFI Secure
+  Boot support on amd64, Debian bug #1074346; Flint's removable path is x64
+  only). Added to SPEC's non-goals.
+- **Model-dependent:** Intel Macs without T2 (start with ⌥; BCM4360 Wi-Fi
+  missing), Microsoft Surface (Type Cover at the password prompt must be
+  tested; a USB keyboard is the fallback the guide names).
+- **Tested list instead of a broad promise:** task W5.1 writes
+  `docs/hardware-tested.md` (model, year, firmware mode, what works, what
+  doesn't), and the guide links to it.
+- **W5.1 additions:** PW-K1, HO-5 and PW-C1 repeated on the slowest PC; the
+  password prompt with the laptop's own keyboard and a USB keyboard; HiDPI at
+  100/125/150/200 % on the internal and an external screen, including Element
+  under XWayland; dock and HDMI hot-plug and "Win+P"; reconnect after sleep;
+  BitLocker state checked in Windows before and after (UC-9); the Plymouth
+  text-prompt fallback watched with `plymouth.debug` (W0.2 Q1 item 6).
