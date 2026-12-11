@@ -1,9 +1,17 @@
 <!DOCTYPE html>
 <!--
-  Flint's Help page, "Getting started with Flint" (decisions K6, K8; from the
-  flint-desktop package). Opened by Start > Help and by the welcome tour.
-  One page, no internet needed, no scripts. The section ids (id="limits"...)
-  are checked by tools/test/checks/83-help-and-explainer.sh: keep them.
+  The template of Flint's Help page, "Getting started with Flint" (decisions
+  K6, K8; from the flint-desktop package). /usr/lib/flint/make-help turns it
+  into /usr/share/flint/help/index.html, which Start > Help and the welcome
+  tour open. One page, no internet needed, no scripts.
+
+  Parts marked <!-#-if:FEATURE-#-> ... <!-#-endif-#-> (written without the #)
+  appear only once the package bringing that feature is installed, and
+  <!-#-ifnot:FEATURE-#-> parts only until then; see make-help. Help must never
+  describe something this stick can't do.
+
+  The section ids (id="limits"...) are checked by
+  tools/test/checks/83-help-and-explainer.sh: keep them.
 -->
 <html lang="en">
 <head>
@@ -80,7 +88,7 @@
   <h2>On this page</h2>
   <ol>
     <li><a href="#stick">Your stick is your computer</a></li>
-    <li><a href="#password">One password</a></li>
+    <li><a href="#password"><!--if:password-->One password<!--endif--><!--ifnot:password-->Your password<!--endif--></a></li>
     <li><a href="#start-menu">Start menu and taskbar</a></li>
     <li><a href="#files">Your files</a></li>
     <li><a href="#format">Formatting a USB drive or SD card</a></li>
@@ -92,7 +100,7 @@
     <li><a href="#printers">Printers, scanners and Bluetooth</a></li>
     <li><a href="#shortcuts">Keyboard shortcuts you know</a></li>
     <li><a href="#sleep">Sleep or shut down?</a></li>
-    <li><a href="#spare">Backups and your spare stick</a></li>
+    <li><a href="#spare"><!--if:backup-->Backups and your spare stick<!--endif--><!--ifnot:backup-->Keeping copies of your files<!--endif--></a></li>
     <li><a href="#accounts">Your accounts</a></li>
     <li><a href="#privacy">Privacy</a></li>
     <li><a href="#limits">What Flint protects, and what it can't</a></li>
@@ -117,6 +125,7 @@
 </section>
 
 <section id="password">
+<!--if:password-->
   <h2>One password</h2>
   <p>The password you type when Flint starts is the same one that unlocks the
   screen and approves installing apps or changing settings.</p>
@@ -127,6 +136,16 @@
     stick in hand. If you made a <strong>recovery key</strong> during setup, keep it
     on paper, away from the stick: it is the only other way in.</li>
   </ul>
+<!--endif-->
+<!--ifnot:password-->
+  <h2>Your password</h2>
+  <p>Flint asks for your password when it starts, when you unlock the screen, and
+  before installing apps or changing important settings.</p>
+  <ul>
+    <li><strong>Nobody can recover a forgotten password</strong>, not even with the
+    stick in hand. Choose one you will remember.</li>
+  </ul>
+<!--endif-->
 </section>
 
 <section id="start-menu">
@@ -191,11 +210,13 @@
     <li>When the App Store's icon in the taskbar says updates are ready, click it,
     then <strong>Update All</strong>. That covers Flint, its apps, Proton Mail and
     Proton Pass.</li>
+<!--if:updates-->
     <li>Updates to Flint itself install the next time you restart. A screen says
     "Don't unplug"; it takes a minute or two.</li>
     <li>If something stops working after an update, choose <strong>Undo the last
     update</strong> in the Start menu (or in Flint's start-up menu, if Flint won't
     start).</li>
+<!--endif-->
   </ul>
 </section>
 
@@ -277,6 +298,7 @@
 </section>
 
 <section id="spare">
+<!--if:backup-->
   <h2>Backups and your spare stick</h2>
   <ul>
     <li><strong>Back up Flint</strong> (in the Start menu) copies everything onto a
@@ -288,6 +310,17 @@
     can't take both.</li>
     <li>Every now and then, start a computer from the spare to check that it works.</li>
   </ul>
+<!--endif-->
+<!--ifnot:backup-->
+  <h2>Keeping copies of your files</h2>
+  <p>A USB stick can be lost, stolen or simply stop working, and your files would
+  go with it. Copy the files that matter to another USB drive now and then, for
+  example every week: open <strong>Files</strong>, select them and drag them onto
+  the drive in the left column.</p>
+  <p>Keep that drive apart from the Flint stick, at home or with someone you
+  trust, never in the same bag. It isn't protected by Flint's password, so keep
+  it somewhere safe.</p>
+<!--endif-->
 </section>
 
 <section id="accounts">
@@ -326,7 +359,7 @@
   <h2>What Flint protects, and what it can't</h2>
   <div class="note">When Flint is shut down, its encryption protects your files from
   someone who finds the stick. Use it on computers you trust. If someone may have
-  altered the stick, leave it locked and use your spare. Flint leaves the
+  altered the stick, leave it locked<!--if:backup--> and use your spare<!--endif--><!--ifnot:backup--> and don't use it any more<!--endif-->. Flint leaves the
   computer's drives alone; the computer, its firmware and the network may still
   record that it was used.</div>
   <ul>
@@ -347,7 +380,7 @@
     <kbd>Esc</kbd>) as soon as it switches on, then choose the USB stick.</li>
     <li><strong>"Security Policy Violation"</strong> or a similar Secure Boot
     message: this computer has blocked an older version of Flint's start-up files.
-    Start Flint on another computer and update it, or start from your spare.
+    Start Flint on another computer and update it<!--if:backup-->, or start from your spare<!--endif-->.
     As a last resort, Secure Boot can be switched off in the computer's settings
     for one start, to update Flint.</li>
     <li><strong>Before changing any setting on a Windows computer</strong> (Secure
@@ -368,11 +401,20 @@
     to open Task Manager, select the app, and end it.</li>
     <li><strong>Something behaves oddly:</strong> restart (Start &gt; Restart). It
     fixes most things.</li>
+<!--if:updates-->
     <li><strong>It started after an update:</strong> choose <strong>Undo the last
     update</strong> in the Start menu.</li>
+<!--endif-->
+<!--if:backup-->
     <li><strong>Flint won't start at all, or the stick is lost or broken:</strong>
-    start from your spare stick. It has your files up to your last backup, and it
-    can check and repair the main stick.</li>
+    start from your spare stick. It has your files up to your last backup<!--endif--><!--if:rescue-->,
+    and it can check and repair the main stick<!--endif--><!--if:backup-->.</li>
+<!--endif-->
+<!--ifnot:backup-->
+    <li><strong>Flint won't start at all:</strong> try another USB port, then
+    another computer (see <a href="#secure-boot">When a computer won't start
+    Flint</a>).</li>
+<!--endif-->
     <li>Still stuck? Note what you were doing and what the screen said (a photo with
     your phone is perfect), then ask someone you trust who knows computers.</li>
   </ul>

@@ -4,10 +4,12 @@ set -e
 
 case "$1" in
     remove|purge)
-        # The renamed app copies (rename-apps) and the Start menu copy
-        # (pin-apps) are made on install, not shipped in the package, so
-        # dpkg doesn't know to delete them.
+        # The renamed app copies (rename-apps), the Start menu copy (pin-apps)
+        # and the Help page (make-help) are made on install, not shipped in
+        # the package, so dpkg doesn't know to delete them.
         rm -rf /usr/share/flint/xdg
+        rm -f /usr/share/flint/help/index.html
+        rmdir /usr/share/flint/help 2>/dev/null || true
         rmdir /usr/share/flint 2>/dev/null || true
         ;;
 esac

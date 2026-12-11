@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/make-help: builds Flint's Help page (Start > Help,
+#  "Getting started with Flint"; decisions K6, K8; from flint-desktop).
+#
+#  Help must only describe what this stick can really do. Some parts of
+#  Flint arrive in later packages (the Password page, Back up Flint, Undo
+#  the last update...). So the page is made from a template,
+#      /usr/share/flint/help/page.html
+#  whose feature-dependent parts are marked:
+#      <!--if:backup--> ... <!--endif-->      kept only with the feature
+#      <!--ifnot:backup--> ... <!--endif-->   kept only without it
+#  (no nesting). A feature is switched on by an empty file of that name in
+#      /usr/share/flint/help/features/
+#  which the package that brings the feature ships. Features in use:
+#      password  Settings > Password, the recovery key   (flint-unlock, W2.2)
+#      updates   updates finish at restart; Undo          (flint-updates, W3.2)
+#      backup    Back up Flint and the spare stick         (flint-backup, W4.1)
+#      rescue    the spare can check and repair a stick    (flint-backup, W4.4)
+#
+#  The result is /usr/share/flint/help/index.html. dpkg runs this (through
+#  flint-desktop's postinst) when flint-desktop is installed and whenever a
+#  package adds or removes a file in the features folder (the trigger in
+#  packages/flint-desktop/triggers), so Help follows what is installed.
+#
+#  For tests and the package build:
+#      make-help --template FILE --features a,b --output FILE
+#      make-help --features-used      the features the template mentions
+# =============================================================================
+import argparse
+import os
+import re
+import sys
+import tempfile
+
+TEMPLATE = "/usr/share/flint/help/page.html"
+FEATURES = "/usr/share/flint/help/features"
+OUTPUT = "/usr/share/flint/help/index.html"
+MARK = re.compile(r"<!--(?:(if|ifnot):([a-z0-9-]+)|endif)-->")
+
+
+class TemplateError(Exception):
+    pass
+
+
+def render(text, features):
+    out, pos, block = [], 0, None   # block: (kind, feature, line) while inside
+    for m in MARK.finditer(text):
+        line = text.count("\n", 0, m.start()) + 1
+        keep = block is None or ((block[1] in features) == (block[0] == "if"))
+        if keep:
+            out.append(text[pos:m.start()])
+        if m.group(1):
+            if block:
+                raise TemplateError(f"line {line}: <!--{m.group(1)}:{m.group(2)}--> inside "
+                                    f"the block opened on line {block[2]} (no nesting)")
+            block = (m.group(1), m.group(2), line)
+        else:
+            if not block:
+                raise TemplateError(f"line {line}: <!--endif--> without an opening <!--if-->")
+            block = None
+        pos = m.end()
+    if block:
+        raise TemplateError(f"line {block[2]}: <!--{block[0]}:{block[1]}--> is never closed")
+    out.append(text[pos:])
+    # Blank lines left where blocks were taken out.
+    return re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", "".join(out))
+
+
+def used(text):
+    return sorted({m.group(2) for m in MARK.finditer(text) if m.group(2)})
+
+
+def enabled():
+    try:
+        return {f for f in os.listdir(FEATURES) if not f.startswith(".")}
+    except FileNotFoundError:
+        return set()
+
+
+def write(path, text):
+    folder = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".new-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def main():
+    p = argparse.ArgumentParser(description="Build Flint's Help page.")
+    p.add_argument("--template", default=TEMPLATE)
+    p.add_argument("--features", help="comma-separated; default: the files in " + FEATURES)
+    p.add_argument("--output", default=OUTPUT)
+    p.add_argument("--features-used", action="store_true")
+    a = p.parse_args()
+    with open(a.template, encoding="utf-8") as f:
+        text = f.read()
+    if a.features_used:
+        print("\n".join(used(text)))
+        return 0
+    features = set(filter(None, a.features.split(","))) if a.features is not None else enabled()
+    try:
+        page = render(text, features)
+    except TemplateError as e:
+        print(f"make-help: {a.template}: {e}", file=sys.stderr)
+        return 1
+    write(a.output, page)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

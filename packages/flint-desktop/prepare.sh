@@ -15,3 +15,21 @@ grep -q '// @PINNED_APPS@' "$LAYOUT" || { echo "prepare.sh: no @PINNED_APPS@ in 
 # Replace the "// @PINNED_APPS@" line with them.
 awk -v entries="$entries" '/\/\/ @PINNED_APPS@/ { print entries; next } { print }' "$LAYOUT" > "$LAYOUT.new"
 mv "$LAYOUT.new" "$LAYOUT"
+
+# The Help template must build with every combination of its features (an
+# unclosed or nested <!--if:--> block would break the page on some sticks).
+TEMPLATE=$STAGE/usr/share/flint/help/page.html
+features=$(python3 "$STAGE/usr/lib/flint/make-help" --template "$TEMPLATE" --features-used)
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+python3 - "$STAGE/usr/lib/flint/make-help" "$TEMPLATE" "$out" $features <<'PY'
+import itertools, subprocess, sys
+helper, template, out, *features = sys.argv[1:]
+for n in range(len(features) + 1):
+    for combo in itertools.combinations(features, n):
+        subprocess.run([sys.executable, helper, "--template", template,
+                        "--features", ",".join(combo), "--output", out], check=True)
+        page = open(out, encoding="utf-8").read()
+        if "<!--if" in page or "<!--endif" in page:
+            sys.exit(f"prepare.sh: Help with features {combo or '(none)'} kept a marker")
+PY

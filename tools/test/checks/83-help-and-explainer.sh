@@ -1,7 +1,9 @@
 #!/bin/bash
 # Flint's own helpers for Windows users (decisions K6, K8, J6, K5):
 #  - Help ("Getting started with Flint") is installed and has every section
-#    K8 and the build plan ask for, including the limits in K8's own words;
+#    K8 and the build plan ask for, including the limits in K8's own words,
+#    and describes only features this stick has (Password, Undo, Back up
+#    Flint... appear only once their package switches them on);
 #  - a Windows program (.exe) has Flint's "Windows program" file type, and
 #    opening one the way a double-click does shows the explainer;
 #  - the explainer's App Store search words drop installer noise;
@@ -17,31 +19,70 @@ as_user() { runuser -u "$FLINT_USER" -- env -i "${session_env[@]}" "$@"; }
 problems=()
 
 # ---- Help -----------------------------------------------------------------------
+# /usr/share/flint/help/index.html is built by make-help from page.html, with
+# the parts for the features whose packages are installed (a file each in
+# /usr/share/flint/help/features). Help must describe only what this stick
+# can do: each feature's wording is there exactly when the feature is.
 HELP=/usr/share/flint/help/index.html
-if [ -f "$HELP" ]; then
-    # section id : what it covers
-    for s in stick:"don't pull the stick out" password:"one password" files:"files and Trash" \
-             format:"formatting" apps:"apps and .exe files" updates:"updates and Undo" \
+TEMPLATE=/usr/share/flint/help/page.html
+FEATURES=/usr/share/flint/help/features
+flat() { tr -s ' \n' '  ' < "$1"; }
+#        feature   phrase that appears only with it
+feature_phrases=("password|Settings &gt; Password"
+                 "password|recovery key</strong> during setup"
+                 "updates|Undo the last update"
+                 "updates|install the next time you restart"
+                 "backup|Back up Flint"
+                 "backup|If someone may have altered the stick, leave it locked and use your spare."
+                 "backup|start from your spare"
+                 "backup|Keep the spare apart from the main stick"
+                 "rescue|check and repair the main stick")
+if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
+    on=$(ls -A "$FEATURES" 2>/dev/null | tr '\n' ' ')
+    echo "Help features switched on: ${on:-none}"
+    # The page is up to date with the installed features (dpkg's trigger ran).
+    fresh=$(mktemp)
+    /usr/lib/flint/make-help --output "$fresh" || problems+=("make-help fails")
+    cmp -s "$fresh" "$HELP" || problems+=("Help is out of date: make-help gives a different page")
+    grep -q -E '<!--(if|ifnot):|<!--endif-->' "$HELP" && problems+=("Help still has template markers")
+    # section id : what it covers (present whatever is installed)
+    for s in stick:"don't pull the stick out" password:"your password" files:"files and Trash" \
+             format:"formatting" apps:"apps and .exe files" updates:"updates" \
              wifi:"Wi-Fi, sign-in pages, VPN" sleep:"sleep vs shutting down" \
-             spare:"backups, keeping the spare apart" accounts:"your accounts" \
+             spare:"copies of your files" accounts:"your accounts" \
              privacy:"privacy (Proton Mail diagnostics)" limits:"the limits" \
              secure-boot:"Secure Boot and BitLocker" stuck:"what to do when stuck" \
              support:"support end date"; do
         grep -q "<section id=\"${s%%:*}\">" "$HELP" && echo "ok    Help: ${s#*:}" \
             || problems+=("Help has no section on ${s#*:}")
     done
-    flat=$(tr -s ' \n' '  ' < "$HELP")
+    page=$(flat "$HELP")
     for phrase in "When Flint is shut down, its encryption protects your files from someone who finds the stick." \
-                  "Use it on computers you trust." \
-                  "If someone may have altered the stick, leave it locked and use your spare." \
+                  "Use it on computers you trust." "If someone may have altered the stick, leave it locked" \
+                  "Flint leaves the computer's drives alone; the computer, its firmware and the network may still record that it was used." \
                   "Wi-Fi sign-in page" "Linked devices" "recovery phrase" "Security Key" \
-                  "BitLocker recovery key" "Security Policy Violation" "start from your spare" \
-                  "Collect usage diagnostics" "split tunnelling" "9 August 2028"; do
-        [[ "$flat" == *"$phrase"* ]] || problems+=("Help doesn't say '$phrase'")
+                  "BitLocker recovery key" "Security Policy Violation" \
+                  "Collect usage diagnostics" "split tunnelling" "9 August 2028" "never in the same bag"; do
+        [[ "$page" == *"$phrase"* ]] || problems+=("Help doesn't say '$phrase'")
     done
+    # Each feature's wording: there if and only if the feature is switched on,
+    # and present in the template, so switching the feature on really adds it.
+    every=$(mktemp)
+    /usr/lib/flint/make-help --features "$(/usr/lib/flint/make-help --features-used | paste -sd,)" --output "$every"
+    all=$(flat "$every")
+    for row in "${feature_phrases[@]}"; do
+        f=${row%%|*}; phrase=${row#*|}
+        [[ "$all" == *"$phrase"* ]] || problems+=("the template has no '$phrase' for feature $f")
+        if [ -e "$FEATURES/$f" ]; then
+            [[ "$page" == *"$phrase"* ]] && echo "ok    Help ($f on): $phrase" || problems+=("$f is on, but Help doesn't say '$phrase'")
+        else
+            [[ "$page" == *"$phrase"* ]] && problems+=("Help says '$phrase', but $f isn't installed") || echo "ok    Help ($f off): no '$phrase'"
+        fi
+    done
+    rm -f "$fresh" "$every"
     grep -q -i -E 'konsole|terminal|sudo|apt(-get)? install' "$HELP" && problems+=("Help mentions a terminal or a command")
 else
-    problems+=("$HELP is missing")
+    problems+=("$HELP or its template is missing")
 fi
 
 # ---- The Windows-program explainer ----------------------------------------------
@@ -100,4 +141,4 @@ other=$(awk -F'\t' '$6 == "offered" && $2 != "usb" && $2 != "sdio"' <<< "$list")
 [ -z "$other" ] || problems+=("Format offers a drive that isn't USB or SD: $other")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "Help has all 15 sections incl. K8's limits; .exe opens the Windows-program explainer; Format refuses Flint's own stick"
+pass "Help has its 15 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick"
