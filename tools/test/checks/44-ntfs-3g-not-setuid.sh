@@ -15,7 +15,7 @@ problems=()
 [ -g "$f" ] && problems+=("$f is setgid")
 over=$(dpkg-statoverride --list "$f")
 echo "dpkg statoverride: ${over:-none}"
-[ "$over" = "root root 0755 $f" ] || problems+=("no dpkg statoverride 'root root 0755' for $f")
+[[ "$over" =~ ^root\ root\ 0?755\ $f$ ]] || problems+=("no dpkg statoverride 'root root 755' for $f")
 
 # Nothing else from ntfs-3g is setuid or setgid either.
 while read -r p; do
