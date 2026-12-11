@@ -30,3 +30,12 @@ type_pw() { local m=$1; shift; keys "$m" "$@" ret; }
 unlocked() { $VMCTL "$1" wait-agent "${2:-90}" >/dev/null 2>&1; }
 # kv: one-line result record, appended to $WORK/results.txt and printed.
 kv() { echo "$(date +%H:%M:%S) $*" | tee -a "$WORK/results.txt"; }
+# vm_keep MODE [MEMORY_MB]: start again on the SAME overlay (after a power cut).
+vm_keep() {
+    local m=$1 mem=${2:-2560}
+    $RUNVM "$m" --image "$DISK" --headless --memory "$mem" --keep >/dev/null
+}
+# wrong MODE [WORD]: type a wrong password (letters only, any layout gives garbage).
+wrong() { keys "$1" w r o n g ${2:-} ret; }
+# jgrep MODE PATTERN: this boot's journal lines matching PATTERN (monotonic times).
+jgrep() { grun "$1" "journalctl -b -o short-monotonic --no-pager | grep -E '$2'"; }

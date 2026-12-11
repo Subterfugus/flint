@@ -1,0 +1,12 @@
+#!/bin/sh
+# EXPERIMENT ONLY (tools/exp/boot-unlock): the boot counter of
+# updates-and-recovery.md §7.3 (01_flint_tries), under another variable name,
+# to prove load_env/save_env work in signed GRUB (uefi-sb), plain UEFI and BIOS.
+cat <<'X'
+if [ -s $prefix/grubenv ]; then load_env flint_exp_count; fi
+if   [ "${flint_exp_count}" = "2" ]; then set flint_exp_count=3
+elif [ "${flint_exp_count}" = "1" ]; then set flint_exp_count=2
+elif [ "${flint_exp_count}" = "3" ]; then set flint_exp_count=3
+else set flint_exp_count=1; fi
+save_env flint_exp_count
+X

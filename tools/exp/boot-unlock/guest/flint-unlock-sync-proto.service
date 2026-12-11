@@ -1,0 +1,14 @@
+# EXPERIMENT copy of flint-unlock-sync.service (password-and-unlock.md §8.2).
+[Unit]
+Description=Flint EXPERIMENT: match the account password to the start-up password
+After=local-fs.target
+Before=display-manager.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/exp-unlock-sync
+KeyringMode=shared
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=multi-user.target
