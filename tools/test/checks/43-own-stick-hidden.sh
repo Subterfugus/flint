@@ -85,15 +85,21 @@ done
 
 # ---- What the tray and Files can list ------------------------------------------
 # Volumes udisks doesn't hide (HintIgnore false) with a file system or an
-# encrypted container: these are what "Disks & Devices" and Files show.
+# encrypted container: these are what Files and the file dialogs show.
+# "Disks & Devices" also lists every encrypted container, hidden or not
+# (plasma-workspace's devicenotifier doesn't check the hint for them), so
+# those count whatever HintIgnore says.
 read -r -a types <<< "${FLINT_EXTRA_DISKS:-}"
 visible=() unexpected=()
 for sys in /sys/class/block/*; do
     k=${sys##*/}
     case $k in loop*|zram*|ram*|sr*|nbd*|fd*) continue ;; esac
     usage=$(bprop "/dev/$k" IdUsage)
-    case $usage in filesystem|crypto) ;; *) continue ;; esac
-    [ "$(bprop "/dev/$k" HintIgnore)" = false ] || continue
+    case $usage in
+        crypto) ;;
+        filesystem) [ "$(bprop "/dev/$k" HintIgnore)" = false ] || continue ;;
+        *) continue ;;
+    esac
     disk=$(lsblk -s -n -r -o NAME,TYPE "/dev/$k" | awk '$2 == "disk" {print $1}' | head -n 1)
     serial=$(lsblk -d -n -r -o SERIAL "/dev/$disk")
     n=${serial#flint-extra}; type=""
