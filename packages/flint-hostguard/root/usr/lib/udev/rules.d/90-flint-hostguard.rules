@@ -63,6 +63,19 @@ IMPORT{program}="/usr/lib/flint/hostguard-classify"
 # Never made read-only, of course. A second Flint stick (a spare, or one
 # plugged in to be made into a spare) is an ordinary removable drive: the
 # classifier finds the running stick from what is mounted, never by label.
+#
+# One more step for the encrypted partition: Plasma's "Disks & Devices"
+# pop-up lists every encrypted volume it finds without looking at
+# UDISKS_IGNORE (plasma-workspace applets/devicenotifier, storageinfo.cpp and
+# devicecontrol.cpp: encrypted devices skip the hidden check), so the running
+# system's own partition would still show as "flint-root" with "Open in File
+# Manager". Telling udisks its usage is "other" instead of "crypto" makes
+# udisks leave out its unlock/lock functions for this one partition, and the
+# pop-up skips it. The disk links (/dev/disk/by-uuid/...) that start-up uses
+# were already made by 60-persistent-storage.rules from the real value, and
+# nothing reads this property later; cryptsetup reads the disk itself. Only
+# the running stick: a second Flint stick keeps "crypto" and can be unlocked.
+ENV{FLINT_DISK_CLASS}=="flint", ENV{ID_FS_USAGE}=="crypto", ENV{ID_FS_USAGE}="other"
 ENV{FLINT_DISK_CLASS}=="flint", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_SYSTEM}="1", \
     ENV{UDISKS_AUTO}="0", GOTO="flint_hostguard_end"
 
