@@ -1,5 +1,8 @@
 #!/bin/sh
 # flint-theme: runs after the package is installed or upgraded.
+# Safe in the image build's chroot: it starts no services and uses no
+# network. The two helpers notice the chroot and leave the initramfs and
+# GRUB menu rebuild to build.sh (they check "systemd-detect-virt --chroot").
 set -e
 
 case "$1" in

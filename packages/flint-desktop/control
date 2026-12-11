@@ -1,6 +1,7 @@
 # flint-desktop: how Flint's desktop is laid out and behaves.
 # (Lines starting with # are removed at build time. "Version" is the base
-# version; packages/build-debs.sh appends +gitN.gHASH.)
+# version; packages/build-debs.sh appends the date of the newest commit that
+# changed the package: +YYYYMMDD.HHMMSS.gHASH. See packages/README.md.)
 Package: flint-desktop
 Version: 1.0
 Architecture: all

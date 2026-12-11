@@ -1,0 +1,11 @@
+# Flint's own apt repository: updates to the flint-* packages.
+# From the flint-archive-keyring package (docs/design/flint-apt-repo.md).
+# Signed-By: only Flint's key may sign this repository, and that key is
+# trusted for nothing else. /etc/apt/preferences.d/flint-archive.pref limits
+# it to flint-* packages.
+Types: deb
+URIs: https://CHANGE-ME.github.io/flint-apt/
+Suites: trixie
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/flint-archive-keyring.pgp
