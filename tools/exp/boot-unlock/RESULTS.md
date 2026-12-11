@@ -207,3 +207,98 @@ fails at the password (`flint-proof` failed and came back into
 No design change needed. One note for the designs that use `smbios`
 (`hardware-and-testing.md` HW-T3): the return value is usable (`if smbios
 …; then`), so they can detect a firmware without SMBIOS.
+
+---
+
+## Q2. Wrong passwords (`t-tries.sh`, `t-tries-b.sh`, `t-idle.sh`)
+
+**Setup.** The normal command line has
+`rd.luks.options=<uuid>=discard,tries=0 rd.shell=0 rd.emergency=reboot`.
+Entries:
+- `flint-proof`: the design's proof entry. `tries=0`→`tries=3`, plus
+  `flint.proof=handover`; no key file.
+- `exp-t3-default`: `tries=3` *without* `rd.shell=0 rd.emergency=reboot`,
+  i.e. what Debian does by default.
+- `exp-proof-t4`: like `flint-proof` but with `tries=4`.
+
+The hint text comes from the design's `flint-boot-hints.sh` (§11.2). It
+counts password requests (`/run/systemd/ask-password/ask.*`) and calls
+`plymouth display-message`.
+
+| run | what was done | result | evidence |
+|---|---|---|---|
+| a (uefi-sb) | normal entry (`tries=0`): 10 wrong passwords 6 s apart, then the right one | asked 11 times; unlocked. Hints appeared: request 2–3 "That didn't work. Check Caps Lock, then try again.", request 4+ "Using a different keyboard?…" | `tries-uefi-sb-a-*.png` |
+| idle (bios) | normal entry, prompt left alone for 7 min, then the password | no restart: the prompt waited, and the password then unlocked the same boot (`flint.kbd=us` still on the command line). Journal: `Starting systemd-cryptsetup@…` at 3.7 s, `Finished` at 453.6 s, no initqueue timeout. dracut-initqueue.sh line 55 skips its `rd.retry` countdown while an `ask-password/ask.*` request exists. | `idle-bios-plus-*.png` |
+| c (uefi-sb) | `exp-t3-default`, 3 wrong | the password box disappeared after the **2nd** typed password; spinner; ~3 min later: "Cannot open access to console, the root account is locked … Press Enter to continue." Enter shows the same message again. **A dead end**: only the power button helps. | `tries-uefi-sb-c-*.png` |
+| b2 (uefi-sb) | `flint-proof` as designed, 3 wrong | box gone after the **2nd** typed password; spinner for **~200 s**, then a restart into `flint-setup` (factory key). The 3rd password went nowhere. | `tries-uefi-sb-b2-*.png`, results line "came back by itself 200 s after" |
+| dropin-t3 (uefi) | `flint-proof` + the `FailureAction=reboot` drop-in (below) | box gone after the 2nd typed password, screen black **within 8 s** (restarting), then `flint-setup` | `tries-uefi-dropin-t3-after-wrong-{1,2,3}.png` |
+| dropin-t4 (uefi) | `exp-proof-t4` (`tries=4`) + drop-in | box still there after the 2nd wrong (with "That didn't work…"); after the **3rd** typed password the screen was black within 8 s; restart into `flint-setup` | `tries-uefi-dropin-t4-after-wrong-{2,3}.png` |
+
+**Why `tries=3` gives only 2 typed attempts.** Every typed password goes to
+the kernel keyring (`password-cache=yes`, the default, which the handover
+needs: see Q5). After the first failure, systemd-cryptsetup first retries the
+**cached** value without asking, and that retry uses up one of the `tries`.
+Only one `ask.*` request is created for those two tries. The hint numbering
+(which counts requests) therefore matches typed attempts, but `tries=N`
+allows N−1 typed attempts. `password-cache=no` would fix the count but would
+also remove the keyring copy that the handover and the account sync rely on.
+So use `tries=4`.
+
+**Why the restart took 200 s.** When systemd-cryptsetup gives up, nothing in
+the initramfs reacts. The root device simply never appears. dracut's
+initqueue waits `rd.retry` (180 s) for it and then runs the emergency action:
+`rd.emergency=reboot` restarts, while Debian's default starts the emergency
+shell, which `rd.shell=0`/a locked root refuses (run c).
+
+**Fix, proven:** a drop-in for the unit inside the initramfs, installed by
+`91flint-unlock/module-setup.sh`:
+```ini
+# $systemdsystemunitdir/systemd-cryptsetup@.service.d/flint-failure.conf
+[Unit]
+FailureAction=reboot
+```
+With it, the restart follows within seconds of the last allowed attempt
+(runs dropin-t3, dropin-t4). It is harmless on normal starts: with `tries=0`
+the unit never fails because of passwords. If it fails for another reason
+(device missing, header damaged), a restart is no worse than the 3-minute
+wait followed by a restart that `rd.emergency=reboot` gives anyway. An
+alternative, `rd.retry=`/`rd.timeout=` (as HO-5 suggests), would shorten the
+wait for every boot's root device, including slow USB on real hardware. The
+drop-in acts only on the actual failure.
+
+### Verdict Q2
+- **`tries=0` asks forever: CONFIRMED** for repeated wrong passwords (11
+  requests) and for an untouched prompt (7½ min, no restart: the `rd.retry`
+  countdown pauses while a password request is pending).
+- **Hints after a wrong try: CONFIRMED.** `plymouth display-message` from the
+  hints unit shows under the box, and request numbers match typed attempts.
+- **Debian's default after 3 wrong tries (no `rd.shell=0
+  rd.emergency=reboot`): a dead end, CONFIRMED** ("root account is locked",
+  run c). This supports `decisions.md` C5 (`tries=0` always, and `rd.shell=0
+  rd.emergency=reboot` on every entry).
+- **Proof entry "restarts after 3 wrong tries" (HO-5): FAILED as written**,
+  twice over: it allows only 2 typed attempts, and it restarts after ~200 s,
+  not "within 60 s". **Working alternative proven:** `tries=4` + the
+  `FailureAction=reboot` drop-in gives exactly 3 typed attempts and a restart
+  within seconds.
+
+Design changes:
+- `first-boot-handover.md` §4.2 (the `flint-proof` description), §4.3 "Wrong 3
+  times", §8.3, and HO-5: "`tries=3`" → "`tries=4` (systemd-cryptsetup's
+  cached-password retry uses one try, so this gives 3 typed attempts; W0.2)".
+  Add to §8.2: "`91flint-unlock` installs
+  `systemd-cryptsetup@.service.d/flint-failure.conf` with `[Unit]
+  FailureAction=reboot` in the initramfs, so the restart follows within
+  seconds of the third wrong password. Without it, dracut waits `rd.retry`
+  (180 s) first." HO-5 expected: "restarts within 15 s".
+- `password-and-unlock.md` reconciliation notes 1 and 3 (top of the file,
+  "`tries=3` instead of `tries=0`" and "use `tries=3`, so their third failure
+  reaches `rd.emergency=reboot`"): "use `tries=4` (3 typed attempts), and the
+  initramfs drop-in `FailureAction=reboot` restarts the PC as soon as
+  systemd-cryptsetup gives up". §4.3 (module file list): add the drop-in.
+- `decisions.md` D4 "Decided": add "(`tries=4` plus `FailureAction=reboot` on
+  `systemd-cryptsetup@` in the initramfs: W0.2)". C5 needs no change.
+- `SPEC.md` R5: "The check start's `tries=4` gives 3 typed attempts and its
+  drop-in restarts the PC within seconds, back to the saved default".
+- `HINT_PROOF_GIVEUP` (request 4+ on a proof boot) can never show with
+  `tries=4`. Drop it, or keep it as harmless.
