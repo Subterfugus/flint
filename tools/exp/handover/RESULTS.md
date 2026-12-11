@@ -796,7 +796,7 @@ other's, and records what the running system came from.
 | Sticks | Firmware starts | Kernel from | Unlocked / root, `/boot`, ESP | Verdict |
 |---|---|---|---|---|
 | `grown` + `grown2` (same IDs) | `grown2` | **`grown`** | `grown2` with B / all `grown2` | **mixed**: the other stick's kernel and initramfs |
-| `grown` + `grown2` | `grown` | — | a password was taken, then the boot hung at the spinner for 7 min | **did not boot** (rerun below) |
+| `grown` + `grown2` | `grown` | — | a password was taken, then the spinner for 7 min | **did not boot** (reruns below) |
 | `fresh` + `grown` (same IDs) | `fresh` | `fresh` | key file / all `fresh` | consistent |
 | `fresh` + `grown` | `grown` | **`fresh`** (with its `rd.luks.key` command line) | `grown` with A / all `grown` | **mixed** |
 | `grown` + `grown2u` (own IDs) | `grown` | `grown` | `grown` with A / all `grown` | consistent |
@@ -811,8 +811,9 @@ the other stick's `grub.cfg`, kernel and initramfs. Then the initramfs
 waits for `rd.luks.uuid`, which both sticks carry: `/dev/disk/by-uuid/<LUKS
 UUID>` points at whichever stick udev handled last (after boot it pointed at
 the stick that was *not* the root in all 3 shared-ID boots that came up), so
-the prompt may belong to either stick. Partition GUIDs (G4) don't help: fstab found the right `/boot` and ESP
-in every boot, but GRUB and the unlock never look at them.
+the prompt may belong to either stick. Partition GUIDs (G4) don't help: on
+finished sticks fstab found the right `/boot` and ESP in every boot, but
+GRUB and the unlock never look at them.
 
 What a mixed boot does: it runs one stick's root with the other's kernel
 and initramfs. Once the two sticks are on different kernel versions (one
@@ -821,7 +822,33 @@ updates are written to the `/boot` that fstab mounts (the right one), so
 the stick that started never gets them while the other stick is attached.
 Nothing was corrupted in these runs.
 
-ITEM7_R2
+**Rerun** (the same two finished sticks rebuilt, plus two fresh sticks; Esc
+on a stuck boot shows the console):
+
+| Sticks | Firmware starts | Result |
+|---|---|---|
+| `grown` + `grown2` | `grown` | booted, but **`grown`'s kernel with `grown2`'s root**, unlocked with B: the firmware's choice did not decide which stick ran |
+| `grown` + `grown2` | `grown2` | **did not boot**: 4 typed passwords (A twice, B twice), spinner, then the PC was back in the firmware (a reboot) |
+| `grown` + `grown2` | `grown` | **did not boot**: after 7 min still at `Please enter passphrase for disk Flint root (luks-cb98…)` on the console |
+| `grown` + `grown2` | `grown2` | **did not boot**: back in the firmware again |
+| `fresh` + `fresh` | stick 1 | booted with the key file, **root from stick 1, `/boot` and ESP from stick 2** (fstab by UUID before G5) |
+| `fresh` + `fresh` | stick 1 | booted, all stick 1 |
+
+Taken together: with shared IDs, two finished sticks started cleanly in
+**none of 6 starts** (2 mixed, 4 never reached the desktop with either
+password within 7 min). With its own IDs a stick started cleanly in 4 of 4.
+The harness typed the first stick's password twice, then the other's twice,
+45 s apart: a user who types their own password repeatedly does no better,
+because the prompt may belong to the other stick. Two fresh sticks start
+(both hold the factory key), but setup's first writes to `/boot` can land on
+the other stick.
+
+**btrfs with the same fsid twice.** With one stick running, the other
+stick was unlocked and mounted as a user would (clicking it in the file
+manager). Kernel 6.12 mounted it with a **temporary fsid** (`BTRFS: device
+/dev/mapper/hxother using temp-fsid 4bb6e14f-…`), 64 MiB was written to each
+and read back after dropping caches, and both scrubs found 0 errors. Same
+btrfs fsid does not corrupt anything.
 
 **Order of the "own IDs" step.**
 
@@ -833,8 +860,8 @@ ITEM7_R2
   initramfs rebuild, the `rd.luks.key` removal), so that those writes and the
   step itself go to this stick. It must find this stick's `/boot` and ESP
   through the disk that holds the unlocked root (the LUKS device's parent,
-  by device number), never by UUID: at the first start both fresh sticks'
-  `/boot` carry the same UUID.
+  by device number), never by UUID and never through the mounted `/boot`: on
+  two fresh sticks the mounted `/boot` came from the other stick (rerun).
 - It must not run while S2 is in progress: `cryptsetup luksUUID` writes the
   LUKS2 header, which S2 holds. Before S2 (phase A, as UC §7 step 2 says)
   nothing personal exists yet, so a crash inside the step costs at most a
@@ -849,7 +876,17 @@ ITEM7_R2
   new IDs. The window between (3)'s two writes is the one B10 worries about;
   before S2 it costs a rewrite, not data.
 
-ITEM7_VERDICT
+**Verdict: FAILED** as written (§8.6 keeps the LUKS and `/boot` UUIDs per
+build; HO-17's condition "the first stick's password unlocks it and `/`,
+`/boot`, ESP are all the first stick's" failed in 6 of 6 starts of two
+finished sticks). **Proven alternative:** decision B10's fallback, UC §7
+step 2 as tested here (new LUKS UUID and `/boot` UUID, every reference
+rewritten; ESP serial not needed once fstab uses PARTUUID): 4 of 4 starts
+clean, next to a finished stick and next to a fresh one, both firmware
+orders. Run it in phase A before S2, on the stick found through the unlocked
+root, before setup writes to `/boot`. Not tested: the step's own crash
+windows, the BIOS (CSM) path, and two sticks attached *during* an update
+(HO-17's UP-6 part).
 
 ## Item 8: the setup service reads the boot password (PW-S1 / HO-7)
 
