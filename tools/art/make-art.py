@@ -343,6 +343,10 @@ def make_grub():
     for name in pieces:
         Image.new("RGB", (4, 4), rgb(DARK["deep"])).save(
             os.path.join(GRUB_DIR, f"terminal_box_{name}.png"))
+    # Background behind GRUB's own text after an entry is chosen ("Loading
+    # Linux ..."), when the theme is gone: charcoal, not black, so the screen
+    # doesn't flash black between the menu and the boot splash.
+    Image.new("RGB", (4, 4), rgb(DARK["deep"])).save(os.path.join(GRUB_DIR, "background.png"))
 
 
 # =============================================================================

@@ -225,11 +225,12 @@ gets the defaults on their first login.
   repeats the mark in the same spot, so boot, unlock and login feel like one
   screen. The SDDM theme `flint` is a Windows 11 style sign-in screen
   (dimmed wallpaper, initial or photo, name, password box, time and date,
-  restart and shut down). The GRUB menu (shown only if a key is held or a
-  boot fails) uses the theme `flint`: the mark, an ember highlight bar and a
-  countdown. With Secure Boot, Debian's signed GRUB refuses to load font
-  files, so it draws the menu in its small built-in font; the layout is made
-  to work with either. The terminal (Konsole) gets a matching colour scheme
+  restart and shut down). The GRUB menu (shown for 3 seconds at every start)
+  uses the theme `flint`: the mark, an ember highlight bar and a countdown.
+  Once an entry starts, GRUB's own "Loading Linux ..." lines appear on a plain
+  charcoal background (`GRUB_BACKGROUND`), not black. With Secure Boot,
+  Debian's signed GRUB refuses to load font files, so it draws the menu in its
+  small built-in font; the layout is made to work with either. The terminal (Konsole) gets a matching colour scheme
   and Noto Sans Mono.
 - **Hide the scary stuff:** no Konsole in favourites. Developer, partition and
   disk tools are left out of the image or hidden. (Trimming System Settings to
