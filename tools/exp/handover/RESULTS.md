@@ -374,7 +374,7 @@ progress bar shows 100 %: ~9 s at 60 MB/s, ~37 s at 15 MB/s, ~90 s at
 locks the user out of an intact stick (the password is refused forever at the
 prompt). With it, every cut in the window recovered: 6 on the real image
 (rows 9, 10, 12–15) and every synthetic point from the first old-slot write
-to the last JSON write (below).
+to the last JSON write (round 3, below).
 
 ### Round 3: synthetic stick, write counts and torn writes (HO-3, decision R2)
 
@@ -409,6 +409,21 @@ the header area: the multi-pass wipe of the old keyslot areas (item 1 round
 |---|---|---|---|
 | journal | 8: data writes #40, #300, #700, #1100, #1400; header-area writes #6, #20, #60 | all clean (0 bad files, scrub 0 errors, one slot, final key) | restored to its original plaintext in all 4 data cuts that had the check (#300–#1400) |
 | checksum | 8: the same points | all clean | not checked in the first round (the check was added after it); ITEM1_CT2 |
+
+**The final phase, cut write by write** (checksum, no tear; the lockout
+window of round 2):
+
+| Cut | Where | Header after the cut | Password alone | After the finisher |
+|---|---|---|---|---|
+| `at:old-slot#1` | 1st write of the multi-pass wipe of the old password slot (P1+290,816) | requirement set, old slot still bound to the old digest, half wiped | **refused** | finished (dropped slots 1 and 2), opens, clean |
+| `at:old-slot#40` | 40th write of that wipe | same | **refused** | same |
+| `end#1` | 1st header-area write after the 100 % line | stranded (old slot gone, requirement set) | **refused** | finished (dropped slot 2), opens, clean |
+| `end#3` | 3rd | stranded | **refused** | same |
+| `end#6` | 6th | stranded | **refused** | same |
+
+"Clean" = 0 bad files, scrub 0 errors, one keyslot under the final key, no
+requirement. Every point from the first old-slot write to the last JSON write
+locks a stick without the finisher and recovers with it.
 
 ITEM1_TORN_VERDICT
 
