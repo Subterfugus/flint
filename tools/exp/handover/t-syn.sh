@@ -18,6 +18,10 @@
 #          hdr#K    power cut at the K-th write to the LUKS2 header area (P1+0..16M) from the start
 #          end#K    power cut at the K-th header-area write after --progress-json reached 100 %
 #          data#K   power cut at the K-th write to the data area (P1+16M..) from the start
+#          at:LO-HI#K  power cut at the K-th write touching P1+LO..P1+HI (bytes) from the start,
+#                   e.g. at:290816-548864#1 = first write into the old password slot's area
+#                   (cryptsetup's multi-pass wipe of it after the data pass), at:0-16384#30 =
+#                   the 30th primary JSON header write
 #          pN       power cut (QMP quit) when progress reaches N %
 #   tear   after the cut, tear the cut write: its first 4 KiB block keeps its
 #          first 2 KiB and gets 2 KiB of random bytes after it (a sector write
@@ -89,10 +93,11 @@ case $PT in
     hdr*)  RANGE=$P1-$((P1 + HDR))"#${PT#*#}" ;;
     end*)  RANGE=$P1-$((P1 + HDR))"#${PT#*#}" ;;
     data*) RANGE=$((P1 + HDR))-$((1536 << 20))"#${PT#*#}" ;;
+    at:*) r=${PT#at:}; r=${r%%#*}; RANGE=$((P1 + ${r%-*}))-$((P1 + ${r#*-}))"#${PT#*#}" ;;
     *) RANGE= ;;
 esac
 KW=
-case $PT in hdr*|data*) ( timeout 600 "$HCTL" "$N" killwhen "$RANGE" > "$D/kw-$N" ) & KW=$!; sleep 1 ;; esac
+case $PT in hdr*|data*|at:*) ( timeout 600 "$HCTL" "$N" killwhen "$RANGE" > "$D/kw-$N" ) & KW=$!; sleep 1 ;; esac
 : > "$D/trace-mark-$N"
 # (a script file: systemd-run would expand % specifiers and $ in its arguments)
 grun "$N" "cat > /run/hx/syn-run.sh <<'EOR'
