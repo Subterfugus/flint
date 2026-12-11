@@ -1,0 +1,66 @@
+#!/bin/bash
+# The small tidy-ups of decision K7, for the logged-in user:
+#  - the Start menu's buttons are Lock, Sleep, Restart and Shut Down (in the
+#    user's own Start menu and as the default of Flint's copy of it);
+#  - no "Public" or "Templates" folder, and xdg-user-dirs won't make them;
+#  - on a development image, the "Development build" notice was shown at
+#    login (and never on a normal image).
+. "$FLINT_REPO/tools/test/lib/common.sh"
+
+home=$(getent passwd "$FLINT_USER" | cut -d: -f6)
+[ -d "$home" ] || fail "no home folder for $FLINT_USER"
+problems=()
+
+# ---- Start menu buttons -------------------------------------------------------
+want="lock-screen,suspend,reboot,shutdown"
+rc=$home/.config/plasma-org.kde.plasma.desktop-appletsrc
+# The [Containments][N][Applets][M][Configuration][General] group of the
+# applet whose plugin is org.kde.plasma.kickoff.
+got=$(python3 - "$rc" <<'PY'
+import re, sys
+groups, cur = {}, None
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.rstrip("\n")
+    if line.startswith("["):
+        cur = line; groups.setdefault(cur, {}); continue
+    if cur and "=" in line:
+        k, v = line.split("=", 1); groups[cur][k] = v
+for g, kv in groups.items():
+    if kv.get("plugin") == "org.kde.plasma.kickoff":
+        gen = groups.get(g + "[Configuration][General]", {})
+        print(gen.get("systemFavorites", "-"), gen.get("primaryActions", "-"))
+PY
+)
+echo "Start menu buttons (systemFavorites primaryActions): ${got:-no Start menu found}"
+[ "$got" = "$want 2" ] || problems+=("the Start menu's buttons are '${got:-?}', not '$want 2'")
+main=/usr/share/flint/xdg/plasma/plasmoids/org.kde.plasma.kickoff/contents/config/main.xml
+grep -A2 '<entry name="systemFavorites"' "$main" | grep -q "<default>$want</default>" \
+    || problems+=("Flint's Start menu copy doesn't default to $want")
+grep -A2 '<entry name="primaryActions"' "$main" | grep -q '<default>2</default>' \
+    || problems+=("Flint's Start menu copy doesn't default to showing exactly those buttons")
+
+# ---- No Public or Templates folder ----------------------------------------------
+dirs=$home/.config/user-dirs.dirs
+cat "$dirs" 2>/dev/null
+for d in TEMPLATES PUBLICSHARE; do
+    grep -qx "XDG_${d}_DIR=\"\$HOME/\"" "$dirs" 2>/dev/null || grep -qx "XDG_${d}_DIR=\"\$HOME\"" "$dirs" 2>/dev/null \
+        || problems+=("XDG_${d}_DIR isn't switched off in $dirs")
+done
+for d in Public Templates; do
+    [ -e "$home/$d" ] && problems+=("$home/$d exists")
+done
+
+# ---- Development build notice -----------------------------------------------------
+if grep -qx 'FLINT_DEV=1' /etc/flint/build-info 2>/dev/null; then
+    shown=$(journalctl -b -t flint-dev-notice --no-pager -o cat 2>/dev/null)
+    echo "dev notice log: ${shown:-nothing}"
+    grep -qx shown <<< "$shown" || problems+=("dev image, but the Development build notice wasn't shown")
+    dev="dev image: notice shown"
+else
+    journalctl -b -t flint-dev-notice --no-pager -o cat 2>/dev/null | grep -qx shown \
+        && problems+=("not a dev image, but the Development build notice was shown")
+    dev="normal image: no dev notice"
+fi
+
+[ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
+pass "Start menu: Lock, Sleep, Restart, Shut Down; no Public or Templates folder; $dev"
