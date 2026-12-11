@@ -2,6 +2,24 @@
 # flint-hostguard: runs after the package is installed or upgraded.
 set -e
 
+# ntfs-3g (the NTFS driver Files uses for Windows drives) comes from Debian
+# with the setuid bit, so any user could run it with root's rights. Flint
+# doesn't need that: udisks mounts drives as root on the user's behalf.
+# A dpkg "statoverride" makes dpkg itself install the program without the
+# bit, now (--update) and after every ntfs-3g update, and also if ntfs-3g is
+# installed after this package. (Decision H4, audit L-20. Test: TESTS.md T13,
+# smoke check 44.) This runs in the image build's chroot too.
+NTFS3G=/usr/bin/ntfs-3g
+case "$1" in
+    configure)
+        if ! dpkg-statoverride --list "$NTFS3G" >/dev/null 2>&1; then
+            # (If ntfs-3g isn't installed yet this only warns; the override
+            # still applies when it is.)
+            dpkg-statoverride --update --add root root 0755 "$NTFS3G"
+        fi
+        ;;
+esac
+
 case "$1" in
     configure)
         # While the image is being built (in a chroot) nothing is running:
@@ -20,7 +38,7 @@ case "$1" in
         if command -v udevadm >/dev/null 2>&1; then
             udevadm control --reload || true
             # Re-run the disk rules for all disks, so host disks are hidden
-            # and made read-only straight away.
+            # and made read-only, and Flint's own stick is hidden, straight away.
             udevadm trigger --action=change --subsystem-match=block || true
         fi
         # The kernel options (noresume ...) go into the boot menu.

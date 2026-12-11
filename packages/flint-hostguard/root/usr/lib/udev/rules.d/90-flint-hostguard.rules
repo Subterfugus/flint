@@ -27,8 +27,10 @@
 #  areas), USB-attached disks built into the PC; and to their partitions,
 #  including Windows (NTFS, also when Windows is hibernated or uses Fast
 #  Startup), BitLocker, Linux, LVM, RAID members, bcache and swap partitions.
-#  Never applies to: the Flint stick itself, other USB drives (including a
-#  second Flint stick), SD cards, CD/DVD drives.
+#  Never applies to: other USB drives (including a second Flint stick, and a
+#  hard disk in a USB case plugged into an outside port), SD cards, CD/DVD
+#  drives. The Flint stick itself is only hidden (see "Flint's own stick"
+#  below), never made read-only.
 #
 #  How to test in a VM (details: packages/flint-hostguard/TESTS.md, T1-T6):
 #     qemu ... -drive file=ntfs.img,if=none,id=nv0 -device nvme,serial=h1,drive=nv0
@@ -48,6 +50,21 @@ ACTION=="remove", GOTO="flint_hostguard_end"
 KERNEL=="loop*|ram*|zram*|nbd*|fd*|sr*", GOTO="flint_hostguard_end"
 
 IMPORT{program}="/usr/lib/flint/hostguard-classify"
+
+# Flint's own stick (decision H2): every partition of the stick Flint is
+# running from (the BIOS boot partition, the EFI partition, /boot, the
+# encrypted partition) and the unlocked system on it are hidden from Files,
+# the file dialogs and the tray's "Disks & Devices", so there is no "Safely
+# remove", "Unmount" or "Format drive..." for the running system. Flint itself
+# keeps using the stick normally: this only changes what udisks offers.
+# UDISKS_SYSTEM=1 makes udisks ask for its "...-system" permissions, which
+# 10-flint-hostguard.rules refuses, so an app that shows hidden drives anyway
+# still can't mount, unmount, format or power off the stick.
+# Never made read-only, of course. A second Flint stick (a spare, or one
+# plugged in to be made into a spare) is an ordinary removable drive: the
+# classifier finds the running stick from what is mounted, never by label.
+ENV{FLINT_DISK_CLASS}=="flint", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_SYSTEM}="1", \
+    ENV{UDISKS_AUTO}="0", GOTO="flint_hostguard_end"
 
 ENV{FLINT_DISK_CLASS}!="host", GOTO="flint_hostguard_end"
 

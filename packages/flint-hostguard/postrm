@@ -9,6 +9,16 @@
 set -e
 
 case "$1" in
+    purge)
+        # Give ntfs-3g back to Debian's defaults (its setuid bit returns with
+        # its next install or update).
+        if dpkg-statoverride --list /usr/bin/ntfs-3g >/dev/null 2>&1; then
+            dpkg-statoverride --remove /usr/bin/ntfs-3g || true
+        fi
+        ;;
+esac
+
+case "$1" in
     remove|purge)
         if systemd-detect-virt --chroot >/dev/null 2>&1; then
             exit 0

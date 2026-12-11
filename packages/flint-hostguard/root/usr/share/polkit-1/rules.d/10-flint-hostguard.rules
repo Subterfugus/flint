@@ -12,9 +12,10 @@
 //  How udisks tells us which disk it is: for "system" disks it asks for the
 //  "...-system" version of a permission. A disk is "system" when udev marks
 //  it UDISKS_SYSTEM=1, which Flint's udev rule does for every host disk (and
-//  udisks already does for any internal disk). USB drives, SD cards and
-//  CD/DVDs are not "system", so they keep working: mount, unlock, format,
-//  safely remove.
+//  udisks already does for any internal disk), and also for Flint's own
+//  stick, which must never be ejected or formatted from the desktop. Other
+//  USB drives, SD cards and CD/DVDs are not "system", so they keep working:
+//  mount, unlock, format, safely remove.
 //
 //  Note: polkit lets root (uid 0) do anything; this rule protects against the
 //  desktop and apps. The kernel read-only flag (the udev rule) is the barrier
@@ -87,6 +88,35 @@ polkit.addRule(function (action, subject) {
     if (/^(ata-|nvme-|modify-drive-settings|power-off-drive|eject-media)/.test(what) &&
         action.lookup("drive.removable") !== "true") {
         return polkit.Result.NO;
+    }
+
+    // 4. Flint's own stick (decision H2). The udev rule marks every part of
+    //    it "system", so step 2 already refuses mounting, formatting, power
+    //    off and eject. These few actions have no "-system" version, and
+    //    udisks would only ask for the admin password: unmounting /boot or
+    //    the EFI partition (Flint mounted them, so to udisks that's
+    //    "someone else's" mount), locking the unlocked system, taking
+    //    ownership of a file system, drive settings. Ask the classifier
+    //    whether the device is on the running stick; if it can't tell,
+    //    udisks' normal rules (a password) apply.
+    //    Test: TESTS.md T14, smoke check 43.
+    var own_stick_guarded = [
+        "filesystem-unmount-others",
+        "encrypted-lock-others",
+        "filesystem-take-ownership",
+        "modify-drive-settings"
+    ];
+    var device = action.lookup("device");
+    if (own_stick_guarded.indexOf(what) >= 0 && device &&
+        /^\/dev\/[A-Za-z0-9_.:+\/-]+$/.test(device)) {
+        try {
+            var out = polkit.spawn(["/usr/lib/flint/hostguard-classify", device]);
+            if (/^FLINT_DISK_CLASS=flint$/m.test(out)) {
+                return polkit.Result.NO;
+            }
+        } catch (e) {
+            polkit.log("flint-hostguard: couldn't classify " + device + ": " + e);
+        }
     }
 
     return polkit.Result.NOT_HANDLED;

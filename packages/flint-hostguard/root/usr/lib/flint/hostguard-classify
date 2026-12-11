@@ -6,7 +6,10 @@
 #  appears (see /usr/lib/udev/rules.d/90-flint-hostguard.rules), and it prints
 #  the answer as udev properties:
 #
-#     FLINT_DISK_CLASS=flint      the stick Flint is running from (never touched)
+#     FLINT_DISK_CLASS=flint      the stick Flint is running from (hidden from
+#                                 the desktop and refused by udisks, so it
+#                                 can't be ejected or formatted; never made
+#                                 read-only)
 #     FLINT_DISK_CLASS=removable  a drive the user plugged in: USB stick or
 #                                 drive, SD card, FireWire drive (works normally)
 #     FLINT_DISK_CLASS=host       a disk that belongs to the PC (hidden,
@@ -17,6 +20,8 @@
 #
 #  You can also run it by hand to see what it decides:
 #     /usr/lib/flint/hostguard-classify nvme0n1p2
+#     /usr/lib/flint/hostguard-classify /dev/mapper/luks-...
+#  (polkit runs it the second way; see 10-flint-hostguard.rules.)
 #
 #  How it decides (SPEC.md "Host disks: hands off"):
 #   1. Any disk holding Flint's own /, /boot or /boot/efi is "flint". This is
@@ -56,16 +61,6 @@ export PATH
 # initramfs mounts host disks anyway (rd.lvm=0 rd.md=0 rd.dm=0, rd.luks.uuid).
 [ -e /etc/initrd-release ] && exit 0
 
-# Which block device? udev passes it in $DEVPATH; by hand, give its name.
-if [ $# -ge 1 ]; then
-    dev=/sys/class/block/${1##*/}
-else
-    dev=/sys${DEVPATH:-/nonexistent}
-fi
-[ -d "$dev" ] || exit 0
-dev=$(readlink -f "$dev")
-name=${dev##*/}
-
 # The whole disk a block device lives on. In /sys a partition's folder sits
 # inside its disk's folder and has a "partition" file.
 whole_disk() {
@@ -84,16 +79,39 @@ real_disks() {
     [ "$any" = yes ] || whole_disk "$d"
 }
 
+# The /sys folder of the block device a mount comes from, worked out from
+# its name alone, so this also works where /dev can't be seen:
+#   /dev/mapper/NAME              -> the dm-N whose dm/name is NAME
+#   /dev/sda2, /dev/nvme0n1p1 ... -> /sys/class/block/sda2 ...
+sys_of_source() {
+    local src="$1" n d
+    case $src in
+        /dev/mapper/*)
+            n=${src#/dev/mapper/}
+            for d in /sys/class/block/dm-*; do
+                [ "$(cat "$d/dm/name" 2>/dev/null)" = "$n" ] || continue
+                readlink -f "$d"
+                return
+            done
+            ;;
+        /dev/*)
+            n=$(readlink -f "$src" 2>/dev/null) || n=$src
+            n=${n##*/}
+            [ -e "/sys/class/block/$n" ] && readlink -f "/sys/class/block/$n"
+            ;;
+    esac
+}
+
 # The disk(s) Flint is running from: whatever holds /, /boot and /boot/efi.
 # For Flint's root that's btrfs -> /dev/mapper/<luks> -> the stick's partition 4
 # -> the stick. ("findmnt -v" leaves off btrfs's "[/@]" subvolume suffix.)
 flint_disks() {
-    local mp src node
+    local mp src d
     for mp in / /boot /boot/efi; do
         src=$(findmnt -n -f -v -o SOURCE -M "$mp" 2>/dev/null) || continue
-        node=$(readlink -f "$src" 2>/dev/null) || continue
-        [ -b "$node" ] || continue
-        real_disks "$(readlink -f "/sys/class/block/${node##*/}")"
+        d=$(sys_of_source "$src")
+        [ -n "$d" ] || continue
+        real_disks "$d"
     done
 }
 
@@ -156,6 +174,21 @@ class_of_disk() {
             ;;
     esac
 }
+
+# Which block device? udev passes it in $DEVPATH; by hand, give its name.
+# polkit (10-flint-hostguard.rules) passes udisks' device file, e.g.
+# /dev/sda2 or /dev/mapper/luks-..., and can't see /dev itself.
+if [ $# -ge 1 ]; then
+    case $1 in
+        /dev/*) dev=$(sys_of_source "$1") ;;
+        *)      dev=/sys/class/block/${1##*/} ;;
+    esac
+else
+    dev=/sys${DEVPATH:-/nonexistent}
+fi
+[ -n "$dev" ] && [ -d "$dev" ] || exit 0
+dev=$(readlink -f "$dev")
+name=${dev##*/}
 
 flint=$(flint_disks | sort -u)
 
