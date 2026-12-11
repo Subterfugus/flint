@@ -85,6 +85,37 @@ Nothing appears on screen in the four starting cases apart from OVMF's two
 "BdsDxe: loading/starting Boot0001" lines and the normal Flint start
 (`raw/both-t02.png`, `raw/both-desktop.png`).
 
+### Revoked shim and GRUB
+
+| Variant | What is revoked | Result | What the screen shows | Firmware variables written |
+|---|---|---|---|---|
+| `dbx-shim` | shim's authenticode hash in `dbx` (how Microsoft revokes a shim through Windows Update / the maker) | **Refused by the firmware** | OVMF: `BdsDxe: failed to load Boot0001 "UEFI QEMU QEMU USB HARDDRIVE …": Access Denied` / `No bootable option or device was found.` / `Press any key to enter the Boot Manager Menu.` (`dbx-shim-firmware.png`) | none by Flint (shim never ran); OVMF itself added two network-boot variables while it looked for another boot option |
+| `sbat-shim` | `SbatLevel` = `sbat,1,2027010100` / `shim,5` (shim's generation is 4) | **Refused by shim itself** | `Verifying shim SBAT data failed: Security Policy Violation` / `Something has gone seriously wrong: SBAT self-check failed: Security Policy Violation` (serial console; screenshot in §3 re-run) | none (shim keeps the stored, newer level) |
+| `sbat-grub` | `SbatLevel` = `sbat,1,2027010100` / `shim,4` / `grub,8` (GRUB's generation is 7) | **Refused by shim when it loads GRUB** | shim's blue box: `ERROR` / `Verification failed: (0x1A) Security Violation` / `[ OK ]` | none |
+
+### Debian's stock OVMF store (what `tools/test` uses in `uefi-sb` today)
+
+`stock` = `/usr/share/OVMF/OVMF_VARS_4M.ms.fd` from `ovmf 2025.02-8+deb13u1`:
+PK/KEK = Debian's own test key + Microsoft KEK CA 2011, db = **only**
+Microsoft Windows Production PCA 2011 and Microsoft Corporation UEFI CA 2011
+(`virt-fw-vars -p -v`). **Starts** (44 s). So the smoke test's `uefi-sb` mode
+is the "2011 only" PC; nothing in `tools/test` covers a 2023-only PC.
+
+### Host variables
+
+On every start, the only variable Flint's start-up code writes is shim's
+**`SbatLevel`** (`sbat,1,2025021800` / `shim,4` / `grub,5`, attributes NV+BS,
+GUID 605dab50-…), and only when the PC has none or an older one; this is the
+level Debian 13.6 announced ("set SBAT revocation level to 2025021800"). The
+other differences are OVMF's own boot-manager bookkeeping (`Boot0001`,
+`BootOrder`, `ConIn`/`ConOut`/`ErrOut`, `MTC`), which the firmware writes on
+any start, with or without Flint: in the `stock` run, whose store already had
+them, OVMF rewrote `Boot0001` for the USB disk it found. Nothing touched db,
+dbx, KEK, PK, `MokList*` or added a `Boot####` entry of Flint's own (no
+`fbx64.efi` on the stick). Shim's built-in levels (`pe-listsigs`):
+"previous" `2025021800` (written, the default policy), "latest"
+`2025051000`.
+
 **Verdict (first four):** CONFIRMED. Flint's current stick starts on a PC that
 trusts 2011 and 2023, only 2011, only 2023, and with Secure Boot off. The
 2023-only case passes because the shim really carries the 2023 signature;
