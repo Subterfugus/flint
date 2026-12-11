@@ -10,16 +10,25 @@ keyslot holds it any more ("No usable keyslot is available"). Every cryptsetup
 command that could fix it refuses ("Operation incompatible with device marked
 for LUKS2 reencryption"), and `repair` does not help.
 
-In that state every data sector is already under the new key (exactly one
-non-backup segment, bound to the new digest). This tool performs the missing
-final metadata write itself. It needs no key and never touches data.
+A second variant (W0.3 job 2, cut "kslot@85"): the cut lands while cryptsetup
+wipes the OLD keyslot's area, before the JSON drops it. The JSON still binds
+the old slot to the old digest, but its key material is half overwritten, so
+again no passphrase activates the device.
+
+In both states every data sector is already under the new key (exactly one
+non-backup segment, the final layout, bound to the same digest as the
+`backup-final` segment). Nothing needs the old key any more, so this tool
+performs cryptsetup's remaining steps itself: it drops the old digest and every
+keyslot not bound to the new one (whether or not their areas are intact),
+writes both header copies, then zeroes the dropped keyslots' areas. It needs no
+key and never touches data.
 
     luks-finish.py check DEV     exit 0 and print "stranded" if DEV is in that state
     luks-finish.py finish DEV    rewrite both header copies to the finished state
 
-It refuses anything else (any keyslot still holds the old key, more than one
-data segment, unexpected layout), so it is safe to run at every boot before the
-password prompt.
+It refuses anything else (no requirement, more than one data segment, a data
+segment that is not the final one under the final key), so it is safe to run
+at every boot before the password prompt.
 """
 import hashlib, json, os, struct, sys
 
@@ -72,10 +81,12 @@ def stranded(j):
     dig_new = [k for k, d in j["digests"].items() if dk in d["segments"]]
     if len(dig_new) != 1 or not j["digests"][dig_new[0]]["keyslots"]:
         return None, "no keyslot for the data segment's key"
+    fk = [k for k, s in backup.items() if "backup-final" in s["flags"]]
+    if not any(fk[0] in d["segments"] for k, d in j["digests"].items() if k == dig_new[0]):
+        return None, "the data segment is not under the final key"
     prev = [k for k, s in backup.items() if "backup-previous" in s["flags"]]
-    dig_old = [k for k, d in j["digests"].items() if any(p in d["segments"] for p in prev)]
-    if any(j["digests"][k]["keyslots"] for k in dig_old if k != dig_new[0]):
-        return None, "a keyslot still holds the old key: cryptsetup can resume normally"
+    dig_old = [k for k, d in j["digests"].items() if any(p in d["segments"] for p in prev) and k != dig_new[0]]
+    old_slots = sorted({s for k in dig_old for s in j["digests"][k]["keyslots"]})
     # Build the finished metadata: one segment "0", one digest, user keyslots only.
     new = json.loads(json.dumps(j))
     new["segments"] = {"0": dseg}
@@ -88,7 +99,8 @@ def stranded(j):
         new["config"]["requirements"]["mandatory"] = rq
     else:
         new["config"].pop("requirements", None)
-    return new, "stranded"
+    dropped = sorted(k for k in j["keyslots"] if k not in keep_ks)
+    return new, f"stranded (old-key slots {','.join(old_slots) or 'none'}; dropping slots {','.join(dropped)})"
 
 
 def write(fd, h, js, seqid):
@@ -121,7 +133,15 @@ def main():
         # same order as cryptsetup: primary then secondary, each with seqid+1
         write(fd, h1, new, seqid + 1)
         write(fd, h2, new, seqid + 1)
-        print("finished: requirement dropped, backup segments and old digest removed")
+        # then zero the areas of the dropped keyslots, as cryptsetup wipes a freed slot
+        for k, ks in j["keyslots"].items():
+            if k in new["keyslots"]:
+                continue
+            a = ks.get("area", {}); off, size = int(a.get("offset", 0)), int(a.get("size", 0))
+            if off >= 2 * h1["size"] and size:
+                os.pwrite(fd, b"\0" * size, off)
+        os.fsync(fd)
+        print(f"finished: requirement dropped, backup segments and old digest removed; {why}")
         return 0
     sys.exit(__doc__)
 

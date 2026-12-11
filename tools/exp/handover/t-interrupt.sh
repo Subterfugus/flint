@@ -11,6 +11,8 @@
 #           kslot@N   first write to the keyslot/checksum area (P4+32K..16M) after N %
 #           first#K   the K-th write to the header area (P4+0..16M) after the start
 #           end, end#K  the first (K-th) header-area write after the data pass reached 100 %
+#           kold, kold#K  the first (K-th) write into the OLD password slot's area after 100 %
+#                     (cryptsetup wiping it; slot 1's area in hdr0.img)
 #   METHOD  pull    QMP device_del (flint-unplugd powers off)
 #           kill    QMP quit (power cut)
 #           reboot  `systemctl reboot` in the guest (SIGTERM to cryptsetup; a normal restart)
@@ -32,7 +34,7 @@ VKD=$EXP/vk_digest   # the shipped volume-key digest salt, for luks-state.py on 
 [ -s "$VKD" ] || cryptsetup luksDump --dump-json-metadata "$EXP/hdr0.img" | python3 -c 'import json,sys; print([d["salt"] for d in json.load(sys.stdin)["digests"].values() if "0" in d["segments"]][0])' > "$VKD"
 P4=$(( $(sgdisk -i 4 "$EXP/base.img" | awk '/First sector/{print $3}') * 512 ))
 overlay "$EXP/$BASE" "$OV"
-TRACE=; case $PT in hdr*|kslot*|end*|first*) TRACE=--trace; METHOD=kill ;; esac
+TRACE=; case $PT in hdr*|kslot*|end*|first*|kold*) TRACE=--trace; METHOD=kill ;; esac
 if ! vm_up "$N" "$OV" $TRACE >/dev/null; then   # one retry: the host is shared and sometimes stalls QEMU
     "$HCTL" "$N" screenshot "$SHOTS/int-$N-$PT-firstboot.png" >/dev/null 2>&1; vm_kill "$N"; overlay "$EXP/$BASE" "$OV"
     vm_up "$N" "$OV" $TRACE >/dev/null || { vm_kill "$N"; done_disk "$OV" "$EXP/vm/$N.trace"; die "first boot (twice)"; }
@@ -50,6 +52,8 @@ case $PT in
     kslot*) RANGE=$((P4 + 32768))-$((P4 + 16777216)) ;;
     end|first) RANGE=$P4-$((P4 + 16777216)) ;;
     end*|first*) RANGE=$P4-$((P4 + 16777216))"#${PT#*#}" ;;
+    kold*) read -r ko ks < <(cryptsetup luksDump --dump-json-metadata "$EXP/hdr0.img" | python3 -c 'import json,sys; a=json.load(sys.stdin)["keyslots"]["1"]["area"]; print(a["offset"], a["size"])')
+           RANGE=$((P4 + ko))-$((P4 + ko + ks)); [ "$PT" = kold ] || RANGE+="#${PT#*#}" ;;
 esac
 KW=
 if [ "${PT%%#*}" = first ]; then   # catch header writes from the very start
@@ -58,7 +62,7 @@ fi
 grun "$N" 'systemd-run -q --unit=hx-reenc -p KeyringMode=shared bash /usr/local/lib/hx/reenc.sh start '"$R"
 t0=$(date +%s.%N)
 case $PT in
-    t*|first*|end*) [ "${PT:0:1}" = t ] && sleep "${PT#t}" ;;
+    t*|first*|end*|kold*) [ "${PT:0:1}" = t ] && sleep "${PT#t}" ;;
     *) while :; do
            p=$(progress "$N"); p=${p:-0}
            awk -v a="$p" -v b="$pct" 'BEGIN{exit !(a+0 >= b+0)}' && break
@@ -67,7 +71,7 @@ case $PT in
        done ;;
 esac
 if [ -n "$TRACE" ]; then
-    case $PT in end*)   # wait until the data pass is done, then catch the K-th header write
+    case $PT in end*|kold*)   # wait until the data pass is done, then catch the K-th write
         while p=$(progress "$N"); awk -v a="${p:-0}" 'BEGIN{exit !(a < 100)}'; do sleep 0.2; done ;;
     esac
     if [ -n "$KW" ]; then wait "$KW"; what=$(cat "$EXP/vm/$N.kw"); rm -f "$EXP/vm/$N.kw"

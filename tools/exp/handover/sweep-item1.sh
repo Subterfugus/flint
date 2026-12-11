@@ -15,7 +15,7 @@ case $1 in
     B) set -- "b1 p1 kill" "b2 hdrB@70 kill" "b3 kslot@85 kill" "b4 end#1 kill" \
               "b5 end#2 kill" "b6 p50 reboot" "b7 p99.9 pull journal" ;;
     # reruns of points whose restart the harness lost (QEMU stalled under host load)
-    R) set -- "r2 first#1 kill" "r4 p30 pull" "rb2 hdrB@70 kill" "rb3 kslot@85 kill" ;;
+    R) set -- "r2 first#1 kill" "r4 p30 pull" "rb2 hdrB@70 kill" "rb3 kslot@85 kill" "rk kold kill" "rkj kold kill journal" ;;
     *) sed -n '2,10p' "$0"; exit 1 ;;
 esac
 for spec in "$@"; do
