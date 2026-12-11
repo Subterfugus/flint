@@ -691,7 +691,7 @@ G4. Then restart, password, run phase G again from the start, reboot, check.
 | gptend#3 | 3rd write there | boots; old P4 | same | clean |
 | pull after G4 | stick pulled after G4, before G5 | boots; P4 already grown; G5 not done, `/boot` still mounted | same | clean |
 | btrfs#5 | 5th write into P4 after G6 (`btrfs resize`) | boots | same | clean |
-| ITEM5_256 | | | | |
+| none, **256 GiB** stick | — | — | P4 273,264,148,480 B, btrfs 273,247,371,264 B, `sgdisk -v` "No problems found"; both `sgdisk` calls rc 0; the same sizes after a reboot | clean |
 
 The "backup GPT at the real end" check: after every run `sgdisk -v` on the
 stick reports no problems (it reports a misplaced backup header otherwise) and
@@ -713,7 +713,7 @@ point, 32 GiB stick; the first btrfs#5 run lost its restart to the harness
 - The dev image's `/boot` is 1 GiB (P3), not the 2 GiB the build plan
   mentions in places. Not a grow problem; noted for whoever owns §8.1.
 
-**Verdict: CONFIRMED** (for 32 GiB with cuts; ITEM5_SIZES).
+**Verdict: CONFIRMED** (32 GiB with every cut point; 256 GiB and the 64 GiB control stick of item 6 grown without cuts, G2–G7 in 5–10 s).
 
 ## Item 6: counterfeit sticks (HO-13)
 
@@ -736,10 +736,10 @@ G2 probe (`guest/grow.sh`), restarts and runs `verify.sh`.
 
 | Fake (claims 64 GiB) | G2 design | G2 stride (read-only) | Phase G with design | Phase G with stride | Data after restart |
 |---|---|---|---|---|---|
-| `wrap16x4`: 16 GiB shown 4 times (HO-13 as written) | **counterfeit** (wrap at 16 GiB) | counterfeit | not grown, screen 9 | ITEM6_WS | clean |
+| `wrap16x4`: 16 GiB shown 4 times (HO-13 as written) | **counterfeit** (wrap at 16 GiB) | counterfeit | not grown, screen 9 | not grown, screen 9 (G2 stride: alias at 17,181,966,336 = 2 MiB, 464 reads, 2.2 s) | clean |
 | `oddwrap`: 12 GiB + 100 MiB, wrapping | **ok** (tail "dirty") | **counterfeit** (alias at 14.6 GB = 1.63 GB) | **grown to 64 GiB; G7 sentinels "ok"** | not grown | **design: DAMAGED** (9 file-set files, 31 `/usr` files bad, scrub 30 uncorrectable); stride: clean |
-| `limbo`: 16 GiB real, the rest reads zeros and drops writes | ok (tail blank) | ok (tail blank) | G7: counterfeit (48 of 55 sentinels lost), btrfs not grown | ITEM6_LS | clean |
-| `genuine64`: a real 64 GiB stick (control) | ok, blank | ok, blank | grown: P4 67,105,718,272 B, btrfs 67,088,941,056 B, `sgdisk -v` no problems | ITEM6_GS | clean |
+| `limbo`: 16 GiB real, the rest reads zeros and drops writes | ok (tail blank) | ok (tail blank) | G7: counterfeit (48 of 55 sentinels lost), btrfs not grown | the same: G2 ok (tail blank), G7 counterfeit (48 of 55 lost), btrfs not grown | clean |
+| `genuine64`: a real 64 GiB stick (control) | ok, blank | ok, blank | grown: P4 67,105,718,272 B, btrfs 67,088,941,056 B, `sgdisk -v` no problems | grown, the same sizes; G7 ok (55 sentinels) | clean |
 
 **What happened on `oddwrap`.** Real fakes don't all wrap at a power of two
 (the firmware maps whatever flash it has). G2's wrap check only looks at
