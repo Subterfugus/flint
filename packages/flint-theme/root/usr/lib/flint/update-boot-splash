@@ -20,6 +20,26 @@ if [ "$(plymouth-set-default-theme 2>/dev/null || true)" != "$THEME" ]; then
     plymouth-set-default-theme "$THEME"
 fi
 
+# The keyboard layout indicator beside the password box ("de", "fr", ...).
+# Plymouth draws it only when the theme has keyboard.png and keymap-render.png,
+# and keymap-render.png must match the layout table compiled into the installed
+# Plymouth, so it is copied from Plymouth's own spinner theme rather than
+# shipped. A dpkg trigger (packages/flint-theme/triggers) runs this script
+# again whenever Plymouth's themes are upgraded. Real copies, not links:
+# plymouth-populate-initrd copies the theme folder into the initramfs.
+SPINNER=/usr/share/plymouth/themes/spinner
+for f in keyboard.png keymap-render.png; do
+    if [ -f "$SPINNER/$f" ]; then
+        if ! cmp -s "$SPINNER/$f" "/usr/share/plymouth/themes/$THEME/$f"; then
+            cp "$SPINNER/$f" "/usr/share/plymouth/themes/$THEME/$f.new"
+            mv "/usr/share/plymouth/themes/$THEME/$f.new" "/usr/share/plymouth/themes/$THEME/$f"
+        fi
+    else
+        echo "flint-theme: $SPINNER/$f is missing; no keyboard layout indicator at start-up" >&2
+        rm -f "/usr/share/plymouth/themes/$THEME/$f"
+    fi
+done
+
 # Fingerprint of everything that ends up in the initramfs for the splash.
 new=$( (cd /usr/share/plymouth/themes/$THEME && find . -type f -print0 | sort -z \
         | xargs -0 sha256sum; cat /etc/plymouth/plymouthd.conf 2>/dev/null) | sha256sum | cut -d' ' -f1)

@@ -13,6 +13,11 @@ case "$1" in
         # Copy the boot menu look to /boot, where GRUB can read it.
         /usr/lib/flint/update-boot-menu
         ;;
+    triggered)
+        # Plymouth's themes changed (packages/flint-theme/triggers): copy its
+        # keyboard layout pictures again, rebuilding the initramfs if needed.
+        /usr/lib/flint/update-boot-splash
+        ;;
 esac
 
 exit 0

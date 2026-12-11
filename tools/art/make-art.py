@@ -4,6 +4,7 @@ images and the theme preview pictures. Nothing is downloaded or copied from
 anywhere; every pixel is computed here, so the artwork is Flint's own.
 
 Usage:   python3 tools/art/make-art.py          (needs numpy and Pillow)
+         python3 tools/art/make-art.py plymouth (only the boot splash pictures)
 Output:  writes straight into packages/flint-theme/root/..., which is where
          the theme package picks them up. The results are committed to git,
          so building the image does NOT need to run this; run it only after
@@ -37,6 +38,10 @@ SDDM_DIR = os.path.join(THEME_ROOT, "usr/share/sddm/themes/flint")
 GRUB_DIR = os.path.join(THEME_ROOT, "usr/share/grub/themes/flint")
 
 W, H = 3840, 2160   # 4K UHD. Plasma scales/crops it for other screens.
+
+# Outline of the boot password box (the same #8a7f77 the research asks for
+# around SDDM's password field, which W1.5 owns).
+ENTRY_OUTLINE = "#8a7f77"
 
 
 def f(c):
@@ -313,9 +318,13 @@ def make_plymouth():
     mark(104).save(os.path.join(PLYMOUTH_DIR, "watermark.png"))
     for i, fr in enumerate(spinner_frames(), start=1):
         fr.save(os.path.join(PLYMOUTH_DIR, f"throbber-{i:04d}.png"))
-    # The password box: a rounded field, a little lighter than the background.
+    # The password box: a rounded field, a little lighter than the background,
+    # with a 2 px outline light enough to find on any screen. ENTRY_OUTLINE is
+    # 4.8:1 against the splash background and 3.7:1 against the field (WCAG
+    # asks 3:1 for the edge of a control; the field alone is only 1.3:1,
+    # docs/research/languages-and-accessibility.md).
     rounded_box(320, 44, 10, rgb(DARK["button"]) + (255,),
-                border=rgb(DARK["border"]) + (255,)).save(os.path.join(PLYMOUTH_DIR, "entry.png"))
+                border=rgb(ENTRY_OUTLINE) + (255,), border_w=2).save(os.path.join(PLYMOUTH_DIR, "entry.png"))
     b = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
     ImageDraw.Draw(b).ellipse([2, 2, 37, 37], fill=rgb(DARK["text"]) + (255,))
     b.resize((10, 10), Image.LANCZOS).save(os.path.join(PLYMOUTH_DIR, "bullet.png"))
@@ -400,6 +409,10 @@ def preview(wall, variant, size):
 
 
 def main():
+    if sys.argv[1:] == ["plymouth"]:   # only the boot splash pictures
+        make_plymouth()
+        print("done")
+        return
     walls = {}
     for variant, sub in (("light", "images"), ("dark", "images_dark")):
         print(f"wallpaper: {variant} ...", flush=True)

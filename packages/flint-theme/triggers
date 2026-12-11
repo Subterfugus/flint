@@ -1,0 +1,6 @@
+# flint-theme: dpkg triggers (see deb-triggers(5)).
+# The boot splash copies Plymouth's keyboard layout pictures (keyboard.png,
+# keymap-render.png) from the spinner theme; when plymouth-themes changes
+# them, postinst runs again with "triggered" and copies the new ones (and
+# rebuilds the initramfs if anything changed).
+interest-noawait /usr/share/plymouth/themes/spinner
