@@ -1481,3 +1481,100 @@ written when) is made there too, in the same commit.
 | The early-dir `default.target` override | HO-12 |
 | Counterfeit-stick detection | HO-13 |
 | The keyboard layout at Plymouth (password design T2) | HO-14 |
+
+## 13. Proposal: encrypt at first setup instead of re-encrypting
+
+**Status:** a desk study (2026-12-11, about 20 minutes), not part of the
+design. Nothing here was tried. Sources: the `cryptsetup-reencrypt(8)` man page
+of cryptsetup 2.7.5 as installed in Debian 13 (`2:2.7.5-2`), and the upstream
+release notes for 2.2.0 and 2.5.0
+(`cdn.kernel.org/pub/linux/utils/cryptsetup/v2.2/v2.2.0-ReleaseNotes`,
+`…/v2.5/v2.5.0-ReleaseNotes`).
+
+**The idea.** The factory image ships the root unencrypted. At the first start
+Flint encrypts it in place with
+`cryptsetup reencrypt --encrypt --reduce-device-size 32M`. The data moves by
+32 MiB to make room for the LUKS2 header (the "data shift", or *datashift*),
+and each block is read as plain text and written once as ciphertext. Today's
+design writes every block twice, because journal mode copies each piece to a
+journal first (§4.4 S2).
+
+**What the documents say, point by point.**
+
+- **Online on a mounted root? Not entirely.** The 2.2.0 notes: "the
+  encryption or decryption process cannot be run entirely online - there must
+  be at least short offline window where operation adds/removes device-mapper
+  crypt (LUKS2) layer." The man page's example does this in two steps:
+  `reencrypt --encrypt --init-only --reduce-device-size 32m <device> <name>`
+  writes the header and opens the device as `<name>` before any data is
+  encrypted; then `reencrypt --resume-only` (or `--active-name <name>`) does
+  the data while the filesystem is mounted on `<name>`. The man page also
+  warns that `--reduce-device-size` is "a destructive operation and cannot be
+  reverted" and that the last 32 MiB must hold no data. So the first step
+  can't run on a root that is already mounted. It would have to run in the
+  initramfs at the very first start, before the root is mounted, and the
+  running system would then mount the root through the new LUKS device and
+  resume online, as now.
+- **Safe against power cuts and torn writes? Not established.** The man page
+  says an interrupted operation is recovered "automatically on next
+  activation", and that the resilience mode can't be changed when datashift is
+  used: neither `checksum` nor `journal` can be chosen. Neither the man page
+  nor the release notes explain how datashift survives a cut in the middle of
+  a block, or whether it depends on whole-sector writes, the weakness W0.3
+  measured in checksum mode (8 of 8 torn blocks lost). The 2.5.0 notes add
+  combined "datashift + checksum/journal" modes, but only for decryption.
+  This is the deciding unknown, and only an experiment can settle it: W0.3's
+  HO-3 with injected torn writes.
+- **Gains.**
+  - **Securing takes about half as long** (estimate): one write per block
+    instead of two, so on a cheap USB 3 flash drive roughly 11–14 minutes
+    instead of 22–28, and about half the wear.
+  - **A smaller download.** A plain root compresses; ciphertext doesn't. The
+    public image might shrink from about 5 GB to perhaps 2.5–3 GB (estimate),
+    two parts instead of three (decision N9).
+  - **No shared volume key.** The volume key is made on the stick at the
+    first start, so there is no public factory volume key at all. The
+    exposure before securing finishes is the same as today (the man page:
+    "the whole device must be treated as unencrypted"), but nothing written
+    after securing ever depended on a public key.
+  - **Simpler IDs.** The LUKS UUID is new from the start, so A3 step 3a's
+    `luksUUID` write would go.
+- **What it changes in the start-up chain.**
+  - The factory GRUB entry starts a plain btrfs root (by PARTUUID, no
+    `rd.luks`); every later start uses `rd.luks.uuid` as now. Two command
+    lines, switched by `update-grub` once the header exists.
+  - A new initramfs step at the first start: `--init-only` before the root is
+    mounted, a key for the new keyslot (a random key kept in the kernel
+    keyring until the user's password is added, replacing the factory key),
+    then mount through the new device. It must survive a cut at every point
+    of its own, and it runs before the user sees anything.
+  - A start during encryption opens a LUKS2 device that is part-way through a
+    datashift encryption, in the initramfs. W0.3 proved this only for
+    ordinary re-encryption.
+  - Phase S, S1–S4, the segment-0 digest rule, the key-less finisher (S3a)
+    and the HO-3 test matrix would all be redesigned.
+- **What it changes in the factory image.** The root partition is the plain
+  btrfs plus 32 MiB unused at the end; no factory LUKS header; the factory
+  key file and `90-flint-factory-key.conf` go. HO §9's security argument is
+  rewritten.
+- **What it costs elsewhere.**
+  - The datashift mode is fixed at the start; the hotzone can't be changed on
+    resume (man page).
+  - The 2.2.0 notes warn that re-encryption "triggers too many udev scans on
+    metadata updates", causing extra I/O; whether that still holds in 2.7.5
+    wasn't established.
+  - A third boot path (plain, mid-encryption, encrypted) to test in all three
+    firmware modes.
+  - Roughly a week of redesign and rebuild of phases A and S (estimate) if adopted after
+    W2.3 is built; much less if decided before.
+
+**Recommendation.** Don't change the design now. The gain is large (about half
+the securing time and wear on the sticks Flint targets, plus a smaller
+download), but the deciding question, how datashift survives a power cut and
+a torn write, is not answered by cryptsetup's documentation. Run one
+experiment of about two hours before W2.3 starts, using W0.3's harness and
+fault injection: `--init-only` in a test initramfs, an online resume, 10 cuts
+during the data pass, torn writes, and starts in between. If it is at least as
+safe as journal mode, switch the design before W2.3 builds phase S; if not,
+keep journal mode and close this proposal.
+
