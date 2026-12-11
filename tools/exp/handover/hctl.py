@@ -21,6 +21,28 @@ vmctl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vmctl)
 vmctl.VMDIR = os.path.join(EXP, "vm")
 
+# vm-ctl.py's QMP opens the socket in __init__; if QEMU is slow to greet, the
+# timeout raises before "with" owns the object and the half-open connection
+# lives on until Python's cycle collector runs. QEMU serves one QMP client at a
+# time, so every later connect got EAGAIN and the boot "stalled" (round 2's lost
+# restarts; seen 13:26 with ss -xp: the unlock process itself held the socket).
+_qmp_init = vmctl.QMP.__init__
+
+
+def _qmp_init_closing(self, mode):
+    try:
+        _qmp_init(self, mode)
+    except BaseException:
+        for f in ("file", "sock"):
+            try:
+                getattr(self, f).close()
+            except Exception:
+                pass
+        raise
+
+
+vmctl.QMP.__init__ = _qmp_init_closing
+
 # env.sh SPEED: (read B/s, write B/s, small-write IOPS, stall s, stall period s)
 SPEED = {"good-usb3": (150000000, 60000000, 0, 0, 0), "cheap-usb3": (80000000, 15000000, 0, 0, 0),
          "usb2": (35000000, 20000000, 0, 0, 0), "cheap-usb2": (25000000, 6000000, 0, 0, 0),
