@@ -41,7 +41,7 @@ PART = UD + ".Partition"
 FS = UD + ".Filesystem"
 TABLE = UD + ".PartitionTable"
 LONG = 600  # seconds; formatting a slow, large card can take a while
-TITLE = "Format a drive"
+TITLE = "Format drive"  # the name in the Start menu and the pop-ups
 ICON = "drive-removable-media"
 
 
