@@ -105,7 +105,7 @@ if [ "$ok" != y ]; then
     vm_kill "$N"; nb=$(nbd_attach "$OV" ro)
     sudo cryptsetup luksHeaderBackup --header-backup-file "$EXP/vm/hdr-$N-$PT.img" "${nb}p4"
     result "$TAG restart failure state: $(sudo python3 "$HX/guest/luks-state.py" "${nb}p4" "$VKD")"
-    nbd_detach "$nb"; done_disk "$OV"; exit 1
+    nbd_detach "$nb"; done_disk "$OV" "$EXP/vm/$N.trace"; exit 1
 fi
 unl=$(( $(date +%s) - t1 ))
 gpush "$N" >/dev/null
@@ -122,4 +122,4 @@ else
 fi
 result "$TAG $(grun "$N" 900 'bash /usr/local/lib/hx/verify.sh; python3 /usr/local/lib/hx/luks-state.py $(blkid -t TYPE=crypto_LUKS -o device | head -n1)')"
 vm_kill "$N"
-done_disk "$OV"
+done_disk "$OV" "$EXP/vm/$N.trace"
