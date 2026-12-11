@@ -52,6 +52,11 @@ through QMP (`vm-ctl.py key`), exactly what a person with that keyboard does.
 | `t-kbd.sh` | Q1: layout at the graphical and text prompt | `./t-kbd.sh uefi exp-kbd-de:de exp-txt-fr:fr` |
 | `t-diag.sh` | what string the prompt actually received | `./t-diag.sh uefi exp-kbd-de x y z apostrophe` |
 | `t-tries.sh` | Q2: wrong passwords (tries=0, proof entry, Debian default) | `./t-tries.sh uefi abc` |
+| `t-tries-b.sh` | Q2: proof entry in detail, screenshot per try, restart timing | `WATCH=300 ./t-tries-b.sh uefi exp-proof-t4 t4` |
+| `t-idle.sh` | Q2: an untouched `tries=0` prompt (does `rd.retry` restart it?) | `./t-idle.sh bios 420` |
+| `t-keys.sh` | Q1b: Caps Lock, Num Lock/keypad, dead keys | `./t-keys.sh uefi` |
+| `t-toggle.sh` | Q1: Alt+Shift at the prompt on a `us,ru` system | `TOGGLE_ENTRIES=exp-R-omit ./t-toggle.sh uefi` |
+| `t-toggle-why.sh` | Q1: which keymap the initramfs loads (`setupcon`) | `./t-toggle-why.sh bios` |
 | `t-grub.sh` | Q3: grub-reboot, save_env, smbios per firmware mode | `./t-grub.sh uefi-sb` |
 | `t-proof.sh` | Q4: proof before the factory slot is killed | `./t-proof.sh uefi` |
 | `t-keyring.sh` | Q5: the typed password in root's keyring | `./t-keyring.sh uefi` |
@@ -60,8 +65,16 @@ through QMP (`vm-ctl.py key`), exactly what a person with that keyboard does.
 
 Every result line is appended to `out/exp/results.txt`.
 
+Extra disk changes (run with `guest-fix.sh`, `DISK=` picks the disk):
+`guest/install-tests.sh` (proof check, unlock-sync prototype, boot counter,
+wallet patch), `guest/update-module.sh` (module + `FailureAction=reboot`
+drop-in + entries), `guest/prep-ru.sh` (`us,ru` initramfs files, `exp-R-*`),
+`guest/prep-omit.sh` (initramfs without Debian's console-setup module,
+`exp-R-omit*`, `exp-O-*`). The RESULTS were made with `prep.qcow2` (+ drop-in)
+and `prep2.qcow2` (= prep + install-tests + drop-in + ru + omit).
+
 Test entries (`guest/05_flint_exp`): `flint-setup` (factory key),
-`flint-proof` (`tries=3`, `flint.proof=handover`), `flint-check`
+`flint-proof` (`tries=3`, `flint.proof=handover`), `exp-proof-t4` (`tries=4`), `flint-check`
 (`tries=3`, `flint.proof=change`), `exp-t3-default` (`tries=3` without
 `rd.shell=0 rd.emergency=reboot`), `exp-kbd-L` (graphical, `flint.kbd=L`),
 `exp-txt-L` (`plymouth.enable=0`), `exp-leg-L` (`plymouth.use-legacy-input`),
