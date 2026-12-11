@@ -20,3 +20,5 @@ powerdevil
 libkf6config-bin
 # "Task Manager" (Ctrl+Shift+Esc), like Windows.
 plasma-systemmonitor
+# The usual folders (Documents, Downloads...), created at session start.
+xdg-user-dirs
