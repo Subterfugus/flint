@@ -110,7 +110,8 @@ may still record that it was used." (decision K8)
 - A/B system images. A simple "Undo the last update" exists instead
   (reconsidered at the move to Debian 14).
 - A signed "unified kernel image" for the start-up files (decision D8).
-- Public distribution: Flint is for personal use and images stay private.
+- A product for strangers. Images are published on GitHub (decision O4), but
+  Flint is given away as is, with no support promise.
 - Fingerprint login. Broadcom Wi-Fi that needs the `wl` driver.
 
 **Support period.**
@@ -147,7 +148,7 @@ in the design documents.
 | Back up Flint | **Designed** | `docs/design/backup.md` |
 | Clock, sleep, stick health, single notifier, fewer writes, pull triggers B and C | **Designed** | `docs/design/clock-power-health.md` |
 | Making and checking sticks (Raspberry Pi Imager, signed manifests, guide) | **Designed** | `docs/design/usb-creator-and-distribution.md` |
-| Flint apt repository | **Designed**; owner decisions O1/O2 pending | `docs/design/flint-apt-repo.md` |
+| Flint apt repository | **Designed**; owner answered O1/O2 (public on GitHub; key on the owner's PC); not live | `docs/design/flint-apt-repo.md` |
 | Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format…, `.exe` explainer, Help) | **Decided, not started** | `docs/decisions.md` K, J |
 | Languages beyond the build's defaults, input methods, Orca, high contrast | **Researched and decided, not started** | `docs/research/languages-and-accessibility.md` |
 | Backports kernel and safe graphics | **Researched and decided, not started** | `docs/research/hardware-compatibility.md` |
@@ -755,7 +756,8 @@ may cause a "why doesn't this work?" moment.
 
 ## Host PC: hands off
 
-Owner: `packages/flint-hostguard` (its `TESTS.md` has the checks).
+Owner: `packages/flint-hostguard` (its `TESTS.md` has the checks). Decisions
+H1–H6.
 
 - **Disks are classified by how they are connected:**
   - **removable:** USB, FireWire and SD cards;
@@ -775,7 +777,25 @@ Owner: `packages/flint-hostguard` (its `TESTS.md` has the checks).
   - `ntfs-3g` loses its setuid bit.
 - **The one exception:** shim's `SbatLevel` update.
 - **GRUB:** `os-prober` is disabled.
-- **External USB drives and SD cards** mount normally on click.
+- **External USB drives and SD cards** mount normally on click. A disk in a
+  USB case on an outside port is removable.
+- **A Windows disk that wasn't fully shut down** (hibernated, or Windows'
+  Fast Startup) opens **read-only**, with a notice saying why and how to fix
+  it in Windows (hold Shift while clicking Shut down). Reading is safe;
+  writing could destroy what Windows saved (decision H5).
+- **Flint's own stick** is hidden from Files, file dialogs and the tray, and
+  udisks refuses to unmount or lock it; it is never read-only. It is marked
+  with `UDISKS_IGNORE`, `UDISKS_SYSTEM` and `UDISKS_AUTO=0`, and its LUKS
+  partition reports `ID_FS_USAGE=other`.
+- **A second Flint stick** plugged in doesn't take over the running stick's
+  `/dev/disk/by-uuid` links (`link_priority=10`).
+- **The rule behind all of this**, in the owner's words: "this should be a
+  fully portable os. nothing should be saved on the host pc anyway." Checked
+  against every part (decision H6): internal disks, firmware settings, boot
+  entries, the hardware clock and hibernation are all left untouched. The
+  only write is shim's one-time `SbatLevel` update above, which Secure Boot
+  itself makes. A USB drive the user saves files to on purpose is the user's
+  choice, as on Windows.
 
 ## Sleep, clock and stick health
 
@@ -954,8 +974,18 @@ O3–O5.
   - On Windows, `Check Flint image.cmd` verifies it with Windows' own
     `ssh-keygen`.
   - Signers are listed in `config/release-signers`.
-- **Images stay private.** They live on the build PC plus one off-PC copy (the
-  owner's choice, O4).
+- **Images are published on GitHub** (the owner's answer, O4), on the
+  repository's release page, once the owner settles O8 (whether the bundled
+  apps may be passed on, or install at first online start). Until then they
+  stay on the build PC.
+  - The compressed image is about 5 GB and GitHub takes at most 2 GiB per file,
+    so it comes as numbered parts (`.001`, `.002`, …) of at most 1.9 GiB, each
+    listed in the signed manifest (decision N9).
+  - `Check Flint image.cmd` checks every part, joins them into one
+    `.img.zst`, and checks that; Raspberry Pi Imager then writes the joined
+    file. It needs about 10 GB free on the PC.
+  - Dev images are never published. The bill of materials is published with
+    each image.
 - **Sticks.** Flint is made for an **ordinary USB flash drive** (the owner's
   decision, O5). Flash drives are slow at small writes and wear out, so Flint
   keeps writes few, shows honest times for long jobs, and makes a spare easy.
@@ -995,7 +1025,8 @@ Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L8 and O6.
     generated as `<lang>_<country>` when glibc has it.
 - **Flint's own screens.** Setup, Password, Back up Flint, notices and Help are
   **English only in v1** and written to be translatable. Which languages to add
-  is the owner's (O6). Renamed apps keep KDE's translated names.
+  stays English only: the owner's answer (O6). Renamed apps keep KDE's
+  translated names.
 - **Typing.** Fcitx5 with Chinese, Japanese, Korean, Vietnamese and m17n
   engines is pre-installed (about 169 MB). It is switched on only for those
   languages. Win+Space switches layouts.
@@ -1143,7 +1174,14 @@ Everything Flint makes is a small Debian package built from
   - It is hosted as static files, GitHub Pages recommended.
   - Sticks trust it through `flint-archive-keyring`: `Signed-By` for this source
     only, a pin allowing only `flint-*`, and no `Valid-Until`.
-  - Going live needs the owner's account and key (O1, O2).
+  - The owner answered O1 and O2: a public `flint-apt` repository next to
+    the public Flint repository, and the key on the owner's PC with its
+    passphrase in Proton Pass. The owner makes the key and publishes; agents
+    never push.
+- **Licence.** Flint's own code is GPL-3.0-or-later (O7). Packages name the
+  placeholder maintainer `Flint <maintainer@flint.invalid>` until the owner
+  picks an address. The repository carries a `LICENSE` file and each package a
+  `copyright` file.
 
 ### Repo layout
 
@@ -1317,8 +1355,9 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 - [ ] `docs/hardware-tested.md` published (W5.1).
 
 ### 8. Release: the stick you could hand to someone
-- [ ] Owner decisions O1–O5 answered: repository live, keys made and backed up,
-      image storage, sticks bought.
+- [x] Owner decisions O1–O7 answered (2026-12-11).
+- [ ] Owner decision O8 (the bundled apps in a public image) answered.
+- [ ] Repository live, keys made, sticks bought.
 - [ ] `flint-archive-keyring` switched on; one update published and installed
       from the live repository on a test stick.
 - [ ] `tools/sign-release.sh`, the manifest and bill of materials,
@@ -1360,6 +1399,9 @@ keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
 - The backports kernel under Secure Boot (R3).
 - `flint.local` and USB printers (PV-4).
 - Brave's DNS fallback for local names such as `fritz.box` (privacy `TESTS.md`).
+- How udisks 2.10 takes a read-only option for one disk, for hibernated
+  Windows disks (H5, W1.10), and real Fast Startup disks (W5.1).
+- The bundled apps' terms for a public image: open owner item O8.
 - Whether the see-through Start menu is readable without blur on real
   hardware.
 - The integrated `m2-integration` image itself (W0.1).

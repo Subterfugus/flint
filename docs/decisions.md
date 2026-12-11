@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-11, updated the same day after the start-up experiments
 (W0.2), the integrated build (W0.1) and the outside gap analysis (section R).
-**Status:** decided, except the seven owner-only items below. This file merges
+**Status:** decided. The owner answered O1–O7 on 2026-12-11; one owner-only
+item, O8, is open. This file merges
 the open questions from the six design documents, two research notes, the
 consolidated audit (`docs/audit-2026-12.md`), the ease-of-use audit, the
 December wave reports and `docs/research/portable-os-gap-analysis.md`. `SPEC.md` describes the
@@ -15,8 +16,9 @@ result. The design documents hold the exact mechanisms.
 - **You'll notice:** what this changes for someone using a Flint stick.
 
 **Other markers**
-- **Owner-only** items are listed first. Claude can't decide these, because they
-  publish something, involve a key or money, or need the owner's own accounts.
+- **Owner-only** items are listed first, with the owner's answers. Claude can't
+  decide these, because they publish something, involve a key or money, or need
+  the owner's own accounts.
 - **Reverses old SPEC** marks a decision that changes what the 2026-12-10
   `SPEC.md` said.
 - `(doc §n)` points to the design document and section that own the mechanism:
@@ -32,20 +34,77 @@ result. The design documents hold the exact mechanisms.
 
 ---
 
-## Owner-only decisions (Claude's recommendation in each)
+## The owner's answers (2026-12-11)
 
-| # | Question | Recommendation | Blocks |
+The owner answered O1–O7 in a questionnaire on 2026-12-11. The answers are
+carried through `SPEC.md` and the design documents. Agents never push or
+publish anything: the owner makes repositories public and pushes.
+
+| # | Question | The owner's answer, and what follows | Where it is carried |
 |---|---|---|---|
-| **O1** | Publish a Flint update source (apt repository)? Which account hosts it, and under what name? | **Yes.** Use GitHub Pages in a separate public repository called `flint-apt`, under an account only you control, with two-factor login. Only signed `flint-*` packages go there. Nothing personal is ever in it. (AR §3) | Flint's own fixes reaching sticks after they are handed out. Without it, every fix to Flint's own parts needs a new stick. Debian's and the app makers' updates work either way. |
-| **O2** | Make and keep the repository signing key? | **Yes.** Make one ed25519 key with no expiry, using the commands in AR §1, on your PC in WSL. Keep its passphrase in Proton Pass, plus one backup on a USB stick in a drawer and one on paper. Never put it online. Use no `Valid-Until`, so a stick left in a drawer still updates. (AR §1, §6) | O1 |
-| **O3** | Make and keep the release-signing key for stick images? | **Yes.** Make one `ssh-keygen -t ed25519` key (namespace `flint-image`) and keep it the same way as O2. It is a separate key: a leaked image key must not let anyone sign packages. (UC §3) | Proving that an image file is a genuine Flint release |
-| **O4** | Where do finished images live? | **Your build PC, plus one copy off that PC** (an external drive, or a private Proton Drive folder you upload to by hand from Windows). Keep them private. Don't use GitHub Releases: there's a 2 GB file limit, and the image would become public. Use Cloudflare R2 only if you later want a private download link to give someone. (UC §4) | Nothing until you hand out a stick |
-| **O5** | Which sticks to buy? | **Answered (2026-12-11): ordinary USB flash drives are the target** ("the whole point of this is that it's an os that works from a flash drive"). Buy **one** branded USB 3.2 flash drive of 64–128 GB first (first candidate: Samsung BAR Plus 128 GB), plus one cheap common stick (SanDisk Ultra or Kingston Exodia class) as the slow case Flint must still handle. Buy from the maker's shop or an authorised seller, never a marketplace. Task W5.2 qualifies them (full capacity, sustained and small writes, heat, 50 pulls, flush honoured); then buy the rest of the qualified model: one main stick and one or two spares. 32 GB is the minimum. Portable SSDs work but are not needed. (UC §5) | Milestone 7 testing; handing out a stick |
-| **O6** | Which languages do Flint's *own* screens get translated into? (Setup, Password, Back up Flint, notices and Help. The rest of the desktop and the apps already come in about 95 languages.) | **English only for v1, with every text written so it can be translated, plus the language of anyone you plan to hand a stick to.** Tell Claude which languages those are. Each language costs one translation pass and one review. Until a language is added, Flint's own screens are in English even when the rest of the desktop is in your language. App names stay translated (LA §7). | Nothing; can be added any time |
-| **O7** | Licence, and the maintainer name and address inside Flint's packages? And, only if Flint is ever given beyond family and friends, a licence review of the bundled apps? | **Licence:** GPL-3.0-or-later for Flint's own code, which matches KDE. **Maintainer:** an address you're happy to have inside every package, for example a Proton alias. **Bundled apps:** handing a stick you made to someone you know is fine; Flint installs each maker's own unmodified package from the maker's own repository. Brave Origin and the Proton apps publish no redistribution permission, so a public download would first need their permission, or would have to install those apps on first start instead (R12). Matters only if Flint is ever published. (AR §8.5, UC N8) | Nothing until you publish |
+| **O1** | Publish a Flint update source (apt repository)? | **Yes, on GitHub, public** ("this repo will be public soon"). The owner makes the Flint repository public. The update source is a second public repository under the same account, `flint-apt`, served by GitHub Pages; it holds only signed `flint-*` packages. A separate repository keeps the package history (a few MB per publish, restartable) out of the source history. Nothing personal is in either. | AR §3, §8; SPEC "Publishing"; P4; W4.3 |
+| **O2** | Where is the repository signing key kept? | **On the owner's Windows PC** (in GnuPG inside WSL), passphrase in **Proton Pass**. **No USB stick and no paper copy.** If the owner's Proton Pass plan holds file attachments, the passphrase-protected key file and its revocation certificate go there too; otherwise the PC holds the only copy, and losing it means a new key and a one-time fix on every stick (AR §5, "Lost key"). | AR §1; UP §9 |
+| **O3** | Where is the release-signing key for images kept? | **The same way as O2:** on the owner's PC (WSL home folder), passphrase in Proton Pass, the key file optionally as a Proton Pass attachment; no USB or paper copy. It stays a separate key from O2. | UC §3 |
+| **O4** | Where do finished images live? | **On GitHub, as release downloads** ("this should be a github repo. is it not?"). GitHub takes at most 2 GiB per release file and an image is about 5 GB compressed (estimate; the encrypted root doesn't compress), so each image is published as **parts of at most 1.9 GiB**. The signed manifest lists every part; `Check Flint image.cmd` checks each part, joins them on the PC and checks the whole file before Raspberry Pi Imager writes it (decision N9). **Not before O8 is settled:** until then images stay on the build PC. | UC §2–§4; N3, N9; SPEC "Making a Flint stick" |
+| **O5** | Which sticks to buy? | **Ordinary USB flash drives are the target** ("the whole point of this is that it's an os that works from a flash drive"). Buy **one** branded USB 3.2 flash drive of 64–128 GB first (first candidate: Samsung BAR Plus 128 GB), plus one cheap common stick (SanDisk Ultra or Kingston Exodia class) as the slow case Flint must still handle. Buy from the maker's shop or an authorised seller, never a marketplace. Task W5.2 qualifies them (full capacity, sustained and small writes, heat, 50 pulls, flush honoured); then buy the rest of the qualified model: one main stick and one or two spares. 32 GB is the minimum. Portable SSDs work but are not needed. | UC §5; W5.2 |
+| **O6** | Which languages do Flint's own screens get? | **English only** for v1. Texts stay written so they can be translated later. The rest of the desktop and the apps still come in about 95 languages. | L8; SPEC "Languages" |
+| **O7** | Licence and maintainer address? | **GPL-3.0-or-later** for Flint's own code. **Maintainer:** a placeholder, `Flint <maintainer@flint.invalid>` (`.invalid` can never be a real address), until the owner picks one. The owner's own address never goes into any file. A public repository also needs a `LICENSE` file at the top and a `copyright` file in each package (task W1.9). The bundled apps' licences are the open item O8. | AR §8; `packages/README.md` (via W1.9) |
+| **Host disks** | What happens to a Windows disk in a USB case? (a question the W1.6 report raised) | **Read-only when Windows was hibernated or fast-started** ("this should be a fully portable os. nothing should be saved on the host pc anyway"). Decisions H5 and H6 check the whole host guard against that sentence. | H5, H6; SPEC "Host PC" |
 
-You don't need to decide anything else. Every other question below is decided.
-If you disagree with one, say which, by number.
+## Still open for the owner
+
+| # | Question | Blocks |
+|---|---|---|
+| **O8** | A public image would hand out copies of Brave Origin, Signal, Element and Proton's apps (Mail, Pass, VPN). Do we (a) check each maker's terms and ship them in the image, or (b) publish an image without them that installs them from their makers when the stick is first online? | Publishing any image (O4). Sticks the owner makes and hands to people they know are not blocked. |
+
+**O8 in full.** Recommendation: **(b)**, for every image, so there is only one
+kind of image to build and test.
+
+- **(a) Check each maker's terms, ship the apps in the image.**
+  - *For the user:* nothing changes. The apps are there from the first
+    desktop, even with no internet.
+  - *For the owner:* each maker must allow it, and where the published terms
+    are silent (Brave, Proton) that means writing to them and waiting. The
+    apps under GPL or AGPL licences (Signal, Element, Proton VPN, and Proton
+    Mail and Pass if their stated licence is right) let anyone pass on
+    unchanged copies, but whoever passes them on must also offer the exact
+    matching source code for each version in each image. A "no" or no answer
+    from one maker drops that app to (b) anyway.
+- **(b) Publish the image without those apps; install them at first online
+  start.**
+  - *For the user:* the apps aren't there until the PC is online. Setup still
+    never asks for Wi-Fi. When the desktop first gets a connection, a notice
+    says "Installing your apps (Brave, Signal, Element, Proton)…" and they
+    arrive over several minutes: roughly 500–700 MB to download (estimate),
+    plus a few minutes of writing on a cheap flash drive. Until then their
+    Start-menu entries say "Connect to the internet to install". A user who
+    is never online can't use them, but those apps need the internet anyway.
+  - *For the owner:* nothing to ask anyone. The apps come straight from each
+    maker, the same way updates already do (J1, J2). It costs one more
+    first-start job to build and test, and it depends on the makers' servers
+    and package formats on the day.
+- **Either way:** a public image also passes on Debian's own GPL programs.
+  The plan is the bill of materials (N8) plus a written offer of the matching
+  source, which Debian keeps at `snapshot.debian.org`. Whether pointing there
+  is enough is a legal reading Claude can't verify.
+
+**What the makers' own pages say** (searched 2026-12-11):
+
+| App | Code licence | Redistribution or name rules | Not established |
+|---|---|---|---|
+| **Brave Origin** | Brave's terms say parts of the browser's source are under open-source licences on GitHub ([Brave terms of use](https://brave.com/terms-of-use/), updated 11 May 2023). Brave publishes Origin for Linux from its own repositories ([Brave Origin on Linux](https://brave.com/origin/linux/)). | The terms forbid removing or changing Brave's marks or notices and grant no right to use Brave's marks ([terms of use](https://brave.com/terms-of-use/)). | Whether anyone may pass on Brave's own Origin build. No published permission or ban found. Origin is a paid product on other systems (reported by [It's FOSS](https://itsfoss.com/news/brave-origin-linux/), not by Brave), so asking Brave is the only way to know. |
+| **Signal Desktop** | AGPL-3.0 ([Signal-Desktop README](https://github.com/signalapp/Signal-Desktop)). | Signal's brand assets may be used "only as provided in these guidelines or with Signal's explicit written permission" ([Signal brand guidelines](https://signal.org/brand), [trademarks](https://signal.org/brand/trademarks/)). | Whether handing out Signal's own unchanged build under its own name needs that permission. The guidelines don't address it. |
+| **Element Desktop** | AGPL-3.0, with a GPL-3.0 option ([Element: sustainable licensing with AGPL](https://element.io/blog/sustainable-licensing-at-element-with-agpl)). | Element has a trademark policy ([element.io/legal/trademark-policy](https://element.io/legal/trademark-policy)). | What that policy says about unchanged copies; it was found but not read in full. |
+| **Proton VPN** | GPL-3.0 ([proton-vpn-gtk-app](https://github.com/ProtonVPN/proton-vpn-gtk-app), COPYING and LICENSE). | None found. | Proton's trademark rules. |
+| **Proton Mail desktop** | GPL-3.0 on Proton's [Snap Store listing](https://snapcraft.io/proton-mail). | None found. | Where the matching source code is published; no repository for the desktop app was found. |
+| **Proton Pass desktop** | GPL-3.0 on Proton's [Snap Store listing](https://snapcraft.io/proton-pass); Proton says all Pass apps are open source ([Proton Pass for Linux](https://proton.me/pass/download/linux)). | None found. | Where the desktop app's source is; a packager's comment points to Proton's `WebClients` repository, unconfirmed. |
+
+The private hand-out case is unchanged: a stick the owner writes and gives to
+someone they know installs each maker's own unchanged package from the maker's
+own repository (R12).
+
+You don't need to decide anything else besides O8. Every other question below
+is decided. If you disagree with one, say which, by number.
 
 ---
 
@@ -502,7 +561,7 @@ If you disagree with one, say which, by number.
     - The encrypted part ships cut to the system plus 256 MiB (B7).
     - The shipped image is about **8.7 GB** (computed by the build). Compressed
       it stays about the size of the system's data, about 5 GB (estimate),
-      because encrypted data doesn't compress (O4 for what that means for
+      because encrypted data doesn't compress (N9 for what that means for
       downloads).
     - Minimum stick: 32 GB. (UP decision 3, HO §4.4, UC §6)
   - **Why:** three documents gave 1 GiB, 2 GiB, 11 GiB and 12 GiB. The largest
@@ -841,6 +900,46 @@ If you disagree with one, say which, by number.
 - **H4. Q:** Is the `ntfs-3g` helper allowed to run with root rights (setuid)?
   - **Decided:** No; the setuid bit is removed. Windows drives are mounted
     through udisks anyway. (L-20)
+- **H5. Q:** What happens to a Windows disk in a USB case, or a USB drive that
+  Windows was using, when Windows was hibernated or fast-started?
+  - **Decided:** it opens **read-only**. A disk on an outside USB port counts
+    as removable (W1.6), so it mounts on click; but when the NTFS volume is
+    marked hibernated (Windows' Fast Startup leaves it so), Flint mounts it
+    read-only and says why. The owner's answer: "this should be a fully
+    portable os. nothing should be saved on the host pc anyway."
+  - **How:** Debian's udisks mounts NTFS with the kernel's `ntfs3` driver,
+    which in W1.6's test mounted a hibernated disk read-write. A udev helper
+    in `flint-hostguard` probes each NTFS partition on a removable disk with
+    `ntfs-3g.probe --readwrite` (exit code 14 means hibernated) and, when it
+    is, makes udisks mount it read-only and refuse a read-write mount.
+    Exactly how udisks 2.10 takes per-device mount options needs a test; if
+    it can't, the helper hides the read-write mount from polkit instead.
+  - **You'll notice:** "This Windows disk is read-only here, because Windows
+    wasn't fully shut down. You can open and copy files from it. To change
+    files on it, start Windows, hold Shift while you click Shut down, then
+    plug the disk in again." A cleanly shut-down disk behaves like any USB
+    drive.
+  - **Why:** writing to a hibernated NTFS volume can destroy whatever
+    Windows saved in memory when it resumes. Reading is safe.
+- **H6. Q:** Does the whole host guard match "nothing should be saved on the
+  host PC"?
+  - **Decided:** yes, with one stated exception. Checked 2026-12-11:
+    - **Internal disks:** hidden, refused even with the password, read-only in
+      the kernel (H1). USB disks on a port the firmware calls fixed count as
+      internal.
+    - **Firmware settings:** the variable store is read-only; no boot entries
+      are written (`efibootmgr` blocked, no `fbx64.efi`, checked by check
+      94); no crash records (H3).
+    - **Hardware clock:** read, never written (G1).
+    - **Hibernation:** off everywhere; nothing is saved to any disk on sleep.
+    - **Windows on a USB disk:** read-only when hibernated (H5).
+    - **The exception:** shim, the first start-up program, may raise the PC's
+      Secure Boot revocation level (`SbatLevel`) once. Secure Boot does this
+      itself and Flint can't stop it without breaking Secure Boot. Its only
+      effect is that older, revoked Linux start-up programs stop starting on
+      that PC; Windows is not affected. SPEC states it.
+    - **Not the host PC:** a USB drive the user plugs in and saves files to on
+      purpose; that is the user's choice, as on Windows.
 
 ## I. Network and privacy
 
@@ -1104,7 +1203,8 @@ If you disagree with one, say which, by number.
 - **L7. Q:** Should the `mythes` thesaurus packages be included?
   - **Decided:** no, not in v1. (LA decision 10)
 - **L8. Q:** Which languages do Flint's own screens come in?
-  - **Decided:** owner-only, see **O6**.
+  - **Decided by the owner (O6):** English only in v1, written so it can be
+    translated later.
 
 ## M. Hardware
 
@@ -1171,7 +1271,28 @@ If you disagree with one, say which, by number.
     - On Windows, a double-click tool, `Check Flint image.cmd`, uses Windows' own
       `ssh-keygen` to check it. (UC decisions 4, 8, L-28)
 - **N3. Q:** Are images private or public?
-  - **Decided:** private, owner-only for any change (O4). (UC decision 2)
+  - **Decided by the owner (O4):** public, as downloads on the GitHub
+    repository's release page, once O8 is settled. Until then they stay on the
+    build PC. Dev images (`flint-DEV-…`) are never published.
+  - **Why it's safe:** the factory key is already treated as public; the
+    design assumes anyone may have the image (HO §9). An image holds nothing
+    personal.
+- **N9. Q:** How is an image bigger than GitHub's 2 GiB file limit published?
+  - **Decided:**
+    - Tighter compression doesn't help: most of the image is the encrypted
+      root, and encrypted data doesn't compress. So the compressed image
+      (about 5 GB, estimate) is cut into parts of at most 1.9 GiB:
+      `flint-<version>.img.zst.001`, `.002`, `.003`.
+    - The signed manifest lists each part's size and SHA-256, then the whole
+      `.img.zst` and the `.img`.
+    - `Check Flint image.cmd` checks the signature, then each part (a bad part
+      is named, so only that one is downloaded again), joins them with
+      `copy /b` into `flint-<version>.img.zst`, checks the joined file, and
+      offers to delete the parts. It needs about 10 GB free on the PC.
+    - Raspberry Pi Imager can't write split files, so the guide always joins
+      first; Imager then writes the joined file as before. (UC §4)
+  - **You'll notice:** download every file on the release page into one
+    folder, double-click the checker, wait for the green line.
 - **N4. Q:** What is wiped when a used stick becomes a Flint stick?
   - **Decided:** the image overwrites its own size. Setup's cleaner makes the
     rest unreadable (B8). (UC decision 6)
@@ -1200,7 +1321,8 @@ If you disagree with one, say which, by number.
 - **N8. Q:** Is there a list of exactly what's in an image?
   - **Decided:** yes. Each release gets a bill of materials next to its
     manifest: every package, its version, where it came from and its licence
-    field. For the owner's records; images stay private. (UC, task W4.2)
+    field. It is published with the image and is the basis of the source offer
+    (O8). (UC, task W4.2)
 
 ## P. Packaging and the Flint repository
 
@@ -1292,7 +1414,7 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 | R9 | Show which apps stopped getting updates | **Adopt** | Abandoned sources fail silently | E10; UP §16.5; W3.2 |
 | R10 | Catch-up tests for a stick left in a drawer across key changes and revocations | **Adopt** | Exactly the case that strands a user | UP-27; W3.2 |
 | R11 | Replace "boots almost anywhere" with tested models and distinct symptoms | **Adopt** | A list of what was tested is honest; a broad claim isn't | M6, M7; W4.2, W5.1 |
-| R12 | Redistribution rights and a bill of materials | **Adopt the list; review only if published** | Images are private and installed from each maker's own repository; Brave Origin and Proton publish no redistribution permission, so a public release would need a review or first-start installs | N8, O7; W4.2 |
+| R12 | Redistribution rights and a bill of materials | **Adopt the list; the review is now needed** | The owner wants public images (O4). Brave Origin and Proton publish no redistribution permission, so the owner chooses between checking each maker's terms and installing those apps at first online start (O8) | N8, O8; W4.2 |
 | R13 | Support end date and the move to Debian 14 | **Adopt** | Verified dates: full support to 9 Aug 2028, LTS to 30 Jun 2030 | A4; daily check (W3.2) |
 | R14 | Tor features in the browser and VPN | **Decided: keep Proton VPN unchanged** | The rule is only that Flint never forces traffic through Tor; Tor offered inside an app (Proton VPN's Tor servers) is fine | I8 |
 | R15 | Trust, tampering and loss instructions off the stick; app recovery codes | **Adopt** | They're needed exactly when the stick isn't usable | K8, N7; W1.4, W4.2 |
@@ -1313,7 +1435,7 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 | R30 | Hardware classes: Macs, Surface, Chromebooks, 32-bit UEFI, ARM | **Adopt** | Say plainly what can't work | M7; SPEC non-goals; W4.2 |
 | R31 | A newcomer test without coaching, including next-day recovery | **Adopt** | The real measure of "as easy as Windows" | UC-10; W5.4 |
 | R32 | Recovering a working identity (Signal, Element, Proton), not just files | **Adopt** | Loss drill in W5.4; Help "your accounts" | K8, N7; W5.4 |
-| R33 | EU Accessibility Act and Cyber Resilience Act | **Reject** | Flint is private and not placed on the market; reconsider only with O7 | O7 |
+| R33 | EU Accessibility Act and Cyber Resilience Act | **Reject for now** | Flint is given away free, not sold or supported for money; both acts are aimed at products placed on the market in the course of a business (Claude's reading, not legal advice). Reconsider if Flint is ever sold or offered with paid support | O4 |
 | R34 | Timed hot re-insert window (Windows To Go's 60 s freeze) | **Reject** | The key would stay in memory while the stick is gone, and resuming on a possibly different stick needs its own safety proof; Flint powers off at once | G6 |
 | R35 | Live-image persistence, Ventoy, remastering | **Nothing to adopt** | Flint is a normal install on the stick and needs no host key enrolment; Ventoy stays a technician's tool | — |
 
@@ -1364,9 +1486,9 @@ looked at again. None is changed yet.
 
 ## Count
 
-- **Owner-only:** 7 (O1–O7; O5 and O7 extended after the gap analysis).
-- **Decided:** 131 (132 entries; L8 points to O6), plus the 35 gap-analysis
-  verdicts in section R, as follows.
+- **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 open.
+- **Decided:** 135 entries (L8 and N3 record owner answers), plus the 35
+  gap-analysis verdicts in section R, as follows.
 
 | Group | Topic | Count |
 |---|---|---|
@@ -1377,15 +1499,16 @@ looked at again. None is changed yet.
 | E | Updates and recovery | 10 |
 | F | Back up Flint | 12 |
 | G | Clock, sleep and stick health | 9 |
-| H | Protecting the host PC | 4 |
+| H | Protecting the host PC | 6 |
 | I | Network and privacy | 9 |
 | J | Apps and defaults | 11 |
 | K | Desktop | 8 |
 | L | Languages and accessibility | 8 |
 | M | Hardware | 7 |
-| N | Making sticks | 8 |
+| N | Making sticks | 9 |
 | P | Packaging and the Flint repository | 5 |
 | Q | Build and test | 4 |
 | R | Gap analysis verdicts | 35 |
 
-L8 points to O6. Several entries bundle a document's sub-decisions.
+L8 and N3 record the owner's answers O6 and O4. Several entries bundle a
+document's sub-decisions.

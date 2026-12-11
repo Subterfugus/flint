@@ -8,7 +8,7 @@
 >
 > **Reconciled 2026-12-11** (`docs/decisions.md`, group L). Decisions 1–6 and
 > 8–10 are taken as recommended; decision 7 (languages of Flint's own screens)
-> stays with the owner as O6, with English only for v1 as the default. Two
+> went to the owner as O6, who answered English only for v1. Two
 > mechanisms here are superseded by their owning designs:
 >
 > - **Boot keyboard:** `password-and-unlock.md` §4 owns it (`flint.kbd=` and the

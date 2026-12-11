@@ -270,20 +270,46 @@ Each block is a complete brief. "Read" lists what to read before starting;
   `plymouthd` segfault; a 20-start count of the graphical vs text prompt in
   the report; PW-K1's screenshots show the indicator and Flint's label.
 
+### W1.10 Hibernated Windows disks read-only *(new; the owner's answer)*
+
+- **Build** in `flint-hostguard` (decision H5): a udev helper that probes each
+  NTFS partition on a removable disk with `ntfs-3g.probe --readwrite`; on exit
+  code 14 (hibernated, which includes Windows' Fast Startup) udisks must mount
+  it read-only and refuse a read-write mount. First find how udisks 2.10 takes
+  per-device mount options (its `mount_options.conf` and udev properties);
+  if it can't, refuse the read-write mount through polkit instead. A
+  notification when such a disk is mounted: "This Windows disk is read-only
+  here, because Windows wasn't fully shut down. You can open and copy files
+  from it. To change files on it, start Windows, hold Shift while you click
+  Shut down, then plug the disk in again."
+- **Read:** decisions H5, H6; the W1.6 report ("Accepted risk").
+- **Owns:** `packages/flint-hostguard/**`; a new check numbered in W1.6's
+  range (ask W1.9 for the number if 43–44 and 85–86 are full).
+- **Depends:** W1.6 (done). Small: about one hour.
+- **Proven by:** in the VM, an NTFS test disk with the hibernation mark set
+  (made with a hiberfil header, as W1.6 did) on a USB port: mounts read-only,
+  a read-write mount through udisks is refused, the notice shows; a clean NTFS
+  disk mounts read-write as before; internal disks still hidden (checks 85,
+  86).
+
 ### W1.9 Integration, wave 1 *(last)*
 
 - **Build:** apply every "Needs in shared files" section. Add the new packages
   to the lists and `55-languages.list` to the build. Block `kde-inotify-survey`,
   `kwin-x11`, `plasma-vault`, `kup`, `zutty` (`ssmtp` and `esmtp-run` are
   already blocked since W0.1, decision I7). Remove the moved overlay files' references from hooks. Compile
-  `flint-unplugd` inside the build chroot (W0.1 A6). Full build and smoke
-  test; screenshots. Update `info.md` and the `SPEC.md` status lines.
+  `flint-unplugd` inside the build chroot (W0.1 A6). Licence (O7): a
+  top-level `LICENSE` with the GPL-3.0 text, a `copyright` file in each
+  package (GPL-3.0-or-later), and the maintainer placeholder
+  `Flint <maintainer@flint.invalid>` in every package and in
+  `packages/README.md` (the owner's address never goes in). Full build and
+  smoke test; screenshots. Update `info.md` and the `SPEC.md` status lines.
 - **Owns:** `build.sh`, `config/**` (except `55-languages.list`'s contents),
   `hooks/**`, `overlay/**` (what's left), `packages/README.md`,
   `packages/build-debs.sh`, `tools/test/smoke.py`, `tools/test/lib/**`,
   `tools/test/*.txt`, the unowned existing checks, `info.md`, `SPEC.md`
   status lines.
-- **Depends:** W1.2–W1.8.
+- **Depends:** W1.2–W1.8 and W1.10.
 - **Proven by:** whole smoke test green in three modes, test disks attached;
   owner screenshots in `out/screenshots/wave1/`.
 
@@ -459,7 +485,7 @@ queue whenever a slot frees up, unless its dependency hasn't finished.
 |---|---|---|---|---|
 | **W4.1 `flint-backup`** | `flint-backupd` (`org.flint.Backup1`) and the app. Phases F, S, R, V, P, C and X. Pairing key, spare `keyslots.json`, `swap_ids` (including PARTUUID), `install-bootloader --disk`, header copy and repair (BK §14.1), `backup-status.json` for `flint-health`, "try starting from your spare", the **spare-proven** status (F8). Read: BK, including "Changed after the gap analysis" | `packages/flint-backup/**` (new); checks 47–49 | W3.3, W0.6 | BK-1 to BK-24, BK-28 |
 | **W4.4 Rescue from the spare** *(new, after W4.1)* | Started from a spare: **Check or repair another Flint stick** (start-up file check that can't be faked, repair from inside that stick's system, copy my files to this spare). Read: UP §16.4; BK "Changed after"; decision F12 | `packages/flint-backup/**`; checks 47–49 | W4.1 | BK-25 to BK-27 |
-| **W4.2 Release tooling** | `tools/sign-release.sh`; `tools/export-image.sh` (manifest and the bill of materials `flint-<version>.bom.tsv`, N8); `tools/windows/Check Flint image.cmd`; `config/release-signers` (placeholder until O3); `docs/how-to-start-flint.md` from UC §8 with the gap-analysis symptoms, BitLocker and "which PCs can't start Flint" sections; the printed card with the trust and loss text (N7). Read: UC §3, §6, §8 and "Changed after"; HW "PCs that cannot start Flint" | those paths | — (can run any time) | UC-2, UC-3, UC-8; checker tested on Windows 11 with a good, a tampered and an unsigned file |
+| **W4.2 Release tooling** | `tools/sign-release.sh`; `tools/export-image.sh` (manifest and the bill of materials `flint-<version>.bom.tsv`, N8; cuts the `.img.zst` into numbered parts of at most 1.9 GiB with one `part=` line each in the manifest, N9); `tools/windows/Check Flint image.cmd` (checks the signature and each part, names a bad part, joins with `copy /b`, checks the whole, offers to delete the parts); `config/release-signers` (placeholder until O3); `docs/how-to-start-flint.md` from UC §8 with the gap-analysis symptoms, BitLocker and "which PCs can't start Flint" sections; the printed card with the trust and loss text (N7). Read: UC §3, §4, §6, §8 and "Changed after"; HW "PCs that cannot start Flint" | those paths | — (can run any time) | UC-2, UC-3, UC-8; checker tested on Windows 11 with a good, a tampered and an unsigned file, a missing part, a damaged part, and a joined file over 4 GB |
 | **W4.3 Repository go-live** *(after the owner answers O1 and O2)* | Owner makes the key (AR §1, with an agent guiding). Publish the first repository. Switch on `flint-archive-keyring` in the image. Add `flint-vendor-keys` (UP §9.3). | `tools/repo/**`; activation lines go to the wave's integration task | O1, O2 | AR §9's smoke test: an update from the live repository installs; `apt-cache policy` shows the pin |
 | **W4.9 Integration, wave 4** | Shared files; a `FLINT_DEV=0` release candidate; signed manifest and bill of materials | shared files | W4.1–W4.4 | Smoke test green; release checks |
 

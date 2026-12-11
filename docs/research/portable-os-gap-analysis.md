@@ -31,8 +31,8 @@
 >   VPN kept unchanged). The rule, as the owner corrected it, is that Flint
 >   never forces traffic through Tor; Tor offered inside an app is fine.
 > - **Support end date:** decision A4 (9 August 2028 / 30 June 2030).
-> - **Redistribution:** bill of materials (decision N8, W4.2); a licence review
->   only if images are ever published (O7).
+> - **Redistribution:** bill of materials (decision N8, W4.2). The owner wants
+>   public images (O4), so the bundled apps' terms are now open item O8.
 > - **USB reset diagnostics:** decision G9; CK H-9 (W1.2, CK-H6).
 > - **No time-bound "saves are safe" promise:** decision G4; CK H-8.
 > - **Sleep, cold boot, DMA:** wording in SPEC limits and Help (A3, K8).

@@ -13,9 +13,9 @@
 > buying advice and the "How to start Flint on a PC" guide. Changes made in
 > reconciliation:
 >
-> 1. Decisions 2–5 involve publishing, keys or money and stay with the owner
->    (decisions O3, O4, O5); the recommendations here are the ones put to the
->    owner.
+> 1. Decisions 2–5 involved publishing, keys or money and went to the owner
+>    (decisions O3, O4, O5). The owner answered them on 2026-12-11; the text
+>    below follows the answers.
 > 2. **First-boot steps (§7)** are owned by `first-boot-handover.md`:
 >    - the counterfeit check runs at the grow step and does not stop setup
 >      (decisions B9);
@@ -48,18 +48,16 @@ Each one is a single choice. My recommendation comes first.
    free, signed, runs on Windows and Mac, reads `.img.zst` directly, checks the stick
    after writing and hides the PC's own disks. Drop the plan to rebrand Fedora Media
    Writer for now. *(Recommended. Alternative: keep the rebrand as milestone 7.)*
-2. **Should the image ever be public?** **No.** Keep it private: it holds the public
-   factory key, proprietary apps you may not be allowed to redistribute, and nothing
-   you gain from publishing it. *(Recommended.)*
-3. **Where does the image live?** On **your PC** (where it's built), plus **one copy
-   somewhere else**: an external drive or a cloud drive you already use. Use a
-   Cloudflare R2 private bucket (free up to 10 GB) only if you want a download link.
-   Don't use GitHub releases: each file must be under 2 GiB and the image is about
-   3.5 GB. *(Recommended.)*
-4. **Sign each release?** **Yes.** One small "signing key" lives on your PC, protected
-   by a passphrase and backed up in Proton Pass. A one-click checker then confirms
-   that a file is a real Flint release and not a test build or a damaged download.
-   *(Recommended.)*
+2. **Should the image be public?** *(Answered by the owner: yes, on GitHub.)*
+   Public once open item O8 (the bundled apps' terms) is settled (§4).
+3. **Where does the image live?** *(Answered by the owner: GitHub.)* On the
+   repository's release page, in parts of at most 1.9 GiB, because a release file
+   must be under 2 GiB and the image is about 5 GB compressed; plus the build PC
+   (§4).
+4. **Sign each release?** **Yes.** One small "signing key" lives on your PC,
+   protected by a passphrase kept in Proton Pass (the owner's answer: no USB or
+   paper copies). A one-click checker then confirms that a file is a real Flint
+   release and not a test build or a damaged download.
 5. **What stick to buy?** *(Answered by the owner, 2026-12-11: ordinary USB
    flash drives are the target.)* A **branded USB 3.2 flash drive of 64–128 GB**,
    ideally a model task W5.2 has qualified; 32 GB is the minimum. Portable SSDs
@@ -141,15 +139,20 @@ exist, the manual equivalents are given in brackets.
 
 **Each time you make a stick**
 
-1. **Get the image onto Windows.** After `sudo ./build.sh` and
+1. **Get the image onto Windows.** *From the release page:* download every file
+   listed under the release into one folder, `Documents\Flint images`; the
+   image comes as numbered parts (`.001`, `.002`, …), which step 2 joins.
+   *From your own build:* after `sudo ./build.sh` and
    `tools/sign-release.sh` in Ubuntu (WSL), type this in File Explorer's address
    bar: `\\wsl.localhost\Ubuntu\home\<your-linux-name>\flint\out`. Copy the three
    files `flint-<version>.img.zst`, `flint-<version>.manifest` and
    `flint-<version>.manifest.sig` to `Documents\Flint images`.
    *(Today, before signing exists: copy the `.img.zst` and its `.sha256`.)*
 2. **Check the image.** Double-click `Check Flint image` in `Documents\Flint images`
-   (the script from section 3). It must say **"Good: signed Flint release
-   <version>"**. If it says anything else, don't use the file.
+   (the script from section 3). If the image came in parts, it checks each part,
+   joins them into one `flint-<version>.img.zst` and offers to delete the parts
+   (§4). It must say **"Good: signed Flint release <version>"**. If it says
+   anything else, don't use the file.
    *(Today: open PowerShell and run
    `Get-FileHash "$HOME\Documents\Flint images\flint-<date>.img.zst"`,
    then `Get-Content "$HOME\Documents\Flint images\flint-<date>.img.zst.sha256"`.
@@ -188,7 +191,7 @@ The `.sha256` that `build.sh` writes today only proves the file wasn't damaged. 
 can't tell a real release from a test build or from a file someone replaced
 together with its checksum (D7). The fix is a small **signed manifest**.
 
-**What gets signed.** Not the 3.5 GB image itself, but a short text file next to it:
+**What gets signed.** Not the 5 GB image itself, but a short text file next to it:
 
 ```
 flint-image-manifest 1
@@ -196,7 +199,10 @@ file=flint-2026.12.10.img.zst
 channel=release              # or: dev  (dev builds carry the dev user / factory autologin)
 version=2026.12.10
 git=89e300e
-zst_bytes=3712345678
+part=flint-2026.12.10.img.zst.001 1992294400 <64 hex>   # one line per part (§4)
+part=flint-2026.12.10.img.zst.002 1992294400 <64 hex>
+part=flint-2026.12.10.img.zst.003 1015411200 <64 hex>
+zst_bytes=5000000000
 zst_sha256=<64 hex>
 img_bytes=11811160064        # decompressed size = smallest stick it fits on
 img_sha256=<64 hex>
@@ -229,8 +235,10 @@ ssh-keygen -Y verify -f release-signers -I flint-release -n flint-image \
     -s flint-<v>.manifest.sig < flint-<v>.manifest
 ```
 
-**Who holds the key.** Only the owner. It lives in the WSL home folder,
-passphrase-protected, with a backup copy (file plus passphrase) in Proton Pass. It
+**Who holds the key.** Only the owner (decision O3). It lives in the WSL home
+folder on the owner's PC, passphrase-protected; the passphrase is in Proton Pass,
+and, if the owner's Proton Pass plan holds file attachments, the key file too. No
+USB or paper copies. It
 is **never** read by `build.sh`, which runs as root and executes third-party
 package scripts (`security-sol.md` H1). That's why signing is a separate script
 run without `sudo`. If the key is lost, make a new one and commit the new
@@ -260,41 +268,51 @@ already written to it.
 
 ---
 
-## 4. Hosting and privacy of the image
+## 4. Hosting: public downloads in parts
 
 **Facts.** A GitHub release file must be under 2 GiB, though the number of files
-and the total size are unlimited [S20]. A Flint `.img.zst` is about 3.5 GB, so it
-would have to be split, and Raspberry Pi Imager can't write a split file. In a
-private repository, release downloads also require signing in. Cloudflare R2 gives
-10 GB-month of storage free, charges nothing for downloads, and allows objects far
-larger than our image [S21].
+and the total size are unlimited [S20]. A Flint `.img.zst` is about 5 GB
+(estimate): the image is about 8.7 GB, and its encrypted root, most of it,
+doesn't compress. A stronger compressor (`xz`, higher `zstd` levels) can only
+shrink the unencrypted `/boot` and EFI parts, so it can't bring the file under
+2 GiB. Raspberry Pi Imager can't write a split file.
 
-**Design.**
+**Design (the owner's answer O4, decision N9).**
 
-- **The build PC is the home.** `out/` in WSL holds the latest images. A
-  `tools/export-image.sh` copies a signed release (image, manifest, signature) to
-  `C:\Users\<you>\Documents\Flint images\` through `/mnt/c`, together with
-  `Check Flint image.cmd`. Keep the **last two** releases and delete older ones.
-- **One copy elsewhere**, in case the PC dies: an external drive or a cloud drive
-  you already use. Copy the three files after each release you actually put on a
-  stick. The signature makes the storage place untrusted-but-safe: a damaged or
-  swapped file fails the check.
-- **If you ever want a link** (for example to write a stick on another computer):
-  a **private** Cloudflare R2 bucket and a time-limited signed link. Two releases
-  fit in the free 10 GB.
-- **Not GitHub releases** (2 GiB per file), and **not GitHub LFS** (quotas and
-  bandwidth billing; not researched further).
+- **Where:** the release page of the public Flint GitHub repository. The owner
+  publishes; agents never do. Dev images (`flint-DEV-…`) are never published.
+  **Not before the owner settles O8** (the bundled apps); until then images
+  stay on the build PC.
+- **Parts.** `tools/export-image.sh` cuts the `.img.zst` into parts of at most
+  1.9 GiB (`split -b 1900M -d -a 3 --numeric-suffixes=1`):
+  `flint-<version>.img.zst.001`, `.002`, `.003`. Each release page holds the
+  parts, `flint-<version>.manifest`, `.manifest.sig`, the bill of materials
+  (N8) and `Check Flint image.cmd`.
+- **Manifest.** Section 3's manifest gains one line per part
+  (`part=<name> <bytes> <sha256>`) before the whole-file lines, so every part
+  is covered by the signature.
+- **Joining, on Windows.** `Check Flint image.cmd`, double-clicked in the
+  download folder:
+  1. checks the manifest's signature;
+  2. checks each part's size and SHA-256, and names any bad part ("Part 2 is
+     damaged: download `flint-….img.zst.002` again"), so only that part is
+     fetched again;
+  3. joins the parts with `copy /b flint-<v>.img.zst.001 + … flint-<v>.img.zst`;
+  4. checks the joined file against the manifest and prints the green line;
+  5. asks "Delete the downloaded parts? (Y/N)".
+  It needs about 10 GB free: the parts and the joined file side by side.
+  *(Needs a test on Windows 11: `copy /b` on files over 4 GB, and timing.)*
+- **The build PC copy.** `out/` in WSL keeps the latest images, and
+  `tools/export-image.sh` still copies a release to `Documents\Flint images`
+  for writing sticks at home. Keep the **last two** releases.
+- **Not GitHub LFS** (quotas and bandwidth billing).
 
-**Should the factory image be public at all? No.**
-
-- Every copy shares the factory key, and until first boot finishes, the factory
-  volume key (`4-unbuilt-design.md` C1 and L1). After the C1 redesign that only
-  exposes public OS bytes, but there's no benefit to taking even that risk.
-- Flint ships proprietary vendor apps (Brave, Signal, Proton Mail and Pass `.deb`s).
-  Their licences for **redistribution** in a public image weren't checked. A public
-  Debian-based image also carries GPL source-offer duties for every GPL package.
-  Personal use avoids both.
-- The spec already lists "Public distribution" as a non-goal.
+**Is a public image safe?** Yes for the stick's security: every copy shares the
+factory key, and the design already treats it as public (`first-boot-handover.md`
+§9); an unused image holds nothing personal. What a public image changes is
+licensing: it passes on copies of Brave Origin, Signal, Element and the Proton
+apps, and of Debian's GPL programs. That is open item O8 in `decisions.md`, with
+what the makers' own pages say.
 
 ---
 
@@ -617,9 +635,9 @@ decompressed).
   stays with the owner, outside the root build. `Check Flint image.cmd` (Windows)
   and `check-flint-image.sh` (Mac/Linux) check the signature and hash with no
   extra software and warn about dev builds.
-- **Images are private.** They live on the build PC (`out/`, exported to
-  `Documents\Flint images`) plus one off-PC copy. They're never published: they
-  hold the public factory key and redistributed proprietary apps.
+- **Images are published on GitHub** (owner's answer O4), as parts of at most
+  1.9 GiB that `Check Flint image.cmd` checks and joins, once the owner settles
+  O8 (the bundled apps). Dev images are never published.
 - **Sticks:** see "Min stick" above. New sticks are checked for fake capacity
   (ValiDrive on Windows, f3 elsewhere) before writing; Flint checks again,
   read-only, at first boot.
@@ -756,7 +774,7 @@ Decisions M6 (extended), N7, N8. Task W4.2 owns all of it.
    `flint-<version>.bom.tsv` next to the manifest: every installed package with
    version, origin (Debian, Brave, Signal, Element, Proton, Flathub, Flint) and
    licence field from its copyright file, and the manifest lists its SHA-256.
-   It is for the owner's records; images stay private (N3).
+   It is published with each image and is the basis of the source offer (O8).
 6. **New test UC-10:** the guide and card are tried by someone new to Linux on
    their own PC, without help: start, unlock, join Wi-Fi, print a page, make a
    video call, restore a file from the spare the next day (task W5.4).

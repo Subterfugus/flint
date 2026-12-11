@@ -1,8 +1,8 @@
 # Flint's apt repository: design
 
-**Status:** proposed, not live. The tools that build a signed repository
+**Status:** decided, not live. The tools that build a signed repository
 exist (`tools/repo/`); nothing has been published, no key has been made, and
-no stick trusts a Flint repository yet. The owner's decisions are at the end.
+no stick trusts a Flint repository yet. The owner's answers are in section 8.
 
 **Reconciled 2026-12-11** (`docs/decisions.md`). Going ahead, the hosting
 account and the key are the owner's (decisions O1, O2, O7). Decided: no
@@ -20,13 +20,14 @@ and 6-build-code-quality M5 (version numbers: see `packages/README.md`).
 ## The recommendation in five lines
 
 1. **One signing key** (ed25519, no expiry), made by the owner in WSL on their
-   PC, protected by a passphrase kept in Proton Pass, backed up on a USB stick
-   and on paper. It never goes to GitHub or any cloud.
+   PC, protected by a passphrase kept in Proton Pass. No USB or paper copies
+   (the owner's answer, O2). It never goes to GitHub.
 2. **`tools/repo/build-repo.sh`** builds and signs the repository on that PC
    from a clean `main` build, and refuses anything unsafe (lower or reused
    versions, uncommitted builds, other branches, non-`flint-*` packages).
-3. **Hosting on GitHub Pages**, in a separate public repository
-   (`<account>/flint-apt`), over HTTPS. Free, and far inside its limits.
+3. **Hosting on GitHub Pages**, in a public repository `<account>/flint-apt`
+   next to the public Flint repository, over HTTPS. Free, and far inside its
+   limits.
 4. **Sticks trust it through `flint-archive-keyring`**, installed in the
    image from the local build: the key with `Signed-By` for this source only,
    and an apt pin so the repository can supply `flint-*` packages and nothing else.
@@ -68,24 +69,21 @@ local app data, which OneDrive doesn't sync. The key file is encrypted with
 the passphrase; the passphrase is stored in Proton Pass and nowhere else.
 
 **Never:** in the Flint git repository, in GitHub (including Actions
-secrets), in OneDrive, Google Drive or any cloud, or copied to the Windows
-Desktop/Documents/Downloads folders (OneDrive often syncs those).
+secrets), in OneDrive, Google Drive or a general cloud drive, or copied to the
+Windows Desktop/Documents/Downloads folders (OneDrive often syncs those).
 
-**Backups (both, before the first publish):**
-
-- a copy of the secret key (still passphrase-protected) and of its revocation
-  certificate on a **USB stick kept at home** (not a Flint stick; any
-  small stick, labelled);
-- a **paper copy** made with `paperkey`, printed and stored with other
-  important papers. It's the last resort if the USB stick fails.
-
-Without a backup, losing the PC or reinstalling WSL means a new key, and every
-existing stick would need a hand-made one-time fix (see "Lost key").
+**Backup (the owner's answer, O2: this PC and Proton Pass, no USB or paper
+copies):** if the owner's Proton Pass plan holds file attachments, attach the
+secret key (still passphrase-protected) and its revocation certificate to the
+Proton Pass entry that holds the passphrase. Then a lost PC means restoring
+two files, not a new key. If it doesn't, the PC holds the only copy: losing
+the PC or reinstalling WSL means a new key, and every existing stick would
+need a hand-made one-time fix (see "Lost key").
 
 **Making it** (the owner, with AI help, in the WSL window):
 
 ```sh
-sudo apt install gnupg paperkey
+sudo apt install gnupg
 gpg --quick-gen-key "Flint archive signing key" ed25519 sign never
 #   -> asks for a passphrase twice: use a new long one, save it in Proton Pass
 gpg --list-keys --with-colons "Flint archive signing key" | awk -F: '/^fpr/ {print $10; exit}'
@@ -95,14 +93,16 @@ FPR=<that fingerprint>
 # The public half, for the repository and the sticks (safe to publish):
 gpg --export "$FPR" > tools/repo/keys/flint-archive-keyring.pgp
 
-# Backups (plug in the backup USB stick first; in WSL it is under /mnt/<letter>):
-gpg --export-secret-keys --armor "$FPR" > /mnt/e/flint-signing-key-SECRET.asc
-cp ~/.gnupg/openpgp-revocs.d/"$FPR".rev /mnt/e/flint-signing-key-revoke.rev
-gpg --export-secret-keys "$FPR" | paperkey --output ~/flint-key-paper.txt
-#   -> print flint-key-paper.txt, then delete it:  rm ~/flint-key-paper.txt
+# Backup for Proton Pass (only if your plan holds attachments):
+gpg --export-secret-keys --armor "$FPR" > ~/flint-signing-key-SECRET.asc
+cp ~/.gnupg/openpgp-revocs.d/"$FPR".rev ~/flint-signing-key-revoke.rev
+#   -> attach both files to the Proton Pass entry (from Windows:
+#      \\wsl.localhost\Ubuntu\home\<you>), then delete the two copies:
+#      rm ~/flint-signing-key-SECRET.asc ~/flint-signing-key-revoke.rev
 ```
 
-Restoring later: `gpg --import /mnt/e/flint-signing-key-SECRET.asc`.
+Restoring later: download the attachment into WSL, then
+`gpg --import flint-signing-key-SECRET.asc`.
 
 ## 2. Building the repository
 
@@ -149,11 +149,12 @@ Why:
   are a few MB in total (`flint-theme`, the biggest, is about 2–3 MB), so
   years of updates fit, even with one previous version kept.
 - **Ordinary folders**, so it's a normal apt repository with by-hash files.
-- **Separate from the source.** Pages on a free account needs a public
-  repository. A separate one means the Flint source can stay private if the
-  owner wants, and the hosting repository holds nothing but packages that are
-  public by nature. (No Flint package contains anything secret; the factory
-  LUKS key is in the image, not in a package.)
+- **Separate from the source.** The Flint repository itself goes public
+  (O1), so Pages could serve from it; a separate repository still keeps the
+  package history (a few MB per publish) out of the source history, and can be
+  restarted from scratch without touching the source. It holds nothing but
+  packages that are public by nature. (No Flint package contains anything
+  secret; the factory LUKS key is in the image, and is treated as public too.)
 - The git history of `flint-apt` grows by a few MB per publish. If it ever
   approaches 1 GB, it can be restarted with a single fresh commit; apt
   doesn't care about history.
@@ -162,9 +163,9 @@ Why:
 release is a flat list of files, so there is no `dists/`/`pool/` structure
 and no by-hash; files are replaced one at a time (sticks can catch a
 half-updated repository); and uploading is a web-page or `gh` chore.
-Releases are the right place for the Flint **image** downloads instead, but
-note the 2 GB per-file limit there (the `.img.zst` is about 3.5 GB, so it
-would have to be split).
+Releases are the place for the Flint **image** downloads instead, split into
+parts under the 2 GB per-file limit (the `.img.zst` is about 5 GB;
+`usb-creator-and-distribution.md` §4).
 
 **Big files:** GitHub refuses files over 100 MB. If Flint ever re-serves
 Proton Mail or Pass `.deb` files from its repository (audit H1), check their
@@ -209,7 +210,7 @@ the extension, and a stick that sits unused for a year must still update.
 
 **Planned key change** (stronger algorithm, or the key is suspected lost):
 
-1. Make the new key and back it up as in section 1.
+1. Make the new key and keep it as in section 1.
 2. Put both public keys in `tools/repo/keys/flint-archive-keyring.pgp`
    (`gpg --export OLD NEW > …`) and publish, signing with **both**
    (`build-repo.sh --key OLD --key NEW`). Every stick, old or new, can check
@@ -252,7 +253,7 @@ fresh image. This is why the backups matter.
 
 ### One-time setup
 
-1. Make the key and its backups (section 1). Commit
+1. Make the key (section 1). Commit
    `tools/repo/keys/flint-archive-keyring.pgp`.
 2. On github.com: **New repository** → name `flint-apt`, **Public**, add a
    README → Create. Then **Settings → Pages → Build and deployment →
@@ -291,20 +292,20 @@ About a minute later GitHub has the new files. On a test stick, Discover's
 Images built for real use should come from the same commit that was published,
 so their packages have exactly the published versions.
 
-## 8. Decisions for the owner
+## 8. The owner's answers (2026-12-11)
 
-1. **Go ahead with a Flint update source?** (already proposed in `info.md`)
-   If yes: the GitHub account to host it, and the repository name
-   (`flint-apt` suggested).
-2. **The key:** make it as described (ed25519, no expiry, passphrase in
-   Proton Pass), and where the backup USB stick and paper copy are kept.
-3. **`Valid-Until`:** none (recommended) or yearly with a reminder.
-4. **When to switch on `flint-archive-keyring`:** recommended before the
-   first real stick (milestone 4), once the repository is live.
-5. **Licence and maintainer address** for the packages (`packages/README.md`,
-   "Open decisions").
-6. **Proton Mail/Pass `.deb`s from Flint's repository** (audit H1): only if
-   they fit GitHub's 100 MB file limit.
+1. **A Flint update source:** yes, on GitHub, public (O1). The owner makes
+   the Flint repository public; the update source is the `flint-apt`
+   repository under the same account (section 3). Agents never push or
+   publish.
+2. **The key:** made as described (ed25519, no expiry) on the owner's PC,
+   passphrase in Proton Pass; no USB or paper copies (O2, section 1).
+3. **`Valid-Until`:** none (decision P4).
+4. **When to switch on `flint-archive-keyring`:** before the first real stick
+   (milestone 4), once the repository is live (P4).
+5. **Licence and maintainer address:** GPL-3.0-or-later; maintainer
+   `Flint <maintainer@flint.invalid>`, a placeholder until the owner picks an
+   address (O7).
 
 ## 9. Changes needed in files this work doesn't own
 
