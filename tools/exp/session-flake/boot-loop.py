@@ -20,6 +20,9 @@ run-vm-extra.patch, which adds QEMU_EXTRA and VM_SMP):
     after  the fix above
     crash  plymouth-quit.service first sends plymouthd SIGSEGV after a random
            0.1-0.9 s (what W1.4's failing journal shows happening by itself)
+    slowcrash  plymouth-quit.service first freezes plymouthd for 1.5 s, then
+           it crashes (SIGSEGV): W1.4's failing boot, where plymouthd took
+           0.19 s to die while SDDM jumped (a crash during quit, slowed down)
     stop   plymouth-quit.service first freezes plymouthd (SIGSTOP): a
            plymouthd that hangs while quitting
     guard  sddm.service first SIGKILLs any plymouthd left over
@@ -59,6 +62,9 @@ TOKENS = {
     "crash": cred("plymouth-quit.service", "90-w18-inject",
                   "[Service]\nExecStartPre=-/bin/sh -c 'd=0.$$(shuf -i 1-9 -n 1); sleep $$d; "
                   "echo w18-inject SEGV after $$d s; pkill -SEGV -x plymouthd'\n"),
+    "slowcrash": cred("plymouth-quit.service", "90-w18-inject",
+                      "[Service]\nExecStartPre=-/bin/sh -c 'echo w18-inject SLOWSEGV; pkill -STOP -x plymouthd; "
+                      "sleep 1.5; pkill -SEGV -x plymouthd; pkill -CONT -x plymouthd'\n"),
     "stop": cred("plymouth-quit.service", "90-w18-inject",
                  "[Service]\nExecStartPre=-/bin/sh -c 'echo w18-inject STOP; pkill -STOP -x plymouthd'\n"),
     "guard": cred("sddm.service", "11-flint-no-leftover-splash",
