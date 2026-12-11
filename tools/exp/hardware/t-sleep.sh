@@ -23,7 +23,7 @@
 #                      "sleep" was chosen, while Linux is still writing
 #       cycles         10 x suspend and wake
 # --s2idle suspend-to-idle ("modern standby") instead of S3: no reset of the
-#          PC's hardware; the PC's clock alarm wakes it
+#          PC's hardware. Woken by a key press (QEMU's clock alarm can't do it)
 # --guard  run the prototype guest/wake-guard.c in the guest
 # --shots  screenshots every 0.3 s or so right after waking
 # --watch  stop flint-unplugd first, to see what the kernel and btrfs do
@@ -117,12 +117,11 @@ if [ "$SCEN" = pull-early ]; then
     grun "$BEFORE; systemctl suspend" 20 & sleep 3
     $S pull; gone_now; $S speed 0
 elif [ $S2I = 1 ]; then
-    grun "echo 0 > /sys/class/rtc/rtc0/wakealarm; echo +25 > /sys/class/rtc/rtc0/wakealarm; $BEFORE; systemctl suspend" 20
-    sleep 8; act
-    $S gone 1 >/dev/null && say "NOTE the VM switched off before the wake alarm"
-    w=$(grep -c 'PM: suspend exit' "$KM"); say "awake before the alarm: $w"
-    for i in $(seq 200); do grep -q 'PM: suspend exit' "$KM" && break; $S gone 0.2 >/dev/null && break; sleep 0.1; done
-    say "wake (clock alarm)"
+    grun "for w in /sys/devices/platform/i8042/serio*/power/wakeup; do echo enabled > \$w; done; $BEFORE; systemctl suspend" 20
+    sleep 8; act; sleep 2
+    $S gone 1 >/dev/null && say "NOTE the VM switched off before it was woken"
+    timeout 8 $S run --timeout 4 true >/dev/null 2>&1 && say "NOTE awake before the key press" || say "asleep: no answer"
+    $S key shift; say "wake (key press)"
 else
     grun "$BEFORE; systemctl suspend" 20
     t=$($S waitstate suspended 60) || { say "FAIL never suspended"; exit 1; }
