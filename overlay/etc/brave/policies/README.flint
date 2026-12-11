@@ -20,6 +20,14 @@ Deliberately NOT set:
   - Shields: left on, as Brave ships them (blocks ads and trackers).
   - TorDisabled: "New private window with Tor" stays exactly as Brave ships it.
 
+First start (not a policy): new accounts get an empty file
+~/.config/BraveSoftware/Brave-Browser/"First Run" (from /etc/skel). It is
+Chromium's own marker that first-run setup is done, so Brave opens on the
+new-tab page instead of "Welcome / set Brave as default browser" (Flint
+already makes Brave the default). On Brave 1.101 neither the
+PromotionsEnabled policy nor initial_preferences' first_run_tabs removed that
+page.
+
 Policy names were checked against Brave's own definitions on 2026-12-10:
 https://github.com/brave/brave-core/tree/master/components/policy/resources/templates/policy_definitions/BraveSoftware
 (the list behind https://support.brave.com/hc/en-us/articles/360039248271-Group-Policy).

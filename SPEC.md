@@ -231,6 +231,23 @@ Okular for PDFs. Users can change them in Settings.
 the usage ping, Web Discovery and crash/diagnostic reports off. Shields stay on
 by default. Tor windows are left as Brave ships them (no policy touches Tor).
 
+**First-start questions, answered in advance**, so each app opens straight to
+its window (users can change every one of these in the app's settings):
+- Brave: no "Welcome / set Brave as default browser" pages (Brave already is
+  the default); the first window is the new-tab page. Done with Chromium's
+  own "first run already happened" marker, an empty file
+  `/etc/skel/.config/BraveSoftware/Brave-Browser/First Run`.
+- LibreOffice: no "Welcome to LibreOffice / What's New" dialog, no Tip of the
+  Day, no "Get involved"/"Donate" bars
+  (`/usr/lib/libreoffice/share/registry/flint.xcd`).
+- VLC: its "Privacy and Network Access Policy" question is answered the private
+  way: no looking up cover art or track details online
+  (`/etc/skel/.config/vlc/vlcrc`).
+
+The Brave and VLC answers live in `/etc/skel` because neither app has a
+system-wide place for them, so they reach only accounts created after the
+build copies them in: the dev user and Milestone 4's real user both are.
+
 ## Privacy defaults (invisible)
 
 None of these should ever cause a "why doesn't this work?" moment. Anything that does

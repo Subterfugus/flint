@@ -55,10 +55,14 @@ for pkg in firefox-esr plasma-welcome konqueror chromium fwupd; do
         exit 1
     fi
 done
-# Brave silently ignores a policy file it can't read, so make sure it parses.
+# Brave silently ignores a policy file it can't read, and LibreOffice a
+# settings file it can't parse, so make sure they parse.
 for f in /etc/brave/policies/managed/*.json; do
     python3 -m json.tool "$f" >/dev/null || { echo "ERROR: $f is not valid JSON" >&2; exit 1; }
 done
+python3 -c 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' \
+    /usr/lib/libreoffice/share/registry/flint.xcd \
+    || { echo "ERROR: flint.xcd is not valid XML" >&2; exit 1; }
 # Every app named as a default in mimeapps.list must really be installed.
 for app in $(grep -o '[A-Za-z0-9._-]*\.desktop' /etc/xdg/mimeapps.list | sort -u); do
     [ -f "/usr/share/applications/$app" ] \
