@@ -18,7 +18,7 @@ case $1 in
     R) set -- "r2 first#1 kill" "r4 p30 pull" "rb2 hdrB@70 kill" "rb3 kslot@85 kill" "rk kold kill" "rkj kold kill journal" "r6 p50 reboot" ;;
     # the early-cut state (new slot in the JSON, no reencrypt metadata yet): the
     # 3rd/4th header-area writes are the JSON copies that add the new slot
-    S) set -- "s3 first#3 kill" "s4 first#4 kill" ;;
+    S) set -- "s3 first#3 kill" "s4 first#4 kill" "sk kold kill" "skj kold#40 kill journal" ;;
     *) sed -n '2,10p' "$0"; exit 1 ;;
 esac
 for spec in "$@"; do

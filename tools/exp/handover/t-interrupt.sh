@@ -11,8 +11,9 @@
 #           kslot@N   first write to the keyslot/checksum area (P4+32K..16M) after N %
 #           first#K   the K-th write to the header area (P4+0..16M) after the start
 #           end, end#K  the first (K-th) header-area write after the data pass reached 100 %
-#           kold, kold#K  the first (K-th) write into the OLD password slot's area after 100 %
-#                     (cryptsetup wiping it; slot 1's area in hdr0.img)
+#           kold, kold#K  the first (K-th) write into the OLD password slot's area
+#                     (slot 1's area in hdr0.img): only cryptsetup's final wipe writes there,
+#                     and it comes BEFORE --progress-json says 100 %, so it is armed from the start
 #   METHOD  pull    QMP device_del (flint-unplugd powers off)
 #           kill    QMP quit (power cut)
 #           reboot  `systemctl reboot` in the guest (SIGTERM to cryptsetup; a normal restart)
@@ -56,7 +57,7 @@ case $PT in
            RANGE=$((P4 + ko))-$((P4 + ko + ks)); [ "$PT" = kold ] || RANGE+="#${PT#*#}" ;;
 esac
 KW=
-if [ "${PT%%#*}" = first ]; then   # catch header writes from the very start
+if [ "${PT%%#*}" = first ] || [ "${PT:0:4}" = kold ]; then   # armed from the very start
     ( timeout 600 "$HCTL" "$N" killwhen "$RANGE" > "$EXP/vm/$N.kw" ) & KW=$!; sleep 1
 fi
 grun "$N" 'systemd-run -q --unit=hx-reenc -p KeyringMode=shared bash /usr/local/lib/hx/reenc.sh start '"$R"
@@ -71,7 +72,7 @@ case $PT in
        done ;;
 esac
 if [ -n "$TRACE" ]; then
-    case $PT in end*|kold*)   # wait until the data pass is done, then catch the K-th write
+    case $PT in end*)   # wait until the data pass is done, then catch the K-th header write
         while p=$(progress "$N"); awk -v a="${p:-0}" 'BEGIN{exit !(a < 100)}'; do sleep 0.2; done ;;
     esac
     if [ -n "$KW" ]; then wait "$KW"; what=$(cat "$EXP/vm/$N.kw"); rm -f "$EXP/vm/$N.kw"
