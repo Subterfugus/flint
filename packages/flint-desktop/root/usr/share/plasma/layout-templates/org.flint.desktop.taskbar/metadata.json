@@ -15,5 +15,5 @@
     "X-Plasma-ContainmentCategories": [
         "panel"
     ],
-    "X-Plasma-Shell": "org.kde.plasma.desktop"
+    "X-Plasma-Shell": "plasmashell"
 }

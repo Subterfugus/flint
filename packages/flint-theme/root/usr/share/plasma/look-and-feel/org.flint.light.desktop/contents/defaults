@@ -30,3 +30,7 @@ theme=Breeze
 # the one that matches the colour scheme.
 [Wallpaper]
 Image=Flint
+
+# The "desktop is loading" splash: Flint's own (in the dark global theme).
+[KSplash]
+Theme=org.flint.dark.desktop

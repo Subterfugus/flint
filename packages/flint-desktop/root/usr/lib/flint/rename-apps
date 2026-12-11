@@ -27,7 +27,7 @@ DST=/usr/share/flint/xdg/applications
 TABLE='
 org.kde.discover.desktop|App Store|
 org.kde.dolphin.desktop|Files|
-systemsettings.desktop|Settings|X-KDE-Shortcuts=Meta+I
+systemsettings.desktop|Settings|X-KDE-Shortcuts=Tools,Meta+I
 org.kde.plasma-systemmonitor.desktop|Task Manager|X-KDE-Shortcuts=Ctrl+Shift+Esc
 '
 
