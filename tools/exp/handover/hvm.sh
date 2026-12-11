@@ -30,7 +30,9 @@ done
 [ -n "$STICK" ] || die "--stick needed"
 VMD=$EXP/vm; mkdir -p "$VMD"
 PID=$VMD/$NAME.pid
-if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then die "VM $NAME already running"; fi
+if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then   # a stale VM left by a failed run (ours: same name)
+    log "VM $NAME still running from a failed run: killing it"; kill "$(cat "$PID")"; sleep 3; kill -9 "$(cat "$PID")" 2>/dev/null; sleep 1
+fi
 fmt() { qemu-img info -U --output=json "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])'; }
 
 M=q35,accel=kvm; [ "$MODE" = uefi-sb ] && M=$M,smm=on

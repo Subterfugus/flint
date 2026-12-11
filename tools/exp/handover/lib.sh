@@ -42,7 +42,9 @@ vm_gone() {  # wait until QEMU for NAME has exited (max $2 s)
     while [ "$t" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; t=$((t-1)); done
     ! kill -0 "$pid" 2>/dev/null
 }
-vm_kill() { "$HCTL" "$1" quit >/dev/null 2>&1; vm_gone "$1" 20; }
+vm_kill() {  # QMP quit; if QEMU does not answer, kill its pid (else later runs see "already running")
+    "$HCTL" "$1" quit >/dev/null 2>&1; vm_gone "$1" 20 && return 0
+    kill "$(cat "$EXP/vm/$1.pid")" 2>/dev/null; vm_gone "$1" 10 || kill -9 "$(cat "$EXP/vm/$1.pid")" 2>/dev/null; vm_gone "$1" 5; }
 overlay() { rm -f "$2"; qemu-img create -q -f qcow2 -b "$1" -F "$(qemu-img info -U --output=json "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" "$2"; }
 progress() {  # last progress-json percentage from the guest's reenc log
     grun "$1" 20 "bash /usr/local/lib/hx/progress.sh" 2>/dev/null

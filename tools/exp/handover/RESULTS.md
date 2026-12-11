@@ -64,6 +64,14 @@ clone); this file quotes them.
 
 ---
 
+## Item 1: online re-encryption of the mounted root, interrupted
+
+ITEM1_PLACEHOLDER
+
+## Item 2: time, and whether the desktop stays usable (HO-1)
+
+ITEM2_PLACEHOLDER
+
 ## Item 3: keyslots through re-encryption
 
 **Setup.** `syn-keyslots.sh`: a 320 MiB loop device formatted like `build.sh`

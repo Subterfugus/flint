@@ -51,14 +51,19 @@ def main(argv):
                 vmctl.main([name, "screenshot", f"{shots}/unlock-{name}-attempt{attempt}.png"])
             except Exception:
                 pass
-            with vmctl.QMP(name) as q:
-                # Under load the guest sometimes misses a key release, leaving
-                # Shift/Ctrl/Alt "held" for the rest of the boot, so every typed
-                # password is wrong (seen live: one press+release of each fixed it).
-                for k in ("shift", "shift_r", "ctrl", "alt"):
-                    vmctl.press(q, k)
-                vmctl.type_text(q, pw)
-                vmctl.press(q, "ret")
+            try:
+                with vmctl.QMP(name) as q:
+                    # Under load the guest sometimes misses a key release, leaving
+                    # Shift/Ctrl/Alt "held" for the rest of the boot, so every typed
+                    # password is wrong (seen live: one press+release of each fixed it).
+                    for k in ("shift", "shift_r", "ctrl", "alt"):
+                        vmctl.press(q, k)
+                    vmctl.type_text(q, pw)
+                    vmctl.press(q, "ret")
+            except vmctl.VMError as e:   # QEMU busy: count it as a failed attempt
+                print(f"attempt {attempt}: QMP: {e}", file=sys.stderr)
+                wait = 5
+                continue
             try:
                 el = vmctl.agent_wait(name, 45 if attempt < tries else 150)
                 print(f"unlocked after {attempt} typed attempt(s), {time.monotonic() - t0:.0f} s")
