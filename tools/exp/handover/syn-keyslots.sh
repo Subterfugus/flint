@@ -21,6 +21,9 @@
 #   - is the marker readable through a dm-crypt mapping with the OLD volume key
 set -uo pipefail
 [ "$EUID" = 0 ] || exec sudo HOME="$HOME" bash "$0" "$@"
+# mounts in a private mount namespace: a WSL session started meanwhile would
+# otherwise copy them and keep the mapping busy after umount (seen 12:31)
+[ -n "${HX_NS:-}" ] || exec env HX_NS=1 unshare -m --propagation private bash "$0" "$@"
 . "$(dirname "$0")/env.sh"
 
 W=$EXP/syn; mkdir -p "$W"

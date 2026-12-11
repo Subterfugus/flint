@@ -39,7 +39,7 @@ P1=$((2048 * 512)); HDR=$((16 << 20))
 case $1 in
 prepare)
     space syn-prepare
-    sudo bash -s "$D" "$FACTORY_KEY" "$PW" "$FLINT_PBKDF_ARGS" <<'EOS'
+    sudo unshare -m --propagation private bash -s "$D" "$FACTORY_KEY" "$PW" "$FLINT_PBKDF_ARGS" <<'EOS'
 set -e; D=$1 FK=$2 PW=$3 PB=$4
 rm -f "$D/syn.raw"; truncate -s 1536M "$D/syn.raw"
 sgdisk -n1:2048:3141631 -t1:8309 "$D/syn.raw" >/dev/null   # a 4 KiB multiple

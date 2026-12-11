@@ -21,8 +21,23 @@ vmctl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vmctl)
 vmctl.VMDIR = os.path.join(EXP, "vm")
 
-SPEED = {"good-usb3": (150000000, 60000000), "cheap-usb3": (80000000, 15000000),
-         "usb2": (35000000, 20000000), "cheap-usb2": (25000000, 6000000), "off": (0, 0)}
+# env.sh SPEED: (read B/s, write B/s, small-write IOPS, stall s, stall period s)
+SPEED = {"good-usb3": (150000000, 60000000, 0, 0, 0), "cheap-usb3": (80000000, 15000000, 0, 0, 0),
+         "usb2": (35000000, 20000000, 0, 0, 0), "cheap-usb2": (25000000, 6000000, 0, 0, 0),
+         "flash-good": (150000000, 60000000, 250, 0, 0),
+         "flash-cheap": (90000000, 12000000, 40, 2, 30),
+         "flash-cheap-usb2": (25000000, 5000000, 10, 4, 30),
+         "off": (0, 0, 0, 0, 0)}
+
+
+def throttle(name, prof, stalled=False):
+    r, w, i = SPEED[prof][:3]
+    a = {"device": "stick", "bps": 0, "bps_rd": r, "bps_wr": w, "iops": 0, "iops_rd": 0, "iops_wr": i}
+    if i:
+        a["iops_size"] = w // i
+    if stalled:   # all I/O as good as stopped (QEMU re-times queued requests on every change)
+        a.update(bps_rd=4096, bps_wr=4096, iops=1, iops_wr=0, iops_size=0)
+    vmctl.qmp(name, "block_set_io_throttle", a)
 
 
 def screenshot(name, dest):
@@ -49,10 +64,25 @@ def main(argv):
         vmctl.qmp(name, "device_del", {"id": "stick-dev"})
         return 0
     if verb == "throttle":
-        r, w = SPEED[args[0]]
-        vmctl.qmp(name, "block_set_io_throttle", {"device": "stick", "bps": 0, "bps_rd": r, "bps_wr": w,
-                                                   "iops": 0, "iops_rd": 0, "iops_wr": 0})
+        throttle(name, args[0])
         return 0
+    if verb == "stalls":         # stalls PROFILE: apply it, then stop all I/O for STALL s every PERIOD s, forever
+        prof = args[0]; stall, period = SPEED[prof][3:]
+        throttle(name, prof)
+        if not stall:
+            return 0
+        n = 0
+        while True:
+            time.sleep(period - stall)
+            try:
+                throttle(name, prof, stalled=True); time.sleep(stall); throttle(name, prof); n += 1
+                print(f"{time.strftime('%T')} stall {n} ({stall} s)", flush=True)
+            except Exception as e:   # VM gone or QMP busy: try again next period
+                print(f"{time.strftime('%T')} stall skipped: {e}", flush=True)
+                try:
+                    throttle(name, prof)
+                except Exception:
+                    pass
     if verb == "qmp":
         print(json.dumps(vmctl.qmp(name, args[0], json.loads(args[1]) if len(args) > 1 else None)))
         return 0

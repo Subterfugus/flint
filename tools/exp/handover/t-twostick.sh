@@ -30,7 +30,7 @@ prepare|prepare-host)
     qemu-img create -q -f qcow2 -b "$EXP/reenc-done.qcow2" -F qcow2 "$T/secured2.qcow2"
     for s in fresh secured secured2; do
         nb=$(nbd_attach "$T/$s.qcow2")
-        sudo bash -s "$nb" "$s" "$T" "$FACTORY_KEY" "$PW" "$PW2" <<'EOS'
+        sudo unshare -m --propagation private bash -s "$nb" "$s" "$T" "$FACTORY_KEY" "$PW" "$PW2" <<'EOS'
 set -e; NB=$1 S=$2 T=$3 FK=$4 PW=$5 PW2=$6
 [ -e "${NB}p4" ] || partx -a "$NB"
 mkdir -p "$T/m"; mount "${NB}p3" "$T/m"   # tag the kernel command line of every entry
@@ -73,7 +73,7 @@ uniq)
     SRC=$2 DST=$3
     rm -f "$T/$DST.qcow2"; qemu-img create -q -f qcow2 -b "$T/$SRC.qcow2" -F qcow2 "$T/$DST.qcow2"
     nb=$(nbd_attach "$T/$DST.qcow2")
-    sudo bash -s "$nb" "$(pwof "$SRC")" <<'EOS'
+    sudo unshare -m --propagation private bash -s "$nb" "$(pwof "$SRC")" <<'EOS'
 set -e; L=$1 PW=$2
 [ -e "${L}p4" ] || partx -a "$L"; M=$(mktemp -d)
 OL=$(cryptsetup luksUUID "${L}p4"); NL=$(uuidgen)

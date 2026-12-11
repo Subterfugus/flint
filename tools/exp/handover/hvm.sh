@@ -41,11 +41,14 @@ M=q35,accel=kvm; [ "$MODE" = uefi-sb ] && M=$M,smm=on
 A=(-name "hx-$NAME" -machine "$M" -cpu host -smp 2 -m "$MEM" -device virtio-vga
    -netdev user,id=net0 -device virtio-net-pci,netdev=net0
    -device qemu-xhci,id=xhci -device usb-tablet,bus=xhci.0)
-thr=""
-if [ -n "$SPEEDP" ]; then
-    s=${SPEED[$SPEEDP]:?unknown speed profile}; r=${s%%:*}; w=${s#*:}; w=${w%%:*}
-    thr=",throttling.bps-read=$r,throttling.bps-write=$w"
-fi
+thropts() {  # PROFILE -> QEMU -drive throttling options (env.sh SPEED)
+    local r w i _
+    IFS=: read -r r w i _ <<< "${SPEED[$1]:?unknown speed profile $1}"
+    printf ',throttling.bps-read=%s,throttling.bps-write=%s' "$r" "$w"
+    [ -n "$i" ] && printf ',throttling.iops-write=%s,throttling.iops-size=%s' "$i" $(( w / i ))
+    return 0
+}
+thr=""; [ -n "$SPEEDP" ] && thr=$(thropts "$SPEEDP")
 b1=0 b2=1; [ "$ORDER" = 2 ] && b1=1 b2=0
 # A dm fake must be opened O_DIRECT: with the host page cache a dropped or
 # aliased write reads back as written, hiding the fake (seen in the first limbo run).
@@ -53,7 +56,7 @@ CACHE=writeback; [ -b "$STICK" ] && CACHE=none
 A+=(-drive "if=none,id=stick,file=$STICK,format=$(fmt "$STICK"),discard=unmap,cache=$CACHE$thr"
     -device "usb-storage,bus=xhci.0,drive=stick,id=stick-dev,removable=on,bootindex=$b1,serial=HXSTICK1")
 if [ -n "$STICK2" ]; then
-    thr2=""; if [ -n "$SPEED2" ]; then s=${SPEED[$SPEED2]:?unknown speed profile}; r=${s%%:*}; w=${s#*:}; w=${w%%:*}; thr2=",throttling.bps-read=$r,throttling.bps-write=$w"; fi
+    thr2=""; [ -n "$SPEED2" ] && thr2=$(thropts "$SPEED2")
     A+=(-drive "if=none,id=stick2,file=$STICK2,format=$(fmt "$STICK2"),discard=unmap$thr2"
         -device "usb-storage,bus=xhci.0,drive=stick2,id=stick2-dev,removable=on,bootindex=$b2,serial=HXSTICK2")
 fi

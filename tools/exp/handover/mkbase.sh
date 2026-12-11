@@ -17,6 +17,9 @@
 # Guest additions (test only): /usr/local/lib/hx/*, hx-keyring.service.
 set -euo pipefail
 [ "$EUID" = 0 ] || exec sudo HOME="$HOME" bash "$0" "$@"
+# mounts in a private mount namespace: a WSL session started meanwhile would
+# otherwise copy them and keep the mapping busy after umount (seen 12:31)
+[ -n "${HX_NS:-}" ] || exec env HX_NS=1 unshare -m --propagation private bash "$0" "$@"
 . "$(dirname "$0")/env.sh"
 SRC=${1:-$DEVIMG}
 [ -r "$SRC" ] || die "no dev image"
@@ -27,7 +30,7 @@ IMG=$EXP/base.img
 cleanup() {
     set +e
     umount "$W/mnt" "$W/boot" 2>/dev/null
-    dmsetup remove hx-base 2>/dev/null
+    dmsetup remove --retry hx-base 2>/dev/null
     [ -n "${LOOP:-}" ] && losetup -d "$LOOP"
 }
 trap cleanup EXIT
@@ -96,7 +99,9 @@ umount "$W/boot"
 # Old state for item 4
 cryptsetup luksDump --dump-volume-key --volume-key-file "$EXP/vk0.bin" --batch-mode --key-file "$FACTORY_KEY" "${LOOP}p4" >/dev/null
 dmsetup table hx-base | awk -v k="$(od -An -tx1 -v "$EXP/vk0.bin" | tr -d ' \n')" '{$5=k; $7="DEV"; print}' > "$EXP/table0"
-dmsetup remove hx-base
+udevadm settle; sync
+# a just-unmounted btrfs can hold the mapping for a moment ("Device or resource busy")
+dmsetup remove --retry hx-base || { sleep 5; dmsetup remove --retry hx-base; }
 
 P4_START=$(sgdisk -i 4 "$LOOP" | awk '/First sector/{print $3}')
 P4_GUID=$(sgdisk -i 4 "$LOOP" | awk '/Partition unique GUID/{print $4}')
