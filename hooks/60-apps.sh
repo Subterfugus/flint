@@ -137,9 +137,7 @@ python3 -c 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' \
     /usr/lib/libreoffice/share/registry/flint.xcd \
     || { echo "ERROR: flint.xcd is not valid XML" >&2; exit 1; }
 # Every app named as a default in mimeapps.list must really be installed.
-# (flint-windows-program.desktop is exempt only until build-plan task W1.4
-# ships it; W1.9 must remove the exemption.)
-for app in $(grep -o '[A-Za-z0-9._-]*\.desktop' /etc/xdg/mimeapps.list | sort -u | grep -vx flint-windows-program.desktop); do
+for app in $(grep -o '[A-Za-z0-9._-]*\.desktop' /etc/xdg/mimeapps.list | sort -u); do
     [ -f "/usr/share/applications/$app" ] \
         || { echo "ERROR: mimeapps.list names $app, which isn't installed" >&2; exit 1; }
 done
