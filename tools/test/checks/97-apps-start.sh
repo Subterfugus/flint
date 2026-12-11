@@ -77,7 +77,11 @@ for spec in brave-origin.desktop=/opt/brave.com/brave-origin=brave-origin \
     stop_app "$dir"
     old=$(app_window "$word")
     [ -z "$old" ] || { problems+=("${desktop%.desktop} still had a window before the test: $old"); continue; }
-    as_user setsid sh -c "exec $cmd" >"/tmp/flint-app-$desktop.log" 2>&1 < /dev/null &
+    # In a systemd user scope, the way the Start menu starts apps (a process
+    # started straight from the test agent is outside the desktop session, so
+    # polkit would treat it as a stranger).
+    as_user systemd-run --user --scope --quiet sh -c "exec $cmd" \
+        >"/tmp/flint-app-$desktop.log" 2>&1 < /dev/null &
     ok=""
     for _ in $(seq 1 45); do
         sleep 2
