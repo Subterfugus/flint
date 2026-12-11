@@ -66,7 +66,178 @@ clone); this file quotes them.
 
 ## Item 1: online re-encryption of the mounted root, interrupted
 
-ITEM1_PLACEHOLDER
+**Setup.** `t-interrupt.sh NAME POINT pull|kill [RESIL] [SPEED]` boots the
+re-encryption base (`base.img`, state `factory-slot-removed`: one password
+slot) with the stick as usb-storage, throttled to good-usb3, and runs S2
+exactly as §4.4 writes it (`--key-file - --resilience checksum --use-random
+--progress-json $PBKDF`) on the mounted root. It interrupts at a time after
+start (`tN`), at a `--progress-json` percentage (`pN`), or on the Nth guest
+write into a byte range of the LUKS2 header, caught live from QEMU's
+`blk_co_pwritev` trace (`hdrA@N` = primary JSON header, P4+0…16 KiB; `hdrB@N`
+= secondary copy, P4+16…32 KiB; `kslot@N` = keyslot area; `end` = the first
+header-area write after `--progress-json` reported 100 %). "Kill" is a power
+cut (QMP `quit`, nothing flushed); "pull" is `device_del` of the stick while
+the VM keeps running. Then the next start: the release command line, the
+password typed at the Plymouth prompt, then the harness's S3
+(`guest/s3.sh`, run as `systemd-run -p KeyringMode=shared` so it gets the
+password from the keyring as P2 does), S4 and `verify.sh`. Restarts run
+unthrottled, so resume times below are not comparable with item 2.
+
+P4 starts at byte 1,612,709,888 of the stick; its data segment starts 16 MiB
+later.
+
+| Point (resilience) | Cut at | Header after the cut | Next start | S3 did | Verify |
+|---|---|---|---|---|---|
+| t1 kill | 2.2 s | slot 1 only, no requirement | unlocked (21 s) | S2 again, 47 s | clean |
+| t1.5 kill | 2.1 s | same | unlocked | S2 again, 108 s | clean |
+| t3 kill | 4.2 s | same | unlocked | S2 again, 45 s | clean |
+| t2.5, t3.5, t4 kill | 3.4–4.2 s | **slots 0 and 1**; slot 0 is new, *unbound* (no segment); no requirement; `digests."0"` unchanged | unlocked | see "early cuts" below | clean, but see below |
+| t4.5, t5, t6 kill | 5.3–6.2 s | same (unbound slot 0) | unlocked | fixed rule: kill unbound slot 0, S2 again, 44–58 s | clean, 1 slot |
+| t8 kill | 8.2 s | requirement `online-reencrypt-v2`, slots 0, 1 and 2 (`reencrypt`) | unlocked | `--resume-only`, 50 s | clean |
+| t10 pull | 19.9 s | same | unlocked | `--resume-only`, 51 s | clean |
+| p10 kill | 16.6 %, 98 s | same | unlocked | `--resume-only`, 41 s | clean |
+| p40 pull (journal) | 40.4 %, 116 s | same | unlocked | `--resume-only`, 48 s | clean |
+| p50 pull | 58.2 %, 137 s | same | unlocked | `--resume-only`, 17 s | clean |
+| p75 pull | 83.1 %, 178 s | same | unlocked¹ | `--resume-only`, 6.5 s | clean |
+| hdrA@30 kill | 30th write to the primary header | same | unlocked¹ | `--resume-only`, 39 s | clean |
+| hdrB@45 kill | 45th write to the secondary header | same | unlocked¹ | `--resume-only`, 14 s | clean |
+| kslot@60 kill | 60th write to the keyslot area | same | unlocked | `--resume-only`, 11 s | clean |
+| **p95 kill** | 100.0 %, 201 s | **stranded** (below) | **password refused** | — | — |
+| **p99.5 pull** | 100.0 %, 203 s | **stranded** | **password refused** | finisher², then S3 "reencrypted" | clean |
+| **end kill** | first header write after 100 % | **stranded** | **password refused** | finisher², then S3 "reencrypted" | clean |
+| **end kill (journal)** | same | **stranded** | **password refused** | ITEM1_JEND | |
+| p99.9 pull | ITEM1_P999 | | | | |
+
+¹ The harness's first restart attempt didn't get past the prompt (its typed
+keys were lost: stuck modifier keys, a QEMU monitor that stopped answering
+under load; see "Harness notes"). `t-resume.sh` then booted the kept disk:
+it unlocked with one typed password in 24–28 s.
+² `guest/luks-finish.py finish`, see below.
+
+S2 itself on an unthrottled stick: 37.8 s for 7.25 GiB; full times in item 2.
+
+**Data.** Every run that unlocked ended with all 507 file-set files and all
+126,167 `/usr` files matching their SHA-256, `btrfs scrub` 0 errors, one
+keyslot (argon2id 524288/4/4), one `dynamic` segment, no requirement. HO-3's
+question: **0 `damaged`** in 12 cuts during the data pass (8 checksum kills or
+pulls inside the run, 3 header-area kills, 1 journal pull). That is fewer than
+HO-3's 10 + 10; no cut came anywhere near a torn sector problem, and QEMU's
+write path never tears a 4 KiB write, so torn sectors were not tested (could
+not test: needs real sticks).
+
+**What the initramfs needs mid-re-encryption (HO-2/HO-3).** Nothing beyond
+what is there. In every state with the `online-reencrypt-v2` requirement, the
+stock dracut `systemd-cryptsetup` (libcryptsetup 2.7.5) asked once, opened
+the device with the user's password (both the old and the new slot carry the
+same password), recovered the hotzone itself, and the system booted to the
+desktop; `unlocked_at` 8.0–12.7 s after power-on unthrottled. The keyring
+entry was there for the setup service in every run (item 8). No new dracut
+module or kernel option is needed for these states.
+
+### Early cuts (first ~6 s): the S3 table needs one more row
+
+In the first seconds cryptsetup adds the new keyslot (slot 0, `--key-file -`
+plus `$PBKDF` = 2–3 s of argon2id) **before** it writes the reencrypt
+metadata. A cut in that window leaves two active password slots, the new one
+*unbound* (its digest is bound to no segment), no requirement, and the
+volume key unchanged.
+
+- §4.4 S3's table read literally (`digests."0".salt` still equals
+  `vk_digest`) says "S2 again". That is the right verdict, but **S2 again
+  fails**: with two active slots, `reencrypt --key-file -` refuses ("Key file
+  can be used only with --key-slot or with exactly one key slot active",
+  `syn-keyslots.sh noslot2`, rc 1). Setup would stop at "Securing your stick"
+  with every restart, data still under the factory key.
+- The harness's first S3 compared all digest salts, said "reencrypted" for
+  t2.5/t3.5/t4, and left the stick **with the root still under the factory
+  volume key** and two slots; verify was "clean" because the data was intact.
+  That is the failure HO-0 exists to prevent. Any S3 that looks only at
+  "is there a new digest/slot" makes it.
+- **Working rule** (`guest/s3.sh`, runs t4.5/t5/t6): (1) a requirement
+  starting `online-reencrypt` → `--resume-only`; (2) otherwise find the
+  digest bound to segment `0`; if its salt equals `vk_digest`, re-encryption
+  never took effect: kill every *unbound* keyslot (`luksKillSlot -q P4 N`
+  for each slot whose number is in no digest that has segments), then S2
+  again; (3) if it differs → `reencrypted`. All three runs ended with one slot
+  and the data under the new key.
+
+### Cuts after the data pass reached 100 %: the stick can't be unlocked
+
+Every cut that came after `--progress-json` reported 100 % (4 of 4: p95 kill,
+p99.5 pull, end kill in checksum mode, end kill in journal mode) left a header
+that **no password opens**: the Plymouth prompt rejects the right password
+forever (`tries=0`), so with the release command line the user is locked out
+of a stick whose data is intact. Screenshots `int-a-p95-noboot.png`,
+`int-c-end-noboot.png`.
+
+The header (`luksDump`, `t-initrd-finish.sh` host check):
+
+- requirement `online-reencrypt-v2` still set;
+- segment 0 = the whole device under the new key, segment 1
+  `backup-previous`, segment 2 `backup-final`;
+- slot 0 (new, argon2id) bound to the new digest; slot 2 `reencrypt`
+  (unbound); **the old password slot 1 already destroyed**;
+- the digest of `backup-previous` has **no keyslot**.
+
+cryptsetup finishes in this order: it destroys the keyslots of the old
+digest, *then* writes the header without the requirement and backup segments.
+A cut between the two header writes strands it: to activate a device with the
+requirement, libcryptsetup needs the old volume key too (for the
+`backup-previous` segment), and no slot holds it any more. Then:
+
+- `cryptsetup open` / systemd-cryptsetup: "No usable keyslot is available."
+- `cryptsetup repair`: doesn't fix it (for reencryption metadata it needs a
+  passphrase, and none opens).
+- `reencrypt --resume-only`, `--volume-key-file`, `luksAddKey --unbound`: all
+  need the device to be loadable; refused.
+
+All data is already under the new key; only the header's bookkeeping is
+behind. ITEM1_FINAL
+
+**Working mechanism: a key-less finisher.** `guest/luks-finish.py`
+(standard-library Python, 130 lines) recognises exactly this state and
+nothing else: a requirement starting `online-reencrypt`; exactly one
+non-backup segment, identical (offset, size, cipher, sector size) to the
+`backup-final` segment; the digest bound to it has a keyslot; the
+`backup-previous` digest has none. It then writes what cryptsetup would have
+written: segment `0` only, the new digest with `segments ["0"]`, the luks2
+keyslots of that digest, no requirement, `seqid + 1`, both header copies with
+fresh checksums. It needs no key. Proven:
+
+- offline on copies of the p99.5 and end disks: afterwards the password
+  opens, the next boot unlocks, S3 says "reencrypted" (the segment-0 digest
+  differs from `vk_digest`), verify clean, factory key refused (results
+  08:29–08:32);
+- in the initramfs, the place it must run, because the user can't reach any
+  other: `t-initrd-finish.sh` adds a dracut module (`95hxfinish`: python3 and
+  the script; `hx-luks-finish.service`, `DefaultDependencies=no`,
+  `After/Requires=` the P4 device unit, `Before=cryptsetup-pre.target`,
+  wanted by `sysinit.target`), cuts S2 on the first header write after 100 %,
+  checks on the host that the header is stranded, restarts. ITEM1_INITRD
+
+Every other state the finisher sees (no requirement, or a requirement with
+the old digest still holding a keyslot) it leaves alone (exit 1), so it is
+safe to run on every boot of a setup-mode stick.
+
+**Upstream.** A web search (cryptsetup-reencrypt(8), cryptsetup-repair(8),
+reports of "No usable keyslot" after an interrupted reencrypt) found nothing
+about this state. It should be reported to cryptsetup
+with `t-initrd-finish.sh`'s reproduction; if upstream changes the order (drop
+the requirement before destroying the old slots), the finisher becomes a
+no-op.
+
+**Verdict: FAILED** as written, for two reasons, each with a proven
+alternative:
+
+1. S3's table misses the early-cut state (new unbound slot); fixed by the
+   rule above (kill unbound slots before S2 again; compare the digest bound to
+   segment 0).
+2. A cut in the last seconds of S2 leaves a stick no password opens; fixed by
+   the key-less finisher in the initramfs.
+
+Everything else in item 1 is CONFIRMED: every cut before 100 % resumed from
+the keyring password and ended clean, in checksum and journal mode, and the
+initramfs needs nothing new for those states.
 
 ## Item 2: time, and whether the desktop stays usable (HO-1)
 
@@ -160,6 +331,53 @@ user, not the re-encryption's overwrite. Keep the §9 wording that remapped
 copies "can't be reached by any software", and add: "Only the image and the
 language/keyboard choice can exist there, because nothing personal is written
 before `reencrypted`."
+
+## Item 5: grow a live stick (HO-8)
+
+**Setup.** `t-grow.sh NAME POINT [SIZE]`: an overlay of the re-encrypted stick
+(`reenc-done.qcow2`, state `reencrypted`) enlarged to SIZE, so the image's
+backup GPT sits 7.5 GiB in and the rest of the stick reads zeros. Booted with
+the stick as usb-storage, unlocked, then `guest/grow.sh` runs G1–G7 as §4.5
+writes them (`sgdisk --move-second-header`, then the one `sgdisk --align-end
+--delete=4 --new=4:<start>:0 … --partition-guid=…` call, `partx --update
+--nr 4`, `udevadm trigger --settle`, G5 fstab by PARTUUID with `nofail`,
+`cryptsetup resize --key-file -`, G7). The cut is a power cut on the Nth
+guest write into a byte range (`gpt0#N`: LBA 0–33; `gptend#N`: the last
+33 sectors of the stick; `btrfs#N`: partition 4 after G6), or a pull after
+G4. Then restart, password, run phase G again from the start, reboot, check.
+
+| Point | Cut | After restart | Rerun of phase G, reboot | Verify |
+|---|---|---|---|---|
+| none | — | — | P4 32,745,979,904 B, btrfs 32,729,202,688 B, `sgdisk -v` "No problems found" | clean |
+| gpt0#1 | 1st write to LBA 0–33 (first sgdisk save) | boots; P4 still 7,801,405,440 B; `/boot` from `/dev/sda3` | same final sizes, "No problems found" | clean |
+| gpt0#2 | 2nd write there (second sgdisk save) | boots; P4 already 32,745,979,904 B | same | clean |
+| gptend#1 | 1st write to the stick's last 33 sectors | boots; old P4 | same | clean |
+| gptend#3 | 3rd write there | boots; old P4 | same | clean |
+| pull after G4 | stick pulled after G4, before G5 | boots; P4 already grown; G5 not done, `/boot` still mounted | same | clean |
+| btrfs#5 | 5th write into P4 after G6 (`btrfs resize`) | boots | same | clean |
+| ITEM5_256 | | | | |
+
+The "backup GPT at the real end" check: after every run `sgdisk -v` on the
+stick reports no problems (it reports a misplaced backup header otherwise) and
+`blockdev --getsize64 /dev/sda4` equals what `sgdisk -i 4` gives; P4's size is
+a multiple of 4 KiB.
+
+Exit codes (HO-8's question): both `sgdisk` calls return **0** and print
+"Warning: The kernel is still using the old partition table… The operation has
+completed successfully." `partx --update --nr 4` returns 0 and the kernel's
+size for sda4 matches at once; `cryptsetup resize` returns 0. One run per
+point, 32 GiB stick; the first btrfs#5 run lost its restart to the harness
+(see notes) and was repeated.
+
+**Two findings for the design:**
+
+- `sgdisk` is **not in the M2 image** (`gdisk` package). §8.4 already lists
+  `gdisk`; the build must actually install it. Without it G4 fails before
+  writing anything; `guest/grow.sh` now checks for it after G1.
+- The dev image's `/boot` is 1 GiB (P3), not the 2 GiB the build plan
+  mentions in places. Not a grow problem; noted for whoever owns §8.1.
+
+**Verdict: CONFIRMED** (for 32 GiB with cuts; ITEM5_SIZES).
 
 ## Item 8: the setup service reads the boot password (PW-S1 / HO-7)
 
