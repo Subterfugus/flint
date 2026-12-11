@@ -29,7 +29,7 @@ libayatana-appindicator3-1
 
 # Proton Mail and Proton Pass. Proton has no apt repo for them, so Flint
 # makes a small one on the stick (config/apt/sources/flint-proton-apps.sources),
-# filled with Proton's checked .debs by /usr/libexec/flint/proton-apps-update.
+# filled with Proton's checked .debs by /usr/lib/flint/proton-apps-update.
 # vendor-apps.sh runs that first, so these install like any other package,
 # and later versions reach the "Update" button the same way.
 proton-mail

@@ -52,9 +52,10 @@ Pin: origin "packages.element.io"
 Pin-Priority: -1
 
 # --- Brave (brave-browser-apt-release.s3.brave.com) ---------------------------------
-# Both Brave editions published there (brave-browser and brave-origin) and
-# the package that renews Brave's signing key.
-Package: brave-browser brave-origin brave-keyring
+# Brave Origin (Flint's browser) and the package that renews Brave's signing
+# key. Regular Brave (brave-browser) is NOT allowed: it would be a second,
+# confusing browser (it's blocked in flint.pref too).
+Package: brave-origin brave-keyring
 Pin: origin "brave-browser-apt-release.s3.brave.com"
 Pin-Priority: 500
 
@@ -63,7 +64,7 @@ Pin: origin "brave-browser-apt-release.s3.brave.com"
 Pin-Priority: -1
 
 # --- Proton Mail and Proton Pass (Flint's local folder) ------------------------------
-# Filled by /usr/libexec/flint/proton-apps-update with Proton's checked .debs
+# Filled by /usr/lib/flint/proton-apps-update with Proton's checked .debs
 # (see that script). It's named "flint-proton-apps" in its Release file.
 Package: proton-mail proton-pass
 Pin: release o=flint-proton-apps

@@ -14,7 +14,8 @@ connection):
 ```sh
 sudo apt install git mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
     dosfstools rsync zstd uuid-runtime grub-pc-bin grub-efi-amd64-bin \
-    qemu-system-x86 qemu-system-gui qemu-utils ovmf
+    qemu-system-x86 qemu-system-gui qemu-utils ovmf \
+    gcc libc6-dev apt-utils
 sudo ./build.sh
 ```
 

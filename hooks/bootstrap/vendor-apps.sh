@@ -5,7 +5,7 @@
 #    - Brave, Signal, Element and Proton VPN, from each maker's own apt repo
 #    - Proton Mail and Proton Pass, from Proton's official .deb downloads,
 #      through a small apt repo on the stick that later brings their updates
-#      to the "Update" button (see overlay/usr/libexec/flint/proton-apps-update)
+#      to the "Update" button (see overlay/usr/lib/flint/proton-apps-update)
 #
 #  When this runs: during build.sh step 1, as an mmdebstrap "customize hook",
 #  on the BUILD PC (not inside the new system). $1 is the new system's folder.
@@ -76,7 +76,7 @@ mapfile -t PKGS < <(sed 's/#.*//' "$CONFIG/apps/vendor.list" | xargs -n1)
 
 # Flint's helper scripts used below (see each one for what it does).
 for helper in vendor-keys-refresh proton-apps-update vendor-app-permissions; do
-    put 0755 "$OVERLAY/usr/libexec/flint/$helper" "/usr/libexec/flint/$helper"
+    put 0755 "$OVERLAY/usr/lib/flint/$helper" "/usr/lib/flint/$helper"
 done
 
 # --- 1. The makers' signing keys --------------------------------------------------
@@ -91,7 +91,7 @@ done
 # If a maker has published a renewed copy of its key (a later expiry date),
 # use that; a committed copy that has expired would otherwise stop the build.
 # Only the exact same keys are accepted (checked by fingerprint).
-in_root /usr/libexec/flint/vendor-keys-refresh
+in_root /usr/lib/flint/vendor-keys-refresh
 
 # --- 2. Package sources and which packages each may supply -----------------------
 for src in "$CONFIG"/apt/sources/*.sources; do
@@ -104,7 +104,7 @@ put 0644 "$CONFIG/apt/flint-vendors.pref" /etc/apt/preferences.d/flint-vendors.p
 # --- 3. Proton Mail and Proton Pass into the stick's own small repo ----------------
 # Same script and same checks the stick uses later for updates. --build makes
 # every problem stop the build, and reuses (and fills) the download cache.
-in_root /usr/libexec/flint/proton-apps-update --build --cache "$CACHE"
+in_root /usr/lib/flint/proton-apps-update --build --cache "$CACHE"
 
 # --- 4. Install everything ------------------------------------------------------------
 in_root apt-get update
@@ -130,12 +130,12 @@ fi
 # --- 5. Tidy up -----------------------------------------------------------------------------
 # The makers' keyring packages just wrote their own copy of their key; if
 # the copy fetched in step 1 is newer, put it back.
-in_root /usr/libexec/flint/vendor-keys-refresh
+in_root /usr/lib/flint/vendor-keys-refresh
 # Proton's .debs are installed now, so the stick's repo needn't keep them
 # (~200 MB). The download cache keeps a copy for the next build.
-in_root /usr/libexec/flint/proton-apps-update --offline
+in_root /usr/lib/flint/proton-apps-update --offline
 # Safe file permissions for the makers' apps (world-writable files in the
 # Proton apps; setuid chrome-sandbox helpers, see the script).
-in_root /usr/libexec/flint/vendor-app-permissions --build
+in_root /usr/lib/flint/vendor-app-permissions --build
 
 echo "vendor-apps.sh: done"

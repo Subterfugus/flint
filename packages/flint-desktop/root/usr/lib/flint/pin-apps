@@ -50,6 +50,9 @@ give_up() {
 # never sees a half-copied Kickoff.
 mkdir -p "$(dirname "$DEST")"
 TMP=$(mktemp -d "$DEST.new.XXXXXX")
+# However the script ends, no half-built copy is left behind (after the swap
+# below, TMP no longer exists, so this removes nothing).
+trap 'rm -rf "$TMP"' EXIT
 cp -a "$SRC/." "$TMP/"
 
 # In main.xml the list looks like this:

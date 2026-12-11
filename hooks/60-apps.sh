@@ -10,16 +10,16 @@ set -euo pipefail
 flatpak remote-add --system --if-not-exists --from flathub \
     /etc/flatpak/remotes.d/flathub.flatpakrepo
 
-# --- Brave is the default browser ---------------------------------------------
-# For desktop apps, overlay/etc/xdg/mimeapps.list makes Brave open web links
-# and web pages. This covers older programs that ask Debian's
+# --- Brave Origin is the default browser -----------------------------------------
+# For desktop apps, overlay/etc/xdg/mimeapps.list makes Brave Origin open web
+# links and web pages. This covers older programs that ask Debian's
 # "x-www-browser" instead.
-update-alternatives --set x-www-browser /usr/bin/brave-browser-stable
-update-alternatives --set gnome-www-browser /usr/bin/brave-browser-stable
+update-alternatives --set x-www-browser /usr/bin/brave-origin-stable
+update-alternatives --set gnome-www-browser /usr/bin/brave-origin-stable
 
 # --- One password store for apps: KDE Wallet ------------------------------------
 # Apps keep saved logins in the desktop's password store. Flint uses KDE
-# Wallet, opened silently at login (/usr/libexec/flint/kwallet-unlock).
+# Wallet, opened silently at login (/usr/lib/flint/kwallet-unlock).
 # Proton VPN's packages also require gnome-keyring (GNOME's store). Left alone
 # it starts at every login, grabs the standard "password store" name on the
 # session bus (org.freedesktop.secrets) before KDE Wallet can, and then asks
@@ -55,14 +55,14 @@ done
 # --- Apps from their makers: updates, signing keys, permissions -------------------
 # A few times a day: renew the makers' signing keys if they published a
 # renewed copy, and bring new Proton Mail / Proton Pass versions to the
-# "Update" button (/usr/libexec/flint/vendor-keys-refresh and
+# "Update" button (/usr/lib/flint/vendor-keys-refresh and
 # proton-apps-update; the timer is in overlay/etc/systemd/system/).
 systemctl enable flint-vendor-refresh.timer
 # At every start-up (and after every update, via
 # /etc/apt/apt.conf.d/80flint-vendor-app-permissions): no world-writable
 # files in the makers' apps, and no needless setuid-root chrome-sandbox.
 systemctl enable flint-vendor-app-permissions.service
-/usr/libexec/flint/vendor-app-permissions --build
+/usr/lib/flint/vendor-app-permissions --build
 
 # --- "Update" installs with one click, no password -------------------------------
 # Debian already lets the desktop's admin user (sudo group, sitting at the
@@ -87,19 +87,33 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 
-# --- Package rules and sources must belong to root --------------------------------
-# build.sh copies config/apt/*.pref in with the build user's file owner
-# (uid 1000, which is also the first user account on the stick). Only root
-# may be able to change which packages are blocked, which sources are used
-# or what each source may supply.
-chown root:root /etc/apt/preferences.d/* /etc/apt/sources.list.d/*
-chmod 0644 /etc/apt/preferences.d/* /etc/apt/sources.list.d/*
+# --- Package sources must belong to root -------------------------------------------
+# Only root may be able to change which sources are used. (build.sh installs
+# the pin files in /etc/apt/preferences.d root-owned itself, and checks them.)
+chown root:root /etc/apt/sources.list.d/*
+chmod 0644 /etc/apt/sources.list.d/*
 
 # --- Checks: stop the build if something is wrong -------------------------------
-# Packages Flint must never contain (blocked in config/apt/flint.pref).
-for pkg in firefox-esr plasma-welcome konqueror chromium fwupd; do
-    if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
-        echo "ERROR: $pkg is installed but Flint must not contain it" >&2
+# Packages Flint must never contain: every package blocked for every source
+# ("Pin: release *" with priority -1) in any of config/apt/*.pref, plus a
+# few that no pin names because nothing should ever pull them in.
+installed() { [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" = "install ok installed" ]; }
+blocked=$(awk 'BEGIN { RS = ""; FS = "\n" }
+    {   pkgs = pin = prio = ""
+        for (i = 1; i <= NF; i++) {
+            if ($i ~ /^Package:/)      { pkgs = $i; sub(/^Package:[ \t]*/, "", pkgs) }
+            if ($i ~ /^Pin:/)          { pin = $i;  sub(/^Pin:[ \t]*/, "", pin) }
+            if ($i ~ /^Pin-Priority:/) { prio = $i; sub(/^Pin-Priority:[ \t]*/, "", prio) }
+        }
+        if (prio == "-1" && pin == "release *") {
+            n = split(pkgs, p, /[ \t]+/)
+            for (j = 1; j <= n; j++) if (p[j] != "" && p[j] !~ /[*?\[]/) print p[j]
+        }
+    }' /etc/apt/preferences.d/*.pref)
+[ -n "$blocked" ] || { echo "ERROR: found no blocked packages in /etc/apt/preferences.d" >&2; exit 1; }
+for pkg in $blocked chromium brave-browser; do
+    if installed "$pkg"; then
+        echo "ERROR: $pkg is installed but Flint must not contain it (config/apt/*.pref)" >&2
         exit 1
     fi
 done
@@ -108,16 +122,16 @@ done
 ww=$(find /usr /opt /etc -xdev ! -type l -perm -0002 ! -perm -1000 2>/dev/null | head -5)
 [ -z "$ww" ] || { echo "ERROR: world-writable system files: $ww" >&2; exit 1; }
 # The makers' Chromium sandbox helpers must not be setuid root (see
-# /usr/libexec/flint/vendor-app-permissions).
+# /usr/lib/flint/vendor-app-permissions).
 for f in /usr/lib/proton-mail/chrome-sandbox /usr/lib/proton-pass/chrome-sandbox \
-         /opt/Signal/chrome-sandbox /opt/Element/chrome-sandbox; do
+         /opt/Signal/chrome-sandbox /opt/Element/chrome-sandbox \
+         /opt/brave.com/brave-origin/chrome-sandbox; do
     if [ -u "$f" ]; then echo "ERROR: $f is still setuid root" >&2; exit 1; fi
 done
 # Proton Mail and Proton Pass must be installed, and the stick's own repo
 # for their updates must be in place (it's empty after the build).
 for pkg in proton-mail proton-pass; do
-    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' \
-        || { echo "ERROR: $pkg is not installed" >&2; exit 1; }
+    installed "$pkg" || { echo "ERROR: $pkg is not installed" >&2; exit 1; }
 done
 [ -f /var/lib/flint/proton-apps/Packages ] \
     || { echo "ERROR: /var/lib/flint/proton-apps has no index" >&2; exit 1; }

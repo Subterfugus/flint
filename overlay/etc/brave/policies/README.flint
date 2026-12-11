@@ -12,6 +12,14 @@ managed/flint.json:
                                   Already off in a new profile; this keeps
                                   the switch locked off.
 
+managed/flint-secure-dns.json (from the flint-privacy package):
+  DnsOverHttpsMode: "automatic"   look up web addresses encrypted (DNS over
+                                  HTTPS), falling back to the network's own
+                                  DNS when that fails (hotel sign-in pages)
+  DnsOverHttpsTemplates: Quad9    the encrypted DNS service used
+  Don't set DnsOverHttps* in flint.json too: two files setting the same
+  policy conflict, and Brave then ignores both.
+
 Not needed with Origin (tested with Brave Origin 1.101.63, 2026-12-10):
 Origin is built without Brave Rewards, the crypto Wallet, Brave VPN,
 Leo AI, Brave News, "Private window with Tor", the daily usage ping,

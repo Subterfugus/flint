@@ -1,5 +1,5 @@
-# What Flint's own packages (packages/flint-theme, packages/flint-desktop)
-# depend on. They're installed after step 1 without downloading anything, so
+# What Flint's own packages (packages/flint-*) and Flint's helpers in
+# overlay/ depend on. They're installed after step 1 without downloading anything, so
 # everything they need must already be here. (Duplicates with other lists are
 # harmless.)
 
@@ -22,3 +22,22 @@ libkf6config-bin
 plasma-systemmonitor
 # The usual folders (Documents, Downloads...), created at session start.
 xdg-user-dirs
+
+# flint-hostguard (packages/flint-hostguard): disk rules, polkit denials.
+# (systemd, util-linux and mount are always there.)
+polkitd
+udev
+
+# flint-privacy (packages/flint-privacy)
+firewalld
+network-manager-config-connectivity-debian
+systemd-timesyncd
+systemd-resolved
+network-manager
+
+# flint-unplugd (packages/flint-unplugd): needs only systemd (static binary).
+
+# The vendor-app helpers in overlay/usr/lib/flint: kwallet-unlock talks to
+# KDE Wallet over D-Bus, vendor-keys-refresh checks renewed signing keys.
+python3-dbus
+gnupg

@@ -8,7 +8,7 @@ LIST=$STAGE/usr/share/flint/pinned-apps
 LAYOUT=$STAGE/usr/share/plasma/layout-templates/org.flint.desktop.taskbar/contents/layout.js
 
 # One JavaScript string per app, e.g.:     "org.kde.dolphin.desktop",
-entries=$(sed 's/#.*//' "$LIST" | tr -s ' \t\n' '\n' | grep -v '^$' | sed 's/.*/    "&",/')
+entries=$(sed 's/#.*//' "$LIST" | tr -s ' \t\n' '\n' | { grep -v '^$' || true; } | sed 's/.*/    "&",/')
 [ -n "$entries" ] || { echo "prepare.sh: $LIST lists no apps" >&2; exit 1; }
 grep -q '// @PINNED_APPS@' "$LAYOUT" || { echo "prepare.sh: no @PINNED_APPS@ in $LAYOUT" >&2; exit 1; }
 

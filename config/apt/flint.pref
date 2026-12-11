@@ -22,7 +22,9 @@ Pin-Priority: -1
 #   konqueror:    KDE's old browser/file manager, recommended by kde-baseapps.
 #   webext-plasma-browser-integration: a Firefox add-on. With Firefox blocked,
 #                 apt would install Chromium instead to satisfy it.
-Package: firefox-esr konqueror webext-plasma-browser-integration
+#   brave-browser: regular Brave, from the same Brave repo as Brave Origin.
+#                 Two Braves side by side would only confuse.
+Package: firefox-esr konqueror webext-plasma-browser-integration brave-browser
 Pin: release *
 Pin-Priority: -1
 

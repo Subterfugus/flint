@@ -1,6 +1,6 @@
 // Flint: after every install or update (the "Update" button included), put
 // back safe permissions on the makers' apps, because each update of Proton
 // Mail, Proton Pass, Signal or Element brings their original ones back.
-// See /usr/libexec/flint/vendor-app-permissions. "|| true": this must never
+// See /usr/lib/flint/vendor-app-permissions. "|| true": this must never
 // make an update look failed.
-DPkg::Post-Invoke { "if [ -x /usr/libexec/flint/vendor-app-permissions ]; then /usr/libexec/flint/vendor-app-permissions || true; fi"; };
+DPkg::Post-Invoke { "if [ -x /usr/lib/flint/vendor-app-permissions ]; then /usr/lib/flint/vendor-app-permissions || true; fi"; };

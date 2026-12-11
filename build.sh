@@ -83,8 +83,16 @@ BTRFS_OPTS=noatime,compress=zstd:1,commit=10
 
 # Dev-only pieces: used only in dev builds (FLINT_DEV=1). A non-dev build
 # skips them, and fails if any of them still ends up in the system.
+# DEV_ONLY_FILES: paths in the finished system. The autologin file comes
+# from overlay/; the test agent's three files are made by 50-dev-user.sh.
 DEV_ONLY_HOOKS=(50-dev-user.sh)                              # in hooks/
-DEV_ONLY_FILES=(etc/sddm.conf.d/zz-flint-dev-autologin.conf) # in overlay/
+DEV_ONLY_FILES=(etc/sddm.conf.d/zz-flint-dev-autologin.conf
+                usr/local/libexec/flint-test-agent
+                etc/systemd/system/flint-test-agent.service
+                etc/udev/rules.d/90-flint-test-agent.rules)
+# Vendor signing keys must stay valid at least this long after the build
+# (check_vendor_keys): a warning in dev builds, a failure otherwise.
+KEY_MIN_DAYS=120
 
 log()  { echo -e "\n\033[1;33m==> $*\033[0m"; }
 warn() { echo -e "\033[1;35mWARNING: $*\033[0m" >&2; }
@@ -221,7 +229,7 @@ fi
 
 for tool in mmdebstrap sgdisk losetup cryptsetup mkfs.btrfs mkfs.ext4 \
             mkfs.vfat btrfs rsync zstd uuidgen findmnt udevadm flock hostname \
-            sha256sum; do
+            sha256sum dpkg-deb dpkg-query git gcc strip; do
     command -v "$tool" >/dev/null || die "missing tool: $tool (see README)"
 done
 [ -f /usr/share/keyrings/debian-archive-keyring.gpg ] \
@@ -462,6 +470,95 @@ $(sed "s|^$ROOTFS|      |" <<<"$found")" ;;
     fi
 }
 
+# Every Flint package built in step 2 must really be installed (apt could
+# have skipped one without failing the build, and flint-hostguard in
+# particular is what keeps the host PC's disks safe).
+check_flint_packages() {
+    local deb name missing=""
+    for deb in "$OUT"/debs/flint-*.deb; do
+        name=$(dpkg-deb -f "$deb" Package)
+        [ "$(dpkg-query --admindir="$ROOTFS/var/lib/dpkg" -W -f='${Status}' "$name" 2>/dev/null)" \
+            = "install ok installed" ] || missing="$missing $name"
+    done
+    [ -z "$missing" ] || die "Flint packages built but not installed:$missing"
+}
+
+# A file must come from overlay/ or from a Flint package, never both: the
+# overlay copy would silently overwrite (or be overwritten by) the packaged
+# one, and package updates would then fight with it. Directories may be shared.
+check_overlay_vs_packages() {
+    local deb dupes
+    dupes=$(
+        for deb in "$OUT"/debs/flint-*.deb; do
+            dpkg-deb --fsys-tarfile "$deb" | tar -t | sed -n 's#^\./##; /[^/]$/p'
+        done | sort -u | while read -r f; do
+            if [ -f "$FLINT_DIR/overlay/$f" ] || [ -L "$FLINT_DIR/overlay/$f" ]; then echo "  /$f"; fi
+        done
+    )
+    [ -z "$dupes" ] || die "these files are both in overlay/ and in a Flint package
+       (keep each in one place only):
+$dupes"
+}
+
+# The app makers' signing keys (each source's Signed-By key, and Flathub's)
+# must stay valid for KEY_MIN_DAYS more days. When a key expires, apt stops
+# accepting that maker's updates, so a stick would quietly stop getting them
+# (vendor-keys-refresh renews keys on the stick, but only once the maker
+# publishes an extended key; config/apt/keys/README). Dev builds warn;
+# other builds stop.
+check_vendor_keys() {
+    local limit now key keys problems="" tmp
+    now=$(date +%s)
+    limit=$(( now + KEY_MIN_DAYS * 86400 ))
+    tmp=$ROOTFS/tmp/flint-keycheck
+    remove_work_dir "$tmp"
+    mkdir -p "$tmp/home"
+    chmod 0700 "$tmp/home"
+    # Flathub's key lives inside its .flatpakrepo file (base64).
+    sed -n 's/^GPGKey=//p' "$ROOTFS/etc/flatpak/remotes.d/flathub.flatpakrepo" \
+        | base64 -d > "$tmp/flathub.gpg"
+    keys=$(sed -n 's/^Signed-By:[[:space:]]*//p' "$ROOTFS"/etc/apt/sources.list.d/*.sources \
+        | { grep '^/' || true; } | sort -u)
+    for key in $keys /tmp/flint-keycheck/flathub.gpg; do
+        [ -s "$ROOTFS$key" ] || { problems="$problems
+  - $key: missing"; continue; }
+        # For each key in the file: the first date it can no longer be used to
+        # check signatures (the main key's expiry, or the last of its signing
+        # keys' expiries, whichever comes first). 0 = never expires.
+        while read -r fpr until; do
+            if [ "$until" != 0 ] && [ "$until" -lt "$limit" ]; then
+                problems="$problems
+  - $key: key $fpr expires $(date -u -d "@$until" +%Y-%m-%d)"
+            fi
+        done < <(in_chroot "$ROOTFS" gpg --homedir /tmp/flint-keycheck/home --batch \
+                    --show-keys --with-colons "$key" 2>/dev/null | awk -F: '
+            function done_key() {
+                if (fpr == "") return
+                sign = (sgn_never ? 0 : sgn_max)
+                if (pub_exp == 0) until = sign
+                else if (sign == 0) until = pub_exp
+                else until = (pub_exp < sign ? pub_exp : sign)
+                print fpr, until
+            }
+            $1 == "pub" { done_key(); fpr = ""; pub_exp = ($7 == "" ? 0 : $7)
+                          sgn_max = 0; sgn_never = 0; want_fpr = 1
+                          if ($12 ~ /s/ && $2 != "r") { if ($7 == "") sgn_never = 1; else sgn_max = $7 } }
+            $1 == "fpr" && want_fpr { fpr = $10; want_fpr = 0 }
+            $1 == "sub" { want_fpr = 0
+                          if ($12 ~ /s/ && $2 != "r") {
+                              if ($7 == "") sgn_never = 1; else if ($7 > sgn_max) sgn_max = $7 } }
+            END { done_key() }')
+    done
+    remove_work_dir "$tmp"
+    [ -n "$problems" ] || { echo "vendor keys: all valid for at least $KEY_MIN_DAYS more days"; return 0; }
+    if [ "$FLINT_DEV" = 1 ]; then
+        warn "VENDOR SIGNING KEYS EXPIRE SOON (within $KEY_MIN_DAYS days). A release build
+         (FLINT_DEV=0) would stop here. Renew them: see config/apt/keys/README.$problems"
+    else
+        die "vendor signing keys expire within $KEY_MIN_DAYS days (see config/apt/keys/README):$problems"
+    fi
+}
+
 # Delete older images of the same kind (dev or non-dev), keeping the newest
 # KEEP_IMAGES, this one included. (Images from before dev builds had "DEV"
 # in their name count as non-dev here.)
@@ -618,12 +715,17 @@ chmod 0755 "$ROOTFS/usr/sbin/policy-rc.d"
 # .debs stays in out/debs/.
 #   --reinstall   also when the same version is there already (REUSE_ROOTFS)
 #   --no-remove   stop with an error rather than remove any other package
+#   --force-confnew  every /etc file of a Flint package is a conffile; at
+#                 build time the package's version must always win (e.g. over
+#                 a file another package or an older build put there)
 log "     installing Flint's own packages"
 bash "$FLINT_DIR/packages/build-debs.sh" "$OUT/debs"
+check_overlay_vs_packages
 remove_work_dir "$ROOTFS/tmp/flint-debs"
 mkdir -p "$ROOTFS/tmp/flint-debs"
 cp "$OUT"/debs/flint-*.deb "$ROOTFS/tmp/flint-debs/"
-in_chroot "$ROOTFS" sh -c 'apt-get install -y --reinstall --no-remove --no-install-recommends /tmp/flint-debs/*.deb'
+in_chroot "$ROOTFS" sh -c 'apt-get install -y --reinstall --no-remove --no-install-recommends \
+    -o Dpkg::Options::=--force-confnew /tmp/flint-debs/*.deb'
 remove_work_dir "$ROOTFS/tmp/flint-debs"
 
 # Lock the root account: admin tasks go through sudo.
@@ -648,6 +750,8 @@ rm -f "$ROOTFS/usr/sbin/policy-rc.d"
 
 log "     checking the finished system"
 check_pinned_apps
+check_flint_packages
+check_vendor_keys
 check_finished_system
 echo "OK"
 
@@ -737,13 +841,22 @@ in_chroot "$MNT" update-grub
 CFG=$MNT/boot/grub/grub.cfg
 grep -q "root=UUID=$ROOT_UUID" "$CFG" || die "grub.cfg doesn't boot root=UUID=$ROOT_UUID"
 grep -q "rd.luks.uuid=$LUKS_UUID" "$CFG" || die "grub.cfg is missing rd.luks.uuid"
+# flint-hostguard's kernel options (never resume a host's hibernated system,
+# never write crash logs into the PC's firmware).
+for opt in noresume nohibernate efi_pstore.pstore_disable=1 erst_disable; do
+    grep -qw -- "$opt" "$CFG" || die "grub.cfg is missing the kernel option $opt (flint-hostguard)"
+done
 for f in BOOTX64.EFI grubx64.efi; do
     [ -f "$MNT/boot/efi/EFI/BOOT/$f" ] || die "EFI/BOOT/$f is missing"
 done
 # shim's fallback loader (fbx64.efi) would create boot entries in the PC's
 # firmware. It must never sit next to the removable-path shim: remove it if
-# grub-install put it there.
-rm -f "$MNT/boot/efi/EFI/BOOT/fbx64.efi"
+# grub-install put it there (say so, so a change in Debian's grub-install
+# gets noticed).
+if [ -e "$MNT/boot/efi/EFI/BOOT/fbx64.efi" ]; then
+    warn "grub-install put fbx64.efi into EFI/BOOT; removing it"
+    rm -f "$MNT/boot/efi/EFI/BOOT/fbx64.efi"
+fi
 echo "EFI partition contents:"; (cd "$MNT/boot/efi" && find . -type f | sort)
 
 log "     unmounting and closing the image"

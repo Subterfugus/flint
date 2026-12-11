@@ -2,7 +2,7 @@
 # =============================================================================
 #  flint vendor-app-permissions: fixes two permission problems in apps that
 #  come straight from their makers (Signal, Element, Proton Mail, Proton
-#  Pass), and keeps them fixed after every app update.
+#  Pass, Brave Origin), and keeps them fixed after every app update.
 #
 #  1. Proton Mail and Proton Pass ship some of their files "world-writable":
 #     any program on the computer, under any account, could change them,
@@ -32,10 +32,10 @@
 #    - at every boot (flint-vendor-app-permissions.service), so the
 #      chrome-sandbox choice always matches the kernel actually running.
 #  It never fails (an error here must not make an update look broken).
-#  Brave's own chrome-sandbox isn't covered here (Brave is set up separately).
+#  Brave Origin's chrome-sandbox is covered too (same reasoning).
 # =============================================================================
 
-APP_DIRS="/usr/lib/proton-mail /usr/lib/proton-pass /opt/Signal /opt/Element"
+APP_DIRS="/usr/lib/proton-mail /usr/lib/proton-pass /opt/Signal /opt/Element /opt/brave.com/brave-origin"
 
 # Can ordinary programs create user namespaces on this kernel?
 userns_works() {

@@ -43,7 +43,10 @@ apt-get -y install sudo ca-certificates git python3 curl less procps psmisc \
     file udev kmod util-linux fdisk e2fsprogs \
     mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
     dosfstools rsync zstd uuid-runtime grub-pc-bin grub-efi-amd64-bin \
-    qemu-system-x86 qemu-system-gui qemu-utils ovmf
+    qemu-system-x86 qemu-system-gui qemu-utils ovmf \
+    gcc libc6-dev apt-utils
+# (gcc and libc6-dev compile flint-unplugd, see packages/flint-unplugd/prepare.sh.
+# Later this should happen in a clean Debian 13 build chroot instead.)
 
 # The default user.
 getent group kvm >/dev/null || groupadd -r kvm

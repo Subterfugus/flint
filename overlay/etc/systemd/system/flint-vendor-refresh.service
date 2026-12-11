@@ -10,8 +10,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 # The "-" means: even if the key check has a problem, still check Proton.
-ExecStart=-/usr/libexec/flint/vendor-keys-refresh
-ExecStart=/usr/libexec/flint/proton-apps-update
+ExecStart=-/usr/lib/flint/vendor-keys-refresh
+ExecStart=/usr/lib/flint/proton-apps-update
 # Run gently in the background, and keep away from the user's files.
 Nice=10
 IOSchedulingClass=idle

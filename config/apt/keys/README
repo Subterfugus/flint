@@ -33,7 +33,7 @@ Two things bring that to a stick, both without the user doing anything:
   1. the vendor's keyring package, through the normal Update button
      (Proton VPN, Element, Brave), as long as the stick updates before
      the old date passes;
-  2. /usr/libexec/flint/vendor-keys-refresh, run a few times a day by
+  2. /usr/lib/flint/vendor-keys-refresh, run a few times a day by
      flint-vendor-refresh.timer and once during every build. It downloads
      each vendor's published key over HTTPS and uses it only if it is the
      same key (fingerprint below) and lasts longer than the stick's copy.

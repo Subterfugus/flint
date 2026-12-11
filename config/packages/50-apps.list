@@ -84,6 +84,11 @@ fonts-noto-ui-core
 fonts-noto-mono
 fonts-noto-cjk
 fonts-noto-color-emoji
+# Metric-compatible stand-ins for Microsoft's Calibri, Cambria, Arial, Times
+# New Roman and Courier New, so Office documents keep their layout.
+fonts-crosextra-carlito
+fonts-crosextra-caladea
+fonts-liberation
 
 # --- Printing and scanning ---------------------------------------------------
 # Most printers and scanners from the last ~10 years work "driverless" over the

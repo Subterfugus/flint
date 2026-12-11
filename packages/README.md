@@ -10,6 +10,9 @@ rebuild or rewrite the stick.
 |---|---|---|
 | `flint-theme` | How Flint looks: Flint Dark/Light colour schemes and global themes, wallpapers, boot splash (Plymouth, incl. the disk password prompt), sign-in screen (SDDM), boot menu (GRUB), terminal colours, the Flint mark, default fonts, and Flint Dark as the default look | Plasma, Breeze, Plymouth, SDDM, Noto fonts |
 | `flint-desktop` | How Flint behaves: the Windows 11 style taskbar and Start menu with the pinned apps (list: `root/usr/share/flint/pinned-apps`), Windows keyboard shortcuts, window buttons, Alt+Tab style, friendlier app names (App Store, Files, Settings, Task Manager) | `flint-theme`, Plasma |
+| `flint-hostguard` | Hands off the host PC: its own disks are hidden, refused by udisks/polkit and set read-only; host RAID/LVM/bcache/ZFS never assembled; firmware variables read-only; no resume from a host's hibernation (tests: `flint-hostguard/TESTS.md`) | systemd, udev, polkitd |
+| `flint-privacy` | Invisible network and privacy defaults: per-network identity, firewall, sign-in page detection, Brave encrypted DNS, quiet logs, no crash reports or feedback (tests: `flint-privacy/TESTS.md`) | NetworkManager, firewalld, systemd-resolved, systemd-timesyncd |
+| `flint-unplugd` | Pull-to-shutdown: powers the PC off the moment the Flint stick is pulled out (a small static C program, `Architecture: amd64`; compiled with the build PC's `gcc` for now) | systemd |
 
 They are split because they change at different rates. `flint-desktop` is tiny
 and will change often (a different pinned app, a new shortcut). `flint-theme`
@@ -108,11 +111,8 @@ Flint's helper programs (things the user doesn't run by name) live in
 Python app's code next to its helpers. Programs a person may type go in
 `/usr/bin`.
 
-Still to move (see `docs/design/flint-apt-repo.md`, "Overlay files that
-should become package files"): `overlay/usr/libexec/flint/kwallet-unlock`
-becomes `/usr/lib/flint/kwallet-unlock`, and the `Exec=` line in
-`overlay/etc/xdg/autostart/flint-kwallet-unlock.desktop` and the comment in
-`hooks/60-apps.sh` follow.
+The helpers that still live in `overlay/` (`kwallet-unlock` and the vendor-app
+helpers) follow the same rule: `overlay/usr/lib/flint/`.
 
 ### Maintainer scripts
 
