@@ -1,0 +1,4 @@
+16:40:24	uefi-stop+after-001	LOGOUT	inj=w18-inject_STOP up=96 closed=0 greeter=0 shell=0 hang=1 plycrash=0 fix=1 quit=none jump=28.613589 sess=28.474161
+16:42:15	uefi-stop+after+guard-001	OK	inj=w18-inject_STOP up=96 closed=0 greeter=0 shell=1 hang=0 plycrash=1 fix=1 quit=none jump=27.887017 sess=27.725389
+16:44:11	uefi-stop+after-002	LOGOUT	inj=w18-inject_STOP up=97 closed=0 greeter=0 shell=0 hang=1 plycrash=0 fix=1 quit=none jump=32.392420 sess=32.179061
+16:46:00	uefi-stop+after+guard-002	OK	inj=w18-inject_STOP up=96 closed=0 greeter=0 shell=1 hang=0 plycrash=1 fix=1 quit=none jump=26.599031 sess=26.454714

@@ -1,0 +1,6 @@
+15:51:44	uefi-sb-crash-001	OK	inj=w18-inject_SEGV_after_0.6_s up=154 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=0 quit=17.241409 jump=17.517212 sess=16.697551
+15:51:44	uefi-crash-001	OK	inj=w18-inject_SEGV_after_0.4_s up=153 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=0 quit=17.702478 jump=18.061198 sess=16.798504
+15:54:34	bios-crash-001	OK	inj=w18-inject_SEGV_after_0.5_s up=152 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=0 quit=16.874270 jump=17.242917 sess=16.723094
+15:54:39	uefi-sb-crash+after-001	OK	inj=w18-inject_SEGV_after_0.8_s up=151 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=1 quit=19.845569 jump=20.647718 sess=20.219920
+15:57:28	bios-crash+after-001	OK	inj=w18-inject_SEGV_after_0.4_s up=151 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=1 quit=24.503575 jump=25.327846 sess=24.789201
+15:57:30	uefi-crash+after-001	OK	inj=w18-inject_SEGV_after_0.6_s up=151 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=1 quit=24.491783 jump=25.422638 sess=24.794042

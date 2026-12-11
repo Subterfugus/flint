@@ -1,0 +1,6 @@
+16:02:02 uefi-sb-slowcrash-001 LOGOUT inj=w18-inject_SLOWSEGV up=181 closed=1 greeter=2 shell=0 hang=1 plycrash=3 fix=0 quit=16.349407 jump=15.326905 sess=14.718922
+16:02:05 uefi-slowcrash-001 LOGOUT inj=w18-inject_SLOWSEGV up=182 closed=1 greeter=2 shell=0 hang=1 plycrash=3 fix=0 quit=15.632316 jump=14.572788 sess=13.932484
+16:05:20 bios-slowcrash-001 LOGOUT inj=w18-inject_SLOWSEGV up=181 closed=1 greeter=2 shell=0 hang=1 plycrash=3 fix=0 quit=20.485282 jump=19.476069 sess=18.924685
+16:05:30 uefi-sb-slowcrash+after-001 OK inj=w18-inject_SLOWSEGV up=181 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=1 quit=18.128711 jump=19.006690 sess=18.430660
+16:08:36 uefi-slowcrash+after-001 OK inj=w18-inject_SLOWSEGV up=181 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=1 quit=13.398033 jump=13.700120 sess=13.503091
+16:08:46 bios-slowcrash+after-001 OK inj=w18-inject_SLOWSEGV up=182 closed=0 greeter=0 shell=1 hang=0 plycrash=3 fix=1 quit=12.902144 jump=13.461372 sess=13.063153

@@ -75,3 +75,111 @@ Raw rows: `data/before-A.tsv`.
   `plymouth-quit.service` finished. The failure needs plymouthd to be dying
   or unresponsive inside that window, which W1.4's failing boot shows
   (crash 0.14 s into the quit, jump 0.19 s later).
+
+**Host load ended at 16:08** (the coordinator stopped `host-load.sh`
+because it slowed the owner's PC). Every row below ran without artificial
+load.
+
+#### Run 2: fault injection, before/after (2026-12-11 15:48–16:46)
+
+Same image as run 1, with crash dumps kept (`crash.qcow2` from
+`prompt-prep.sh`). The fix and the faults are handed in as systemd
+credentials (`boot-loop.py` tokens), so every arm boots the same disk.
+
+| injection (in `plymouth-quit.service`, before `plymouth quit`) | fix | boots | SDDM hang | logout seen |
+|---|---|---|---|---|
+| `crash`: SIGSEGV after 0.1–0.9 s | none | 3 (1 per mode) | 0 | 0 |
+| `crash` | After= | 3 | 0 | 0 |
+| `slowcrash`: plymouthd frozen 1.5 s, then SIGSEGV | none | 3 (1 per mode, checked at 180 s) | **3** | **3** (all modes) |
+| `slowcrash` | After= | 2 (uefi-sb, uefi, at 180 s) | 0 | 0 |
+| `slowcrash` | none | 10 uefi + 2 bios + 2 uefi-sb (checked at 70 s) | **14 / 14** | (hang only; logout comes at ~+90 s) |
+| `slowcrash` | After= | 10 uefi + 2 bios + 2 uefi-sb | **0 / 14** | 0 |
+| `stop`: plymouthd frozen for good | After= | 2 uefi | 2 | **2** |
+| `stop` | After= + guard (`ExecStartPre=-/usr/bin/pkill -KILL -x plymouthd`) | 2 uefi | 0 | 0 |
+
+Raw rows: `data/inject-*.tsv`, `data/inject-slowcrash-fulllength.log`; the
+journal of a full-length failing boot is
+`out/screenshots/W1.8/inject-slowcrash-nofix-uefi-logout-journal.txt`.
+
+- A crash that kills plymouthd at once does not hang SDDM: the kernel resets
+  the VT of a dead, reaped owner. The logout needs plymouthd to be **alive
+  but not answering** (dumping core, tearing down, frozen) at the moment
+  SDDM's session process switches VT, as in W1.4's journal (0.19 s between
+  the crash and plymouthd being reaped, the jump inside it).
+- With the injected slow crash and no fix, every boot reproduced W1.4's
+  chain exactly: "VT mode didn't need to be fixed", "Session started false"
+  30 s later, `session closed for user flint` and the sign-in screen 60 s
+  after that. With `After=plymouth-quit.service`: 0 of 16.
+- `After=` cannot help when plymouthd hangs outright (`plymouth-quit` times
+  out after 20 s and SDDM then hits the same wait). The one-line guard does.
+  No natural boot showed such a hang, so the guard is defensive.
+
+### Verdict
+
+**Cause (proven):** Debian's `sddm.service` lacks
+`After=plymouth-quit.service`, so SDDM switches VT while plymouthd may still
+own tty1; if plymouthd is dying or stuck at that instant (W1.4's boot: a
+crash during quit), SDDM's session start hangs, SDDM gives up after 30 s and
+ends the session 60 s later. **Fix:** a drop-in
+`/usr/lib/systemd/system/sddm.service.d/10-flint-after-boot-splash.conf`
+with `[Unit] After=plymouth-quit.service` (optionally the guard line).
+Natural rate before the fix: 1 seen in ~a few hundred smoke boots today,
+0 in 90 loop boots; injected: 14/14 before, 0/16 after.
+
+## 2. plymouthd crashes by itself
+
+14 of 90 baseline boots (16 %), all in the main system (never in the
+initramfs, never at the password prompt), 10–51 s after start, always
+before `plymouth quit`; 12 × SIGSEGV, 2 × SIGABRT. Under no host load the
+crash-dump runs (≈ 50 boots on `crash.qcow2`) saw none, so no stack trace was
+captured. The pattern (SIGSEGV and SIGABRT in plymouthd 24.004.60 after
+boot, no splash change) matches Plymouth issue 288 / Fedora bugs 2368186
+and 2383662 (`ply_terminal_set_disabled_input()` / `ply_terminal_unlock()`
+reached from the DRM renderer's input handling, a NULL terminal), fixed
+upstream by commits `63597f92` and `5c10072a` and in Ubuntu
+24.004.60-2ubuntu6; Debian 13's 24.004.60-5 has neither. Not confirmed
+without a trace.
+
+What the user sees: the splash disappears a few seconds early (the console
+behind it is blank with `quiet`), then the desktop comes as usual. With the
+SDDM ordering it cannot end the session. Nothing is uploaded or shown
+(DrKonqi finds no user session for root's crash).
+
+## 3. Plymouth's plain text password prompt
+
+`prompt-prep.sh` (key slot "flint", no `rd.luks.key`), `prompt-loop.py`
+(screenshot every second, classify the prompt). No host load.
+
+| mode | variant | boots | Flint theme | plain text |
+|---|---|---|---|---|
+| uefi-sb | plain | 10 | 10 | 0 |
+| uefi-sb | `plymouth.debug` | 10 | 10 | 0 |
+| bios | plain | 10 | 9 | **1** (`bios-P-008`, unlocked fine) |
+| bios | `plymouth.debug` | 25 | 24 | **1** (`bios-D-022`) |
+
+Raw rows: `data/prompt-count.tsv`; screenshots `out/screenshots/W1.8/bios-P-008.png`
+and `bios-D-022.png` (the debug run printed Plymouth's own log on the
+screen). What the log shows, at 1.59 s plymouthd time:
+
+```
+two-step/plugin.c:1924:show_splash_screen: couldn't load views
+ply-boot-splash.c:553: can't show splash: No such file or directory
+main.c:480:show_default_splash: Could not start default splash screen,showing text splash screen
+ply-device-manager.c:643: got change event for device /dev/dri/card0
+ply-device-manager.c:566:verify_add_: ignoring since we're already using text splash for local console
+ply-device-manager.c:643: got add event for device /dev/fb0
+ply-device-manager.c:566:verify_add_: ignoring since we're already using text splash for local console
+```
+
+So: the splash was shown while the virtio GPU's output was not ready yet
+(its "change" event follows), the two-step plugin could not build its views
+and Plymouth fell back to the text plugin, and from then on it ignores every
+graphics device for the rest of the boot (`verify_add_or_change()` in
+`ply-device-manager.c`). A Plymouth race between the DRM device appearing
+and its first usable mode, not a theme problem. Possible mitigations, NOT
+tested: `ShowDelay=` of a few seconds in `/etc/plymouth/plymouthd.conf`
+(the password request shows the splash immediately anyway once a display
+exists), or a Plymouth patch that retries the graphical splash on a later
+DRM change event. The prompt itself works (the text prompt took the password
+in `bios-P-008`), so decision D9 (nothing essential depends on the theme)
+holds.
