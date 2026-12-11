@@ -376,6 +376,42 @@ prompt). With it, every cut in the window recovered: 6 on the real image
 (rows 9, 10, 12–15) and every synthetic point from the first old-slot write
 to the last JSON write (below).
 
+### Round 3: synthetic stick, write counts and torn writes (HO-3, decision R2)
+
+**Setup.** `t-syn.sh`: a 1.5 GiB stick built like `build.sh` (LUKS2,
+aes-xts-plain64, 4 KiB sectors, factory slot killed, the user's argon2id slot),
+btrfs with 600 MiB of random files and 3,000 small ones, attached as a second
+usb-storage stick (good-usb3 bandwidth) to a VM running the dev image; the
+mapping is open and mounted in the guest, so S2 is online, exactly as §4.4
+writes it. A cut is a power cut on the K-th guest write into a range (QEMU
+trace). **Tear**: after the cut, the first 4 KiB block of the cut write keeps
+its first 2 KiB and gets 2 KiB of random bytes, a sector write that was not
+atomic (QEMU itself never tears a write). Recovery on the host: the finisher,
+`cryptsetup open` with the password (cryptsetup's own hotzone recovery), the
+fixed S3, then the file checksums, `btrfs scrub`, and (added in this round)
+the torn block's plaintext under the final key compared with its plaintext on
+the pristine stick, because scrub only checks blocks btrfs uses.
+
+**Where S2 writes** (whole runs, no cut, QEMU trace):
+
+| Mode | S2 time (1.5 GiB) | Data area | Header area (16 MiB), whole run | Header area after the 100 % line |
+|---|---|---|---|---|
+| checksum | 44 s | 12,142 writes, 1,517 MiB (**128 KiB each**) | 5,201 writes, 641 MiB | 4,847 writes, 604 MiB |
+| journal | 74 s | 12,155 writes, 1,517 MiB | 18,409 writes, 2,154 MiB (the journal: every hotzone written twice) | 4,427 writes, 552 MiB |
+
+After the progress bar shows 100 %, cryptsetup still writes about 600 MB into
+the header area: the multi-pass wipe of the old keyslot areas (item 1 round
+2). That is a fixed cost of every S2, whatever the root size (item 2).
+
+**Torn writes:**
+
+| Mode | Cuts with a torn write | Data after recovery | Torn block |
+|---|---|---|---|
+| journal | 8: data writes #40, #300, #700, #1100, #1400; header-area writes #6, #20, #60 | all clean (0 bad files, scrub 0 errors, one slot, final key) | restored to its original plaintext in all 4 data cuts that had the check (#300–#1400) |
+| checksum | 8: the same points | all clean | not checked in the first round (the check was added after it); ITEM1_CT2 |
+
+ITEM1_TORN_VERDICT
+
 ## Item 2: time, and whether the desktop stays usable (HO-1)
 
 **Question (HO-1).** How long does S2 take on the shipped root (P4 7440 MiB,
