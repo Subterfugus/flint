@@ -28,7 +28,9 @@ TAG="reenc speed=$P resil=$R hotzone=${HOTZONE:-default}${EXTRA:+ extra=$EXTRA}$
 # the profile, with its stalls (flash-* profiles) from a host loop for the whole run
 STL=$EXP/vm/$N.stalls; : > "$STL"
 [ "$P" != none ] && { "$HCTL" "$N" stalls "$P" >> "$STL" 2>&1 & SPID=$!; }
-grun "$N" 'systemd-run -q --unit=hx-lat bash /usr/local/lib/hx/latency.sh'
+# NOPROBE=1: no latency probe (its fsync every second costs S2 time on a slow stick)
+if [ "${NOPROBE:-0}" = 1 ]; then grun "$N" 'mkdir -p /run/hx; echo "0 0 0 -1 0" > /run/hx/lat.log'; TAG="$TAG noprobe"
+else grun "$N" 'systemd-run -q --unit=hx-lat bash /usr/local/lib/hx/latency.sh'; fi
 sleep 20
 result "$TAG idle: $(grun "$N" 'bash /usr/local/lib/hx/latsum.sh; d=$(lsblk -ndo PKNAME $(blkid -t TYPE=crypto_LUKS -o device | head -n1)); echo "($d max_sectors_kb=$(cat /sys/block/$d/queue/max_sectors_kb) usb=$(cat /sys/block/$d/device/../../../../speed 2>/dev/null || echo ?))"' | tr '\n' ' ')"
 up0=$(grun "$N" 'cut -d" " -f1 /proc/uptime')
@@ -47,7 +49,7 @@ done
 el=$(( $(date +%s) - t0 ))
 result "$TAG finished: $out (host wall ${el}s) overlay segment lengths (512 B sectors) at t+45s: ${hz:-?}"
 result "$TAG during: $(grun "$N" "bash /usr/local/lib/hx/latsum.sh $up0")"
-grun "$N" 'systemctl stop hx-lat'
+grun "$N" 'systemctl stop hx-lat 2>/dev/null; true'
 if [ -n "${STOP_AT:-}" ]; then
     [ -n "${SPID:-}" ] && kill "$SPID" 2>/dev/null
     result "$TAG progress: $(grun "$N" 'python3 /usr/local/lib/hx/progress-times.py 2>&1 | tail -n1')"
