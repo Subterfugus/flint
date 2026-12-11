@@ -20,7 +20,8 @@
 #
 #  3. Start-up options (FLAGS below). Element runs through XWayland
 #     (--ozone-platform=x11, decision J10): started on Wayland it waits for
-#     a hidden window that is never drawn, and shows only a tray icon.
+#     a hidden window that is never drawn, and shows only a tray icon. The
+#     App Store leaves out KDE Store add-ons (see FLAGS).
 #
 #  How: the apps' own .desktop files in /usr/share/applications are never
 #  touched. A changed copy of each goes into /usr/share/flint/xdg/applications,
@@ -47,6 +48,11 @@ HIDDEN = "/usr/share/flint/hidden-apps"
 # desktop file -> option added after the program on every Exec= line
 FLAGS = {
     "element-desktop.desktop": "--ozone-platform=x11",
+    # The App Store shows Debian's and Flathub's apps only, not KDE Store
+    # add-ons (unreviewed widgets, scripts, Files menu entries and themes
+    # that can run code or undo Flint's look; ghns=false in kdeglobals
+    # doesn't reach Discover's add-on backend).
+    "org.kde.discover.desktop": "--backends packagekit-backend,flatpak-backend",
 }
 
 LOCALIZED = re.compile(r"^([A-Za-z0-9-]+)\[([^\]]+)\]=(.*)$")
