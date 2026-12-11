@@ -178,7 +178,8 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
    7/7 in uefi, graphical and text (`kbd-uefi-exp-R-omit*`, `kbd-uefi-exp-O-*`,
    `toggle-uefi-exp-R-omit-*`). The journal shows
    `console-setup-cache=skipped`, so no `/etc/console-setup` exists, and the
-   module's own `loadkeys` is what the prompt uses. The keymap path does not
+   module's own `loadkeys` is what the prompt uses. The layout indicator still
+   shows the chosen layout ("de", `kbd-uefi-exp-O-de-prompt.png`). The keymap path does not
    depend on firmware; the cache-copy matrix above already covered uefi-sb
    and bios.
 9. **Prompt text:** it reads "Please enter passphrase for disk **Flint root
