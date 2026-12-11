@@ -92,6 +92,13 @@
 >    instead of the Flint theme (no indicator, no hints), under host load.
 >    The password still worked. Nothing essential may rely on the theme or
 >    the hints. Task W1.8 investigates.
+> 9. **Wallet (§8.2, §15).** PW-W1 passed: the wallet opened from the random
+>    key with no dialog. Two implementation notes for W2.2: `flint-unlock-sync`
+>    must run step 5 (create the wallet key file) even when no password was
+>    typed, that is on factory-key starts; and the dev image's
+>    `.flint-empty-password` marker is renamed so its name says what it marks
+>    (`.flint-wallet-dev-empty`), since the wallet no longer has an empty
+>    password.
 
 ---
 
