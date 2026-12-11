@@ -60,7 +60,30 @@ clone); this file quotes them.
 `verify.sh` = all file-set and `/usr` checksums + `btrfs scrub start -B -R /`
 + a LUKS summary (slots, KDF, priority, segments, requirements, digests).
 
-(Sections for each item follow; the final version replaces this note.)
+### Harness notes
+
+What went wrong in the harness, so nobody mistakes it for a finding:
+
+- **QEMU's monitor stalls under I/O load.** With a throttled usb-storage stick
+  and the host disk busy (two VMs, each rewriting 7 GiB), QMP sometimes didn't
+  accept a connection or answer within 10 s. Typed keys were then lost or
+  arrived with a modifier still held, and the boot sat at the prompt. Round 1
+  worked around it by booting the kept disk again (`t-resume.sh`). Round 2's
+  `hctl.py unlock` releases every modifier before typing, does not count a
+  monitor failure as a typing, checks for the agent before each retype and
+  gives up only after 420 s; `t-interrupt.sh` retries the first boot once. On
+  any restart failure it now saves the header and **opens it on the host with
+  the password** (`cryptsetup open` read-write via `qemu-nbd`), so a harness miss
+  ("OPENS … harness missed") can't be confused with a lockout ("does NOT open").
+- **Screenshots** (`screendump`) straight to `/mnt/c` stalled QEMU's main loop
+  for seconds; they now go to a local file and are copied afterwards.
+- **`nbd` partitions** sometimes weren't readable for a moment after
+  `qemu-nbd --connect`; one synthetic run read an empty header that way
+  (below, A1). `nbd_attach` now waits until `p1` reads.
+- Lost restarts in round 2 (a4, b2, b6 first runs): every header opened on the
+  host afterwards, so all were harness misses, and each point was run again.
+
+(Sections for each item follow.)
 
 ---
 
@@ -239,35 +262,98 @@ Everything else in item 1 is CONFIRMED: every cut before 100 % resumed from
 the keyring password and ended clean, in checksum and journal mode, and the
 initramfs needs nothing new for those states.
 
-### Job 2 (in progress, 2026-12-11 10:25): re-verification on the fixed stick
+### Round 2: re-verification on the fixed stick (job 2)
 
-Interim note, committed early; the full table replaces it.
-Image rebuilt: `flint-DEV-20261211-090648.img` (m2-integration `c48ada3`),
-`mkbase.sh` → same geometry as before (P4 7440 MiB at sector 3,149,824,
-btrfs 7,784,628,224 B). `mkfix.sh` → `base-fix.qcow2`: the finisher in the
-initramfs (`95hxfinish`) and `hx-s3.service` (automatic resume with the
-keyring password). Initramfs 139 MB before, 136 MB after (python3 adds
-nothing visible next to the dev image's firmware).
+**Setup.** Image rebuilt: `flint-DEV-20261211-090648.img` (m2-integration
+`c48ada3`), `mkbase.sh` → same geometry as round 1 (P4 7440 MiB at sector
+3,149,824, btrfs 7,784,628,224 B, 5.9 GB used). `mkfix.sh` → `base-fix.qcow2`,
+the stick with both fixes, as the design would ship them:
 
-- Clean so far with nothing typed but the password: t1, first#1, t4 (S2
-  again), p1, p30 pull, hdrA@50 (`--resume-only`), p99 pull, end#1, end#2,
-  p99.9 pull journal (stranded → finisher in the initramfs → unlocked).
-- **A third lockout state** (cut `kslot@85` checksum, and `end#1` journal):
-  the cut lands in cryptsetup's multi-pass wipe of the OLD password slot's
-  area (write at P4+290,816 = slot 1's area), before the JSON drops that slot.
-  The JSON still binds slot 1 to the old digest, its key material is half
-  overwritten, so the password opens nothing ("Keyslot 0 unusable for digest
-  0", saved header `hdr-b3-kslot@85.img`), and the first finisher refused
-  ("a keyslot still holds the old key"). Fix (commit `c4de6f5`): the finisher
-  now finishes whenever the one data segment is the final layout under the
-  `backup-final` digest, drops every slot not bound to it and zeroes their
-  areas. Offline on that header: before, password refused; after, it opens.
-- **The final phase is long.** On the synthetic stick, after the data pass
-  cryptsetup writes ~80 times (10 MB) over the old slot's 252 KiB area (the
-  `kold` window), updates the JSON (old slot gone, requirement kept: the
-  stranded state), then ~4,260 times (≈540 MB) over the 16 MiB reencrypt
-  keyslot area, and only then writes the final JSON. The stranded state lasts
-  for those 540 MB: ~9 s at 60 MB/s, ~36 s at 15 MB/s, ~90 s at 6 MB/s.
+- the **key-less finisher in the initramfs** (`95hxfinish`, as in round 1,
+  with finisher v2, below). Initramfs 139 MB before, 136 MB after;
+  `dracut -f` 21 s;
+- the **fixed S3, run automatically at every start** (`hx-s3.service`:
+  `After=local-fs.target`, `KeyringMode=shared`, armed while
+  `/var/lib/hx/s3-armed` exists, as setup mode would be). It gets the password
+  from the keyring (P2), applies the fixed table, runs `--resume-only` / S2
+  again / nothing, and disarms itself at `reencrypted`.
+
+`t-interrupt.sh` (default base `base-fix.qcow2`) runs S2 at good-usb3 on the
+mounted root, cuts it, reads the header on the host (read-only), boots again
+and types **only the password** at the Plymouth prompt. Everything after that
+is automatic; the harness only waits for `S3-AUTO END` and then runs
+`verify.sh` (all file-set and `/usr` SHA-256, `btrfs scrub`, LUKS summary).
+"Clean" below means: 0 bad files, scrub 0 errors, one keyslot (argon2id
+524288/4/4), one `dynamic` segment, no requirement, digest ≠ the factory
+`vk_digest`. Restarts run unthrottled.
+
+| # | Point (method, mode) | Where the cut landed | Header after the cut | Restart (password typed once) | What ran by itself | Data |
+|---|---|---|---|---|---|---|
+| 1 | `t1` kill | 2.3 s after start (new keyslot being made) | not started, 1 slot | unlocked, 22 s | S3 → S2 again, 61.5 s | clean |
+| 2 | `first#1` kill | the first header write (P4+32 KiB, new keyslot area) | not started, 1 slot | 26 s | S2 again, 87 s | clean |
+| 3 | `t4` kill | 4.4 s | not started, 1 slot | 21 s | S2 again, 134 s | clean |
+| 4 | JOB2_FIRST3 |
+| 5 | `p1` kill | 8.3 % (45 s) | in progress (requirement, slots 0, 1, 2) | 23 s | `--resume-only`, 51 s | clean |
+| 6 | `p30` pull | 33.3 % (97 s) | in progress | 29 s | `--resume-only`, 38 s | clean |
+| 7 | `hdrA@50` kill | a primary-JSON write after 50 % | in progress | 106 s¹ | `--resume-only`, 17 s | clean |
+| 8 | `hdrB@70` kill | a secondary-JSON write after 70 % | in progress | 106 s¹ | `--resume-only`, 9 s | clean |
+| 9 | `kslot@85` kill | the wipe of the 16 MiB reencrypt-keyslot area (P4+2.9 MiB) | **stranded** (round 1's lockout) | 34 s, **finisher ran in the initramfs** | S3: reencrypted | clean |
+| 10 | `kold#40` kill, journal | the 40th write of the wipe of the **old** password slot (P4+421,888) | **old slot half-wiped, still bound** (the third lockout state, below) | 27 s, **finisher v2 ran** | S3: reencrypted | clean |
+| 11 | JOB2_KOLD |
+| 12 | `p99` pull | 100 % (209 s) | stranded | 27 s, finisher | S3: reencrypted | clean |
+| 13 | `end#1` kill | 1st header-area write after the 100 % line | stranded | 27 s, finisher | S3: reencrypted | clean |
+| 14 | `end#2` kill | 2nd | stranded | 29 s, finisher | S3: reencrypted | clean |
+| 15 | `p99.9` pull, journal | 100 % (322 s) | stranded | 27 s, finisher | S3: reencrypted | clean |
+| 16 | JOB2_REBOOT |
+
+¹ The harness retyped (QMP stalls, see harness notes); one password was
+enough once the keys arrived.
+
+Lost or uncut runs, kept for the record: `p30` pull, `hdrB@70` and `p50`
+reboot each lost their first restart to the harness; the host check opened
+every one of those headers with the password, and each point was run again.
+`kold` without `#K` (checksum and journal) and three lane-S runs (`first#3`,
+`first#4`, `kold`) ran **uncut**: the first two through a trace-reader bug,
+the last three through a broken `hctl.py` commit (`ebd0732`, fixed in
+`c39dcc9`). They count as nothing here; their reruns are rows 4, 11 and 16.
+
+**Round-1 lockouts, re-checked:** the first round-2 runs of `kslot@85` (b3)
+and `end#1` journal (a7), made before finisher v2, both cut in the old-slot
+wipe and locked out. b3's saved header, refused before, opens after finisher
+v2 (offline: `open --test-passphrase` rc 0, old slot and reencrypt areas
+zeroed; an untouched not-started header is still refused by the finisher). On the real boot the same state
+(row 10) recovers with nothing but the password.
+
+**The third lockout state (found in round 2, fixed).** After the data pass,
+cryptsetup 2.7.5 finishes in this order (measured write by write on the
+synthetic stick, below):
+
+1. ~80 writes (≈10 MB) over the **old password slot's** 252 KiB area: a
+   multi-pass wipe, *while the JSON still binds that slot to the old digest*;
+2. one JSON update: old slot gone, requirement still set (the round-1
+   *stranded* state);
+3. ~4,260 writes (≈540 MB) over the 16 MiB reencrypt-keyslot area;
+4. the final JSON (requirement and backup segments gone).
+
+A cut in step 1 leaves the old slot's key material half overwritten while the
+JSON still says it holds the old key, so the password opens nothing
+(`Keyslot … unusable`), and round 1's finisher refused it ("a keyslot still
+holds the old key"). **Finisher v2** (`guest/luks-finish.py`, commit
+`c4de6f5`) finishes whenever the one data segment is the final layout under
+the `backup-final` digest and that digest has a keyslot: it keeps only that
+digest's luks2 slots, drops every other slot (old password, `reencrypt`),
+writes both header copies (seqid + 1) and zeroes the dropped slots' areas. It
+still refuses everything else (no requirement; two data segments = still
+re-encrypting; data segment not the final layout), so it stays safe to run at
+every start of a setup-mode stick.
+
+**How long the user is exposed.** Steps 1–3 last ≈550 MB of writes after the
+progress bar shows 100 %: ~9 s at 60 MB/s, ~37 s at 15 MB/s, ~90 s at
+6 MB/s. Without the finisher, a pull or power cut anywhere in that window
+locks the user out of an intact stick (the password is refused forever at the
+prompt). With it, every cut in the window recovered: 6 on the real image
+(rows 9, 10, 12–15) and every synthetic point from the first old-slot write
+to the last JSON write (below).
 
 ## Item 2: time, and whether the desktop stays usable (HO-1)
 
