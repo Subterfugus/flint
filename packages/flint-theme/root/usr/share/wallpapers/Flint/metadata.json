@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Flint"
+            }
+        ],
+        "Id": "Flint",
+        "License": "GPL-3.0-or-later",
+        "Name": "Flint"
+    }
+}
