@@ -100,9 +100,17 @@ check_usb() {   # a USB disk on an outside port: the user's own drive
         [ "$(bprop "/dev/$k" HintSystem)" = false ] || problems+=("udisks treats USB disk $k as a system disk")
     done
     # The permissions udisks asks for on a non-system drive: given to the
-    # desktop user without a password box.
+    # desktop user without a password box. udisks tells polkit whether the
+    # drive is removable (flint-hostguard's rule refuses drive actions on
+    # drives that aren't), so pass what udisks itself would pass.
+    local drive_removable
+    drive_removable=$(udisksctl info -d "$(bprop "$dev" Drive | tr -d "'" | sed 's|.*/||')" 2>/dev/null \
+                      | awk '$1 == "Removable:" {print $2; exit}')
+    echo "udisks: drive Removable=$drive_removable"
+    [ "$drive_removable" = true ] || problems+=("udisks doesn't call USB disk $name removable")
     for action in filesystem-mount modify-device encrypted-unlock power-off-drive; do
-        st=$(pk "$action")
+        st=$(pkcheck --action-id "org.freedesktop.udisks2.$action" --process "$shell" \
+                 --detail drive.removable "${drive_removable:-false}" >/dev/null 2>&1; echo $?)
         echo "polkit $action for the desktop user: exit $st"
         [ "$st" = 0 ] || problems+=("the desktop user doesn't get $action without a password (exit $st)")
     done
@@ -121,8 +129,14 @@ check_usb() {   # a USB disk on an outside port: the user's own drive
         opts=$(findmnt -n -o OPTIONS "$mp")
         echo "mounted at $mp: $opts"
         case ",$opts," in *,rw,*) ;; *) problems+=("USB disk /dev/$part mounted read-only") ;; esac
-        in_session touch "$mp/.flint-check86" && in_session rm -f "$mp/.flint-check86" \
-            || problems+=("$FLINT_USER can't write to USB disk /dev/$part")
+        # FAT, exFAT and NTFS belong to whoever mounted them. (A Linux file
+        # system such as ext4 keeps its own owners, so its top folder may
+        # belong to root: nothing Flint should change.)
+        case $fstype in
+            vfat|exfat|ntfs|ntfs3)
+                in_session touch "$mp/.flint-check86" && in_session rm -f "$mp/.flint-check86" \
+                    || problems+=("$FLINT_USER can't write to USB disk /dev/$part") ;;
+        esac
         in_session udisksctl unmount --no-user-interaction -b "/dev/$part" >/dev/null \
             || problems+=("$FLINT_USER couldn't unmount USB disk /dev/$part")
     done
@@ -185,8 +199,13 @@ while read -r name serial; do
 done < <(lsblk -d -n -r -o NAME,SERIAL)
 [ "$seen" -eq "${#types[@]}" ] || problems+=("expected ${#types[@]} extra disk(s), the system sees $seen")
 
-echo "=== /proc/mdstat"; cat /proc/mdstat
-grep -q '^md' /proc/mdstat && problems+=("a RAID array was assembled")
+echo "=== /proc/mdstat"
+if [ -e /proc/mdstat ]; then
+    cat /proc/mdstat
+    grep -q '^md' /proc/mdstat && problems+=("a RAID array was assembled")
+else
+    echo "(none: the RAID driver isn't even loaded)"
+fi
 echo "=== /dev/mapper"; ls /dev/mapper
 extra=$(ls /dev/mapper | grep -v -e '^control$' -e '^luks-' || true)
 [ -z "$extra" ] || problems+=("unexpected device-mapper devices: $extra")
