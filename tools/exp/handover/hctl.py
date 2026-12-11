@@ -24,9 +24,9 @@ vmctl.VMDIR = os.path.join(EXP, "vm")
 # env.sh SPEED: (read B/s, write B/s, small-write IOPS, stall s, stall period s)
 SPEED = {"good-usb3": (150000000, 60000000, 0, 0, 0), "cheap-usb3": (80000000, 15000000, 0, 0, 0),
          "usb2": (35000000, 20000000, 0, 0, 0), "cheap-usb2": (25000000, 6000000, 0, 0, 0),
-         "flash-good": (150000000, 60000000, 250, 0, 0),
-         "flash-cheap": (90000000, 12000000, 40, 2, 30),
-         "flash-cheap-usb2": (25000000, 5000000, 10, 4, 30),
+         "flash-good": (150000000, 60000000, 457, 0, 0),
+         "flash-cheap": (90000000, 12000000, 91, 2, 30),
+         "flash-cheap-usb2": (25000000, 5000000, 38, 4, 30),
          "off": (0, 0, 0, 0, 0)}
 
 
@@ -34,7 +34,7 @@ def throttle(name, prof, stalled=False):
     r, w, i = SPEED[prof][:3]
     a = {"device": "stick", "bps": 0, "bps_rd": r, "bps_wr": w, "iops": 0, "iops_rd": 0, "iops_wr": i}
     if i:
-        a["iops_size"] = w // i
+        a["iops_size"] = 131072     # every write costs at least a 128 KiB write (env.sh)
     if stalled:   # all I/O as good as stopped (QEMU re-times queued requests on every change)
         a.update(bps_rd=4096, bps_wr=4096, iops=1, iops_wr=0, iops_size=0)
     vmctl.qmp(name, "block_set_io_throttle", a)

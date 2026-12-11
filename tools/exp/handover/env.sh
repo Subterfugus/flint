@@ -20,18 +20,22 @@ FLINT_PBKDF_ARGS="--pbkdf argon2id --pbkdf-memory 524288 --pbkdf-parallel 4 --pb
 # Disk speed profiles: read B/s : write B/s [: small-write IOPS : stall s : stall period s].
 # The first four only cap bandwidth (rounds 1-2). The flash-* profiles stand
 # for real USB flash drives (RESULTS.md item 2 gives the sources): bandwidth,
-# plus a limit on small writes (QEMU iops-write with iops-size = write/IOPS,
-# so a 4 KiB write costs one operation and a large sequential one runs at the
-# bandwidth), plus a stall: every PERIOD s all I/O stops for STALL s (garbage
-# collection in a cheap stick), done from the host by hctl.py stalls.
+# plus "every write costs at least a 128 KiB write" (QEMU iops-write =
+# write/128 KiB with iops-size = 128 KiB: sequential streams of 128 KiB or larger
+# run at the bandwidth, a 4 KiB random write costs as much as 128 KiB, which
+# gives the published 4K random-write rates), plus a stall: every PERIOD s all
+# I/O stops for STALL s (garbage collection in a cheap stick), done from the
+# host by hctl.py stalls. (A first version used iops-size = write/IOPS with a
+# lower IOPS: S2 writes 128 KiB requests, so it charged them as random writes
+# and slowed S2 3-4x; its runs are not used. RESULTS.md item 2.)
 declare -A SPEED=(
     [good-usb3]=150000000:60000000
     [cheap-usb3]=80000000:15000000
     [usb2]=35000000:20000000
     [cheap-usb2]=25000000:6000000
-    [flash-good]=150000000:60000000:250
-    [flash-cheap]=90000000:12000000:40:2:30
-    [flash-cheap-usb2]=25000000:5000000:10:4:30
+    [flash-good]=150000000:60000000:457
+    [flash-cheap]=90000000:12000000:91:2:30
+    [flash-cheap-usb2]=25000000:5000000:38:4:30
 )
 
 # Test disks are deleted as soon as a test's result is recorded; KEEP=1 keeps

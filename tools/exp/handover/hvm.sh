@@ -45,7 +45,7 @@ thropts() {  # PROFILE -> QEMU -drive throttling options (env.sh SPEED)
     local r w i _
     IFS=: read -r r w i _ <<< "${SPEED[$1]:?unknown speed profile $1}"
     printf ',throttling.bps-read=%s,throttling.bps-write=%s' "$r" "$w"
-    [ -n "$i" ] && printf ',throttling.iops-write=%s,throttling.iops-size=%s' "$i" $(( w / i ))
+    [ -n "$i" ] && printf ',throttling.iops-write=%s,throttling.iops-size=131072' "$i"
     return 0
 }
 thr=""; [ -n "$SPEEDP" ] && thr=$(thropts "$SPEEDP")
