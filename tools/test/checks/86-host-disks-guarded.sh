@@ -49,13 +49,21 @@ check_host() {   # an internal-style disk: the PC's own
     echo "read-only in the kernel: $ro"
     [ "$ro" = 1 ] || problems+=("$name is not read-only in the kernel")
 
+    # Its partitions, listed before the write test below: closing a disk
+    # opened for writing makes udev re-read its partition table, and for a
+    # moment the partitions are gone (this used to skip them silently).
+    local parts
+    parts=$(lsblk -n -r -o NAME "$dev" | tail -n +2)
+    [ -n "$parts" ] || problems+=("$name has no partitions (the test disks all have one)")
+
     # Root writing to the raw disk must fail (QEMU would discard it anyway).
     if dd if=/dev/zero of="$dev" bs=4096 count=1 oflag=direct status=none 2>/dev/null; then
         problems+=("root could write to $dev")
     fi
+    udevadm settle
 
     # Every partition: not mountable by the desktop user, not even with a password.
-    for part in $(lsblk -n -r -o NAME "$dev" | tail -n +2); do
+    for part in $parts; do
         fstype=$(lsblk -n -d -o FSTYPE "/dev/$part")
         echo "--- $part ($fstype)"
         for action in filesystem-mount-system filesystem-mount modify-device-system encrypted-unlock-system; do
