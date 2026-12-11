@@ -28,9 +28,10 @@ user finds things where they expect them:
 - nothing that ever needs a terminal.
 
 It's private by default: no tracking, no telemetry, and no announcing who you
-are on networks. It **doesn't** use Tor or anything else that makes ordinary
-use painful. If a privacy setting ever gets in the way of normal use, it gets
-dialled back.
+are on networks. It **never forces** your traffic through Tor, or through
+anything else that makes ordinary use painful. An app that offers Tor as an
+option you choose yourself, such as Proton VPN's Tor servers, is fine. If a
+privacy setting ever gets in the way of normal use, it gets dialled back.
 
 ## What Flint promises, and its honest limits
 
@@ -98,8 +99,9 @@ may still record that it was used." (decision K8)
 
 **Non-goals (v1)**
 
-- Anonymity or Tor. There is no Tor switch and no Tor routing, and Brave
-  Origin has no Tor window.
+- Anonymity. Flint never routes your traffic through Tor by itself or makes
+  you anonymous. Tor available inside an app, as an option you pick yourself,
+  is fine (Proton VPN's Tor servers; decision I8).
 - Protection against tampering with the start-up files ("evil maid").
 - Apple Silicon Macs, Intel Macs with the T2 chip, ARM PCs and boards, 32-bit
   PCs, PCs with 32-bit UEFI firmware (some cheap tablets), and Chromebooks
@@ -695,10 +697,9 @@ first login.
     skipped cleanly, and its D-Bus name is locked.
   - Help says split tunnelling isn't available.
   - Proton's app lists Proton's own Tor servers (marked with an onion, paid
-    plans only) and has no setting to hide them. Flint leaves the app as
-    Proton ships it, never picks or suggests those servers, and adds no Tor
-    feature of its own. A test checks that Quick connect doesn't land on one
-    (PV-8; decision I8).
+    plans only). That is fine: the rule is that Flint never forces traffic
+    through Tor, and these are used only if you pick one. Flint leaves the app
+    as Proton ships it (decision I8).
 - **Proton Mail** sends crash and usage reports to `reports.proton.me`. They
   are switched off in the app's own settings if it has one; otherwise this is
   documented, and the host is not blocked (decision J11).
@@ -1311,7 +1312,7 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 - [ ] Sleep and lid on at least three laptops. Decide per model whether lid
       close stays "sleep".
 - [ ] Real sign-in pages (hotel or café), USB printers with and without
-      `flint.local` (PV-4), Proton VPN with an account (PV-8), scanning,
+      `flint.local` (PV-4), Proton VPN with an account, scanning,
       Bluetooth calls, phone transfers, Office files, an input method (W5.3).
 - [ ] `docs/hardware-tested.md` published (W5.1).
 
@@ -1352,8 +1353,9 @@ keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
 - Unlock time on slow real PCs (PW-C1, W5.1).
 - Element under XWayland on a high-DPI screen (W1.4).
 - Listening sockets while the apps are running (W1.3, check 98).
-- Whether Proton Mail can switch off its reports, and whether Proton VPN's
-  Quick connect ever picks a Tor server (J11, PV-8).
+- Proton Mail's crash reports: W1.3 found no setting in the app; the only
+  switch is the account-wide "Collect usage diagnostics" on Proton's website
+  (J11; Help says so).
 - Sleep on real laptops (R2).
 - The backports kernel under Secure Boot (R3).
 - `flint.local` and USB printers (PV-4).

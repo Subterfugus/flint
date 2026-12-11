@@ -472,7 +472,7 @@ image (decision Q4).
 |---|---|---|---|
 | **W5.1 Hardware campaign** | The machine list and 15-minute session in HW §6; sleep and lid per laptop; both Secure Boot CA generations, including a 2023-only PC if one can be found (UP-15, UP-23 on real firmware); a BitLocker laptop (UC-9); a 200 % HiDPI laptop; unlock time on the slowest PC (PW-C1); the owner's PC. Publish what was tested in `docs/hardware-tested.md` (M7) | `out/hw/**`; `docs/hardware-tested.md` | HW §6 checklist; R2 and R3 on hardware |
 | **W5.2 Stick qualification** | Ordinary USB flash drives, the target (O5): a good branded USB 3.2 stick (Samsung BAR Plus first) and a cheap common one. Per stick: full capacity, sustained writes cool and hot, 4K random writes and `fsync` latency, 50 pulls under load, flush honoured (CK R-1 to R-5), discard behaviour, fake-capacity probe; then a whole setup (HO-1 on real sticks), a first backup and a big update, timed, in a USB 3 and a USB 2 port. A model that mishandles discard goes on W1.2's quirk list | `out/sticks/**` | One or two flash-drive models recommended for O5; HO §6 and BK §3 times replaced by real ones |
-| **W5.3 Networks, printers and everyday tasks** | Hotel or café sign-in pages (with the Wi-Fi sign-in entry); USB printer with and without `flint.local` (PV-4); a scanner; Brave fallback for local names; Bluetooth headset call; phone file transfer; Office files; an input method (Fcitx5); Proton VPN with an account. **PV-8:** Quick connect never lands on a `-TOR` server, on a free and a paid plan | `out/net/**` | PV-1 to PV-8 on real networks; the gap analysis' everyday-task list (GA §4.6) |
+| **W5.3 Networks, printers and everyday tasks** | Hotel or café sign-in pages (with the Wi-Fi sign-in entry); USB printer with and without `flint.local` (PV-4); a scanner; Brave fallback for local names; Bluetooth headset call; phone file transfer; Office files; an input method (Fcitx5); Proton VPN with an account. (PV-8, "Quick connect never picks a Tor server", is withdrawn: Tor offered inside an app is allowed, decision I8; the integration task deletes it from `packages/flint-privacy/TESTS.md`.) | `out/net/**` | PV-1 to PV-7 on real networks; the gap analysis' everyday-task list (GA §4.6) |
 | **W5.4 First-timer walk-through and loss drill** *(new)* | Someone new to Linux, with only the guide and the card: start Flint on a Windows PC, finish setup, connect Wi-Fi, open a file, make a video call; next day, recover from a "lost" stick using the spare, and get Signal, Element and Proton working again (UC-10) | `out/usability/**` | UC-10: each step done without help, or the wording fixed and the step repeated |
 
 Fixes found in wave 5 go back to the owning task's package, one task per
@@ -514,7 +514,7 @@ Every remaining test ID in the design documents stands on its own:
 - UC-1 to UC-10
 - HW-T1 to HW-T3
 - LA-1 to LA-19
-- PV-1 to PV-8
+- PV-1 to PV-7 (PV-8 withdrawn, decision I8)
 - HG-T1 onwards
 
 ---

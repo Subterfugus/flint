@@ -28,7 +28,8 @@
 > - **Accessible unlock, USB keyboard:** decision M6 (guide); L3 stays a stated
 >   v1 limit.
 > - **Tor in Brave and Proton VPN:** decision I8 (Brave Origin has none; Proton
->   VPN kept unchanged, test PV-8 in W5.3).
+>   VPN kept unchanged). The rule, as the owner corrected it, is that Flint
+>   never forces traffic through Tor; Tor offered inside an app is fine.
 > - **Support end date:** decision A4 (9 August 2028 / 30 June 2030).
 > - **Redistribution:** bill of materials (decision N8, W4.2); a licence review
 >   only if images are ever published (O7).

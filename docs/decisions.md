@@ -80,7 +80,9 @@ If you disagree with one, say which, by number.
     - **Sleep** keeps the stick unlocked in the PC's memory; shut down when
       you leave the PC somewhere you don't trust.
     - **A forgotten password**, with no recovery key, means the data is gone.
-    - **Anonymity.** Tor is not part of Flint.
+    - **Anonymity.** Flint doesn't make you anonymous and never routes your
+      traffic through Tor by itself. Tor offered inside an app, as an option
+      you pick, is fine (I8).
   - **Why:** the audit asked for honest claims (H-08), and so did the gap
     analysis (the start-up files aren't signed).
   - **You'll notice:** the help page and the SPEC say these things in plain words.
@@ -890,24 +892,26 @@ If you disagree with one, say which, by number.
       popularity-contest are never installed.
 
     All of this is already built. (A3 report)
-- **I8. Q:** Is there a Tor switch, or any Tor routing?
-  - **Decided:**
-    - No, by your firm rule.
-    - Brave Origin has no Tor window at all.
-    - **Proton VPN (checked after the gap analysis):** Proton's Linux app lists
-      "Tor" servers (names ending in `-TOR`, an onion icon), for paid plans
-      only; they route traffic through Tor when you deliberately connect to one
-      ([Proton](https://protonvpn.com/support/tor-vpn)). The app has no setting
-      to hide them, and patching Proton's app would break its updates.
-      Decision: **keep Proton VPN unchanged.** Your rule is about Flint: Flint
-      has no Tor switch, never routes through Tor, and never picks, promotes or
-      mentions those servers. Picking a Tor server yourself inside Proton's
-      paid app is like visiting a website that offers Tor. Test PV-8 (W5.3,
-      with an account) confirms Proton's "Quick connect" never lands on a
-      `-TOR` server.
-    - If you ever want even that gone, the alternative is leaving Proton VPN
-      out of Flint; say so and it's a one-line change.
-  - **Reverses old SPEC** (Brave's Tor window "stays available").
+- **I8. Q:** What is Flint's rule about Tor?
+  - **Decided (re-decided 2026-12-11 on the owner's correction):** Flint must
+    never **force** traffic through Tor: no system-wide Tor routing, nothing
+    that makes ordinary use go through Tor. Tor being **available** inside an
+    app, as an option you choose yourself, is fine. In the owner's words:
+    "there isn't a no tor rule. the rule is that not all traffic should have
+    to route through tor. proton vpn is fine."
+    - **Proton VPN stays as Proton ships it.** Its Linux app lists "Tor"
+      servers (names ending in `-TOR`, an onion icon) for paid plans, which
+      route traffic through Tor when you connect to one
+      ([Proton](https://protonvpn.com/support/tor-vpn)). That is exactly the
+      allowed case. No test is needed for it (test PV-8 is withdrawn).
+    - **Brave Origin** has no Tor window. That is a property of Origin, which
+      was chosen for other reasons (J1), not a Flint requirement; a browser
+      with a Tor window would also be allowed.
+    - Flint adds no Tor feature of its own, and sets no app to use Tor.
+  - **Why:** the earlier wording ("no Tor switch or Tor routing", "never
+    mentions those servers") misread the owner's rule as a ban on Tor.
+  - **Changed 2026-12-11:** was "no Tor anywhere, by your firm rule", with a
+    test that Proton's Quick connect never picks a Tor server.
 
 - **I9. Q:** What if a hotel Wi-Fi sign-in page doesn't pop up?
   - **Decided:** the Start menu gets **Wi-Fi sign-in page**, which opens
@@ -1290,7 +1294,7 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 | R11 | Replace "boots almost anywhere" with tested models and distinct symptoms | **Adopt** | A list of what was tested is honest; a broad claim isn't | M6, M7; W4.2, W5.1 |
 | R12 | Redistribution rights and a bill of materials | **Adopt the list; review only if published** | Images are private and installed from each maker's own repository; Brave Origin and Proton publish no redistribution permission, so a public release would need a review or first-start installs | N8, O7; W4.2 |
 | R13 | Support end date and the move to Debian 14 | **Adopt** | Verified dates: full support to 9 Aug 2028, LTS to 30 Jun 2030 | A4; daily check (W3.2) |
-| R14 | Tor features in the browser and VPN | **Decided: keep Proton VPN unchanged** | Brave Origin has none; Proton's paid Tor servers can't be hidden without patching its app; Flint itself offers no Tor | I8; PV-8 in W5.3 |
+| R14 | Tor features in the browser and VPN | **Decided: keep Proton VPN unchanged** | The rule is only that Flint never forces traffic through Tor; Tor offered inside an app (Proton VPN's Tor servers) is fine | I8 |
 | R15 | Trust, tampering and loss instructions off the stick; app recovery codes | **Adopt** | They're needed exactly when the stick isn't usable | K8, N7; W1.4, W4.2 |
 | R16 | Accessible unlock; USB keyboard fallback | **Adopt partly** | The card names a USB keyboard; speech at the password prompt stays a stated v1 limit (L3) | M6, L3; W4.2, W5.1 |
 | R17 | Signed unified kernel image (UKI) for the start-up files | **Reject for v1** | Debian ships no signed UKIs, and a Flint key would need enrolling on every PC, which breaks "start on any PC without changing it"; a check plus honest wording instead | D8, A3; W3.1 |
@@ -1312,6 +1316,49 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 | R33 | EU Accessibility Act and Cyber Resilience Act | **Reject** | Flint is private and not placed on the market; reconsider only with O7 | O7 |
 | R34 | Timed hot re-insert window (Windows To Go's 60 s freeze) | **Reject** | The key would stay in memory while the stick is gone, and resuming on a possibly different stick needs its own safety proof; Flint powers off at once | G6 |
 | R35 | Live-image persistence, Ventoy, remastering | **Nothing to adopt** | Flint is a normal install on the stick and needs no host key enrolment; Ventoy stays a technician's tool | — |
+
+---
+
+## For the coordinator: choices that only made sense at SSD speed
+
+Flint's target is now an ordinary USB flash drive (O5): about 60 MB/s
+sustained writes on a good USB 3 stick, 12–15 MB/s with pauses on a cheap one,
+5 MB/s in a USB 2 port, and only 20–150 small (4 KiB) writes a second on cheap
+sticks. These decisions were made with faster drives in mind and should be
+looked at again. None is changed yet.
+
+1. **Updates at restart (E1; UP §8.3).** UP sizes "a typical kernel-plus-desktop
+   update" at 5–15 minutes on USB 3. dpkg syncs every unpacked file, and a
+   cheap stick manages 20–150 small writes a second, so a large update (a
+   kernel, LibreOffice, Plasma) can take far longer on the "Don't unplug"
+   screen. Measure it on `flash-cheap` (W0.4, W3.2) and consider dpkg's
+   `force-unsafe-io` during the offline update, which is safe only because
+   the pre-update snapshot and `flint-update-repair` already cover a cut.
+2. **Writes waiting in memory (G4; CK §3.2).** `vm.dirty_bytes` = 256 MB was
+   sized as "about 13 s on a 20 MB/s stick". On a cheap stick that is about
+   20 s, and about 50 s in a USB 2 port, on top of the 25 s commit window, so a
+   pull after a big copy can lose more than the "about 30 seconds" SPEC
+   states. Consider a cap scaled to the measured stick speed (64 MB is about
+   5 s at 12 MB/s), and re-check the SPEC sentence.
+3. **Browser profile writes (G7).** Only Brave's cache is in memory. Its
+   profile databases (history, cookies, sessions) still `fsync` constantly,
+   which on 0.1–0.6 MB/s of small writes is what makes a desktop feel stuck.
+   Measure the desktop on `flash-cheap` (W1.9's smoke test could add a
+   latency probe like W0.3's) and decide whether to keep the profile in memory
+   with a periodic copy to the stick (less wear, more lost on a pull).
+4. **4 KiB encryption sectors (M1 spec deviation; gap R2).** LUKS uses 4 KiB
+   sectors for speed. Most flash drives report 512-byte sectors, and a torn
+   write then loses a whole 4 KiB sector. btrfs's copy-on-write protects file
+   data, but not files written in place (the system log) or the superblock
+   area. Journal mode covers setup's re-encryption; daily use is not covered.
+   W5.2's pull tests should include a 512-byte-sector comparison before this
+   is kept.
+5. **The background cleaner (B8, HO §4.8).** On a reused stick it writes the
+   whole new space once: 128 GB takes 2.5 hours at 15 MB/s and 7 hours in a
+   USB 2 port, and costs one full write cycle of a stick that may not have
+   many. It runs at idle priority but still competes with every small write
+   the desktop makes. Consider pausing it while the desktop is busy, and
+   saying in setup how long it will take on this stick.
 
 ---
 
