@@ -1,0 +1,19 @@
+# Flint's repository may provide only Flint's own packages (flint-*).
+# Anything else it ever listed, by mistake or otherwise, is never installed,
+# so it can't replace a Debian or app maker's package.
+# (From the flint-archive-keyring package; docs/design/flint-apt-repo.md.)
+#
+# "o=Flint" is the "Origin: Flint" line of the repository's signed Release
+# file, so this works wherever the repository is hosted.
+# Check on a stick:  apt-cache policy flint-theme libc6
+#   flint-theme: 500 from the Flint repository; libc6: no Flint entry, or -1.
+
+# flint-* packages from Flint: normal priority (never a downgrade).
+Package: flint-*
+Pin: release o=Flint
+Pin-Priority: 500
+
+# Everything else from Flint: never.
+Package: *
+Pin: release o=Flint
+Pin-Priority: -1

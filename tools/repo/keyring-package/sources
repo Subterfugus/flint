@@ -1,0 +1,3 @@
+# Files outside this folder that prepare.sh copies into the package.
+# A commit that changes one of them gives the package a new version, too.
+tools/repo/keys/flint-archive-keyring.pgp

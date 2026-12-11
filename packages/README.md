@@ -63,9 +63,10 @@ Decided rule:
 - **Every file a package puts under `/etc` is a "conffile".** If nobody has
   edited it, an update replaces it silently, as before. If someone has (an
   admin by hand, or a Flint helper by mistake), dpkg keeps their version and
-  saves Flint's new one next to it as `FILE.dpkg-dist`. Discover's update
-  keeps the edited file too. That is Debian's normal behaviour and what
-  lintian checks for.
+  saves Flint's new one next to it as `FILE.dpkg-dist` (on the command
+  line it asks first; Discover is expected to keep the edited file without
+  asking, still to be confirmed on a VM). That is Debian's normal behaviour
+  and what lintian checks for.
 - **Files Flint must always control go under `/usr`**, which dpkg always
   replaces on update: programs and helpers (`/usr/lib/flint`), data
   (`/usr/share/flint`), Plasma themes and layouts, keyrings

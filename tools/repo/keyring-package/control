@@ -1,0 +1,23 @@
+# flint-archive-keyring: lets a stick receive Flint's own updates.
+# NOT ACTIVE YET. This folder is a ready-made package that isn't built:
+# tools/repo/keyring-package/README.md says how to switch it on.
+# (Lines starting with # are removed at build time.)
+Package: flint-archive-keyring
+Version: 1.0
+Architecture: all
+Section: misc
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Description: Flint's apt repository: its signing key, address and limits
+ Lets this computer receive updates to Flint's own packages (flint-*) through
+ the normal Update button. It installs:
+ .
+  * the public key that Flint's repository is signed with
+    (/usr/share/keyrings/flint-archive-keyring.pgp), trusted for that
+    repository only;
+  * the repository's address (/etc/apt/sources.list.d/flint.sources);
+  * a rule that only flint-* packages may come from it
+    (/etc/apt/preferences.d/flint-archive.pref).
+ .
+ A new Flint signing key, if one is ever needed, arrives as an update of
+ this package.

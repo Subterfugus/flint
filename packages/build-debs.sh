@@ -46,8 +46,10 @@ warn() { echo "build-debs.sh: warning: $*" >&2; }
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is missing (apt install dpkg)"
 
 # git refuses to read a repository owned by another user (we run as root
-# under sudo), unless told the directory is safe.
-git_() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
+# under sudo), unless told the directory is safe. --no-optional-locks stops
+# "git status" from rewriting git's index file, which as root would leave it
+# owned by root and break git for the owner afterwards.
+git_() { git --no-optional-locks -c safe.directory="$REPO" -C "$REPO" "$@"; }
 
 # Can we use git? Without it the build still works, but versions are made
 # from the current time and marked ".nogit" (never publishable).
