@@ -18,9 +18,6 @@
 /usr/bin/mount
 /usr/bin/umount
 /usr/bin/fusermount3
-# NTFS drives. W1.6 (flint-hostguard) removes this bit with dpkg-statoverride
-# (audit H4); then delete this line.
-/usr/bin/ntfs-3g
 # The desktop's plumbing: D-Bus system services, polkit password prompts.
 /usr/lib/dbus-1.0/dbus-daemon-launch-helper
 /usr/lib/polkit-1/polkit-agent-helper-1
