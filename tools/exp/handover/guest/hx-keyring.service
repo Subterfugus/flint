@@ -1,0 +1,15 @@
+# W0.3 test only: what a root setup service (KeyringMode=shared, HO §7.1) finds
+# in root's keyring after a typed unlock. Ordered like flint-unlock-sync.
+[Unit]
+Description=W0.3 keyring probe (test only)
+After=local-fs.target
+DefaultDependencies=yes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/hx/keyring-probe.sh
+KeyringMode=shared
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

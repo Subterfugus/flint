@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Control a W0.3 VM started by hvm.sh. Wraps tools/vm-ctl.py (same verbs:
+screenshot, quit, status, key, type, run, wait-agent) and adds:
+
+  hctl.py NAME pull                 QMP device_del of the stick (a real pull)
+  hctl.py NAME throttle PROFILE|off change the stick's speed on the fly
+  hctl.py NAME qmp CMD [JSON-ARGS]  any QMP command
+  hctl.py NAME unlock [PW] [WAIT]   wait WAIT s, type the password + Enter,
+                                    repeat until the agent answers (max 6x)
+  hctl.py NAME killwhen SPEC        watch NAME.trace and QMP-quit on the first
+                                    write matching SPEC = "LO-HI" (byte offsets
+                                    on the stick); prints the matching line
+"""
+import importlib.util, json, os, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FLINT = os.environ.get("FLINT", os.path.expanduser("~/flint-exp-handover"))
+EXP = os.environ.get("EXP", os.path.join(FLINT, "out", "exp"))
+spec = importlib.util.spec_from_file_location("vmctl", os.path.join(FLINT, "tools", "vm-ctl.py"))
+vmctl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vmctl)
+vmctl.VMDIR = os.path.join(EXP, "vm")
+
+SPEED = {"good-usb3": (150000000, 60000000), "cheap-usb3": (80000000, 15000000),
+         "usb2": (35000000, 20000000), "cheap-usb2": (25000000, 6000000), "off": (0, 0)}
+
+
+def main(argv):
+    name, verb, args = argv[0], argv[1], argv[2:]
+    vmctl.MODES = (name,)
+    if verb == "pull":
+        vmctl.qmp(name, "device_del", {"id": "stick-dev"})
+        return 0
+    if verb == "throttle":
+        r, w = SPEED[args[0]]
+        vmctl.qmp(name, "block_set_io_throttle", {"device": "stick", "bps": 0, "bps_rd": r, "bps_wr": w,
+                                                   "iops": 0, "iops_rd": 0, "iops_wr": 0})
+        return 0
+    if verb == "qmp":
+        print(json.dumps(vmctl.qmp(name, args[0], json.loads(args[1]) if len(args) > 1 else None)))
+        return 0
+    if verb == "unlock":
+        pw = args[0] if args else os.environ.get("PW", "Flint-hand0ver")
+        wait = float(args[1]) if len(args) > 1 else 15
+        t0 = time.monotonic()
+        for attempt in range(1, 7):
+            time.sleep(wait)
+            with vmctl.QMP(name) as q:
+                vmctl.type_text(q, pw)
+                vmctl.press(q, "ret")
+            try:
+                el = vmctl.agent_wait(name, 45)
+                print(f"unlocked after {attempt} typed attempt(s), {time.monotonic() - t0:.0f} s")
+                return 0
+            except vmctl.VMError as e:
+                print(f"attempt {attempt}: no agent yet ({e})", file=sys.stderr)
+                wait = 5
+        return 1
+    if verb == "killwhen":
+        lo, hi = (int(x) for x in args[0].split("-"))
+        path = os.path.join(vmctl.VMDIR, f"{name}.trace")
+        with open(path) as f:
+            f.seek(0, 2)
+            while True:
+                line = f.readline()
+                if not line:
+                    time.sleep(0.002)
+                    continue
+                # blk_co_pwritev blk 0x.. bs 0x.. offset 12345 bytes 4096 flags 0x0
+                parts = line.split()
+                try:
+                    off = int(parts[parts.index("offset") + 1]); n = int(parts[parts.index("bytes") + 1])
+                except (ValueError, IndexError):
+                    continue
+                if off < hi and off + n > lo:
+                    try:
+                        vmctl.qmp(name, "quit")
+                    except vmctl.VMError:
+                        pass
+                    print(f"killed on write offset={off} bytes={n}: {line.strip()}")
+                    return 0
+    return vmctl.main([name, verb] + args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except vmctl.VMError as e:
+        print(f"hctl: {e}", file=sys.stderr)
+        sys.exit(1)

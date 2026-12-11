@@ -1,0 +1,2 @@
+# password-and-unlock.md §6 (/usr/lib/flint/luks-params)
+FLINT_PBKDF_ARGS="--pbkdf argon2id --pbkdf-memory 524288 --pbkdf-parallel 4 --pbkdf-force-iterations 4"
