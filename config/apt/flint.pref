@@ -12,3 +12,47 @@ Pin-Priority: -1
 Package: initramfs-tools initramfs-tools-core cryptsetup-initramfs
 Pin: release *
 Pin-Priority: -1
+
+# --- Apps Flint deliberately leaves out (SPEC.md "Apps") ----------------------
+# Debian's KDE packages "recommend" these, so apt would otherwise pull them in,
+# both now and whenever a later update adds a new recommendation.
+
+# Brave is Flint's browser. A second browser would only confuse.
+#   firefox-esr:  recommended (via webext-plasma-browser-integration).
+#   konqueror:    KDE's old browser/file manager, recommended by kde-baseapps.
+#   webext-plasma-browser-integration: a Firefox add-on. With Firefox blocked,
+#                 apt would install Chromium instead to satisfy it.
+Package: firefox-esr konqueror webext-plasma-browser-integration
+Pin: release *
+Pin-Priority: -1
+
+# Plasma's "Welcome" app. Flint has its own setup wizard (milestone 4).
+Package: plasma-welcome
+Pin: release *
+Pin-Priority: -1
+
+# Firmware updates through the app store. fwupd would offer to update the
+# *host PC's* firmware (BIOS/UEFI, SSD), and Flint never touches the host
+# (SPEC.md "Host disks: hands off").
+Package: fwupd plasma-discover-backend-fwupd
+Pin: release *
+Pin-Priority: -1
+
+# Disk-health monitor: it watches the host PC's internal drives and would pop
+# up warnings about a computer that isn't the user's to worry about.
+Package: plasma-disks
+Pin: release *
+Pin-Priority: -1
+
+# The "fonts-noto" bundle also pulls in every extra weight of every font
+# (~620 MB). Flint installs the parts that cover every script and emoji
+# directly (config/packages/50-apps.list).
+Package: fonts-noto
+Pin: release *
+Pin-Priority: -1
+
+# Snap apps. Discover offers to add this second app format; Flathub already
+# covers the same ground, and two app formats would only confuse.
+Package: plasma-discover-backend-snap snapd
+Pin: release *
+Pin-Priority: -1

@@ -1,0 +1,23 @@
+# Apps installed from their makers' own apt repos (config/apt/sources/), by
+# hooks/bootstrap/vendor-apps.sh. These stay configured on the finished stick,
+# so the normal "Update" button keeps them current.
+
+# Web browser (Brave's repo). Also pulls in brave-keyring, which keeps Brave's
+# signing key up to date.
+brave-browser
+
+# Messaging (Signal's and Element's repos).
+signal-desktop
+element-desktop
+# Keeps Element's signing key up to date.
+element-io-archive-keyring
+
+# Proton VPN, the app Proton documents for Debian: "proton-vpn-gnome-desktop"
+# (despite the name it's just the app + its background service; it works on KDE).
+proton-vpn-gnome-desktop
+# Proton's own repo-setup package: keeps Proton's signing key and source file
+# up to date (their current key expires in 2027).
+protonvpn-stable-release
+# From Debian: lets the Proton VPN app show its icon in the system tray.
+gir1.2-ayatanaappindicator3-0.1
+libayatana-appindicator3-1

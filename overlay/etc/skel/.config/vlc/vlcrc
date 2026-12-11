@@ -1,0 +1,9 @@
+# Flint (SPEC.md "Apps"): VLC's first-start "Privacy and Network Access Policy"
+# question, answered the private way: VLC does not look up cover art or track
+# details on the Internet. Users can change it in Tools > Preferences.
+# VLC fills in the rest of this file the first time preferences are saved.
+[qt]
+qt-privacy-ask=0
+
+[core]
+metadata-network-access=0

@@ -1,0 +1,10 @@
+# Element (Matrix chat) desktop app. Element documents this repo as a one-line
+# ".list" entry (https://element.io/download, Linux tab):
+#   deb [signed-by=/usr/share/keyrings/element-io-archive-keyring.gpg] https://packages.element.io/debian/ default main
+# This is the same entry in the newer deb822 format. Element uses the suite
+# name "default" for every Debian and Ubuntu release. Key: config/apt/keys/README.
+Types: deb
+URIs: https://packages.element.io/debian/
+Suites: default
+Components: main
+Signed-By: /usr/share/keyrings/element-io-archive-keyring.gpg

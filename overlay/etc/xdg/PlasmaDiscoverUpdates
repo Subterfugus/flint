@@ -1,0 +1,7 @@
+# Discover's update notifier (SPEC.md "Updates"). These are Discover's own
+# defaults, written down so they're on record and survive a future default change:
+#   - look for updates and show "Updates available" once a day (in seconds)
+#   - never install anything by itself; the user clicks "Update"
+[Global]
+RequiredNotificationInterval=86400
+UseUnattendedUpdates=false

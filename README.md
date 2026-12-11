@@ -18,7 +18,8 @@ sudo ./build.sh
 ```
 
 This produces `out/flint-<date>.img` (raw disk image) and `out/flint-<date>.img.zst`
-(compressed). The first build downloads ~1.5 GB of packages and takes 30–40 min;
+(compressed). The first build downloads ~2.6 GB of packages and takes 30–40 min on an HDD
+(~10 min on a fast SSD);
 later builds reuse the downloads in `out/cache/apt/`. Add `SKIP_COMPRESS=1`
 (`sudo SKIP_COMPRESS=1 ./build.sh`) to skip the `.zst` when you only want to
 test in a VM.

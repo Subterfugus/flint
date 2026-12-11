@@ -1,0 +1,9 @@
+# Opens the user's KDE Wallet at login without asking (see
+# /usr/libexec/flint/kwallet-unlock for why).
+[Desktop Entry]
+Type=Application
+Name=Flint wallet unlock
+Exec=/usr/libexec/flint/kwallet-unlock
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=0

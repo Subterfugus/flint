@@ -167,24 +167,95 @@ KDE Plasma 6 (as shipped in trixie), preconfigured system-wide:
 
 | Need | App | Source |
 |---|---|---|
-| Web | Brave | Brave's apt repo |
+| Web (default browser) | Brave | Brave's apt repo |
 | Files | Dolphin | Debian |
-| Office | LibreOffice (+ language packs for the top ~15 languages) | Debian |
+| Office | LibreOffice Writer, Calc, Impress, Draw, Math (+ menus and spell checking in the top ~15 languages) | Debian |
 | Video | VLC | Debian |
 | Music | Elisa | Debian |
 | Photos | Gwenview (view + basic edits), KolourPaint | Debian |
 | Messaging | Signal Desktop | Signal's apt repo |
 | Messaging | Element | Element's apt repo |
-| Email | Proton Mail | Flathub (official) |
-| Passwords | Proton Pass | Flathub (official) |
+| Email | Proton Mail | Proton's official `.deb` |
+| Passwords | Proton Pass | Proton's official `.deb` |
 | VPN | Proton VPN (separate app, not in the network panel) | Proton's apt repo |
 | App store | Discover (apt + Flathub backends) | Debian |
+| Everyday tools | Ark (zip/7z/rar), Okular (PDF), KWrite (text), Spectacle (screenshots), KCalc | Debian |
+| Printing, scanning | CUPS + KDE printer settings (driverless, Gutenprint, HP), Skanlite | Debian |
+| Bluetooth | BlueZ + KDE Bluetooth settings | Debian |
 | Backup | Back up Flint | ours |
 | Setup | Flint Welcome | ours |
 
-**Brave policy** (`/etc/brave/policies/managed/`): Rewards, Wallet, Brave VPN
-upsell, Leo AI, P3A and usage pings off. Shields stay on by default. Tor windows
-are left as Brave ships them.
+Where things live: Debian apps in `config/packages/50-apps.list`; the makers'
+own repos in `config/apt/sources/` with their signing keys in
+`config/apt/keys/` (fingerprints and origins in its `README`); those apps in
+`config/apps/vendor.list`, installed by `hooks/bootstrap/vendor-apps.sh`.
+The vendor repos stay configured on the stick, so the Update button covers them.
+Brave, Element and Proton also install their own small keyring package, so a
+rotated signing key arrives as a normal update.
+
+**Proton Mail and Pass are not Flatpaks.** The plan was Flathub, but only if
+Proton publishes them there itself. On 2026-12-10 Flathub's `me.proton.Mail`
+and `me.proton.Pass` were packaged by volunteers and not verified, so Flint
+installs Proton's own `.deb` downloads instead (newest Stable release, SHA-512
+checked against Proton's `version.json`). Proton has no apt repo for them, so
+**the Update button doesn't cover these two**; the apps announce new versions
+themselves. Switch to Flathub if Proton ever verifies them there.
+
+**Left out on purpose** (blocked in `config/apt/flint.pref`, so later updates
+can't bring them back either): Firefox and Konqueror (one browser is enough;
+the Firefox add-on `webext-plasma-browser-integration` too, since it would
+pull in Chromium), Plasma Welcome (Flint has its own wizard), fwupd and its
+Discover backend (it would offer to flash the *host PC's* firmware),
+`plasma-disks` (it would warn about the host's internal drives), Snap support
+(Flathub covers the same ground), and the
+`fonts-noto` bundle's ~620 MB of extra font weights (the parts that cover every
+script plus colour emoji are installed directly). No developer, partition or
+disk tools.
+
+**Saved app logins (KDE Wallet).** Brave, Element, Signal and the Proton apps
+keep their logins in KWallet, which is normally unlocked by the login password.
+Flint auto-logs in, so a login helper (`/usr/libexec/flint/kwallet-unlock`,
+started from `/etc/xdg/autostart/`) opens the wallet with an empty wallet
+password, the same way `pam_kwallet` does. The stick's encryption is what
+protects it; without this, each app would pop up wallet dialogs. Proton VPN's
+packages drag in gnome-keyring too; it's kept from starting at login and from
+answering the standard password-store service, so KDE Wallet is the only one
+(`hooks/60-apps.sh`). (Milestone 4 should keep this in mind when it creates
+the real user.)
+
+**Proton VPN split tunneling is off.** Proton VPN's package includes a
+background service for per-app split tunneling that has to compile a kernel
+program using the kernel's build headers, which Flint doesn't ship (no developer
+tools). A systemd drop-in
+(`/etc/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf`)
+skips it when the headers are missing, so it doesn't crash and show as a failed
+service at every boot. The service only does split tunneling (per its code);
+a real VPN connection hasn't been tested yet (it needs a Proton account).
+
+**Default apps** (`/etc/xdg/mimeapps.list`): Brave for web links and pages,
+Okular for PDFs. Users can change them in Settings.
+
+**Brave policy** (`/etc/brave/policies/managed/flint.json`, explained in
+`/etc/brave/policies/README.flint`): Rewards, Wallet, Brave VPN, Leo AI, P3A,
+the usage ping, Web Discovery and crash/diagnostic reports off. Shields stay on
+by default. Tor windows are left as Brave ships them (no policy touches Tor).
+
+**First-start questions, answered in advance**, so each app opens straight to
+its window (users can change every one of these in the app's settings):
+- Brave: no "Welcome / set Brave as default browser" pages (Brave already is
+  the default); the first window is the new-tab page. Done with Chromium's
+  own "first run already happened" marker, an empty file
+  `/etc/skel/.config/BraveSoftware/Brave-Browser/First Run`.
+- LibreOffice: no "Welcome to LibreOffice / What's New" dialog, no Tip of the
+  Day, no "Get involved"/"Donate" bars
+  (`/usr/lib/libreoffice/share/registry/flint.xcd`).
+- VLC: its "Privacy and Network Access Policy" question is answered the private
+  way: no looking up cover art or track details online
+  (`/etc/skel/.config/vlc/vlcrc`).
+
+The Brave and VLC answers live in `/etc/skel` because neither app has a
+system-wide place for them, so they reach only accounts created after the
+build copies them in: the dev user and Milestone 4's real user both are.
 
 ## Privacy defaults (invisible)
 
@@ -231,7 +302,11 @@ What protects the data:
 
 - Discover's notifier checks daily and shows "Updates available" with one
   "Update" button covering Debian packages, vendor repos and Flatpaks.
-- No automatic installs. The user clicks.
+  (Exception: Proton Mail and Proton Pass, see [Apps](#apps).)
+- No automatic installs. The user clicks, and that click is enough: no
+  password prompt for updating what's already installed (a polkit rule in
+  `hooks/60-apps.sh`, matching what Debian already allows for full upgrades).
+  Installing or removing Debian packages still asks for the password.
 - Kernel updates go through Debian's normal flow (`update-grub`, dracut) with
   the removable-only/no-NVRAM settings above.
 - Nice-to-have, invisible: a btrfs snapshot of `@` before each update, so a broken
@@ -263,8 +338,10 @@ The image is a compressed raw disk image (`flint-<version>.img.zst`).
 
 `mmdebstrap` + a Bash build script, run as root on a Debian/Ubuntu build host:
 
-1. `mmdebstrap` builds a trixie rootfs with all packages, including vendor
-   repos (Brave, Signal, Element, Proton VPN) and Flatpaks.
+1. `mmdebstrap` builds a trixie rootfs with all packages. A customize hook
+   (`hooks/bootstrap/vendor-apps.sh`) then adds the vendor repos (Brave,
+   Signal, Element, Proton VPN) and their apps, plus Proton's Mail and Pass
+   `.deb`s, before the apt cache is saved.
 2. Our config files are copied in from `overlay/`, then `hooks/*.sh` run in the
    chroot (theme, Plasma defaults, policies, users, services). Downloaded
    packages are kept in `out/cache/apt/`, so rebuilds don't download them again.
@@ -290,7 +367,7 @@ SPEC.md
 build.sh                 # one command → out/flint-*.img.zst
 config/                  # package lists, repo keys, debconf preseeds
 overlay/                 # files copied verbatim into the rootfs
-hooks/                   # numbered chroot scripts
+hooks/                   # numbered chroot scripts (hooks/bootstrap/: run during mmdebstrap)
 src/flint-welcome/       # setup wizard (Python + PySide6/QML)
 src/flint-unplugd/       # pull-to-shutdown daemon (C)
 src/flint-backup/        # Back up Flint app
@@ -321,6 +398,7 @@ out/                     # build output (git-ignored)
 
 - Exact Flint colour palette and wallpaper art (do mockups in milestone 2).
 - Whether Quad9 DoT `opportunistic` behaves well on real captive portals.
-- Whether every Proton app is officially on Flathub when we build (otherwise
-  fall back to Proton's `.deb` downloads, which update less smoothly).
+- Proton Mail and Pass come from Proton's `.deb`s (not verified on Flathub as
+  of 2026-12-10), so the Update button doesn't cover them. Recheck Flathub
+  verification now and then, or give Flint a small updater for the two.
 - Where to keep the built image (likely >4 GB) if GitHub's 2 GB release-file limit gets in the way.
