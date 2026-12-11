@@ -9,13 +9,15 @@
 #   --speed2 PROFILE    throttle the second stick
 #   --mode uefi|uefi-sb|bios   firmware (default uefi)
 #   --memory MB         default 2560
+#   --log2 FILE         record every write and flush to the second stick, with data, in
+#                       dm-log-writes format (QEMU blklogwrites), for replay.py
 #   --trace             log every write request on the stick to $EXP/vm/NAME.trace
 #   --order 1|2         which stick the firmware tries first (default 1)
 # Sockets: $EXP/vm/NAME.qmp and NAME.agent; control with ./hctl.py NAME ...
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 NAME=$1; shift
-STICK="" STICK2="" SPEEDP="" SPEED2="" MODE=uefi MEM=2560 TRACE=0 ORDER=1
+STICK="" STICK2="" SPEEDP="" SPEED2="" MODE=uefi MEM=2560 TRACE=0 ORDER=1 LOG2=""
 while [ $# -gt 0 ]; do
     case $1 in
         --stick) STICK=$2; shift ;;
@@ -24,6 +26,7 @@ while [ $# -gt 0 ]; do
         --speed2) SPEED2=$2; shift ;;
         --mode) MODE=$2; shift ;;
         --memory) MEM=$2; shift ;;
+        --log2) LOG2=$2; shift ;;
         --trace) TRACE=1 ;;
         --order) ORDER=$2; shift ;;
         *) die "unknown option $1" ;;
@@ -57,7 +60,12 @@ A+=(-drive "if=none,id=stick,file=$STICK,format=$(fmt "$STICK"),discard=unmap,ca
     -device "usb-storage,bus=xhci.0,drive=stick,id=stick-dev,removable=on,bootindex=$b1,serial=HXSTICK1")
 if [ -n "$STICK2" ]; then
     thr2=""; [ -n "$SPEED2" ] && thr2=$(thropts "$SPEED2")
-    A+=(-drive "if=none,id=stick2,file=$STICK2,format=$(fmt "$STICK2"),discard=unmap$thr2"
+    if [ -n "$LOG2" ]; then
+        A+=(-drive "if=none,id=stick2,driver=blklogwrites,file.driver=raw,file.file.driver=file,file.file.filename=$STICK2,log.driver=file,log.filename=$LOG2,log-sector-size=512")
+    else
+        A+=(-drive "if=none,id=stick2,file=$STICK2,format=$(fmt "$STICK2"),discard=unmap$thr2")
+    fi
+    A+=(
         -device "usb-storage,bus=xhci.0,drive=stick2,id=stick2-dev,removable=on,bootindex=$b2,serial=HXSTICK2")
 fi
 rm -f "$VMD/$NAME.agent" "$VMD/$NAME.qmp"
