@@ -1,0 +1,70 @@
+#!/bin/sh
+# =============================================================================
+#  /usr/lib/flint/rename-apps: gives a few apps the names a Windows user would
+#  look for, in the Start menu, the taskbar and search (from flint-desktop).
+#
+#      Discover           -> App Store
+#      Dolphin            -> Files
+#      System Settings    -> Settings        (+ shortcut Win+I)
+#      System Monitor     -> Task Manager    (+ shortcut Ctrl+Shift+Esc)
+#
+#  How: the apps' own .desktop files (in /usr/share/applications) are left
+#  untouched. A renamed copy of each goes into /usr/share/flint/xdg/applications,
+#  which Plasma searches first (see /etc/xdg/plasma-workspace/env/flint-desktop.sh).
+#  The old name stays searchable (typing "dolphin" still finds Files).
+#
+#  dpkg runs this again whenever any package changes /usr/share/applications
+#  (a "trigger", see packages/flint-desktop/triggers), so the copies follow
+#  app updates, and an app that gets uninstalled loses its copy too.
+#  Apps that aren't installed are skipped.
+# =============================================================================
+set -eu
+
+SRC=/usr/share/applications
+DST=/usr/share/flint/xdg/applications
+
+# desktop file | new name | extra line for the [Desktop Entry] section
+TABLE='
+org.kde.discover.desktop|App Store|
+org.kde.dolphin.desktop|Files|
+systemsettings.desktop|Settings|X-KDE-Shortcuts=Meta+I
+org.kde.plasma-systemmonitor.desktop|Task Manager|X-KDE-Shortcuts=Ctrl+Shift+Esc
+'
+
+mkdir -p "$DST"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+echo "$TABLE" | while IFS='|' read -r id name extra; do
+    [ -n "$id" ] || continue
+    [ -f "$SRC/$id" ] || continue
+    # In the [Desktop Entry] section only (not in the app's extra actions):
+    #  - Name= becomes the new name; translated names (Name[de]=...) are dropped
+    #    so the new name shows in every language
+    #  - the old name is added to Keywords= so search still finds it
+    #  - the extra line (a shortcut) replaces any existing one
+    old=$(sed -n 's/^Name=//p' "$SRC/$id" | head -n1)
+    awk -v name="$name" -v old="$old" -v extra="$extra" '
+        BEGIN { ekey = extra; sub(/=.*/, "", ekey) }
+        /^\[/ {
+            if (main && !kw) print "Keywords=" old ";"
+            main = ($0 == "[Desktop Entry]"); kw = 0
+            print
+            if (main && extra != "") print extra
+            next
+        }
+        main && /^Name=/     { print "Name=" name; next }
+        main && /^Name\[/    { next }
+        main && ekey != "" && index($0, ekey "=") == 1 { next }
+        main && /^Keywords=/ { kw = 1; print "Keywords=" old ";" substr($0, 10); next }
+        { print }
+        END { if (main && !kw) print "Keywords=" old ";" }
+    ' "$SRC/$id" > "$tmp/$id"
+    install -m 0644 "$tmp/$id" "$DST/$id"
+done
+
+# Remove copies whose app is gone.
+for f in "$DST"/*.desktop; do
+    [ -e "$f" ] || continue
+    [ -f "$SRC/$(basename "$f")" ] || rm -f "$f"
+done

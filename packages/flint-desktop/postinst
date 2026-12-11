@@ -1,0 +1,13 @@
+#!/bin/sh
+# flint-desktop: runs after install/upgrade, and when an app's .desktop file
+# changes (the trigger in packages/flint-desktop/triggers).
+set -e
+
+case "$1" in
+    configure|triggered)
+        # App Store, Files, Settings, Task Manager (see the script).
+        /usr/lib/flint/rename-apps
+        ;;
+esac
+
+exit 0

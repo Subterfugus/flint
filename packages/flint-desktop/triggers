@@ -1,0 +1,3 @@
+# Run postinst ("triggered") whenever a package adds, changes or removes an
+# app's .desktop file, so the renamed copies follow (see /usr/lib/flint/rename-apps).
+interest-noawait /usr/share/applications

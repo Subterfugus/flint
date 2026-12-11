@@ -1,0 +1,60 @@
+#!/bin/sh
+# =============================================================================
+#  /usr/lib/flint/user-setup: per-user defaults that KDE can't take from
+#  /etc/xdg (from the flint-desktop package).
+#
+#  Almost all of Flint's desktop defaults are system-wide files in /etc/xdg,
+#  which KDE reads for anything a user hasn't changed. Global keyboard
+#  shortcuts are the exception: KDE only reads them from the user's own
+#  ~/.config/kglobalshortcutsrc. So this script writes Flint's
+#  Windows-style shortcuts there.
+#
+#  It runs at the start of every Plasma session (from
+#  /etc/xdg/plasma-workspace/env/flint-desktop.sh), before the shortcut
+#  service starts, but each step runs only once per user: the number of the
+#  last step done is kept in ~/.local/state/flint/user-setup. A later package
+#  version can add a step 2, 3... and existing users get just the new steps.
+#  Users' own later changes are never overwritten.
+# =============================================================================
+set -eu
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/flint"
+STAMP="$STATE_DIR/user-setup"
+done_step=$(cat "$STAMP" 2>/dev/null || echo 0)
+case "$done_step" in ''|*[!0-9]*) done_step=0 ;; esac
+
+command -v kwriteconfig6 >/dev/null 2>&1 || exit 0
+
+# kglobalshortcutsrc lines look like:   Action=current keys,default keys,name
+# Several keys for one action are separated by a tab.
+TAB=$(printf '\t')
+shortcut() {   # shortcut COMPONENT ACTION "CURRENT" "DEFAULT" "NAME"
+    kwriteconfig6 --file kglobalshortcutsrc --group "$1" --key "$2" "$3,$4,$5"
+}
+launch() {     # launch APP.desktop "KEYS": keys that start an app
+    kwriteconfig6 --file kglobalshortcutsrc --group services --group "$1" --key _launch "$2"
+}
+
+# ---- Step 1: Windows-style keyboard shortcuts ----------------------------------
+# Already Plasma's defaults, so not set here: Win opens Start, Alt+Tab,
+# Win+E Files, Win+L lock, Win+D show desktop, Win+Left/Right snap a window,
+# Win+V clipboard, Win+. emoji, Win+P displays, Win+Shift+S screenshot of an area,
+# Print Screen, Win+1..9 open the taskbar's apps, Alt+F4 close.
+# Win+I (Settings) and Ctrl+Shift+Esc (Task Manager) come with the renamed
+# apps (see /usr/lib/flint/rename-apps).
+if [ "$done_step" -lt 1 ]; then
+    # Win+Tab: see all open windows (Plasma's Overview), like Windows' Task View.
+    shortcut kwin "Walk Through Windows" "Alt+Tab" "Alt+Tab${TAB}Meta+Tab" "Walk Through Windows"
+    shortcut kwin "Overview" "Meta+W${TAB}Meta+Tab" "Meta+W" "Toggle Overview"
+    # Win+Up maximises, Win+Down minimises (Plasma's default: tile to top/bottom).
+    shortcut kwin "Window Quick Tile Top" "none" "Meta+Up" "Quick Tile Window to the Top"
+    shortcut kwin "Window Quick Tile Bottom" "none" "Meta+Down" "Quick Tile Window to the Bottom"
+    shortcut kwin "Window Maximize" "Meta+Up${TAB}Meta+PgUp" "Meta+PgUp" "Maximize Window"
+    shortcut kwin "Window Minimize" "Meta+Down${TAB}Meta+PgDown" "Meta+PgDown" "Minimize Window"
+    # Win+R opens the search/run box (KRunner), like Windows' Run dialog.
+    launch org.kde.krunner.desktop "Alt+Space${TAB}Alt+F2${TAB}Search${TAB}Meta+R"
+    done_step=1
+fi
+
+mkdir -p "$STATE_DIR"
+echo "$done_step" > "$STAMP"

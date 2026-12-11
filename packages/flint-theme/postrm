@@ -1,0 +1,18 @@
+#!/bin/sh
+# flint-theme: runs after the package is removed.
+set -e
+
+case "$1" in
+    remove|purge)
+        # Hand the boot splash back to Debian's default. (The initramfs keeps
+        # the old copy until the next kernel update or "dracut --force".)
+        if command -v plymouth-set-default-theme >/dev/null 2>&1 \
+           && [ "$(plymouth-set-default-theme 2>/dev/null || true)" = flint ]; then
+            plymouth-set-default-theme --reset || true
+        fi
+        rm -f /var/lib/flint/boot-splash.sha256
+        rmdir /var/lib/flint 2>/dev/null || true
+        ;;
+esac
+
+exit 0

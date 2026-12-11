@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Flint"
+            }
+        ],
+        "Category": "",
+        "Description": "Flint Light: warm charcoal with an ember accent, laid out like Windows 11",
+        "Id": "org.flint.light.desktop",
+        "License": "GPL-2.0-or-later",
+        "Name": "Flint Light",
+        "Version": "1.0",
+        "Website": ""
+    },
+    "X-Plasma-APIVersion": "2"
+}

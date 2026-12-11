@@ -1,0 +1,13 @@
+#!/bin/sh
+# flint-theme: runs after the package is installed or upgraded.
+set -e
+
+case "$1" in
+    configure)
+        # Make the Flint boot splash active (and rebuild the initramfs if
+        # the splash changed).
+        /usr/lib/flint/update-boot-splash
+        ;;
+esac
+
+exit 0

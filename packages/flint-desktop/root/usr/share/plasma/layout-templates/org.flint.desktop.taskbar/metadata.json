@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/LayoutTemplate",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Flint"
+            }
+        ],
+        "Description": "Taskbar like Windows 11: Start and apps in the middle, tray and clock on the right",
+        "Id": "org.flint.desktop.taskbar",
+        "License": "GPL-2.0-or-later",
+        "Name": "Flint Taskbar",
+        "Version": "1.0"
+    },
+    "X-Plasma-ContainmentCategories": [
+        "panel"
+    ],
+    "X-Plasma-Shell": "org.kde.plasma.desktop"
+}

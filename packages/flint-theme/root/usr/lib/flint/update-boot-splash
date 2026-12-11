@@ -1,0 +1,44 @@
+#!/bin/sh
+# Makes the Flint boot splash the active Plymouth theme, and rebuilds the
+# initramfs (the small startup system that shows the splash and asks for the
+# disk password) when the splash has changed. Run by flint-theme's postinst.
+#
+# Rebuilding the initramfs takes a minute or two, so it only happens when the
+# splash files really changed: a fingerprint of them is kept in
+# /var/lib/flint/boot-splash.sha256.
+set -eu
+
+THEME=flint
+STAMP=/var/lib/flint/boot-splash.sha256
+
+if ! command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    echo "flint-theme: Plymouth isn't installed; boot splash not set" >&2
+    exit 0
+fi
+
+if [ "$(plymouth-set-default-theme 2>/dev/null || true)" != "$THEME" ]; then
+    plymouth-set-default-theme "$THEME"
+fi
+
+# Fingerprint of everything that ends up in the initramfs for the splash.
+new=$( (cd /usr/share/plymouth/themes/$THEME && find . -type f -print0 | sort -z \
+        | xargs -0 sha256sum; cat /etc/plymouth/plymouthd.conf 2>/dev/null) | sha256sum | cut -d' ' -f1)
+old=$(cat "$STAMP" 2>/dev/null || true)
+[ "$new" = "$old" ] && exit 0
+
+mkdir -p "$(dirname "$STAMP")"
+# While Flint's image is being built (inside a chroot), build.sh rebuilds the
+# initramfs itself afterwards, so don't do it twice.
+if systemd-detect-virt --chroot >/dev/null 2>&1; then
+    echo "$new" > "$STAMP"
+    exit 0
+fi
+
+for kernel in /boot/vmlinuz-*; do
+    [ -e "$kernel" ] || continue
+    kver=${kernel#/boot/vmlinuz-}
+    [ -d "/lib/modules/$kver" ] || continue
+    echo "flint-theme: updating the boot splash for kernel $kver..."
+    dracut --force --kver "$kver" "/boot/initrd.img-$kver"
+done
+echo "$new" > "$STAMP"

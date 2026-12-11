@@ -1,0 +1,14 @@
+#!/bin/sh
+# flint-desktop: runs after the package is removed.
+set -e
+
+case "$1" in
+    remove|purge)
+        # The renamed app copies are made by rename-apps, not shipped in the
+        # package, so dpkg doesn't know to delete them.
+        rm -rf /usr/share/flint/xdg
+        rmdir /usr/share/flint 2>/dev/null || true
+        ;;
+esac
+
+exit 0
