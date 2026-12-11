@@ -1,0 +1,10 @@
+# Flint (package flint-privacy, SPEC.md "Privacy defaults"): the "app has
+# crashed" helper (DrKonqi). Its "always send crash reports automatically"
+# option stays off, and its uploader is switched off as well
+# (hooks/20-services.sh masks drkonqi-sentry-postman), so no crash report
+# ever leaves the stick. The crash window can still appear; it just has
+# nothing to send. (Audit 3, L2.)
+# Source: drkonqi src/settings.kcfg ("Sentry", default false).
+# Check: "kreadconfig6 --file drkonqirc --group DrKonqi --key Sentry" prints false.
+[DrKonqi]
+Sentry=false

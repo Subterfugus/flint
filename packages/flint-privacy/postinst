@@ -1,0 +1,27 @@
+#!/bin/sh
+# flint-privacy: runs after install/upgrade. On a running stick, make the
+# changed settings take effect without a restart. During the image build
+# nothing is running (no /run/systemd/system), so this does nothing then.
+set -e
+
+case "$1" in
+    configure)
+        if [ -d /run/systemd/system ]; then
+            # The LogLevelMax drop-ins in /etc/systemd/system/*.service.d/.
+            systemctl daemon-reload || true
+            # Name lookups, system log, clock: re-read their .conf.d files.
+            systemctl try-reload-or-restart systemd-resolved.service || true
+            systemctl try-restart systemd-journald.service || true
+            systemctl try-restart systemd-timesyncd.service || true
+            # NetworkManager re-reads conf.d on reload; settings for an
+            # already connected network apply from its next connection.
+            systemctl try-reload-or-restart NetworkManager.service || true
+            # Firewall: load the new zone file.
+            if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+                firewall-cmd --reload >/dev/null || true
+            fi
+        fi
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,7 @@
+# Flint (package flint-privacy, SPEC.md "Privacy defaults"): the setting
+# behind System Settings > User Feedback ("Plasma: Disabled"). 0 = send
+# nothing. This is KDE's default too; written down so it stays that way.
+# Source: plasma-workspace kcms/feedback/feedbacksettings.kcfg.
+# Check: "kreadconfig6 --file PlasmaUserFeedback --group Global --key FeedbackLevel" prints 0.
+[Global]
+FeedbackLevel=0

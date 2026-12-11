@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Flint (package flint-privacy, SPEC.md "Privacy defaults"): the firewall.
+
+  Replaces firewalld's own "public" zone (/usr/lib/firewalld/zones/public.xml),
+  which is the zone every network uses unless told otherwise. Outgoing
+  connections are all allowed, and so are replies to them (a web page coming
+  back, a VPN tunnel). Anything a stranger on the network starts is refused,
+  except the two kinds of reply that normal use needs:
+
+    mdns           (UDP 5353 to the multicast address 224.0.0.251 / ff02::fb)
+                   Printers, scanners and Chromecasts answer "who's out
+                   there?" with a multicast message, which the firewall
+                   can't match to the question. Without this opening, network
+                   printers vanish from the print dialog and Brave can't find
+                   a Chromecast. (Audit 4, M5.) Nothing on Flint publishes
+                   anything over mDNS (see hooks/20-services.sh, Avahi), so
+                   this only lets answers in.
+    dhcpv6-client  (UDP 546 from the router's link-local address)
+                   How IPv6 networks hand out addresses. Without it, some
+                   networks' IPv6 doesn't work.
+
+  Left out on purpose: "ssh" (in firewalld's own public zone; Flint has no SSH
+  server), and "ws-discovery-client" (it would let in anything sent from port
+  3702, which is far too wide on a café network; scanners that only use it,
+  not mDNS, are rare).
+
+  Everything else gets "rejected" (firewalld's default: the other side is told
+  no at once, so nothing hangs waiting), and ping is answered.
+
+  Check on a running stick: "firewall-cmd -get-default-zone" prints "public",
+  and "firewall-cmd -list-all" shows "services: dhcpv6-client mdns".
+  (Both commands take two dashes before get/list.)
+-->
+<zone>
+  <short>Public</short>
+  <description>Flint: incoming connections refused; printer, scanner and Chromecast discovery replies and DHCPv6 allowed.</description>
+  <service name="mdns"/>
+  <service name="dhcpv6-client"/>
+  <forward/>
+</zone>
