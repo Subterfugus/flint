@@ -119,6 +119,8 @@ class UDisks:
             if DRIVE not in ifaces:
                 continue
             d = ifaces[DRIVE]
+            if bool(d["Optical"]) or any(str(m).startswith("optical") for m in d["MediaCompatibility"]):
+                continue  # CD/DVD drives: not something to format here
             disk = self.whole_disk(str(path))
             if not disk:
                 continue

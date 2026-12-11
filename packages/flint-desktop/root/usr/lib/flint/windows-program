@@ -20,8 +20,9 @@ search_term() {
     basename -- "$1" | sed -E '
         s/\.(exe|msi|msix|msixbundle|appx|bat|cmd|com|scr)$//I
         s/[-_.+()]+/ /g
-        s/([a-z])([A-Z])/\1 \2/g
-        s/\<(setup|installer|install|x64|x86|x86 64|amd64|arm64|win|win32|win64|windows|64 ?bit|32 ?bit|full|latest|offline|online|web|stub|release|portable|v[0-9]+|[0-9]+)\>//Ig
+        s/([a-z0-9])(Setup|Installer|Install|Full|Standalone|Enterprise|Offline|Online|Portable|Win(32|64)?|x64|x86)/\1 \2/g
+        s/([a-z0-9])(Setup|Installer|Install|Full|Standalone|Enterprise|Offline|Online|Portable|Win(32|64)?|x64|x86)/\1 \2/g
+        s/\<(setup|installer|install|x86 64|x64|x86|amd64|arm64|win|win32|win64|windows|64 ?bit|32 ?bit|full|latest|offline|online|web|stub|release|portable|standalone[0-9]*|enterprise[0-9]*|v?[0-9][0-9a-z]*)\>//Ig
         s/ +/ /g; s/^ //; s/ $//'
 }
 
