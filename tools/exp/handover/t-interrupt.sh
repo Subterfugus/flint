@@ -109,10 +109,17 @@ if [ "$ok" != y ]; then
     "$HCTL" "$N" screenshot "$SHOTS/int-$N-$PT-noboot.png" >/dev/null
     result "$TAG RESTART NOT REACHED (screenshot int-$N-$PT-noboot.png)"
     if [ "$KEEP" = 1 ]; then vm_kill "$N"; mv "$OV" "$EXP/failed-$N-$PT.qcow2"; exit 1; fi
-    # keep only the header and the facts, then delete the disk
-    vm_kill "$N"; nb=$(nbd_attach "$OV" ro)
+    # keep only the header and the facts, then delete the disk. Is it the stick
+    # or the harness? A real activation on the host (password, with cryptsetup's
+    # hotzone recovery, read-write: the disk is deleted afterwards).
+    vm_kill "$N"; nb=$(nbd_attach "$OV")
     sudo cryptsetup luksHeaderBackup --header-backup-file "$EXP/vm/hdr-$N-$PT.img" "${nb}p4"
-    result "$TAG restart failure state: $(sudo python3 "$HX/guest/luks-state.py" "${nb}p4" "$VKD")"
+    sudo chown "$(id -u):$(id -g)" "$EXP/vm/hdr-$N-$PT.img"
+    st=$(sudo python3 "$HX/guest/luks-state.py" "${nb}p4" "$VKD")
+    if ho=$(printf '%s' "$PW" | sudo cryptsetup open --key-file - "${nb}p4" "hxchk-$N" 2>&1); then
+        ho="host: the password OPENS it (recovery ran) => the harness missed the unlock"; sudo cryptsetup close "hxchk-$N"
+    else ho="host: password does NOT open it: $(echo "$ho" | tail -n1) => LOCKED OUT"; fi
+    result "$TAG restart failure state: $st; $ho"
     nbd_detach "$nb"; done_disk "$OV" "$EXP/vm/$N.trace"; exit 1
 fi
 unl=$(( $(date +%s) - t1 ))
