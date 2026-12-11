@@ -47,3 +47,31 @@ stops; consider using: After=plymouth-quit.service",
 ### Loop results
 
 (filled in below as the runs finish)
+
+#### Run 1: natural baseline, no fix (`before-A`, 2026-12-11 12:44–15:45)
+
+Image `flint-DEV-20261211-123049.img`, built from `9ea8150` (the earlier
+W1.8 commits only touch the splash pictures and checks; the SDDM ordering
+was never committed, so this image is the "before"; `fix=0` in every row
+confirms Debian's ordering). 30 boots per mode, two VMs at once, 2560 MB,
+2 vCPUs, host loaded with 12 busy loops (load average 13–15) plus another
+agent's VMs. Each boot checked at 216 s uptime (session ≥ 3 min old).
+Raw rows: `data/before-A.tsv`.
+
+| mode | boots | session ended by itself | SDDM hang ("Session started false") | plymouthd crashed |
+|---|---|---|---|---|
+| uefi-sb | 30 | 0 | 0 | 6 |
+| uefi | 30 | 0 | 0 | 3 |
+| bios | 30 | 0 | 0 | 5 |
+
+- **The logout did not reproduce naturally in 90 boots** (0/90; a 95 %
+  upper bound of about 3 %).
+- **plymouthd crashed in 14 of 90 boots (16 %)**: 12 × SIGSEGV, 2 × SIGABRT,
+  every time *before* `plymouth quit` (between 10 s and 51 s uptime, typically
+  a few seconds after the main system's udev coldplug), so plymouthd was long
+  gone when SDDM started and nothing hung. Debian's coredump settings for
+  Flint (`Storage=none`, `ProcessSizeMax=0`) leave no stack trace.
+- In every boot SDDM's VT jump came 0.37–4.7 s (median ≈ 0.8 s) after
+  `plymouth-quit.service` finished. The failure needs plymouthd to be dying
+  or unresponsive inside that window, which W1.4's failing boot shows
+  (crash 0.14 s into the quit, jump 0.19 s later).
