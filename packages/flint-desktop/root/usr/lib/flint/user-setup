@@ -40,8 +40,6 @@ launch() {     # launch APP.desktop "KEYS": keys that start an app
 # Win+E Files, Win+L lock, Win+D show desktop, Win+Left/Right snap a window,
 # Win+V clipboard, Win+. emoji, Win+P displays, Win+Shift+S screenshot of an area,
 # Print Screen, Win+1..9 open the taskbar's apps, Alt+F4 close.
-# Win+I (Settings) and Ctrl+Shift+Esc (Task Manager) come with the renamed
-# apps (see /usr/lib/flint/rename-apps).
 if [ "$done_step" -lt 1 ]; then
     # Win+Tab: see all open windows (Plasma's Overview), like Windows' Task View.
     shortcut kwin "Walk Through Windows" "Alt+Tab" "Alt+Tab${TAB}Meta+Tab" "Walk Through Windows"
@@ -54,6 +52,17 @@ if [ "$done_step" -lt 1 ]; then
     # Win+R opens the search/run box (KRunner), like Windows' Run dialog.
     launch org.kde.krunner.desktop "Alt+Space${TAB}Alt+F2${TAB}Search${TAB}Meta+R"
     done_step=1
+fi
+
+# ---- Step 2: shortcuts that start apps --------------------------------------------
+# The shortcut service reads an app's default shortcut from Debian's own
+# .desktop file, not from Flint's renamed copies, so these are set here.
+if [ "$done_step" -lt 2 ]; then
+    # Win+I: Settings. (Tools is the "Tools" key some keyboards have.)
+    launch systemsettings.desktop "Meta+I${TAB}Tools"
+    # Ctrl+Shift+Esc: Task Manager. (Win+Esc is Plasma's own default for it.)
+    launch org.kde.plasma-systemmonitor.desktop "Ctrl+Shift+Esc${TAB}Meta+Esc"
+    done_step=2
 fi
 
 mkdir -p "$STATE_DIR"

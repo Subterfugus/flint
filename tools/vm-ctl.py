@@ -90,7 +90,7 @@ def type_text(mode, text):
         else:
             combo = [{"type": "qcode", "data": ch}]
         qmp(mode, "send-key", {"keys": combo, "hold-time": 60})
-        time.sleep(0.14)          # slower than this and a busy guest drops keys
+        time.sleep(0.14)          # any faster and a busy guest drops keys
 
 
 def _abs(x, y):

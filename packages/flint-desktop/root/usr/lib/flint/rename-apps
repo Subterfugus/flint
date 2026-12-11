@@ -5,8 +5,11 @@
 #
 #      Discover           -> App Store
 #      Dolphin            -> Files
-#      System Settings    -> Settings        (+ shortcut Win+I)
-#      System Monitor     -> Task Manager    (+ shortcut Ctrl+Shift+Esc)
+#      System Settings    -> Settings
+#      System Monitor     -> Task Manager
+#
+#  (Their Windows shortcuts, Win+I and Ctrl+Shift+Esc, are set per user by
+#  /usr/lib/flint/user-setup.)
 #
 #  How: the apps' own .desktop files (in /usr/share/applications) are left
 #  untouched. A renamed copy of each goes into /usr/share/flint/xdg/applications,
@@ -23,39 +26,35 @@ set -eu
 SRC=/usr/share/applications
 DST=/usr/share/flint/xdg/applications
 
-# desktop file | new name | extra line for the [Desktop Entry] section
+# desktop file | new name
 TABLE='
-org.kde.discover.desktop|App Store|
-org.kde.dolphin.desktop|Files|
-systemsettings.desktop|Settings|X-KDE-Shortcuts=Tools,Meta+I
-org.kde.plasma-systemmonitor.desktop|Task Manager|X-KDE-Shortcuts=Ctrl+Shift+Esc
+org.kde.discover.desktop|App Store
+org.kde.dolphin.desktop|Files
+systemsettings.desktop|Settings
+org.kde.plasma-systemmonitor.desktop|Task Manager
 '
 
 mkdir -p "$DST"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "$TABLE" | while IFS='|' read -r id name extra; do
+echo "$TABLE" | while IFS='|' read -r id name; do
     [ -n "$id" ] || continue
     [ -f "$SRC/$id" ] || continue
     # In the [Desktop Entry] section only (not in the app's extra actions):
     #  - Name= becomes the new name; translated names (Name[de]=...) are dropped
     #    so the new name shows in every language
     #  - the old name is added to Keywords= so search still finds it
-    #  - the extra line (a shortcut) replaces any existing one
     old=$(sed -n 's/^Name=//p' "$SRC/$id" | head -n1)
-    awk -v name="$name" -v old="$old" -v extra="$extra" '
-        BEGIN { ekey = extra; sub(/=.*/, "", ekey) }
+    awk -v name="$name" -v old="$old" '
         /^\[/ {
             if (main && !kw) print "Keywords=" old ";"
             main = ($0 == "[Desktop Entry]"); kw = 0
             print
-            if (main && extra != "") print extra
             next
         }
         main && /^Name=/     { print "Name=" name; next }
         main && /^Name\[/    { next }
-        main && ekey != "" && index($0, ekey "=") == 1 { next }
         main && /^Keywords=/ { kw = 1; print "Keywords=" old ";" substr($0, 10); next }
         { print }
         END { if (main && !kw) print "Keywords=" old ";" }

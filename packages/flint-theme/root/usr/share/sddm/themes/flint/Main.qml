@@ -25,7 +25,7 @@ Rectangle {
     readonly property color textColor: "#efe8e3"
     readonly property color dimText: "#c9bfb8"
     readonly property color accent: "#f26b3a"
-    readonly property color onAccent: "#1a1210"
+    readonly property color accentInk: "#1a1210"
     readonly property color fieldColor: "#2e2a27"
     readonly property color fieldBorder: "#5a514b"
     readonly property color errorColor: "#ff8f85"
@@ -127,7 +127,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: (root.userRealName || root.userName || "?").charAt(0).toUpperCase()
-                    color: root.onAccent
+                    color: root.accentInk
                     font.family: root.fontFamily
                     font.pixelSize: parent.height * 0.44
                     font.weight: Font.DemiBold
@@ -199,7 +199,7 @@ Rectangle {
                 passwordCharacter: "•"
                 color: root.textColor
                 selectionColor: root.accent
-                selectedTextColor: root.onAccent
+                selectedTextColor: root.accentInk
                 font.family: root.fontFamily
                 font.pixelSize: 17 * u
                 clip: true
@@ -234,7 +234,7 @@ Rectangle {
                     onPaint: {
                         var c = getContext("2d")
                         c.reset()
-                        c.strokeStyle = root.onAccent
+                        c.strokeStyle = root.accentInk
                         c.lineWidth = Math.max(2, width * 0.08)
                         c.lineCap = "round"
                         c.lineJoin = "round"
@@ -304,7 +304,7 @@ Rectangle {
                     Text {
                         anchors.centerIn: parent
                         text: (model.realName || model.name).charAt(0).toUpperCase()
-                        color: root.onAccent
+                        color: root.accentInk
                         font.family: root.fontFamily
                         font.pixelSize: 15 * u
                         font.weight: Font.DemiBold
