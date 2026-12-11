@@ -43,7 +43,8 @@ def main(argv):
         pw = args[0] if args else os.environ.get("PW", "Flint-hand0ver")
         wait = float(args[1]) if len(args) > 1 else 15
         t0 = time.monotonic()
-        for attempt in range(1, 7):
+        tries = int(os.environ.get("HX_TRIES", 6))
+        for attempt in range(1, tries + 1):
             time.sleep(wait)
             shots = os.environ.get("SHOTS", "/mnt/c/Users/Owner/flint/out/screenshots/exp-handover")
             try:
@@ -51,16 +52,27 @@ def main(argv):
             except Exception:
                 pass
             with vmctl.QMP(name) as q:
+                # Under load the guest sometimes misses a key release, leaving
+                # Shift/Ctrl/Alt "held" for the rest of the boot, so every typed
+                # password is wrong (seen live: one press+release of each fixed it).
+                for k in ("shift", "shift_r", "ctrl", "alt"):
+                    vmctl.press(q, k)
                 vmctl.type_text(q, pw)
                 vmctl.press(q, "ret")
             try:
-                el = vmctl.agent_wait(name, 45)
+                el = vmctl.agent_wait(name, 45 if attempt < tries else 150)
                 print(f"unlocked after {attempt} typed attempt(s), {time.monotonic() - t0:.0f} s")
                 return 0
             except vmctl.VMError as e:
                 print(f"attempt {attempt}: no agent yet ({e})", file=sys.stderr)
                 wait = 5
         return 1
+    if verb == "agent":          # is the test agent up within WAIT seconds? (no typing)
+        try:
+            vmctl.agent_wait(name, float(args[0]) if args else 5)
+            return 0
+        except vmctl.VMError:
+            return 1
     if verb == "killwhen":
         rng, _, nth = args[0].partition("#")
         lo, hi = (int(x) for x in rng.split("-"))

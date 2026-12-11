@@ -64,7 +64,7 @@ t1=$(date +%s)
 if ! vm_up "$N" "$OV"; then
     "$HCTL" "$N" screenshot "$SHOTS/int-$N-$PT-noboot.png" >/dev/null
     keep=$EXP/failed-$N-$PT-$(date +%H%M%S).qcow2; vm_kill "$N"; mv "$OV" "$keep"
-    result "$TAG RESTART FAILED (no unlock) screenshot int-$N-$PT-noboot.png, disk kept as $keep"; exit 1
+    result "$TAG RESTART NOT REACHED (no agent; see screenshot int-$N-$PT-noboot.png: prompt or desktop?), disk kept as $keep; finish with t-resume.sh"; exit 1
 fi
 gpush "$N" >/dev/null
 result "$TAG restart: unlocked in $(( $(date +%s) - t1 ))s; $(grun "$N" 'sleep 4; cat /run/hx/keyring.log; python3 /usr/local/lib/hx/luks-summary.py $(blkid -t TYPE=crypto_LUKS -o device); journalctl -b -o short-monotonic --no-pager | grep -E "systemd-cryptsetup\[" | grep -viE "set cipher" | tail -n3 | cut -c1-160' | tr '\n' ' ')"

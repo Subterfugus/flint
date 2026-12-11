@@ -17,6 +17,7 @@ mm() { lsblk -ndo MAJ:MIN "$1" | tr -d ' '; }
 [ "$(mm "$(findmnt -no SOURCE /boot)")" = "$(mm "${DISK}3")" ] && [ "$(mm "$(findmnt -no SOURCE /boot/efi)")" = "$(mm "${DISK}2")" ] \
     && [ "$P4" = "${DISK}4" ] || { say "G1 FAIL layout"; exit 1; }
 say "G1 ok disk=$DISK p4=$P4 map=$MAP"
+command -v sgdisk >/dev/null || { say "FATAL sgdisk not installed (HO §8.4: gdisk)"; exit 3; }
 # G2
 if [ "$PROBE" != none ]; then
     r=$(python3 /usr/local/lib/hx/capacity-probe.py "$PROBE" "$DISK")

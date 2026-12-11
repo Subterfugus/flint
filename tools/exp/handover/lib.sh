@@ -16,6 +16,20 @@ B64
     done
     s+="chmod 0755 /usr/local/lib/hx/*.sh /usr/local/lib/hx/*.py; echo pushed"
     "$HCTL" "$n" run "$s"
+    # HO §8.4 adds gdisk (sgdisk) and keyutils to config/packages; the M2 image
+    # predates that, so install the same trixie packages (downloaded once into
+    # $EXP/debs with `apt-get download gdisk keyutils`).
+    # (sent in 64 KiB base64 pieces: one argument may not exceed 128 KiB)
+    local d c
+    ls "$EXP"/debs/*.deb >/dev/null 2>&1 || return 0
+    "$HCTL" "$n" run 'command -v sgdisk >/dev/null && command -v keyctl >/dev/null' >/dev/null 2>&1 && return 0
+    "$HCTL" "$n" run 'rm -rf /run/hxdeb; mkdir -p /run/hxdeb' >/dev/null
+    for d in "$EXP"/debs/*.deb; do
+        base64 -w0 "$d" | fold -w 65536 | while IFS= read -r c || [ -n "$c" ]; do
+            "$HCTL" "$n" run "printf %s '$c' | base64 -d >> /run/hxdeb/$(basename "$d")" >/dev/null
+        done
+    done
+    "$HCTL" "$n" run 'dpkg -i /run/hxdeb/*.deb >/dev/null 2>&1; rm -rf /run/hxdeb; command -v sgdisk keyctl | tr "\n" " "'
 }
 vm_up() {  # vm_up NAME OVERLAY [hvm options...]: start and unlock by typing
     local n=$1 ov=$2; shift 2

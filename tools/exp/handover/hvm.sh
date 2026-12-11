@@ -43,7 +43,10 @@ if [ -n "$SPEEDP" ]; then
     thr=",throttling.bps-read=$r,throttling.bps-write=$w"
 fi
 b1=0 b2=1; [ "$ORDER" = 2 ] && b1=1 b2=0
-A+=(-drive "if=none,id=stick,file=$STICK,format=$(fmt "$STICK"),discard=unmap,cache=writeback$thr"
+# A dm fake must be opened O_DIRECT: with the host page cache a dropped or
+# aliased write reads back as written, hiding the fake (seen in the first limbo run).
+CACHE=writeback; [ -b "$STICK" ] && CACHE=none
+A+=(-drive "if=none,id=stick,file=$STICK,format=$(fmt "$STICK"),discard=unmap,cache=$CACHE$thr"
     -device "usb-storage,bus=xhci.0,drive=stick,id=stick-dev,removable=on,bootindex=$b1,serial=HXSTICK1")
 if [ -n "$STICK2" ]; then
     A+=(-drive "if=none,id=stick2,file=$STICK2,format=$(fmt "$STICK2"),discard=unmap"
