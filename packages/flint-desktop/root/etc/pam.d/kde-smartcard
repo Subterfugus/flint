@@ -1,0 +1,18 @@
+# /etc/pam.d/kde-smartcard: the lock screen's smartcard sign-in (from the
+# flint-desktop package). Replaces KDE's /usr/lib/pam.d/kde-smartcard.
+#
+# Flint doesn't support smartcard sign-in (SPEC non-goal; sssd, which
+# provides pam_sss, isn't installed). KDE's own file runs the KWallet module after the
+# missing pam_sss.so, which asks for a password; while that question is
+# pending the lock screen thinks a smartcard sign-in is waiting and shows
+# "(or scan your smartcard)" under the password box.
+#
+# Here the missing module is "requisite": PAM stops at once with "module
+# unknown", which tells the lock screen that this way of signing in isn't
+# available, so it shows only the password box. Nothing in this file can
+# ever unlock the screen: every path ends in pam_deny.
+auth     requisite  pam_sss.so allow_missing_name try_cert_auth
+auth     required   pam_deny.so
+account  required   pam_deny.so
+password required   pam_deny.so
+session  required   pam_deny.so

@@ -1,0 +1,18 @@
+# /etc/pam.d/kde-fingerprint: the lock screen's fingerprint sign-in (from the
+# flint-desktop package). Replaces KDE's /usr/lib/pam.d/kde-fingerprint.
+#
+# Flint doesn't support fingerprint readers (SPEC non-goal; fprintd is blocked in
+# config/apt/flint.pref). KDE's own file runs the KWallet module after the
+# missing pam_fprintd.so, which asks for a password; while that question is
+# pending the lock screen thinks a fingerprint sign-in is waiting and shows
+# "(or scan your fingerprint on the reader)" under the password box.
+#
+# Here the missing module is "requisite": PAM stops at once with "module
+# unknown", which tells the lock screen that this way of signing in isn't
+# available, so it shows only the password box. Nothing in this file can
+# ever unlock the screen: every path ends in pam_deny.
+auth     requisite  pam_fprintd.so
+auth     required   pam_deny.so
+account  required   pam_deny.so
+password required   pam_deny.so
+session  required   pam_deny.so
