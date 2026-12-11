@@ -667,7 +667,7 @@ The handover design owns the mechanics (boot entries, initramfs, re-encryption).
 
 1. Runs `boot-keyboard set <layout> <variant>` (writes `/etc/flint/boot-keyboard`, the kmap, `30-flint-keyboard.cfg`, `boot-hints`).
 2. Adds the password slot: `cryptsetup luksAddKey $FLINT_PBKDF_ARGS --key-file <factory key> --new-key-slot N --new-keyfile /proc/self/fd/4 <dev>`, then `config --priority prefer --key-slot N`. Writes `keyslots.json` with `password: N`. That file is non-secret and allowed before re-encryption.
-3. Arms the proof: `/usr/lib/flint/unlock-proof arm --purpose handover --slot N`, which writes `/var/lib/flint/unlock-proof.json` = `{purpose, slot, armed_boot_id, state: "armed"}`.
+3. Arms the proof. *(Reconciled: `flint-setupd` records `phase=proof-pending` in `/var/lib/flint/handover/state` instead; the `unlock-proof` file below is the superseded sketch.)* `/usr/lib/flint/unlock-proof arm --purpose handover --slot N`, which writes `/var/lib/flint/unlock-proof.json` = `{purpose, slot, armed_boot_id, state: "armed"}`.
 4. Rebuilds the initramfs (it must include `91flint-unlock`, and may still contain the public factory key file).
 5. Arranges **one** proof boot whose command line has **no `rd.luks.key=`** and has `flint.proof=handover`, while every later boot falls back to the factory key and setup ("Start setup again") until the proof passes. The §9.6 one-shot mechanism can't *remove* an argument, so the handover chooses how (for example a saved-default entry plus `grub-reboot`). That's its design.
 6. Reboots.
@@ -871,9 +871,9 @@ Design:
 | `/usr/lib/flint/unlock-helper` + D-Bus service, config, polkit policy `org.flint.unlock.manage` | §9.2 |
 | `flint-unlock-initramfs.service` | background initramfs refresh |
 | `/usr/lib/dracut/modules.d/91flint-unlock/` | §4.3, §11.2 |
-| `/etc/grub.d/05_flint_once` | §9.6 (unless the handover provides it) |
+| ~~`/etc/grub.d/05_flint_once`~~ | dropped in reconciliation: `05_flint` in `flint-boot` emits `flint-check` (decisions D3) |
 | `/etc/polkit-1/rules.d/40-flint-accounts.rules` | §9.7 (installed by postinst with `root:polkitd 0750` on the directory, as `hooks/60-apps.sh` does) |
-| `/etc/systemd/sleep.conf.d/flint.conf` | §14.2 |
+| `/etc/systemd/sleep.conf.d/flint.conf` | §14.2; reconciled: shipped by `flint-system` (`clock-power-health.md` §2.2), not here |
 | `/usr/lib/flint/keyslots-changed.d/` | hook directory (§13.3) |
 
 Depends: `cryptsetup`, `keyutils`, `console-setup`, `python3-xkbcommon`, `python3-python-zxcvbn-rs-py`, `grub-common`, `dracut`.
@@ -913,7 +913,7 @@ All tests use `tools/run-vm.sh` on a throwaway overlay. Add to `tools/vm-ctl.py`
 | PW-P1 Indicator | Screenshots at the prompt for each PW-K1 layout, Caps Lock on and off | Layout name and Caps Lock icon visible, not overlapping the mark |
 | PW-P2 Prompt text and hints | Screenshot | "Please enter passphrase for disk Flint:" visible (or not, record it); hint lines visible |
 | PW-P3 Hint languages | Language fr, ru, ja | French and Cyrillic rendered; Japanese falls back to English |
-| PW-G1 One-shot GRUB variable | `grub-editenv … set flint_once=…`; boot twice under each firmware mode | Arguments present once, then gone; grubenv still 1024 bytes |
+| PW-G1 One-time entry (reconciled; run with HO-4) | `grub-reboot flint-check`; boot twice under each firmware mode | `flint-check` used once, then the saved default; grubenv still 1024 bytes |
 | PW-L1 Lock screen | `loginctl lock-session`; unlock; wrong password ×3; suspend (`stop`/`system_wakeup` in QMP) | Locks; about 2 s delay per failure; locked after waking; no Hibernate in the power menu |
 | PW-W1/W2 Wallet | First login; lock and unlock; log out and sign in at SDDM; copy `~/.local/share/kwalletd` elsewhere and try to open it with an empty password | No dialogs; the copy doesn't open without the key file |
 

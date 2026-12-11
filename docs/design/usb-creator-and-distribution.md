@@ -22,7 +22,7 @@
 >    - the cleaner overwrites through the mapper, with this document's fill
 >      file as the fallback if test HO-9 fails, and without discard
 >      (decisions B8);
->    - the state file is `/var/lib/flint/handover/state`.
+>    - the state file is `/var/lib/flint/handover/state` (reconciled).
 > 3. **Decision 7 (per-stick identity)** is narrowed for v1 to new GPT GUIDs
 >    and lookup by PARTUUID (decisions B10). This document's full ID change
 >    in phase A (§7 step 2, done before any user data exists, so a crash only
@@ -407,7 +407,7 @@ of this document); kept for the reasoning and as the fallback for test HO-17.
 
 These slot into the C1 "secure first, then set up the user" redesign in
 `4-unbuilt-design.md`. Each is a resumable, idempotent step recorded in
-`/var/lib/flint/handover.state`.
+`/var/lib/flint/handover/state` (reconciled).
 
 1. **Check the stick (read-only, factory boot, before the wizard):** compare the
    real device size with the image size from `/etc/flint/image-info`. Run the

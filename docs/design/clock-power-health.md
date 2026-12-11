@@ -898,7 +898,7 @@ leaves `/.snapshots/flint-space-reserve` alone (M7).
 ### "Disk layout": replace the bullet list under the table
 
 ```markdown
-- The shipped image is about 10–12 GB (currently 11 GiB, sparse). Partition 4 grows to fill the stick after
+- (Reconciled, decisions D6: the shipped image is about 9.5 GB with a 2 GiB `/boot`.) Partition 4 grows to fill the stick after
   setup (see [First boot](#first-boot-and-encryption-handover)).
 - btrfs mount options: `noatime,compress=zstd:1,commit=10`. Metadata is stored
   twice (`DUP`), so a damaged metadata block can be repaired from its copy.

@@ -226,7 +226,7 @@ Flint doesn't install `fprintd`. libfprint supports many Synaptics, Elan and som
 - **USB 3 in BIOS mode.** On 2012–2015 boards (Intel 7/8 series), USB 3 ports in BIOS mode are often slow or invisible until the OS takes over (BIOS options "xHCI hand-off", "xHCI mode: Smart Auto"). Advice: in BIOS mode, use a USB 2 (black) port.
 - **A 136 MB initramfs on old BIOSes.** GRUB i386-pc reads through the BIOS disk service (INT 13h), which goes through the BIOS's USB emulation and on older boards often runs at only a few MB/s *(estimate, not measured; measure in milestone 6)*. 136 MB of initramfs plus about 10 MB of kernel could mean **30 s to 2 min** of "Loading initial ramdisk". Some firmware also has trouble allocating very large initrds ("out of memory", e.g. [Launchpad #1842320](https://bugs.launchpad.net/bugs/1842320); memory-hole cases in [help-grub, 2015](https://lists.gnu.org/archive/html/help-grub/2015-02/msg00002.html)). **Shrink it** (decision 4): the size almost certainly comes from GPU firmware pulled in by nouveau's (about 62 MB of GSP blobs, [Phoronix](https://www.phoronix.com/news/NVIDIA-Big-GSP-Firmware-Dump)) and amdgpu's firmware lists. With backports firmware adding r570 blobs, it would grow further. Confirm with `lsinitrd /boot/initramfs-* | sort -k5 -n | tail -40`. A smaller initramfs also means:
   - every firmware or kernel update rewrites far less data to the stick (Debian rebuilds all initramfs images when firmware packages change);
-  - the 1 GiB `/boot` can hold two kernel series (stable + backports) with old versions.
+  - the 1 GiB `/boot` can hold two kernel series (stable + backports) with old versions. (Reconciled: `/boot` is 2 GiB, decisions D6.)
 
 ### 4.3 What to tell users when Secure Boot blocks Flint
 

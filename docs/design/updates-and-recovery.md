@@ -616,7 +616,7 @@ one path the firmware boots.
   durable. **Needs a test (UP-14):** use `dm-log-writes` (or a kill loop with the
   QMP `quit` command) during step 5e to check that `BOOTX64.EFI` is always
   either the old or the new file, never missing. If a gap is found, the recovery
-  is the USB Creator's "Repair start-up files" (§9.4). The risk window is
+  is starting from a spare stick and updating (reconciled: "Repair start-up files" is not in v1, decisions N6). The risk window is
   milliseconds, a few times a year.
 - **No NVRAM writes.** The helper never runs a command that writes NVRAM.
   `fbx64.efi` is absent, so shim's fallback never creates a `Boot####` entry on
@@ -1235,8 +1235,7 @@ here.
 > older part of Flint's start-up code. Your files are fine. Start Flint on
 > another computer (or on this one with Secure Boot turned off in its settings),
 > connect to the internet and install updates in Discover. Afterwards Flint
-> starts on this PC again. Or use the Flint USB Creator on Windows and choose
-> "Repair start-up files".
+> starts on this PC again. Or start from your spare Flint stick.
 
 > **Flint doesn't start after an update.** Restart and watch the menu that
 > appears for a few seconds. Choose "Undo the last update". Flint goes back to
@@ -1250,7 +1249,7 @@ here.
 
 | Where | Change |
 |---|---|
-| `build.sh:43` | `IMAGE_SIZE` +1 GiB (12G), or +1 GiB on whatever size the USB Creator design's shrink step computes |
+| `build.sh:43` | (reconciled, decisions D6) image = root of system + 1 GiB, plus the 2 GiB `/boot` |
 | `build.sh:243` | `--new=3:0:+2GiB` |
 | `build.sh:182–183` (fstab) | The lines in §5.4 |
 | After the subvolumes are created (`build.sh:277`) and the rootfs is copied (`:292`) | `rm -rf $MNT/var/cache/apt/archives && btrfs subvolume create $MNT/var/cache/apt/archives && mkdir $MNT/var/cache/apt/archives/partial` |
@@ -1371,7 +1370,7 @@ back and the PC switched on.
 | S19 | Pull during repair itself | dpkg still incomplete; marker still present | Repair runs again (it can be run any number of times) | P-2 again |
 
 The one path with no automatic fix is S13 on a BIOS-only PC. That stick needs
-one start on any UEFI PC, or the USB Creator's "Repair start-up files". Every
+one start on any UEFI PC, or a start from a spare stick (reconciled: decisions N6). Every
 other stage ends with a working Flint at the next start, with no input beyond
 the disk password.
 
@@ -1516,8 +1515,8 @@ covers every possible cut, not a sample.
 
 - **S13.** The BIOS core can be cut mid-write: a 2-second window, a few times a
   year, affecting BIOS-only PCs until one UEFI start.
-- **FAT rename.** The ESP rename window (UP-14). The fallback is the USB
-  Creator's "Repair start-up files".
+- **FAT rename.** The ESP rename window (UP-14). The fallback is starting from a spare
+  stick (reconciled: decisions N6).
 - **Kernel fallback.** Two starts abandoned at the password prompt make Flint
   use the previous kernel until the next kernel update. This is harmless but
   surprising.
