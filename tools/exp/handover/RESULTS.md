@@ -529,9 +529,10 @@ test's 1 GiB file set.
 | Stick | Mode | S2 total, 7.25 GiB | Data pass | First progress line | After 100 % | Shipped root 6.71 GB (projected) |
 |---|---|---|---|---|---|---|
 | good USB 3 (`flash-good`) | checksum | **3.7 min** (222 s) | 200 s, 38.9 MB/s | 17 s | 21 s | 3.2 min |
-| good USB 3 | journal | ITEM2_GJ |
+| good USB 3 | journal | **5.3 min** (316 s) | 298 s, 26.1 MB/s | 1 s | 18 s | 4.6 min |
 | cheap USB 3 (`flash-cheap`) | checksum | **18.6 min** (1114 s) | 1002 s, 7.8 MB/s | 68 s | 112 s | 16.3 min |
 | cheap USB 3 | journal | **35.9 min** (2154 s) | 2056 s, 3.8 MB/s | 3 s | 98 s | **31.2 min** |
+| cheap USB 3 | checksum, `--hotzone-size 16M` | **16.5 min** (990 s) | 922 s, 8.4 MB/s | 2 s | 68 s | 14.4 min |
 | cheap stick, USB 2 port (`flash-cheap-usb2`) | checksum | **41.7 min** (2499 s) | 2293 s, 3.4 MB/s | 182 s | 206 s | 36.4 min |
 | cheap stick, USB 2 port | journal | ITEM2_UJ |
 
@@ -552,7 +553,8 @@ Idle on the same stick before S2: 4 KiB read 11 ms, 4 KiB write + fsync
 | cheap USB 2, checksum | 68 / 2499 s | 372 ms / 4.5 s / **200 s** | 1.2 s / **188 s** / **199 s** | 1.0 / 6.8 / 6.8 s |
 | cheap USB 2, checksum, hotzone 16 MiB (first 25 %) | 130 / 762 s | 206 ms / 3.3 s / 9.8 s | 3.8 s / 8.5 s / 21 s | 216 ms / 2.3 s / 8.6 s |
 | cheap USB 2, checksum, `--use-directio` (first 33 %) | 37 / 997 s | 79 ms / 2.5 s / 3.0 s | 0.2 s / **183 s** / **365 s** | 303 / 566 / 566 ms |
-| cheap USB 3, checksum, hotzone 16 MiB | ITEM2_C16 |
+| cheap USB 3, checksum, hotzone 16 MiB | 507 / 990 s | 234 ms / 778 ms / 4.5 s | 0.46 s / 1.7 s / 6.9 s | 28 ms / 324 ms / 2.6 s |
+| good, journal | 264 / 316 s | 49 / 105 / 896 ms | 127 ms / 311 ms / 1.6 s | 14 / 79 / 359 ms |
 
 What this means for the screens:
 
