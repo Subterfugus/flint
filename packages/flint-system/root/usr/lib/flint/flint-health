@@ -631,11 +631,11 @@ def list_all():
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
-        for nid in ["H-1", "H-1b"] + [i for i in ORDER] + sorted(
+        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + sorted(
                 i for i in URGENT if i.startswith("U-")):
             title, body, buttons = notice_text(nid, f, examples.get(nid, {}))
             print(f"{nid}{' (urgent)' if nid in URGENT else ''}: {title}. {body} "
-                  f"[{' | '.join(b for _, b in buttons)}]".replace(". .", ".").replace(" .", "."))
+                  f"[{' | '.join(b for _, b in buttons)}]".replace(". .", ".").replace(" .", ".").replace("?.", "?"))
     return 0
 
 
@@ -672,8 +672,11 @@ def show(nid, args, f, dry):
 
 def notify(payload):
     p = json.loads(payload)
+    # "resident": after the pop-up times out, the notice stays in the
+    # notification list with working buttons (without it, Plasma closes it
+    # and the buttons do nothing). This process waits for the click.
     cmd = ["notify-send", "--app-name=Flint", "--icon=flint", "--wait",
-           "--hint=string:desktop-entry:flint-help",
+           "--hint=string:desktop-entry:flint-help", "--hint=boolean:resident:true",
            "--urgency=" + ("critical" if p["urgent"] else "normal")]
     for key, label in p["buttons"]:
         cmd.append(f"--action={key}={label}")
