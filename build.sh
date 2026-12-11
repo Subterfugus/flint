@@ -131,6 +131,9 @@ else
     # the finished system by hooks/99-cleanup.sh.
     # The apt cache trick: copy previously downloaded .debs in before apt
     # runs (sync-in), and copy the new ones back out afterwards (sync-out).
+    # In between, hooks/bootstrap/vendor-apps.sh adds the apps that come from
+    # their makers' own repos (Brave, Signal, Element, Proton), so their
+    # downloads are cached too.
     mmdebstrap \
         --mode=root \
         --variant=important \
@@ -144,6 +147,7 @@ else
         --setup-hook="copy-in $CONFIG/apt/flint.pref /etc/apt/preferences.d/" \
         --setup-hook="sync-in $APT_CACHE /var/cache/apt/archives/" \
         --essential-hook="chroot \"\$1\" debconf-set-selections < $CONFIG/debconf.preseed" \
+        --customize-hook="bash \"$FLINT_DIR/hooks/bootstrap/vendor-apps.sh\" \"\$1\"" \
         --customize-hook="sync-out /var/cache/apt/archives $APT_CACHE" \
         "$SUITE" "$ROOTFS" "$CONFIG/apt/debian.sources"
 fi

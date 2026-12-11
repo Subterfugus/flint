@@ -1,0 +1,61 @@
+Signing keys for the app makers' own package sources
+=====================================================
+
+A few apps don't come from Debian but straight from the company that makes
+them (see SPEC.md "Apps"). Each company signs its packages with its own key,
+and apt refuses any package that isn't signed by the key named in that
+source's "Signed-By:" line (config/apt/sources/*.sources). So these files are
+what lets the "Update" button trust Brave, Signal, Element and Proton.
+
+The build copies each file to /usr/share/keyrings/, the place every vendor's
+own instructions use. Brave, Element and Proton also ship the same key file
+in a small package of their own (brave-keyring, element-io-archive-keyring,
+protonvpn-stable-release), which the build installs too. That package takes
+the file over, so when a vendor rotates its key the new one arrives through a
+normal update. Signal has no such package.
+
+Every key was downloaded on 2026-12-10 from the vendor's official location,
+over HTTPS, and is identical to the copy inside the vendor's own keyring
+package where there is one.
+
+brave-browser-archive-keyring.gpg
+    From:   https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
+            (instructions: https://brave.com/linux/)
+    Holds three signing keys, "Brave Linux Release":
+            DBF1 A116 C220 B8C7 164F  9823 0686 B784 2003 8257  (expires 2032-12-24)
+            47D3 2A74 E9A9 E013 A4B4  926C 68D5 13D3 6A73 CD96  (expires 2035-03-15)
+            B2A3 DCA3 50E6 7256 740D  F904 DE4E C67B E4B0 DCA0  (expires 2035-07-27)
+    sha256: c85e85aa3d1783ffaa649ee8dbbc22af7f87192d304602d37e3018226b394788
+
+signal-desktop-keyring.gpg
+    From:   https://updates.signal.org/desktop/apt/keys.asc
+            (instructions: https://signal.org/download/linux/), converted from
+            text to binary with "gpg --dearmor" exactly as Signal's
+            instructions do.
+    Key:    DBA3 6B51 81D0 C816 F630  E889 D980 A174 57F6 FB06
+            "Open Whisper Systems <support@whispersystems.org>" (no expiry)
+    sha256: efff7943ad544a2a10e10e232e695b6e7888348fb95f1deff2085fd8cab67e32
+
+element-io-archive-keyring.gpg
+    From:   https://packages.element.io/debian/element-io-archive-keyring.gpg
+            (instructions: https://element.io/download, Linux tab)
+    Key:    12D4 CD60 0C22 40A9 F4A8  2071 D7B0 B669 41D0 1538
+            "riot.im packages <packages@riot.im>" (expires 2033-03-13;
+            its signing subkey 7574 1890 063E 5E9A 4613  5D01 C285 0B26 5AC0 85BD
+            expires 2027-03-15, and Element extends it through the package)
+    sha256: c2cb0c6bf269c56158e3c0ae8185cbeee168db5071bef659b97b1a775ebc1955
+
+protonvpn-stable-archive-keyring.gpg
+    From:   inside Proton's repo-setup package
+            https://repo.protonvpn.com/debian/dists/stable/main/binary-all/protonvpn-stable-release_1.0.10_all.deb
+            whose sha256 (c8a9fffb4ebdd63db08ce7f11c9b0ac394064ae6a210feb9ab63a0f7d8d060a7)
+            matches the one Proton publishes on its install guide,
+            https://protonvpn.com/support/official-linux-vpn-debian/
+            The matching source file is config/apt/sources/protonvpn-stable.sources,
+            byte-for-byte the one in that package.
+    Key:    84B0 D349 2C76 C9C6 F587  3C18 EDA3 E226 3034 9F1C
+            "Proton Technologies AG <opensource@proton.me>" (expires 2027-03-03;
+            Proton ships renewals through the protonvpn-stable-release package)
+    sha256: ca140746be69a037689c44b21203fe0b1ce928829e1532975a1d762bd66117e3
+
+To check a key yourself:   gpg --show-keys <file>

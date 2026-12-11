@@ -1,0 +1,11 @@
+# Signal Desktop. Exactly the file Signal publishes at
+# https://updates.signal.org/static/desktop/apt/signal-desktop.sources
+# (see https://signal.org/download/linux/). Signal uses the suite name "xenial"
+# for every Debian and Ubuntu release; its packages work on Debian 13.
+# Key: config/apt/keys/README.
+Types: deb
+URIs: https://updates.signal.org/desktop/apt
+Suites: xenial
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/signal-desktop-keyring.gpg

@@ -1,0 +1,101 @@
+# Everyday apps from Debian (SPEC.md "Apps"). Apps from their makers' own
+# repos (Brave, Signal, Element, Proton) are in config/apps/vendor.list.
+# Developer, partition and disk tools are deliberately left out.
+
+# --- App store and updates ---------------------------------------------------
+# Discover with Debian packages (via PackageKit) and Flathub apps, plus the
+# tray notifier that says "Updates available" and its Settings page.
+plasma-discover
+plasma-discover-backend-flatpak
+kde-config-updates
+flatpak
+
+# --- Files, documents, everyday tools ----------------------------------------
+dolphin
+# Archives (zip, 7z, rar, tar...).
+ark
+7zip
+unar
+unzip
+zip
+# PDF and document viewer.
+okular
+# Plain text editor (like Notepad).
+kwrite
+# Screenshots (Print Screen key).
+kde-spectacle
+kcalc
+
+# --- Office: LibreOffice with KDE integration --------------------------------
+libreoffice-writer
+libreoffice-calc
+libreoffice-impress
+libreoffice-draw
+libreoffice-math
+libreoffice-kf6
+libreoffice-style-breeze
+# Menus and dialogs in the ~15 most spoken languages (English is built in).
+libreoffice-l10n-ar
+libreoffice-l10n-bn
+libreoffice-l10n-de
+libreoffice-l10n-es
+libreoffice-l10n-fr
+libreoffice-l10n-hi
+libreoffice-l10n-id
+libreoffice-l10n-it
+libreoffice-l10n-ja
+libreoffice-l10n-ko
+libreoffice-l10n-pt
+libreoffice-l10n-pt-br
+libreoffice-l10n-ru
+libreoffice-l10n-tr
+libreoffice-l10n-vi
+libreoffice-l10n-zh-cn
+libreoffice-l10n-zh-tw
+# Spelling dictionaries for the same languages (a few MB each). Chinese and
+# Japanese are written without spaces between words, so LibreOffice has no
+# spell checker for them.
+hunspell-en-us
+hunspell-en-gb
+hunspell-ar
+hunspell-bn
+hunspell-de-de
+hunspell-es
+hunspell-fr
+hunspell-hi
+hunspell-id
+hunspell-it
+hunspell-ko
+hunspell-pt-br
+hunspell-pt-pt
+hunspell-ru
+hunspell-tr
+hunspell-vi
+
+# --- Photos, music, video ----------------------------------------------------
+gwenview
+kolourpaint
+elisa
+vlc
+
+# --- Fonts: every script in the world, plus colour emoji ---------------------
+fonts-noto-core
+fonts-noto-ui-core
+fonts-noto-mono
+fonts-noto-cjk
+fonts-noto-color-emoji
+
+# --- Printing and scanning ---------------------------------------------------
+# Most printers and scanners from the last ~10 years work "driverless" over the
+# network or USB (ipp-usb, sane-airscan); gutenprint and hpcups cover many older ones.
+cups
+ipp-usb
+print-manager
+printer-driver-gutenprint
+printer-driver-hpcups
+skanlite
+sane-airscan
+
+# --- Bluetooth ---------------------------------------------------------------
+bluez
+bluedevil

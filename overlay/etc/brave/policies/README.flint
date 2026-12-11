@@ -1,0 +1,26 @@
+Flint's settings for Brave (SPEC.md "Apps" and "Privacy defaults")
+==================================================================
+
+Brave reads every .json file in managed/ at start-up and enforces it: the
+user can't switch these back on, and the matching buttons and menus vanish.
+(JSON has no comments, so the explanation lives here.)
+
+managed/flint.json:
+  BraveRewardsDisabled: true      no Brave Rewards (ads-for-crypto) or its icon
+  BraveWalletDisabled: true       no crypto wallet or its icon
+  BraveVPNDisabled: true          no "Brave VPN" button or upsell (Flint has Proton VPN)
+  BraveAIChatEnabled: false       no Leo AI assistant
+  BraveP3AEnabled: false          no "privacy-preserving product analytics"
+  BraveStatsPingEnabled: false    no daily usage ping
+  BraveWebDiscoveryEnabled: false no Web Discovery Project data sharing
+                                  (already off unless the user opts in)
+  MetricsReportingEnabled: false  no automatic crash/diagnostic reports
+
+Deliberately NOT set:
+  - Shields: left on, as Brave ships them (blocks ads and trackers).
+  - TorDisabled: "New private window with Tor" stays exactly as Brave ships it.
+
+Policy names were checked against Brave's own definitions on 2026-12-10:
+https://github.com/brave/brave-core/tree/master/components/policy/resources/templates/policy_definitions/BraveSoftware
+(the list behind https://support.brave.com/hc/en-us/articles/360039248271-Group-Policy).
+All are supported on Linux desktop. To see them working, open brave://policy.
