@@ -1,0 +1,17 @@
+# W0.3 test: what flint-setupd does at every start in setup mode during phase S
+# (HO §4.4 S3, with W0.3's fixed decision rule): resume securing with the
+# password from root's keyring, without the user doing anything.
+[Unit]
+Description=W0.3 automatic resume of securing (test only)
+After=local-fs.target hx-keyring.service
+ConditionPathExists=/var/lib/hx/s3-armed
+
+[Service]
+Type=oneshot
+KeyringMode=shared
+ExecStart=/bin/bash /usr/local/lib/hx/s3-auto.sh
+TimeoutStartSec=infinity
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

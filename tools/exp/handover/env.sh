@@ -25,7 +25,23 @@ declare -A SPEED=(
     [cheap-usb2]=25000000:6000000
 )
 
+# Test disks are deleted as soon as a test's result is recorded; KEEP=1 keeps
+# them for debugging. Disk budget (the WSL disk is shared with other work):
+# every test start checks it (space) and stops below MIN_FREE_GB free or above
+# MAX_USE_GB used by this clone. Peak use is logged in $EXP/space.log.
+KEEP=${KEEP:-0}
+MIN_FREE_GB=${MIN_FREE_GB:-25}
+MAX_USE_GB=${MAX_USE_GB:-30}
+
 mkdir -p "$EXP" "$SHOTS"
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 result() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$RESULTS" >&2; }
 die() { echo "ERROR: $*" >&2; exit 1; }
+space() {  # space [WHY]
+    local free used
+    free=$(df -BG --output=avail "$HOME" | tail -n1 | tr -dc 0-9)
+    used=$(sudo du -xs -BG "$FLINT" 2>/dev/null | cut -f1 | tr -dc 0-9)
+    printf '%s free=%sG used=%sG %s\n' "$(date '+%F %T')" "$free" "$used" "${1:-}" >> "$EXP/space.log"
+    [ "$free" -ge "$MIN_FREE_GB" ] || die "only $free GB free on the WSL disk (need $MIN_FREE_GB)"
+    [ "$used" -le "$MAX_USE_GB" ] || die "the experiments use $used GB (limit $MAX_USE_GB)"
+}

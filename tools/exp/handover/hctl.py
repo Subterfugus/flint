@@ -78,7 +78,22 @@ def main(argv):
             return 0
         except vmctl.VMError:
             return 1
+    if verb == "learnblk":       # which BlockBackend wrote exactly OFFSET (4096 bytes)? -> "blk 0x..."
+        want = int(args[0]); t_end = time.monotonic() + float(args[1] if len(args) > 1 else 30)
+        path = os.path.join(vmctl.VMDIR, f"{name}.trace")
+        while time.monotonic() < t_end:
+            for line in open(path):
+                parts = line.split()
+                try:
+                    if int(parts[parts.index("offset") + 1]) == want and int(parts[parts.index("bytes") + 1]) == 4096:
+                        print(parts[parts.index("blk") + 1]); return 0
+                except (ValueError, IndexError):
+                    continue
+            time.sleep(0.5)
+        return 1
     if verb == "killwhen":
+        # HX_BLK=0x... limits it to one BlockBackend (a second stick); see learnblk
+        blk = os.environ.get("HX_BLK")
         rng, _, nth = args[0].partition("#")
         lo, hi = (int(x) for x in rng.split("-"))
         nth = int(nth or 1); seen = 0
@@ -94,6 +109,8 @@ def main(argv):
                 parts = line.split()
                 try:
                     off = int(parts[parts.index("offset") + 1]); n = int(parts[parts.index("bytes") + 1])
+                    if blk and parts[parts.index("blk") + 1] != blk:
+                        continue
                 except (ValueError, IndexError):
                     continue
                 if off < hi and off + n > lo and (seen := seen + 1) >= nth:

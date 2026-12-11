@@ -6,6 +6,7 @@
 #   --stick FILE        the Flint stick (qcow2 or raw; used in place, NOT copied)
 #   --stick2 FILE       a second USB stick (used in place)
 #   --speed PROFILE     throttle the stick (env.sh SPEED: good-usb3, cheap-usb3, usb2, cheap-usb2)
+#   --speed2 PROFILE    throttle the second stick
 #   --mode uefi|uefi-sb|bios   firmware (default uefi)
 #   --memory MB         default 2560
 #   --trace             log every write request on the stick to $EXP/vm/NAME.trace
@@ -14,12 +15,13 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 NAME=$1; shift
-STICK="" STICK2="" SPEEDP="" MODE=uefi MEM=2560 TRACE=0 ORDER=1
+STICK="" STICK2="" SPEEDP="" SPEED2="" MODE=uefi MEM=2560 TRACE=0 ORDER=1
 while [ $# -gt 0 ]; do
     case $1 in
         --stick) STICK=$2; shift ;;
         --stick2) STICK2=$2; shift ;;
         --speed) SPEEDP=$2; shift ;;
+        --speed2) SPEED2=$2; shift ;;
         --mode) MODE=$2; shift ;;
         --memory) MEM=$2; shift ;;
         --trace) TRACE=1 ;;
@@ -51,7 +53,8 @@ CACHE=writeback; [ -b "$STICK" ] && CACHE=none
 A+=(-drive "if=none,id=stick,file=$STICK,format=$(fmt "$STICK"),discard=unmap,cache=$CACHE$thr"
     -device "usb-storage,bus=xhci.0,drive=stick,id=stick-dev,removable=on,bootindex=$b1,serial=HXSTICK1")
 if [ -n "$STICK2" ]; then
-    A+=(-drive "if=none,id=stick2,file=$STICK2,format=$(fmt "$STICK2"),discard=unmap"
+    thr2=""; if [ -n "$SPEED2" ]; then s=${SPEED[$SPEED2]:?unknown speed profile}; r=${s%%:*}; w=${s#*:}; w=${w%%:*}; thr2=",throttling.bps-read=$r,throttling.bps-write=$w"; fi
+    A+=(-drive "if=none,id=stick2,file=$STICK2,format=$(fmt "$STICK2"),discard=unmap$thr2"
         -device "usb-storage,bus=xhci.0,drive=stick2,id=stick2-dev,removable=on,bootindex=$b2,serial=HXSTICK2")
 fi
 rm -f "$VMD/$NAME.agent" "$VMD/$NAME.qmp"

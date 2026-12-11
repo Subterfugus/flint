@@ -9,7 +9,8 @@
 #                  recipe (HO §8.1 step 1), keyslot 1 = $PW (argon2id, prefer),
 #                  factory slot killed, release-style kernel command line
 #                  (no rd.luks.key, tries=0, rd.shell=0 rd.emergency=reboot).
-#   base-factory.img  same but BEFORE P4 (slots 0 + 1), for item 7 / proof tests
+#   base-factory.qcow2  same but BEFORE P4 (slots 0 + 1): an overlay of base.img with
+#                  the saved header written back, for item 7
 #   vk0.bin, hdr0.img, table0   the old (public) volume key, header and dm table
 #   usr.sha256, fileset.sha256  checksums of /usr and of a 1 GiB known file set
 #   marker                      the marker string written under the old key
@@ -113,13 +114,18 @@ LOOP=$(losetup -f --show -P "$IMG.tmp")
 printf '%s' "$PW" | cryptsetup luksAddKey --key-file "$FACTORY_KEY" --new-keyfile - --new-key-slot 1 $FLINT_PBKDF_ARGS "${LOOP}p4"
 cryptsetup config --priority prefer --key-slot 1 "${LOOP}p4"
 cryptsetup luksHeaderBackup --header-backup-file "$EXP/hdr-factory.img" "${LOOP}p4"
-losetup -d "$LOOP"; LOOP=
-cp --sparse=always "$IMG.tmp" "$EXP/base-factory.img"
-LOOP=$(losetup -f --show -P "$IMG.tmp")
 printf '%s' "$PW" | cryptsetup luksKillSlot --key-file - "${LOOP}p4" 0
 cryptsetup luksDump "${LOOP}p4" | sed -n '/Keyslots:/,/Tokens:/p' | grep -E "^\s+[0-9]+: |PBKDF|Memory|Time|Threads|Priority"
 cryptsetup luksHeaderBackup --header-backup-file "$EXP/hdr0.img" "${LOOP}p4"
 losetup -d "$LOOP"; LOOP=
 mv "$IMG.tmp" "$IMG"
+# base-factory differs from base only in the LUKS header (slots 0 and 1): a
+# qcow2 overlay with the saved 16 MiB header written back (not a 6 GB copy).
+rm -f "$EXP/base-factory.img" "$EXP/base-factory.qcow2"
+qemu-img create -q -f qcow2 -b "$IMG" -F raw "$EXP/base-factory.qcow2"
+qemu-io -f qcow2 -c "write -s $EXP/hdr-factory.img $(( P4_START * 512 )) 16M" "$EXP/base-factory.qcow2" >/dev/null
+LOOP=$(losetup -f --show -P "$IMG")
+cryptsetup luksDump "${LOOP}p4" | grep -cE "^\s+[0-9]+: luks2" | sed 's/^/base.img keyslots: /'
+losetup -d "$LOOP"; LOOP=
 chown -R "$(stat -c %u:%g "$FLINT")" "$FLINT/out"
 result "mkbase: $(basename "$SRC") -> base.img $(du -h --apparent-size "$IMG" | cut -f1) (P4 $(( (P4_END - P4_START + 1) / 2048 )) MiB, btrfs $TARGET), marker $MARK"

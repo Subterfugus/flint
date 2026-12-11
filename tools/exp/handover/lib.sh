@@ -9,9 +9,11 @@ grun() {   # grun NAME [TIMEOUT] 'CMD'  -> runs as root in the guest
 gpush() {  # copy guest/* into the running guest's /usr/local/lib/hx
     local n=$1 f s=""
     for f in "$HX"/guest/*; do
-        s+="base64 -d > /usr/local/lib/hx/$(basename "$f") <<'B64'
+        # temp file + rename, so a script that is running keeps reading its old copy
+        s+="base64 -d > /usr/local/lib/hx/.new.$(basename "$f") <<'B64'
 $(base64 -w0 "$f")
 B64
+mv -f /usr/local/lib/hx/.new.$(basename "$f") /usr/local/lib/hx/$(basename "$f")
 "
     done
     s+="chmod 0755 /usr/local/lib/hx/*.sh /usr/local/lib/hx/*.py; echo pushed"
@@ -48,4 +50,19 @@ vm_kill() {  # QMP quit; if QEMU does not answer, kill its pid (else later runs 
 overlay() { rm -f "$2"; qemu-img create -q -f qcow2 -b "$1" -F "$(qemu-img info -U --output=json "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" "$2"; }
 progress() {  # last progress-json percentage from the guest's reenc log
     grun "$1" 20 "bash /usr/local/lib/hx/progress.sh" 2>/dev/null
+}
+nbd_attach() {  # nbd_attach FILE [ro] -> /dev/nbdN (partitions nbdNpK); skips devices in use
+    local d n
+    sudo modprobe nbd max_part=8 2>/dev/null
+    for d in /sys/block/nbd*; do
+        [ -e "$d/pid" ] || [ "$(cat "$d/size")" != 0 ] && continue
+        n=/dev/$(basename "$d")
+        sudo qemu-nbd ${2:+-r} -c "$n" "$1" >&2 || continue
+        sudo udevadm settle; sleep 0.5; echo "$n"; return 0
+    done
+    die "no free nbd device"
+}
+nbd_detach() { sudo qemu-nbd -d "$1" >/dev/null; }
+done_disk() {  # done_disk FILE...: delete test disks once recorded (KEEP=1 keeps them)
+    if [ "$KEEP" = 1 ]; then log "KEEP=1: kept $*"; else rm -f "$@"; fi
 }
