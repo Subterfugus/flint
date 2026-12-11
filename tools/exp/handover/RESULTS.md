@@ -1,6 +1,20 @@
 # W0.3 online re-encryption, grow, keyring: results
 
-**Status: in progress (partial, committed early).** Date 2026-12-11.
+**Status: complete.** Date 2026-12-11. The design changes are in the last
+section.
+
+| Item | Test | Verdict |
+|---|---|---|
+| 1 | interrupted online re-encryption (HO-2, HO-3) | **FAILED as written**, three proven fixes: an S3 row for the early unbound slot, a key-less finisher in the initramfs, journal resilience (R2) |
+| 2 | time and responsiveness (HO-1) | **CONFIRMED with changes**: journal mode about 5 min (good USB 3), 25–31 min (cheap USB 3), about 68 min (cheap stick on USB 2: over 30 min, mitigations given) |
+| 3 | keyslots through re-encryption | **CONFIRMED** with two text corrections (slot number 0, priority reset) |
+| 4 | data under the old key afterwards | **CONFIRMED** for everything software can see; remapped flash can't be checked |
+| 5 | grow a live stick (HO-8) | **CONFIRMED** (32 GiB with cuts, 64 and 256 GiB) |
+| 6 | counterfeit sticks (HO-13) | **FAILED as written** (odd wrap destroys the root); the stride probe is proven |
+| 7 | two sticks from one image (HO-17) | **FAILED as written** (0 of 6 clean starts); own LUKS and `/boot` IDs in phase A proven (4 of 4) |
+| 8 | setup service reads the boot password (HO-7) | **CONFIRMED** |
+| Extra A | keyring read on a slow stick | **CONFIRMED** with margin |
+| Extra B | a typed password that doesn't unlock | no product fault |
 
 ## Setup (all items)
 
@@ -1042,3 +1056,305 @@ prompt was drawn, which a person doesn't do. The harness now checks for the
 agent before each retype (round 2) and the scripts retry a lost first boot.
 Keys typed into Plymouth *while* it starts are not buffered; that is
 Plymouth's behaviour and needs no design change.
+
+---
+
+## Changes the design needs
+
+For each change: the document, the section, and the replacement wording.
+"HO" is `docs/design/first-boot-handover.md`, "UC" is
+`docs/design/usb-creator-and-distribution.md`. Ordered by how much each one
+matters. The evidence is in the item named.
+
+### 1. Re-encrypt in journal mode (item 1 round 3, decision R2)
+
+**HO §4.4 S2, the command block:** replace `--resilience checksum` with
+`--resilience journal`.
+
+**HO §4.4 S2, the `--resilience checksum` bullet, replace with:**
+
+> - **`--resilience journal`** (decision 2, changed by W0.3). Checksum mode
+>   "requires that the device sector write is atomic"; W0.3 simulated a torn
+>   4 KiB write at 16 points of S2: in checksum mode the torn block decrypted
+>   to random bytes after recovery every time (8 of 8), in journal mode it was
+>   restored every time. Journal mode writes every block twice, so it takes
+>   about twice as long on a slow stick (§6). Its hotzone is limited by the
+>   journal to about 15 MiB, which keeps the desktop usable while S2 runs.
+
+**HO §4.4 S4:** delete "The design copes with a torn sector through check S4
+below." from the S2 bullet (journal mode restores it; the scrub stays as the
+check after an interruption).
+
+**HO decision 2 (top of the document), replace with:**
+
+> 2. **The securing step uses the safe mode (`journal`) and checks the stick
+>    afterwards only if it was interrupted.** The fast mode (`checksum`) loses
+>    any block a stick tears when the power goes (W0.3); journal mode is about
+>    twice as slow on a slow stick (5 min on a good USB 3 stick, 25–31 min on
+>    a cheap one) and keeps the desktop smoother.
+
+**HO "Summary" point 4:** "`checksum` resilience" → "`journal` resilience";
+"up to about 35 minutes for a cheap stick in a USB 2 port" → "up to about 30
+minutes for a cheap USB 3 stick, about an hour for a cheap stick in a USB 2
+port (§6)".
+
+**`docs/decisions.md` B7, replace the second and third bullets with:**
+
+> - Re-encryption uses `--resilience journal` (W0.3: checksum mode loses torn
+>   blocks; R2).
+> - Measured (W0.3, QEMU throttled to measured stick speeds): about 5 min on a
+>   good USB 3 stick, 25–31 min on a cheap USB 3 stick, about 68 min on a
+>   cheap stick in a USB 2 port.
+
+**`docs/decisions.md` R2 row, Decision and Reason columns:** "**Switched to
+journal** | W0.3 (HO-3, simulated torn writes): in checksum mode the torn
+block was garbage after recovery in 8 of 8 cuts; scrub only sees it when
+btrfs uses the block; journal mode restored it in every cut".
+
+**`docs/build-plan.md` W0.3 row:** "`cryptsetup reencrypt --resilience
+checksum`" → "`cryptsetup reencrypt --resilience journal`".
+
+### 2. A cut in S2's last minutes locks the user out (item 1): the key-less finisher
+
+**HO §4.4, after S3, add:**
+
+> **S3a. Finish a re-encryption that was cut after its data pass (initramfs).**
+> After the data pass, cryptsetup 2.7 wipes the old keyslots (a multi-pass
+> wipe, then about 600 MB over the reencrypt keyslot area) *before* it writes
+> the header without the `online-reencrypt-v2` requirement. A pull or power
+> cut in that window (18 s on a good stick, about 100 s on a cheap one, more
+> on USB 2) leaves a header that no password opens: activating a device with
+> the requirement needs the old volume key, and its keyslot is gone or half
+> wiped. All data is already under the new key. So while setup mode is armed
+> the initramfs runs `flint-luks-finish` before `cryptsetup-pre.target` on
+> every start. It reads the LUKS2 JSON and acts only when the requirement is
+> set, the one data segment is identical to the `backup-final` segment, and
+> that segment's digest has a luks2 keyslot. It then writes what cryptsetup
+> would have written: only that digest's keyslots, the one data segment, no
+> requirement, `seqid + 1`, both header copies with fresh checksums, and
+> zeroes in the dropped keyslot areas. It needs no key and changes nothing in
+> any other state. (W0.3: `tools/exp/handover/guest/luks-finish.py`, proven
+> in 7 real-image boots and 5 synthetic cuts.) Report the order to
+> cryptsetup upstream; if upstream drops the requirement before wiping the
+> old slots, the finisher becomes a no-op.
+
+**HO §8.2, add a bullet:**
+
+> - `95flint-luks-finish` (setup builds; removed with the factory key by the
+>   housekeeping): installs `python3` (or a small C helper),
+>   `/usr/lib/flint/luks-finish` and `flint-luks-finish.service`
+>   (`DefaultDependencies=no`; `After=` and `Requires=` the root partition's
+>   device unit; `Before=cryptsetup-pre.target`; `WantedBy=sysinit.target`;
+>   a condition on the setup marker). See §4.4 S3a.
+
+**HO §5, add a row after "S2 mid-way":**
+
+> | S2 after the progress bar reached 100 % (old keyslots being wiped, last header writes) | requirement still set; old password slot gone or half wiped; no password opens it | normal entry: the initramfs finisher (S3a) completes the header, then the password prompt | S3 finds no requirement and a new segment-0 digest: record `reencrypted`, run S4 |
+
+**HO §4.4 S2, "Progress" bullet, add:**
+
+> `--progress-json` reaches 100 % before cryptsetup is done: the wipe of the
+> old keyslots and the last header writes follow (18 s on a good stick, about
+> 100 s on a cheap one, about 3–4 min on USB 2). From 100 % until the command
+> exits the wizard shows "Finishing securing…", not "done".
+
+### 3. S3 misses a cut while the new keyslot is being added (item 1)
+
+**HO §4.4 S1, first bullet, replace with:**
+
+> - Read the salt of the digest bound to segment `0` (the entry of `digests`
+>   whose `segments` contains `"0"`) from `luksDump --dump-json-metadata` and
+>   record it as `vk_digest`.
+
+**HO §4.4 S3, replace the table with:**
+
+> | Header shows | Meaning | Helper runs |
+> |---|---|---|
+> | a mandatory requirement starting `online-reencrypt` | re-encryption is in progress | `⟨pw⟩ \| cryptsetup reencrypt --resume-only --key-file - --progress-json --progress-frequency 1 P4` |
+> | no such requirement; the digest bound to segment `0` still has salt `vk_digest`; a luks2 keyslot belongs to a digest bound to no segment | S2 was cut after adding its new keyslot, before its re-encryption metadata | `cryptsetup luksKillSlot -q P4 <n>` for each such keyslot, then S2 again (S2's `--key-file -` refuses to run with two active keyslots) |
+> | no such requirement; the digest bound to segment `0` still has salt `vk_digest`; one keyslot | re-encryption never started | S2 again |
+> | no such requirement; the digest bound to segment `0` has another salt | re-encryption finished, the state file is behind | record `reencrypted` |
+>
+> Compare the digest bound to segment `0`, never "is there a new digest": a
+> new, unbound digest exists from the first seconds of S2, while every block
+> is still under the factory key.
+
+### 4. Two sticks from one image (item 7, HO-17, decision B10)
+
+**HO §8.6, replace the section with:**
+
+> ### 8.6 Identities (decision 5, changed by W0.3/HO-17)
+>
+> What changes per stick, in phase A before the proof boot: the LUKS UUID and
+> the `/boot` ext4 UUID (A3 step 3a), and in phase G the GPT disk GUID and
+> the four partition GUIDs (G4); fstab finds `/boot` and `/boot/efi` by
+> PARTUUID.
+>
+> | ID | Changed? | Why |
+> |---|---|---|
+> | LUKS UUID | yes, A3 step 3a | the initramfs unlocks `rd.luks.uuid`; with two sticks from one image it may prompt for, or open, the other stick (W0.3: 0 of 6 clean starts) |
+> | ext4 `/boot` UUID | yes, A3 step 3a | the EFI stub finds `/boot` with `search --fs-uuid`; GRUB loaded the other stick's kernel and initramfs in 2 of the 3 shared-ID starts that came up |
+> | FAT serial | no | nothing looks it up once fstab uses PARTUUID |
+> | btrfs fsid | no | Linux 6.12 mounts a second btrfs with the same fsid under a temporary fsid (W0.3: both written and scrubbed clean); spares made by Back up Flint get new ones anyway |
+>
+> Remaining risk: two *fresh* sticks plugged in together at the first start
+> may mix (W0.3: one start mounted the other stick's `/boot`). A3 step 3a
+> therefore works on the disk that holds the unlocked root, never on what a
+> UUID or the mounted `/boot` points to. The help page still says "start with
+> one Flint stick plugged in".
+
+**HO §4.2 A3, add before step 4 (the initramfs rebuild):**
+
+> 3a. **Give this stick its own IDs** (UC §7 step 2, adopted after HO-17).
+>     Find this stick as the parent disk of the unlocked root's LUKS device
+>     (by device number); its `/boot` and ESP are partitions 3 and 2 of that
+>     disk. In this order: (1) write the ESP stub to search the new `/boot`
+>     UUID, falling back to the old one (`search --fs-uuid --set=root NEW ||
+>     search --fs-uuid --set=root OLD`); (2) `tune2fs -U NEW` on the unmounted
+>     `/boot`; (3) `cryptsetup luksUUID --uuid NEW P4`, then rewrite
+>     `rd.luks.uuid` and `search --fs-uuid` in `/boot/grub/grub.cfg` (temp
+>     file + rename); (4) `/etc/default/grub.d/20-flint-root.cfg`; (5)
+>     `install-bootloader --self --force` (the BIOS core embeds the `/boot`
+>     UUID). The proof boot then proves the new IDs. Nothing personal exists
+>     yet: a crash between (3)'s two writes costs a rewrite of the stick. This
+>     step runs before S2, because `luksUUID` writes the header S2 holds.
+
+**`docs/decisions.md` B10, replace "Decided" with:**
+
+> - **Decided (changed by W0.3, HO-17 failed):** setup gives each stick its
+>   own LUKS and `/boot` IDs in phase A, before the proof boot and before any
+>   personal data exists (HO §4.2 A3 step 3a, UC §7 step 2). Phase G still
+>   gives new partition-table IDs, and `/boot` and the ESP are found by them.
+>   The btrfs fsid stays (Linux mounts a duplicate under a temporary fsid).
+>   Back up Flint gives spares fully new IDs (F7).
+
+**HO note 9 (top) and UC note 3:** "decision 5 stands" / "is narrowed for v1
+to new GPT GUIDs" → "decision 5 is extended by HO-17 (W0.3): the LUKS and
+`/boot` IDs also change, in phase A (§8.6)".
+
+**`docs/design/backup.md` §11.4** is right once this change is made ("each
+stick's GRUB finds its own `/boot` by its unique UUID") — today it is not.
+
+### 5. Counterfeit sticks (item 6)
+
+**HO §4.5 G2, replace the "Wrap check" bullet with:**
+
+> - **Wrap check (stride probe).** Hash every 512-byte sector of three 16 MiB
+>   reference windows: the start of the disk, the start of P4 (the LUKS2
+>   header) and P4 + 16 MiB (the first ciphertext). Then read 4 KiB every
+>   16 MiB from `E` to the disk end (the same reads as the blank check) and
+>   look each 512-byte sector up in those hashes. A hit means the stick wraps:
+>   it's counterfeit. Because the stride equals the window size, every wrap
+>   period puts at least one sample inside each window, whatever the modulus.
+>   A read error counts the same. (W0.3: caught a 12 GiB + 100 MiB wrap that
+>   the 256 MiB check missed and whose G7 sentinels then destroyed the root;
+>   1.6–3.7 s on a 64 GiB fake.)
+
+and "A 128 GB stick needs about 7,600 reads, 10–20 s on USB 2." → "A 128 GB
+stick needs about 7,600 reads, 10–20 s on USB 2; the wrap check uses the same
+reads."
+
+**HO §10 HO-13, add to Steps:** "Also a wrap whose modulus is not a multiple
+of 256 MiB (for example 12 GiB + 100 MiB shown as 64 GiB)."
+
+### 6. Times, progress and the USB 2 port (item 2)
+
+**HO §6, replace the "Securing time" paragraph and table with:**
+
+> **Securing time** (W0.3, journal mode, the shipped root of about 6.7 GB,
+> QEMU throttled to measured stick speeds; the lower figure is without the
+> test's once-a-second `fsync`, the upper with it):
+>
+> | Stick and port | Securing | Whole setup, start to desktop |
+> |---|---|---|
+> | Good USB 3 stick in a USB 3 port | about 5 min | about 12–15 min |
+> | Cheap USB 3 stick, USB 3 port | 25–31 min | about 35–40 min |
+> | Cheap stick in a USB 2 port | about 1 hour (68 min with the test's `fsync`) | about 1 hour 15 min |
+>
+> "Whole setup" adds this document's earlier estimates for the other steps.
+> After the bar reaches 100 % securing still needs 20 s (good stick) to
+> 2 min (cheap stick) to finish (§4.4 S2).
+
+**HO §6, the last paragraph, replace with:** "The wizard shows `eta_ms` from
+`--progress-json` once 2 % is done. Before that it shows "about 5–30 minutes"
+(USB 3) or "about an hour" (USB 2 port)."
+
+**HO §6 screen 4 (Check), add to the words, shown only when the stick's USB
+link is 480 Mbit/s:**
+
+> "This stick is in a slow USB port. Securing it will take about an hour
+> here, or 5–30 minutes in a USB 3 port (often blue). You can move it to
+> another port now, while Flint restarts."
+
+**HO §4.2 A3, add to the last step (before the proof restart):** "Read the
+stick's link speed from `/sys/bus/usb/devices/<dev>/speed` (the USB device
+above the root's disk) and pass `slow_port=true` to the wizard when it is
+480." *(Proposal, not tested.)*
+
+**`docs/build-plan.md` §8.1 / HO §8.1 step 1 (root size):** consider
+allocated + 256 MiB instead of + 1 GiB: 5.95 GB instead of 6.71 GB, about
+11 % less securing time (W0.3 item 2). The cleaner and the grow give the
+space back on every stick bigger than the image.
+
+### 7. The keyring read (extra A)
+
+**HO §4.3 P2, add after the first paragraph:**
+
+> The helper reads the cache once, when it starts (P1), and keeps the
+> passphrase in locked memory until phase G ends; it does not wait for the
+> wizard to ask. On the slowest sticks measured the session starts 55 s after
+> the unlock, and a resumed S2 slows everything further; the cache lives
+> 150 s.
+
+**HO §8.4, `hooks/20-services.sh` bullet:** "enable `flint-setupd`
+(D-Bus-activated, guarded by `A`)" → "enable `flint-setupd` so that
+`flint-setup.target` starts it at boot (it stays D-Bus-activatable),
+guarded by `A`".
+
+### 8. S4's keyslot number (item 3)
+
+**HO §4.4 S4, replace the first bullet with:**
+
+> - one keyslot, with the pinned argon2id parameters. Read its number from
+>   `luksDump`: after P4 and S2 it is `0` (re-encryption creates the new slot
+>   in the first free number), not the user's old `1`. Re-encryption resets
+>   the slot's priority to `normal`; if the password design wants `prefer`,
+>   run `cryptsetup config --priority prefer --key-slot <n> P4` here.
+
+**`docs/build-plan.md` W0.3 row:** "The surviving keyslot number after
+`--key-slot 1` is recorded" → "The surviving keyslot number is recorded: 0
+in the design's flow (P4, then S2)".
+
+### 9. Old-key copies in remapped flash (item 4)
+
+**HO §9, after the moments table, add:**
+
+> Re-encryption rewrites every logical block (W0.3 item 4: 0 of 1,900,544
+> data blocks unchanged, no old key material in the header), but a USB stick
+> writes each block to a fresh flash page, so ciphertext under `VK0` can
+> survive in remapped pages that no software can reach. Only the image and
+> the language/keyboard choice can be there, because nothing personal is
+> written before `reencrypted` (rule 1, §4.6).
+
+### 10. Build checks (items 5 and 8)
+
+**HO §8.4, "Add to `config/packages`" bullet, add:** "A build hook fails the
+build if `sgdisk` or `keyctl` is missing from the image: the M2 image had
+neither, and G4 fails without `sgdisk`." (Or drop `keyutils`: W0.3's
+`guest/keyring.py` reads the cache with the raw `keyctl` syscall.)
+
+### 11. Tests (§10)
+
+**HO-1, Steps:** add "Throttle as W0.3 does (`tools/exp/handover/env.sh`
+`flash-*`: sequential speed, a cost of one 128 KiB write per request, and 2–4
+s stalls every 30 s); report the time after 100 % and the `fsync` latency
+during S2."
+
+**HO-3, Steps:** add "Simulate torn writes as W0.3 does (`t-syn.sh`: tear the
+first 4 KiB block of the cut write) and compare that block's plaintext after
+recovery, because scrub only sees blocks btrfs uses. Add 10 reboots
+(`systemctl reboot`) during S2: W0.3 saw one shutdown hang over 5 min (in
+checksum mode) in 3."
+
+**HO-17, Pass:** add "Also two fresh sticks: `/`, `/boot` and the ESP must be
+one stick's."
