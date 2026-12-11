@@ -20,8 +20,11 @@ Description: Keeps Flint's hands off the host PC's disks and firmware
     USB-attached disks built into the PC) are hidden from Files and the file
     dialogs, refused by the disk service (udisks) even with the admin
     password, and set read-only in the kernel
-  * external USB drives, SD cards, CD/DVDs and the Flint stick itself keep
-    working normally
+  * external USB drives (also a disk in a USB case, and a second Flint
+    stick), SD cards and CD/DVDs keep working normally
+  * the Flint stick itself is hidden from Files, the file dialogs and the
+    tray, so it can't be ejected or formatted while Flint runs from it
+  * ntfs-3g runs without root rights (no setuid bit)
   * host RAID, LVM, bcache and ZFS sets are never assembled, host swap and
     hibernated systems are never used or resumed
   * the PC's firmware settings (EFI variables) are read-only while Flint runs,

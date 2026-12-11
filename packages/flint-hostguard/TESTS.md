@@ -1,7 +1,10 @@
 # flint-hostguard: tests
 
 How to check that Flint never touches the host PC's disks and firmware.
-**None of these has been run yet** (written 2026-12-10, without a build).
+Written 2026-12-10 without a build. Since then most VM tests run in the
+smoke test (`tools/test/checks/`): T1, T3, T4, T7, T11 and T15 in check 86,
+T8 in 34, T9 in 42, T10 in 32, T13 in 44, T14 in 43 (and T2, T6 in part).
+T12, T14's screenshots, T16 and T17 were run by hand in W1.6.
 Each test says what to set up, what to run on Flint, and what must happen.
 
 Run the commands on Flint in Konsole as the normal user, unless they start
@@ -28,7 +31,8 @@ for each):
 | USB drive | `-device qemu-xhci -device usb-storage,drive=ID` | removable |
 | CD/DVD | `-device ide-cd,drive=ID,bus=ahci.1` | left alone (works) |
 | Flint stick | as `tools/run-vm.sh` attaches it (USB) | flint |
-| 2nd Flint stick | a copy of the Flint image, as a second `usb-storage` | removable |
+| 2nd Flint stick | a copy of the Flint image, as a second `usb-storage` | removable (T16) |
+| Disk in a USB case | `-device usb-storage,drive=ID` (fixed media) | removable (T15) |
 
 ## T1. Every kind of disk gets the right class
 
@@ -98,7 +102,9 @@ the hibernated Linux resumes.
 
 ## T6. Internal disk behind a USB bridge (real hardware only)
 
-QEMU can't fake a "fixed" USB port. On a PC with an internal USB-attached disk
+QEMU can't make a real "fixed" USB port, but the classifier's side of it is
+tested in the VM by laying a file over the `removable` attribute (T15, check
+86). The firmware's side needs real PCs. On a PC with an internal USB-attached disk
 (some mini PCs and all-in-ones) or an internal USB card reader:
 
 ```sh
@@ -178,3 +184,148 @@ package in `config/apt/flint-host.pref` and for `exim4-daemon-light` says
 Install a newer `flint-hostguard` .deb on a running VM with a host disk:
 `grep . /sys/block/*/ro` and Files behave as in T2-T3 right after the
 install, and `cat /boot/grub/grub.cfg | grep -c noresume` is at least 1.
+
+**Result (W1.6, 2026-12-11):** the udev, polkit and ntfs-3g changes all
+applied at once (checks 43, 44 and 86 passed straight after `dpkg -i`). One
+exception: Files and the tray keep showing Flint's own stick until the
+desktop restarts (KDE's device list reads udisks' hide hint only when a device
+first appears). A normal update finishes with a restart anyway.
+
+## T13. ntfs-3g has no root rights (decision H4; smoke check 44)
+
+```sh
+ls -l /usr/bin/ntfs-3g                    # -rwxr-xr-x, no "s"
+dpkg-statoverride --list /usr/bin/ntfs-3g # root root 755 /usr/bin/ntfs-3g
+```
+
+The override is dpkg's own record, so the bit stays off after ntfs-3g
+updates, and it applies even if ntfs-3g is installed after flint-hostguard.
+Windows drives still open: udisks mounts them as root (with the kernel's
+`ntfs3` driver on Debian 13; see T15). **Result:** passes on the W1.6 image.
+
+## T14. Flint's own stick is hidden and refused (decision H2; smoke check 43)
+
+Setup: the VM with no other drive, then with a USB drive attached.
+
+```sh
+for k in $(lsblk -n -r -o KNAME /dev/sda); do      # sda = the stick Flint runs from
+    udevadm info -q property /dev/$k | grep -E 'FLINT_DISK_CLASS|UDISKS_(IGNORE|SYSTEM)'
+done                                               # flint, 1, 1 for sda, sda1-4 and dm-0
+cat /sys/block/sda/ro                              # 0: never read-only
+udisksctl unmount -b /dev/sda3                     # /boot: "Not authorized" at once, no password box
+```
+
+Expected:
+- Files' sidebar, a file dialog (e.g. Text Editor → Open) and the tray's
+  "Disks & Devices" show none of: flint-boot, flint-root, FLINT-EFI, the
+  BIOS boot partition, or "flint" (the unlocked system). With no other
+  drive attached the tray shows no drive icon at all; a USB drive shows
+  normally.
+- The desktop user is refused, without a password box: unmounting `/boot`
+  and `/boot/efi` (tried for real in check 43), and the permissions udisks
+  asks for to mount, format, unlock, open, power off ("Safely remove") or
+  eject a "system" drive (pkcheck in check 43). Locking the system and
+  taking ownership go through the same polkit step as unmounting (not tried
+  separately).
+- `/usr/lib/flint/format-drive --list` says "refused (Flint runs from this
+  drive)" for it.
+
+How: the udev rule marks every part of the stick UDISKS_IGNORE=1 and
+UDISKS_SYSTEM=1, and tells udisks the encrypted partition's usage is "other"
+(Plasma's tray lists encrypted volumes even when they are hidden). polkit
+refuses the "-system" actions, and asks hostguard-classify about the few
+actions that have no "-system" version.
+
+**Result (W1.6):** passes; screenshots before and after in
+`out/screenshots/w16/` (01/02 before, 03-05 after).
+
+## T15. A computer's disk in a USB case (decision, W1.6)
+
+**Decided:** a hard disk or SSD in a USB case, plugged into an outside USB
+port, is the user's own removable drive, exactly like a USB stick: it shows
+in Files and the tray, opens without a password, can be written and can be
+formatted (Format drive names it and asks first). Only a USB disk on a port
+the PC's firmware calls built in ("fixed") **and** with fixed media is a host
+disk (hidden, refused, read-only): that is how mini PCs and all-in-ones attach
+their own internal disk.
+
+**Why:** Flint can't tell "my old laptop's Windows disk in a case" from "my
+external backup drive": both are an ordinary disk behind a USB bridge, with
+fixed media, on an outside port. Hiding them would break everyday tasks
+(photo archives, copying files off an old computer's disk, external
+backups). Windows shows such a disk too. The rule that matters, never touch
+the computer Flint is running on, still holds: its own disks are never on an
+outside USB port.
+
+**Accepted risk:** Debian 13's udisks mounts NTFS with the kernel's `ntfs3`
+driver, which mounts a hibernated Windows (Fast Startup) volume read-write;
+`ntfs-3g` would refuse it. If that disk goes back into its laptop, Windows
+may lose what it had open when it hibernated, the same as when Windows
+itself opens such a disk. Switching udisks to `ntfs-3g` would refuse to
+open the disk at all (a newcomer couldn't get their files without a
+terminal), so it was not done.
+
+Test (VM, both automated in smoke check 86 when a `--disk FILE:usb` is
+attached, which QEMU gives fixed media like a USB hard disk):
+1. Outside port: the USB disk is `FLINT_DISK_CLASS=removable`, not hidden,
+   not "system", writable; the desktop user gets mount, format, unlock and
+   power-off without a password (polkit answers 0), and a real mount as the
+   user comes out read-write.
+2. Built-in port: lay a file saying `fixed` over the USB device's
+   `removable` attribute (`mount --bind`), re-run udev
+   (`udevadm trigger --action=change --settle /dev/sdX /dev/sdX1`): the disk
+   becomes `host`, hidden and read-only. Undo the bind mount, re-run udev and
+   `blockdev --setrw`: it is removable again.
+
+Hibernated Windows (by hand): a 1 GiB disk with one NTFS partition holding a
+`hiberfil.sys` that starts with `HIBR` (made with `mkntfs` and `ntfs-3g` on
+the build PC), hot-plugged as USB:
+
+```sh
+udisksctl mount -b /dev/sdX1     # mounted with ntfs3, rw (result, 2026-12-11)
+```
+
+Still to test on real hardware: the T6 PCs, and a real Fast Startup disk.
+
+## T16. A second Flint stick plugged in while Flint runs (W1.6)
+
+Setup: Flint running; hot-plug a copy of the same image as a USB stick
+(QMP `blockdev-add` of a qcow2 overlay of the image, then `device_add
+usb-storage,removable=on`). A copy has the same UUIDs and labels, the worst
+case (a spare made by Back up Flint gets new ones).
+
+Expected:
+- The copy is `FLINT_DISK_CLASS=removable`; the running stick stays `flint`.
+- Nothing on the copy is mounted, unlocked or opened by itself; the tray
+  lists it (flint-boot, a locked flint-root) like any other stick; Format
+  drive offers it. (Back up Flint finds it the same way, by class and by
+  `/dev/disk/by-diskseq/`, never by label.)
+- `ls -l /dev/disk/by-uuid/ /dev/disk/by-label/` still point at the running
+  stick (sda...) while the copy is in. Without hostguard's
+  `link_priority=10` they moved to the copy (seen in the VM on the W1.6
+  baseline), so a GRUB or kernel update run then would have looked up
+  "Flint's /boot" on the wrong stick.
+- Pull the copy out: `/boot` and `/boot/efi` stay mounted,
+  `flint-unplugd` doesn't react, the VM keeps running.
+
+**Result (W1.6):** all as expected (screenshot 07). Both sticks plugged in
+at start-up is a different case (the firmware picks one; W0.3 HO-17).
+
+## T17. GRUB doesn't follow another Debian stick (audit L-42)
+
+Debian's signed `grubx64.efi` looks for a disk holding `/.disk/info` when it
+can't find its own `EFI/debian` folder, and Flint's EFI partition has only
+`EFI/BOOT`. A Debian installer stick has `/.disk/info`, so GRUB might load
+that stick's menu instead of Flint's.
+
+Setup: a small USB disk image with a FAT partition holding `/.disk/info`
+and `/boot/grub/grub.cfg` + `/boot/grub/x86_64-efi/grub.cfg`, each with
+`set timeout=-1` and one entry "WRONG MENU: this came from the other Debian
+stick". Start the VM in `uefi-sb` (and `uefi`) with it attached
+(`tools/run-vm.sh uefi-sb --disk fake-debian-stick.img:usb`) and look at the
+start-up menu.
+
+Expected: Flint's own menu ("Flint GNU/Linux"), and Flint starts.
+**Result (W1.6, uefi-sb):** Flint's menu, Flint started (screenshot 08).
+Repeat on real PCs with a real Debian installer stick in another port
+(firmware may list disks in a different order).
