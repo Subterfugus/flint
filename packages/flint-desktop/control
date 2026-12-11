@@ -7,7 +7,7 @@ Architecture: all
 Section: x11
 Priority: optional
 Maintainer: Flint <flint@localhost>
-Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin
+Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs
 Recommends: dolphin, plasma-discover, systemsettings, plasma-systemmonitor
 Description: Flint's Windows 11 style desktop layout and behaviour
  Sets up Plasma so it feels familiar to Windows 11 users, for every new user:
