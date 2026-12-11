@@ -111,8 +111,8 @@ If you disagree with one, say which, by number.
   - **Why:** this closes the audit's one Critical finding (C-01). Nothing
     personal is ever saved while the stick is locked with a key that is printed
     in every image.
-  - **You'll notice:** setup takes 5–35 minutes, depending on the stick and the
-    USB port, before the desktop appears. The progress bar says what is
+  - **You'll notice:** setup takes about 12 minutes to over an hour, depending
+    on the flash drive and the USB port, before the desktop appears. The progress bar says what is
     happening and that you may not unplug.
   - **Reverses old SPEC** (account first, re-encryption in the background).
 - **B2. Q:** What are the setup screens, in order?
@@ -130,6 +130,9 @@ If you disagree with one, say which, by number.
        - Only characters you can type on the start-up keyboard are allowed.
     4. **Check.**
        - "Flint will restart. Type your new password when asked."
+       - If the stick is in a slow USB 2 port, a notice says so: securing
+         will take about an hour there, or 5–30 minutes in a faster port
+         (usually blue). The user may shut down and move it, or continue.
        - After the restart: "Securing your stick…", with progress.
     5. **About you**, asked *while* the stick is being secured. The answers are
        kept in memory only:
@@ -177,14 +180,25 @@ If you disagree with one, say which, by number.
   - **You'll notice:** "Continuing to secure your stick…" after an interruption.
 - **B7. Q:** How long may re-encryption take, and how is it kept short?
   - **Decided:**
-    - The image ships with the encrypted part cut to the system plus 1 GiB,
-      about 7 GB to re-encrypt.
-    - Re-encryption uses `--resilience checksum`.
-    - It's expected to take 2–4 minutes on a good stick in a USB 3 port, and
-      20–35 minutes on a cheap stick in a USB 2 port.
-    - The milestone 4 tests measure real times. (HO §4.4, HO-1)
-  - **Why:** a shorter run means less risk and less waiting.
-  - **You'll notice:** a progress bar with a time estimate.
+    - The image ships with the encrypted part cut to the system plus
+      **256 MiB**, about 6 GB to re-encrypt (HO §8.1). Nothing in the design
+      needs more before setup grows the stick.
+    - Re-encryption uses `--resilience journal` (W0.3: checksum mode loses
+      torn blocks; R2).
+    - Measured (W0.3, QEMU throttled to measured flash-drive speeds, scaled to
+      the 6 GB root): about 4–5 min on a good USB 3 stick, 22–28 min on a
+      cheap USB 3 stick, about 1 hour on a cheap stick in a USB 2 port.
+    - The Check screen tells a user whose stick is in a USB 2 port, before
+      the restart, that a faster port would take 5–30 minutes; they may
+      continue anyway.
+    - Real flash drives are timed in W5.2. (HO §4.4, §6, HO-1)
+  - **Why:** every byte is written twice in journal mode, on a stick that
+    writes 5–60 MB/s; a smaller root and a faster port are the two levers
+    that work (W0.3 tried a smaller hotzone, direct I/O and a bigger journal:
+    none helps journal mode).
+  - **You'll notice:** a progress bar with a time estimate, and "Finishing
+    securing…" for up to a few minutes after it reaches 100 %.
+  - **Changed 2026-12-11** (W0.3): was `checksum`, 1 GiB margin, 2–35 min.
 - **B8. Q:** What happens to old data on a reused stick?
   - **Decided:**
     - After growing, a background cleaner overwrites the new space through the
@@ -196,7 +210,12 @@ If you disagree with one, say which, by number.
   - **You'll notice:** nothing. A reused stick's old files become unreadable
     within the first hours of use.
 - **B9. Q:** What happens if the stick is fake (it reports more space than it has)?
-  - **Decided:** the stick is checked before growing. If the check fails:
+  - **Decided:** the stick is checked before growing, with the stride probe
+    (HO §4.5 G2: every 16 MiB read is compared with three 16 MiB reference
+    windows, so a wrap at any size is caught; W0.3 replaced a check at 256 MiB
+    steps that missed a 12 GiB + 100 MiB wrap and then let the sentinel writes
+    destroy the root). A stick that drops writes is caught by the sentinel
+    test (G7). If either check fails:
     - Flint doesn't grow, so it keeps working at the shipped size.
     - A plain warning appears: "This stick reports more space than it really
       has. Flint will use only the first N GB. Consider buying a genuine stick."
@@ -206,22 +225,26 @@ If you disagree with one, say which, by number.
     Stopping before setup, which UC proposed, would strand you for no gain.
   - **You'll notice:** only on fake sticks.
 - **B10. Q:** Does each stick get its own disk identity?
-  - **Decided:**
-    - During setup, the partition-table and partition IDs become new random
-      values. `/boot` and the ESP are then found by those partition IDs.
-    - The LUKS and btrfs IDs stay as shipped. Changing them on the running
-      stick has a crash window that could make it unbootable.
+  - **Decided (changed by W0.3, HO-17 failed):**
+    - Setup gives each stick its own LUKS and `/boot` IDs in phase A, before
+      the proof boot and before any personal data exists (HO §4.2 A3 step 3a,
+      UC §7 step 2). It finds the stick through the unlocked root's disk,
+      never by UUID.
+    - Phase G still gives new partition-table IDs, and `/boot` and the ESP
+      are found by them.
+    - The btrfs fsid stays (Linux mounts a duplicate under a temporary fsid).
     - Back up Flint gives spares fully new IDs (F7).
-    - Residual risk: two *main* sticks made from the same image, plugged in
-      together at start-up, can confuse the unlock step.
-    - The help page says "start with one Flint stick plugged in". Test HO-17
-      checks this. If it fails, setup also changes the LUKS and `/boot` IDs in
-      its first phase, before any personal data exists, as UC §7 describes.
+    - The help page still says "start with one Flint stick plugged in": two
+      *fresh* sticks at the first start can still mix.
 
     (HO decision 5, §8.6)
-  - **Why:** this closes M-18 for the common cases (spares, and a second stick
-    plugged in after start-up) without a risky online ID change.
+  - **Why:** with shared IDs, two finished sticks from one image started
+    cleanly in 0 of 6 tries (the other stick's kernel, or a prompt for the
+    wrong stick); with their own IDs, 4 of 4. The crash window of the change
+    costs at most a rewrite, because nothing personal exists yet.
   - **You'll notice:** nothing in normal use.
+  - **Changed 2026-12-11** (W0.3): was "LUKS and `/boot` IDs stay as
+    shipped".
 - **B11. Q:** Which privileged pieces make up setup, and how are they protected?
   - **Decided:**
     - A full-screen kiosk runs as an unprivileged `flint-setup` user.
@@ -474,9 +497,11 @@ If you disagree with one, say which, by number.
   - **Decided:**
     - `/boot` is **2 GiB** (ext4, unencrypted). That fits two backports kernels
       plus the Debian 6.12 fallback kernel, during an update.
-    - The encrypted part ships cut to the system plus 1 GiB.
-    - The shipped image is about **9.5 GB** (computed by the build), and about
-      3.5 GB compressed.
+    - The encrypted part ships cut to the system plus 256 MiB (B7).
+    - The shipped image is about **8.7 GB** (computed by the build). Compressed
+      it stays about the size of the system's data, about 5 GB (estimate),
+      because encrypted data doesn't compress (O4 for what that means for
+      downloads).
     - Minimum stick: 32 GB. (UP decision 3, HO §4.4, UC §6)
   - **Why:** three documents gave 1 GiB, 2 GiB, 11 GiB and 12 GiB. The largest
     `/boot` need and the smallest image need are compatible.
@@ -1253,7 +1278,7 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 | # | Gap | Verdict | Why, in one line | Where it went |
 |---|---|---|---|---|
 | R1 | Safe first use: unique key before any personal data; interrupted steps resume | **Adopt** (already designed) | Setup already secures first (B1) and scrubs after an interrupted re-encryption; added: no real data on hardware until HO-0/HO-2 pass on a release image | B1, Q4; HO §4.4; W2.3, W5.1 |
-| R2 | Checksum re-encryption needs atomic sector writes; 4 KiB sectors on 512-byte sticks | **Adopt the guard, keep the method** | btrfs checksums catch a torn block, and setup scrubs after every interruption; if HO-3 shows any `damaged` result in its 10 cuts, setup switches to `--resilience journal` | HO §4.4, HO-3; W2.3 |
+| R2 | Checksum re-encryption needs atomic sector writes; 4 KiB sectors on 512-byte sticks | **Switched to journal** | W0.3 (HO-3, simulated torn writes): in checksum mode the torn block was garbage after recovery in 8 of 8 cuts, and scrub only sees it when btrfs uses the block; journal mode restored it in every cut | B7; HO §4.4, HO-3; W2.3 |
 | R3 | Host isolation, BitLocker recovery prompts | **Adopt** | Verified: boot-order changes (TPM 1.2) and Secure Boot changes trigger recovery; the guide says use the one-time menu and have the key ready | M6; UC "Changed after"; UP §10.3; W4.2, UC-9 in W5.1 |
 | R4 | Qualify exact stick models (full capacity, sustained small writes, power cuts) | **Adopt** | A USB 3 label says nothing about running a computer | O5; W5.2 |
 | R5 | Secure Boot CA changeover and SBAT | **Adopt** | Verified: Debian 13.6 shim is dual-signed; future shims are 2023-only; some new PCs trust only 2023 | E7; UP §16.1; W0.7, W2.1, UP-23, W5.1 |

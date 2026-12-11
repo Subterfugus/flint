@@ -24,16 +24,17 @@
 >      (decisions B8);
 >    - the state file is `/var/lib/flint/handover/state` (reconciled).
 > 3. **Decision 7 (per-stick identity)** is narrowed for v1 to new GPT GUIDs
->    and lookup by PARTUUID (decisions B10). This document's full ID change
->    in phase A (§7 step 2, done before any user data exists, so a crash only
->    means rewriting the stick) is the planned fallback if test HO-17 fails.
+>    and lookup by PARTUUID (decisions B10), extended by HO-17 (W0.3): the
+>    LUKS and `/boot` IDs also change, in phase A, as §7 step 2 describes
+>    (`first-boot-handover.md` A3 step 3a; the ESP serial is not needed once
+>    fstab uses PARTUUID).
 >    Any rewrite of start-up code uses `install-bootloader --self --force`.
 > 4. **Build switch:** `FLINT_DEV` (built by the build-safety work) replaces
 >    `FLINT_CHANNEL`. Release images are `flint-<YYYYMMDD>-<HHMMSS>.img.zst` (as
 >    built in `build.sh`); dev images
 >    are `flint-DEV-…` (decisions N5).
-> 5. **Image size:** root partition = system + 1 GiB, `/boot` 2 GiB, about
->    9.5 GB in total (decisions D6), replacing "used + 1.5 GiB".
+> 5. **Image size:** root partition = system + 256 MiB, `/boot` 2 GiB, about
+>    8.7 GB in total (decisions D6, B7), replacing "used + 1.5 GiB".
 > 6. "Repair start-up files" is not in v1 (decisions N6).
 > 7. Test IDs `Tn` are now `UC-n`.
 

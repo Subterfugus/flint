@@ -183,13 +183,19 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
 | 1 | BIOS boot | 1 MiB | GRUB core for legacy BIOS |
 | 2 | EFI System (FAT32) | 512 MiB | Signed shim + GRUB at the removable path `EFI/BOOT/BOOTX64.EFI` only |
 | 3 | `/boot` (ext4) | **2 GiB** | Kernels and initramfs (not encrypted) |
-| 4 | "Flint": LUKS2 → btrfs | system + 1 GiB as shipped; grown at setup | `@` (/), `@home` (/home), `@snapshots` (/.snapshots) |
+| 4 | "Flint": LUKS2 → btrfs | system + 256 MiB as shipped; grown at setup | `@` (/), `@home` (/home), `@snapshots` (/.snapshots) |
 
-- **Image size.** The image is about 9.5 GB (about 3.5 GB compressed). The
-  build computes it from the system size. Setup grows partition 4 to fill the
+- **Image size.** The image is about 8.7 GB. Compressed it stays about the
+  size of the system's data (about 5 GB, an estimate), because encrypted data
+  doesn't compress. The build computes the size from the system: partition 4
+  ships only 256 MiB bigger than what the system uses, because setup rewrites
+  all of it twice on a slow flash drive. Setup grows partition 4 to fill the
   stick. A fake stick is detected first and is not grown.
 - **IDs.**
-  - Setup gives every stick new random GPT disk and partition IDs.
+  - Setup gives every stick its own encryption (LUKS) and `/boot` IDs before
+    the password check, and new random GPT disk and partition IDs when it
+    grows the stick. Two sticks from one image then can't start each other's
+    system (W0.3).
   - `/boot` and the ESP are found by partition ID (PARTUUID).
   - Spares made by Back up Flint get all-new disk, partition and filesystem IDs.
 - **btrfs mount options:** `noatime,compress=zstd:1,commit=10`.
@@ -312,9 +318,14 @@ committed in `config/factory.key`. First setup replaces it, in this order:
       - Only characters typeable on the start-up keyboard are allowed.
       - A plain warning: a forgotten password means lost data unless you make a
         recovery key.
-   4. **Check.** Setup adds the password as keyslot 1 and restarts once into
-      `flint-proof`, which has no key file. You type the password at the real
-      start-up prompt.
+   4. **Check.** Setup adds the password as keyslot 1, gives the stick its
+      own encryption and `/boot` IDs, and restarts once into `flint-proof`,
+      which has no key file. You type the password at the real start-up
+      prompt.
+      - If the stick is in a slow USB 2 port, the screen says so first:
+        securing will take about an hour there, or 5–30 minutes in a faster
+        port (usually blue inside). You may shut down and move it, or
+        continue.
       - After 3 wrong tries the PC restarts back into setup within seconds:
         "That didn't work", with **Try again** and **Choose a different
         password**.
@@ -322,14 +333,21 @@ committed in `config/factory.key`. First setup replaces it, in this order:
 3. **Securing (blocking, with progress).** Once the password has worked:
    1. The factory keyslot is removed.
    2. An online `cryptsetup reencrypt` gives the stick a new random volume key
-      (`--resilience checksum`, the password's settings). It takes 2–4 minutes
-      on a good USB 3 stick and up to about 35 minutes on a cheap stick in a
-      USB 2 port.
+      (`--resilience journal`, the password's settings). Journal mode writes
+      every block twice, so a block torn by a power cut is never lost (W0.3).
+      Measured in VMs at real flash-drive speeds: about 5 minutes on a good
+      USB 3 stick, 22–28 minutes on a cheap USB 3 stick, about an hour on a
+      cheap stick in a USB 2 port. The screens stay usable meanwhile, if
+      slower. After the bar reaches 100 % it says "Finishing securing…" for up
+      to a few minutes.
    3. Setup checks the stick isn't counterfeit, then grows partition 4, LUKS and
       btrfs to fill it.
 
    A pull or power cut at any point resumes at the next start, and the
-   filesystem is checked afterwards.
+   filesystem is checked afterwards. A cut in the last minutes of securing,
+   which would otherwise leave a header no password opens, is finished by a
+   small key-less step in the start-up files before the password prompt
+   (W0.3).
 4. **"About you"**, asked *while* securing runs and kept in memory only:
    - your name;
    - your time zone, pre-selected from the country; a city is asked only for
@@ -1214,14 +1232,19 @@ UEFI with Secure Boot, plain UEFI and BIOS.
       Debian's signed GRUB on the ext4 `/boot` in all three modes, once, also
       after a power cut. A missing entry silently starts the default, so
       every caller uses `boot-once`.
-- [ ] **R7. Online re-encryption** of the mounted root on a USB stick finishes,
-      survives pulls and resumes. Measure the times, and read the surviving
-      slot number from `luksDump` (HO-1, HO-2, HO-3).
+- [x] **R7. Online re-encryption** of the mounted root on a USB stick (W0.3).
+      Works with journal resilience, a key-less finisher for cuts after
+      100 %, and a fix for cuts in the first seconds; times measured; the
+      surviving slot is 0.
 - [x] **R8. The kernel keyring** holds the start-up password for a root
       service with `KeyringMode=shared` (required) for about 2.5 minutes, at
       the graphical and the text prompt (W0.2; during setup: W0.3).
-- [ ] **R9. Grow on a live stick,** and the fake-stick check (HO-8, HO-13).
-- [ ] **R10. Two sticks from one image** attached at start-up (HO-17).
+- [x] **R9. Grow on a live stick** works (HO-8); the fake-stick check is
+      replaced by the stride probe, which caught a wrap the old one missed
+      (HO-13; W0.3).
+- [x] **R10. Two sticks from one image** attached at start-up failed with
+      shared IDs and passed with each stick's own LUKS and `/boot` IDs
+      (HO-17; W0.3).
 
 **Checklist:**
 - [ ] `flint-boot`, part 1: `05_flint` (setup, proof and check entries), the
@@ -1231,8 +1254,9 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 - [ ] `flint-firstboot`: kiosk, `flint-setupd`, the state machine, securing,
       grow, cleaner (W2.3). Setup screens (W2.4).
 - [ ] `flint-welcome`: tour, recovery-key card, Help (W2.5).
-- [ ] Release build mode makes a factory image: root = system + 1 GiB,
-      `/boot` 2 GiB, factory-key dracut config, `tries=0` command line (W2.6).
+- [ ] Release build mode makes a factory image: root = system + 256 MiB,
+      `/boot` 2 GiB, partition 4 named "Flint", factory-key dracut config,
+      `tries=0` command line (W2.6).
 - [ ] Handover tests HO-0 to HO-18, and the password tests PW-*, pass.
 - [ ] **HO-0 passes:** nothing personal is ever written under the public key.
 
@@ -1311,7 +1335,9 @@ is done, and the merged test list.
 These are decided, but rest on a claim nobody has tested yet. Each has a named
 test or task. (Settled on 2026-12-11: the integrated image, W0.1; the start-up
 keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
-- Re-encryption timing and torn writes (R7; W0.3 is running).
+- Securing times on real flash drives, whether real sticks tear writes, and
+  why one restart during securing hung for over 5 minutes in W0.3 (HO-1,
+  HO-3; W2.3, W5.2).
 - Soft restart after offline updates (R11).
 - btrfs `exch` (R13).
 - Why Plymouth sometimes shows its plain text prompt, and the `plymouthd`

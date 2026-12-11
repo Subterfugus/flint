@@ -35,8 +35,8 @@ versions listed in section 13. Anything not confirmed from a source is marked
 >    counter is dropped and replaced by its graphics watchdog.
 > 4. **Key-expiry gate** (decisions E6): a release build fails at 120 days, dev
 >    builds warn (as built in `ecae43e`), replacing 90/180 days.
-> 5. **Sizes** (decisions D6): `/boot` 2 GiB; shipped image about 9.5 GB
->    (system plus 1 GiB, `first-boot-handover.md` §4.4), not 12 GiB.
+> 5. **Sizes** (decisions D6): `/boot` 2 GiB; shipped image about 8.7 GB
+>    (system plus 256 MiB, `first-boot-handover.md` §8.1), not 12 GiB.
 > 6. **Kernels** (decisions M1): the backports kernel is the default once
 >    test HW-T1 passes; Debian's 6.12 kernel stays installed and is never
 >    removed by the kernel tidy; it appears under GRUB's "Advanced options".
@@ -1290,7 +1290,7 @@ here.
 
 | Where | Change |
 |---|---|
-| `build.sh:43` | (reconciled, decisions D6) image = root of system + 1 GiB, plus the 2 GiB `/boot` |
+| `build.sh:43` | (reconciled, decisions D6) image = root of system + 256 MiB, plus the 2 GiB `/boot` |
 | `build.sh:243` | `--new=3:0:+2GiB` |
 | `build.sh:182–183` (fstab) | The lines in §5.4 |
 | After the subvolumes are created (`build.sh:277`) and the rootfs is copied (`:292`) | `rm -rf $MNT/var/cache/apt/archives && btrfs subvolume create $MNT/var/cache/apt/archives && mkdir $MNT/var/cache/apt/archives/partial` |
@@ -1588,7 +1588,7 @@ GPT, in this order:
 - `/var/cache/apt/archives` is a nested subvolume, so update snapshots never keep downloaded packages.
 - Update snapshots: `/.snapshots/updates/` (see Updates).
 - Only `install-bootloader` writes partitions 1 and 2, and only on the disk the running root is on. `own-disk` finds that disk from the running root, checks the partition types, the LUKS UUID on the kernel command line and the `/boot` and ESP mounts, and writes through `/dev/disk/by-diskseq/<N>`.
-- Image size: about 9.5 GB before first-boot growth (system plus 1 GiB, and the 2 GiB `/boot`).
+- Image size: about 8.7 GB before first-boot growth (system plus 256 MiB, and the 2 GiB `/boot`).
 ```
 
 ### 15.2 "Booting": replace the UEFI and BIOS bullets and add two

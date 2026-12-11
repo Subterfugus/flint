@@ -445,6 +445,11 @@ correctly.
 
 ### 4.3 Rules and wording
 
+While setup's background cleaner is still growing a reused stick
+(`tail_state=dirty` in `/var/lib/flint/handover/state`), the low-space notices
+H-3 and H-4 are held back: free space is then about 1 GB by design and grows
+by itself (`first-boot-handover.md` §4.8).
+
 At most **one** non-urgent Flint notification per login session, shown at
 least 2 minutes after login, the most important first. Urgent ones (marked ⚠)
 can appear at any time and come back each login until resolved. Before Back up
@@ -900,7 +905,7 @@ leaves `/.snapshots/flint-space-reserve` alone (M7).
 ### "Disk layout": replace the bullet list under the table
 
 ```markdown
-- (Reconciled, decisions D6: the shipped image is about 9.5 GB with a 2 GiB `/boot`.) Partition 4 grows to fill the stick after
+- (Reconciled, decisions D6: the shipped image is about 8.7 GB with a 2 GiB `/boot`.) Partition 4 grows to fill the stick after
   setup (see [First boot](#first-boot-and-encryption-handover)).
 - btrfs mount options: `noatime,compress=zstd:1,commit=10`. Metadata is stored
   twice (`DUP`), so a damaged metadata block can be repaired from its copy.
