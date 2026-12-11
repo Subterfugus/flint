@@ -1,0 +1,44 @@
+# =============================================================================
+#  flint-hostguard: make the PC's firmware settings read-only while Flint runs.
+#  (SPEC.md "Booting on any PC": the host's firmware is never written.)
+#
+#  UEFI PCs keep their settings in "EFI variables": the boot menu entries and
+#  boot order, Secure Boot keys and MOK list, hibernation info, capsule
+#  updates. Linux shows them as files in /sys/firmware/efi/efivars, and
+#  systemd mounts that read-write. This unit remounts it read-only early in
+#  boot, so no program can change them: efibootmgr, grub-install (should
+#  its "--no-nvram" setting ever be lost), mokutil, fwupd, bootctl, and
+#  systemd's own hibernation and "reboot into firmware setup" writes.
+#
+#  What stops working, on purpose:
+#   - "Restart into UEFI firmware setup" from the desktop. (The "UEFI Firmware
+#     Settings" entry in the boot menu still works; it runs before Flint.)
+#   - Enrolling a MOK key for self-built kernel modules (DKMS) under Secure
+#     Boot. Flint ships none. update-secureboot-policy ignores the failure.
+#  Nothing Flint itself needs writes EFI variables: GRUB/shim updates run
+#  grub-install with --no-nvram, which doesn't touch them.
+#
+#  Limits: root can remount it read-write again; and shim, which runs before
+#  Linux, can still update its own SbatLevel variable (inherent to Secure Boot,
+#  see audit 1, L6).
+#
+#  How to test (TESTS.md, T9), in a UEFI VM (OVMF):
+#      findmnt -no OPTIONS /sys/firmware/efi/efivars     -> starts with "ro,"
+#      sudo sh -c 'printf "\007\0\0\0\0" > /sys/firmware/efi/efivars/FlintTest-12345678-1234-1234-1234-123456789abc'
+#          -> "Read-only file system"
+#      mokutil --sb-state                                -> still works (reading is fine)
+# =============================================================================
+[Unit]
+Description=Make the PC's firmware settings (EFI variables) read-only
+DefaultDependencies=no
+ConditionPathIsMountPoint=/sys/firmware/efi/efivars
+# After systemd-remount-fs, which applies /etc/fstab options to /sys mounts,
+# so nothing later in boot turns it back to read-write.
+After=sys-firmware-efi-efivars.mount systemd-remount-fs.service
+Before=sysinit.target systemd-hibernate-clear.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mount -o remount,ro /sys/firmware/efi/efivars

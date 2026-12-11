@@ -1,0 +1,62 @@
+# =============================================================================
+#  flint-hostguard: hide the host PC's own disks and make them read-only.
+#  (SPEC.md "Host disks: hands off")
+#
+#  For every disk and partition that appears, /usr/lib/flint/hostguard-classify
+#  decides: Flint's own stick, a removable drive the user plugged in, or a
+#  disk that belongs to the PC ("host"). See that script for the exact rules.
+#
+#  For host disks this rule does three things:
+#   1. UDISKS_IGNORE=1  hides it from Files (Dolphin), the file dialogs and the
+#                       tray's disk pop-up. Hiding is only cosmetic, so...
+#   2. UDISKS_SYSTEM=1  ...tells udisks it's a "system" disk. udisks then asks
+#                       for the "...-system" permissions to mount, unlock,
+#                       format or open it, and Flint's polkit rule
+#                       (/usr/share/polkit-1/rules.d/10-flint-hostguard.rules)
+#                       says NO to all of those, even with the admin password.
+#      UDISKS_AUTO=0    never mount it automatically.
+#   3. blockdev --setro makes the kernel treat it as read-only: normal
+#      programs can't write to it (they get "Operation not permitted"), and a
+#      mount comes out read-only. This is a second barrier, not an absolute
+#      one: root can switch it back with "blockdev --setrw", and some kernel
+#      features (software RAID, swap) don't check the flag, which is why
+#      those tools are blocked separately (config/apt/flint-host.pref and the
+#      masks in this package).
+#
+#  Applies to: SATA, NVMe, virtio, SCSI/SAS, soldered eMMC (and its boot
+#  areas), USB-attached disks built into the PC; and to their partitions,
+#  including Windows (NTFS, also when Windows is hibernated or uses Fast
+#  Startup), BitLocker, Linux, LVM, RAID members, bcache and swap partitions.
+#  Never applies to: the Flint stick itself, other USB drives (including a
+#  second Flint stick), SD cards, CD/DVD drives.
+#
+#  How to test in a VM (details: packages/flint-hostguard/TESTS.md, T1-T6):
+#     qemu ... -drive file=ntfs.img,if=none,id=nv0 -device nvme,serial=h1,drive=nv0
+#  then on Flint:
+#     udevadm info -q property /dev/nvme0n1p1 | grep -E 'FLINT|UDISKS'
+#         -> FLINT_DISK_CLASS=host, UDISKS_IGNORE=1, UDISKS_SYSTEM=1, UDISKS_AUTO=0
+#     cat /sys/block/nvme0n1/ro           -> 1
+#     Files shows no NVMe volume; the Flint stick's own disk shows ro = 0.
+# =============================================================================
+
+SUBSYSTEM!="block", GOTO="flint_hostguard_end"
+ACTION=="remove", GOTO="flint_hostguard_end"
+
+# Not real disks: loop devices (disk images the user opens), RAM disks, zram
+# (Flint's compressed memory swap), network block devices, floppies, and
+# CD/DVD drives (read-only media anyway; playing a disc must keep working).
+KERNEL=="loop*|ram*|zram*|nbd*|fd*|sr*", GOTO="flint_hostguard_end"
+
+IMPORT{program}="/usr/lib/flint/hostguard-classify"
+
+ENV{FLINT_DISK_CLASS}!="host", GOTO="flint_hostguard_end"
+
+ENV{UDISKS_IGNORE}="1"
+ENV{UDISKS_SYSTEM}="1"
+ENV{UDISKS_AUTO}="0"
+
+# RUN happens after all rules have been processed for this device, and before
+# udisks or anything else is told the device exists.
+ENV{FLINT_SETRO}=="1", ENV{DEVNAME}=="?*", RUN+="/usr/sbin/blockdev --setro $env{DEVNAME}"
+
+LABEL="flint_hostguard_end"
