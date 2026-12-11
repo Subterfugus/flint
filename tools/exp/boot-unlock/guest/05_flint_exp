@@ -46,3 +46,5 @@ entry exp-smbios "$I" "$BASE rd.luks.key=$U=/etc/flint/factory.key flint.setup=f
 entry exp-badkey "$I" "$BASE rd.luks.key=$U=/etc/flint/boot-hints $DEF"
 # Proof entry for the password-change check (flint-check, decisions D3/D4).
 entry flint-check "$I" "$T3 flint.proof=change flint.hint=changed $DEF"
+# Plymouth debug log (which input path it uses), de layout.
+entry exp-dbg-de "$I" "$BASE flint.kbd=de $DEF plymouth.debug=file:/run/plymouth-debug.log"

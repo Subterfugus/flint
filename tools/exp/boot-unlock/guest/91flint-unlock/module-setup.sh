@@ -14,7 +14,7 @@ install() {
         [[ -f $m ]] && inst_simple "${m#"$dracutsysrootdir"}"
     done
     [[ -f $dracutsysrootdir/etc/flint/boot-hints ]] && inst_simple /etc/flint/boot-hints
-    inst_multiple loadkeys sed grep cat sleep ls head awk cut
+    inst_multiple loadkeys kbd_mode cp sed grep cat sleep ls head awk cut
     inst_script "$moddir/flint-boot-keyboard.sh" /usr/lib/flint/flint-boot-keyboard
     inst_script "$moddir/flint-boot-hints.sh"    /usr/lib/flint/flint-boot-hints
     inst_script "$moddir/flint-exp-probe.sh"     /usr/lib/flint/flint-exp-probe
