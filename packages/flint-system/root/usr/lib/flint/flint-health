@@ -559,16 +559,19 @@ def decide(f, s):
     elif f.get("ntp_synced") and f.get("rtc_offset") is not None:
         off = f["rtc_offset"]
         q = round(off / 900) * 900
+        told = s["told"].get("T-2", [])
+        tzkey = f"{kind}|{zone}|{q}"
         if abs(off - q) <= 120 and q != 0 and abs(q) <= 14 * 3600 \
-                and q != f.get("zone_offset") and kind not in s["told"].get("T-2", []):
+                and q != f.get("zone_offset") and kind not in told and tzkey not in told:
             seen = s.setdefault("tz_seen", {}).setdefault(kind, {})
             dates = seen.setdefault(f"{zone}|{q}", [])
             if today not in dates:
                 dates.append(today)
                 del dates[:-3]
-            if len(dates) >= 2 and since("T-2") >= DAY:
+            # Two different days: not just the hours after a summer-time change.
+            if len(dates) >= 2:
                 normal["T-2"] = {"pc": q, "flint": zone_label(zone, f["zone_offset"]),
-                                 "kind": kind}
+                                 "kind": kind, "tzkey": tzkey}
 
     # ---- Little memory (L-1) and slow USB port (S-1, S-2): once per PC ----
     mem = f.get("mem_total") or 0
@@ -615,7 +618,30 @@ def decide(f, s):
             s["h8_count"] = s.get("h8_count", 0) + 1
         if i in ("L-1", "S-1", "S-2"):
             s["told"].setdefault(i, []).append(args["kind"])
+        if i == "T-2":     # shown once for this PC, zone and offset
+            s["told"].setdefault(i, []).append(args["tzkey"])
     return out
+
+
+def list_all():
+    """Print every notice text (with example values), for review and tests."""
+    examples = {"H-1b": {"date": "3 December 2026"}, "H-3": {"free": 0.9e9},
+                "H-4": {"free": 2.8e9}, "H-7": {"days": 15},
+                "T-2": {"pc": 3600, "flint": "New York (UTC−05:00)"},
+                "L-1": {"gb": 4}, "B-1": {"date": "3 December 2026"},
+                "U-3": {"date": "3 December 2026"}, "U-5": {"n": 2},
+                "U-9": {"date": "3 December 2026"}, "U-10": {"n": 9},
+                "U-11": {"app": "Signal"}, "U-12": {"app": "Signal", "n": 31},
+                "U-13": {"date": "30 June 2030"}}
+    for tool in (False, True):
+        print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
+        f = {"backup_tool": tool}
+        for nid in ["H-1", "H-1b"] + [i for i in ORDER] + sorted(
+                i for i in URGENT if i.startswith("U-")):
+            title, body, buttons = notice_text(nid, f, examples.get(nid, {}))
+            print(f"{nid}{' (urgent)' if nid in URGENT else ''}: {title}. {body} "
+                  f"[{' | '.join(b for _, b in buttons)}]".replace(". .", ".").replace(" .", "."))
+    return 0
 
 
 def release_reserve():
@@ -702,6 +728,8 @@ def act(chosen, p):
 def main(argv):
     if len(argv) >= 3 and argv[1] == "--notify":
         return notify(argv[2])
+    if "--list" in argv:
+        return list_all()
     dry = "--dry-run" in argv
     f = gather()
     with lock():
