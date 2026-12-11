@@ -141,7 +141,7 @@ PY
 )
 fi
 st() {  # one-line LUKS2 state of $p
-    sudo cryptsetup luksDump --dump-json-metadata "$p" 2>/dev/null | python3 "$HX/luks-st.py"; }
+    sudo cryptsetup luksDump --dump-json-metadata "$p" 2>/dev/null | python3 "$HX/guest/luks-st.py"; }
 t0=$(sudo blkid -p -o value -s TYPE "$p" 2>/dev/null; true)
 t0=${t0:-none}
 result "$TAG cut: $what; guest: $glog; ${tear:+$tear; }blkid now: $t0; $(st)"
