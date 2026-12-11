@@ -3,7 +3,7 @@
 # Proton Mail and Pass update from the stick's own checked repo at normal
 # priority, regular Brave can't be installed next to Brave Origin, and a
 # full upgrade holds nothing back. Needs the network (apt-get update).
-# smoke-timeout: 420
+# smoke-timeout: 600
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
@@ -19,7 +19,20 @@ offered() {
 }
 
 echo "=== apt-get update"
-upd=$(timeout 300 apt-get update -q -o Acquire::Retries=2 2>&1); status=$?
+# The App Store (PackageKit) may be refreshing the lists itself right now,
+# e.g. at login or after 71-default-apps opened a .deb: wait for it (up to
+# 3 minutes) instead of failing on apt's lock.
+for _ in $(seq 1 90); do
+    lslocks -n -o PATH 2>/dev/null | grep -q -E '^/var/lib/(apt/lists|dpkg)/lock' || break
+    echo "waiting for $(lslocks -n -o COMMAND,PATH | grep -E '/var/lib/(apt/lists|dpkg)/lock' | head -n 1) to finish"
+    sleep 2
+done
+for _ in $(seq 1 18); do
+    upd=$(timeout 300 apt-get update -q -o Acquire::Retries=2 2>&1); status=$?
+    grep -q 'Could not get lock' <<< "$upd" || break
+    echo "apt is busy: $(grep -m1 'Could not get lock' <<< "$upd"); trying again in 10 s"
+    sleep 10
+done
 tail -n 25 <<< "$upd"
 [ "$status" = 0 ] || fail "apt-get update failed (status $status; no network in the VM?)"
 grep -E '^(W|E):' <<< "$upd" && problems+=("apt-get update printed warnings or errors (see log)")

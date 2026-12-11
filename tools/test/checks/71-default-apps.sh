@@ -137,6 +137,13 @@ for row in "${clicks[@]}"; do
     as_user systemctl --user stop 'app-*kde-open*' >/dev/null 2>&1
     wait 2>/dev/null
 done
+# Opening the .deb starts the App Store, which asks PackageKit to refresh the
+# package lists; that keeps apt's lock for a while after the window closes.
+# Wait until it is done, so later checks (76) can use apt.
+for _ in $(seq 1 90); do
+    lslocks -n -o PATH 2>/dev/null | grep -q -E '^/var/lib/(apt/lists|dpkg)/lock' || break
+    sleep 2
+done
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} wrong: $(IFS=';'; echo "${problems[*]:0:5}")"
 extra=""
