@@ -1,0 +1,93 @@
+// =============================================================================
+//  flint-hostguard: the disk service (udisks) may never change the host PC's
+//  disks, even when the user types the admin password.
+//  (SPEC.md "Host disks: hands off")
+//
+//  Hiding host disks from Files (the udev rule 90-flint-hostguard.rules) is
+//  only cosmetic: any app can still ask udisks to mount, unlock or format a
+//  disk it knows about, and by default udisks would just ask for the user's
+//  own password. This rule answers NO instead, before Debian's default rules
+//  (file 50-default.rules) are consulted.
+//
+//  How udisks tells us which disk it is: for "system" disks it asks for the
+//  "...-system" version of a permission. A disk is "system" when udev marks
+//  it UDISKS_SYSTEM=1, which Flint's udev rule does for every host disk (and
+//  udisks already does for any internal disk). USB drives, SD cards and
+//  CD/DVDs are not "system", so they keep working: mount, unlock, format,
+//  safely remove.
+//
+//  Note: polkit lets root (uid 0) do anything; this rule protects against the
+//  desktop and apps. The kernel read-only flag (the udev rule) is the barrier
+//  against root.
+//
+//  How to test (TESTS.md, T4), as the normal user on Flint with an NVMe or
+//  SATA disk attached to the VM:
+//      udisksctl mount -b /dev/nvme0n1p1     -> "Not authorized to perform operation"
+//      udisksctl unlock -b /dev/nvme0n1p3    -> "Not authorized..." (BitLocker/LUKS)
+//      udisksctl mount -b /dev/sdc1          -> works (a USB drive)
+//  To see what udisks passes for an action, temporarily add at the top:
+//      polkit.log(action.id + " " + action.lookup("device") + " " + action.lookup("drive.removable"));
+//  and read "journalctl -u polkit".
+// =============================================================================
+
+polkit.addRule(function (action, subject) {
+    var id = action.id;
+    var prefix = "org.freedesktop.udisks2.";
+
+    // Only disk actions; everything else is none of our business.
+    if (id.indexOf(prefix) !== 0) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var what = id.substring(prefix.length);
+
+    // 1. Never, on any disk. Flint has no use for these, and each one can
+    //    damage a disk or make Flint use host disks:
+    //    ata-secure-erase, nvme-format-namespace, nvme-sanitize
+    //                             wipe a whole drive at the hardware level
+    //    manage-md-raid           start/stop/build software RAID (host RAID)
+    //    manage-swapspace         switch swap on/off (host swap partitions)
+    //    modify-system-configuration, read-system-configuration-secrets
+    //                             edit /etc/fstab and /etc/crypttab, e.g. to
+    //                             mount a host disk at every boot
+    //    filesystem-fstab, encrypted-unlock-crypttab
+    //                             mount/unlock what fstab/crypttab list
+    //    nvme-connect, nvme-disconnect, nvme-set-hostnqn-id
+    //                             network storage (NVMe over Fabrics)
+    //    lvm2.*                   LVM (only if udisks2-lvm2 is ever installed)
+    var never = [
+        "ata-secure-erase",
+        "nvme-format-namespace",
+        "nvme-sanitize",
+        "manage-md-raid",
+        "manage-swapspace",
+        "modify-system-configuration",
+        "read-system-configuration-secrets",
+        "filesystem-fstab",
+        "encrypted-unlock-crypttab",
+        "nvme-connect",
+        "nvme-disconnect",
+        "nvme-set-hostnqn-id"
+    ];
+    if (never.indexOf(what) >= 0 || what.indexOf("lvm2.") === 0) {
+        return polkit.Result.NO;
+    }
+
+    // 2. Anything on a "system" disk (the host PC's): mount, unlock, change
+    //    passphrase, format/partition ("modify-device"), raw access
+    //    ("open-device"), power off, eject, standby.
+    if (/-system$/.test(what)) {
+        return polkit.Result.NO;
+    }
+
+    // 3. Whole-drive actions (SMART tests, drive settings such as power
+    //    management and write cache, power off, eject, standby). udisks only
+    //    sends "drive.removable" = "true" for USB/FireWire drives and drives
+    //    with removable media (SD cards, CD/DVD). Anything else is built into
+    //    the PC.
+    if (/^(ata-|nvme-|modify-drive-settings|power-off-drive|eject-media)/.test(what) &&
+        action.lookup("drive.removable") !== "true") {
+        return polkit.Result.NO;
+    }
+
+    return polkit.Result.NOT_HANDLED;
+});

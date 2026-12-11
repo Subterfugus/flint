@@ -1,0 +1,186 @@
+#!/bin/sh
+# =============================================================================
+#  hostguard-classify: is this disk part of the HOST PC, or not?
+#
+#  Part of flint-hostguard. udev runs it for every disk and partition as it
+#  appears (see /usr/lib/udev/rules.d/90-flint-hostguard.rules), and it prints
+#  the answer as udev properties:
+#
+#     FLINT_DISK_CLASS=flint      the stick Flint is running from (never touched)
+#     FLINT_DISK_CLASS=removable  a drive the user plugged in: USB stick or
+#                                 drive, SD card, FireWire drive (works normally)
+#     FLINT_DISK_CLASS=host       a disk that belongs to the PC (hidden,
+#                                 refused, read-only)
+#     FLINT_SETRO=1               "also make it read-only in the kernel"
+#                                 (only for host disks, and only when we're
+#                                 sure which disk is Flint's own; see below)
+#
+#  You can also run it by hand to see what it decides:
+#     /usr/lib/flint/hostguard-classify nvme0n1p2
+#
+#  How it decides (SPEC.md "Host disks: hands off"):
+#   1. Any disk holding Flint's own /, /boot or /boot/efi is "flint". This is
+#      worked out from what is actually mounted (through the encryption layer
+#      down to the real disk), never from labels or UUIDs, so a second Flint
+#      stick plugged in at the same time is just a normal "removable" drive.
+#   2. Otherwise it looks at how the disk is connected:
+#        USB or FireWire   -> removable ... except a USB disk that sits on a
+#                             port the PC's firmware calls "fixed" (built in)
+#                             AND whose media can't be removed: that's an
+#                             internal disk behind a USB bridge -> host.
+#                             (Built-in USB card readers have removable media,
+#                             so their SD cards stay usable.)
+#        MMC, card type SD -> removable (SD cards, incl. internal SD slots)
+#        MMC, card type MMC-> host (eMMC soldered onto the board: cheap
+#                             laptops and tablets keep Windows on it)
+#        anything else     -> host (SATA, NVMe, virtio, SCSI/SAS, Thunderbolt)
+#   3. Layered devices (encryption, RAID: dm-*, md*) take the class of the
+#      real disks underneath.
+#
+#  Known limits (accepted, see TESTS.md):
+#   - External Thunderbolt/USB4 NVMe SSDs look exactly like internal NVMe and
+#     are treated as host (hidden). Ordinary USB SSDs are fine.
+#   - If a PC's firmware wrongly reports an outside USB port as "fixed", a
+#     USB hard disk plugged into it is treated as host. USB sticks usually
+#     still work (most report removable media).
+#   - Old MultiMediaCards (MMC, not SD) look like eMMC and are treated as host.
+#
+#  Written for /bin/sh (dash). It only reads files in /sys and asks findmnt
+#  what is mounted; it never changes anything itself.
+# =============================================================================
+PATH=/usr/sbin:/usr/bin
+export PATH
+
+# In the initramfs (early boot) Flint's real root isn't mounted yet, so we
+# couldn't tell which disk is Flint's. Do nothing there; nothing in the
+# initramfs mounts host disks anyway (rd.lvm=0 rd.md=0 rd.dm=0, rd.luks.uuid).
+[ -e /etc/initrd-release ] && exit 0
+
+# Which block device? udev passes it in $DEVPATH; by hand, give its name.
+if [ $# -ge 1 ]; then
+    dev=/sys/class/block/${1##*/}
+else
+    dev=/sys${DEVPATH:-/nonexistent}
+fi
+[ -d "$dev" ] || exit 0
+dev=$(readlink -f "$dev")
+name=${dev##*/}
+
+# The whole disk a block device lives on. In /sys a partition's folder sits
+# inside its disk's folder and has a "partition" file.
+whole_disk() {
+    if [ -e "$1/partition" ]; then dirname "$1"; else echo "$1"; fi
+}
+
+# The real disks under a block device: for encryption/RAID (dm-*, md*), follow
+# the "slaves" links down until we reach real disks.
+real_disks() {
+    local d="$1" s any=no
+    for s in "$d"/slaves/*; do
+        [ -e "$s" ] || continue
+        any=yes
+        real_disks "$(readlink -f "$s")"
+    done
+    [ "$any" = yes ] || whole_disk "$d"
+}
+
+# The disk(s) Flint is running from: whatever holds /, /boot and /boot/efi.
+# For Flint's root that's btrfs -> /dev/mapper/<luks> -> the stick's partition 4
+# -> the stick. ("findmnt -v" leaves off btrfs's "[/@]" subvolume suffix.)
+flint_disks() {
+    local mp src node
+    for mp in / /boot /boot/efi; do
+        src=$(findmnt -n -f -v -o SOURCE -M "$mp" 2>/dev/null) || continue
+        node=$(readlink -f "$src" 2>/dev/null) || continue
+        [ -b "$node" ] || continue
+        real_disks "$(readlink -f "/sys/class/block/${node##*/}")"
+    done
+}
+
+# How a whole disk is connected: walk up its /sys folders (disk -> controller
+# -> bus -> ...) and stop at the first USB device, MMC card or FireWire unit.
+#   usb-fixed / usb-removable / usb-unknown   (the USB device's "removable"
+#                                              file: what the port is, per the
+#                                              PC's firmware tables)
+#   mmc-SD / mmc-MMC                          (the card's "type" file)
+#   firewire, or internal (none of those found)
+connection() {
+    local d="$1" kind
+    while :; do
+        d=$(dirname "$d")
+        case $d in /sys/devices|/sys|/) break ;; esac
+        [ -e "$d/subsystem" ] || continue
+        kind=$(basename "$(readlink -f "$d/subsystem")")
+        case $kind in
+            usb)
+                # USB *interfaces* have no "removable" file; the USB *device*
+                # just above does. Take the nearest one.
+                if [ -f "$d/removable" ]; then
+                    echo "usb-$(cat "$d/removable")"
+                    return
+                fi
+                ;;
+            mmc)
+                if [ -f "$d/type" ]; then
+                    echo "mmc-$(cat "$d/type")"
+                    return
+                fi
+                ;;
+            firewire)
+                echo firewire
+                return
+                ;;
+        esac
+    done
+    echo internal
+}
+
+# host or removable, for a whole disk that isn't Flint's.
+class_of_disk() {
+    case $(connection "$1") in
+        usb-fixed)
+            # Built-in port. Removable media (a card reader) = removable;
+            # fixed media (a disk behind a USB bridge) = host.
+            if [ "$(cat "$1/removable" 2>/dev/null)" = 1 ]; then
+                echo removable
+            else
+                echo host
+            fi
+            ;;
+        usb-*|firewire|mmc-SD)
+            echo removable
+            ;;
+        *)
+            # SATA, NVMe, virtio, SCSI/SAS, eMMC (mmc-MMC), Thunderbolt NVMe...
+            echo host
+            ;;
+    esac
+}
+
+flint=$(flint_disks | sort -u)
+
+class=removable
+for disk in $(real_disks "$dev" | sort -u); do
+    if [ -n "$flint" ] && printf '%s\n' "$flint" | grep -qxF "$disk"; then
+        class=flint
+        break
+    fi
+    if [ "$(class_of_disk "$disk")" = host ]; then
+        class=host
+    fi
+done
+
+echo "FLINT_DISK_CLASS=$class"
+
+# Read-only in the kernel only when we positively found Flint's own disk.
+# If we couldn't (something unexpected about how Flint was started), host
+# disks are still hidden and refused, but nothing is made read-only, so a
+# mistake here can never freeze the stick Flint is running from.
+# Layered devices (dm-*, md*) are skipped: their real disks get the flag.
+if [ "$class" = host ] && [ -n "$flint" ]; then
+    case $name in
+        dm-*|md*) ;;
+        *) echo "FLINT_SETRO=1" ;;
+    esac
+fi
+exit 0

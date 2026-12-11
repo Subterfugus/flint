@@ -1,0 +1,28 @@
+#!/bin/sh
+# flint-hostguard: runs after the package is removed. (apt refuses to remove
+# it without an explicit override, because it's marked "Protected".)
+#
+# dpkg has already deleted the rules, masks and settings. Tell the running
+# system, and take the kernel options out of the boot menu. Disks already
+# made read-only stay read-only, and firmware settings stay read-only, until
+# the next restart.
+set -e
+
+case "$1" in
+    remove|purge)
+        if systemd-detect-virt --chroot >/dev/null 2>&1; then
+            exit 0
+        fi
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+        fi
+        if command -v udevadm >/dev/null 2>&1; then
+            udevadm control --reload || true
+        fi
+        if command -v update-grub >/dev/null 2>&1 && [ -d /boot/grub ]; then
+            update-grub || true
+        fi
+        ;;
+esac
+
+exit 0

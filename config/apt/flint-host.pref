@@ -1,0 +1,70 @@
+# Packages Flint must never install, because they would read, assemble, write
+# or "repair" the HOST PC's own disks or firmware (SPEC.md "Host disks: hands
+# off" and "Booting on any PC"). Pin-Priority -1 means "never install".
+# Installed as /etc/apt/preferences.d/flint-host.pref, so it also holds for
+# every later update. The flint-hostguard package (packages/flint-hostguard)
+# is the second line of defence if one of these ever gets in anyway.
+#
+# Checked against the Debian 13 (trixie) package metadata on 2026-12-10:
+# nothing Flint installs *depends* on any of these; they only arrive as
+# "Recommends" (which apt skips when the package is blocked) or "Suggests".
+# Test after a build:   dpkg -s lvm2 mdadm ...   must say "not installed".
+
+# --- Disk-array tools: they assemble the host's disks ------------------------
+#   lvm2      LVM volume manager. Recommended by dracut-core. Its udev rule
+#             (69-lvm.rules) switches on every LVM volume group it sees, so a
+#             host PC with Linux on LVM (Fedora, RHEL, many servers) would get
+#             its volumes activated and shown. Flint's own stick doesn't use LVM.
+#   mdadm     Software RAID. Recommended by dracut-core, only suggested by
+#             udisks2. Its udev rule assembles any RAID it sees, including
+#             Intel RST "fake RAID" on Windows PCs (mdmon then WRITES RAID
+#             metadata to the host disks), and its monthly mdcheck timer
+#             writes to the arrays. It also pulled in the exim4 mail server
+#             (audit 3, L3).
+#   dmraid, multipath-tools, bcache-tools, zfsutils-linux
+#             Same idea for older fake-RAID, multipath SANs, bcache SSD
+#             caches and ZFS pools: each can auto-assemble or import host
+#             disks (bcache registration and "zpool import" write to them).
+# Test in a VM: give the VM an extra disk that is an md RAID1 member or an
+# LVM PV; after boot, "cat /proc/mdstat" shows no arrays and "ls /dev/mapper"
+# shows only Flint's own root. (packages/flint-hostguard/TESTS.md, T7)
+Package: lvm2 mdadm dmraid multipath-tools bcache-tools zfsutils-linux
+Pin: release *
+Pin-Priority: -1
+
+# --- Disk-health daemon: it probes the host's disks ---------------------------
+# smartd sends SMART commands to every disk at boot and can change drive
+# settings (it can enable SMART/attribute autosave). plasma-disks, which needs
+# it, is already blocked in flint.pref.
+Package: smartmontools
+Pin: release *
+Pin-Priority: -1
+
+# --- Firmware updates: they flash the host's firmware ------------------------
+# fwupd (and Discover's firmware page, which uses it) would offer BIOS/UEFI,
+# SSD and dock firmware updates for the host PC. Already in flint.pref too;
+# repeated here on purpose, so this file alone covers "never touch the host".
+Package: fwupd fwupd-amd64-signed plasma-discover-backend-fwupd
+Pin: release *
+Pin-Priority: -1
+
+# --- Boot-loader tools that write the host's boot settings -------------------
+#   grub-pc       The BIOS flavour of GRUB. Its install scripts write GRUB to
+#                 the boot sector of whichever disk(s) debconf names, which
+#                 could be the host's disk. (Flint's BIOS boot code comes from
+#                 grub-pc-bin, which only holds files and stays installed.)
+#   grub-efi-ia32 32-bit UEFI GRUB: its install script registers a boot entry
+#                 in the PC's firmware unless told not to.
+#   efibootmgr    The tool that writes UEFI boot entries. Only *recommended* by
+#                 grub-efi-amd64-bin; Debian's grub-install (2.12) uses its
+#                 built-in efivar library, not this tool, and Flint always runs
+#                 it with --no-nvram anyway.
+#   systemd-boot, refind
+#                 Other boot managers; installing them registers themselves in
+#                 the PC's firmware boot list. (shim-signed accepts
+#                 "grub-efi-amd64-bin | systemd-boot", and GRUB satisfies it.)
+# mokutil can't be blocked here: shim-signed depends on it. It's harmless
+# because flint-hostguard makes the firmware variables read-only.
+Package: grub-pc grub-efi-ia32 efibootmgr systemd-boot refind
+Pin: release *
+Pin-Priority: -1

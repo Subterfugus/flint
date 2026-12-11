@@ -1,0 +1,33 @@
+#!/bin/sh
+# flint-hostguard: runs after the package is installed or upgraded.
+set -e
+
+case "$1" in
+    configure)
+        # While the image is being built (in a chroot) nothing is running:
+        # build.sh runs update-grub and dracut itself afterwards, and the
+        # rules take effect on the stick's first boot.
+        if systemd-detect-virt --chroot >/dev/null 2>&1; then
+            exit 0
+        fi
+
+        # On a running stick (an update arrived): apply the new rules now
+        # instead of at the next boot.
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+            systemctl start flint-efivars-readonly.service || true
+        fi
+        if command -v udevadm >/dev/null 2>&1; then
+            udevadm control --reload || true
+            # Re-run the disk rules for all disks, so host disks are hidden
+            # and made read-only straight away.
+            udevadm trigger --action=change --subsystem-match=block || true
+        fi
+        # The kernel options (noresume ...) go into the boot menu.
+        if command -v update-grub >/dev/null 2>&1 && [ -d /boot/grub ]; then
+            update-grub
+        fi
+        ;;
+esac
+
+exit 0

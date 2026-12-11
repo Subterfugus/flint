@@ -1,0 +1,32 @@
+# flint-hostguard: keeps Flint's hands off the host PC's disks and firmware.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends +gitN.gHASH.)
+#
+# "Protected: yes" makes apt refuse to remove this package unless told very
+# explicitly, so it can't disappear as a side effect of removing something else.
+Package: flint-hostguard
+Version: 1.0
+Architecture: all
+Section: admin
+Priority: important
+Protected: yes
+Maintainer: Flint <flint@localhost>
+Depends: systemd, udev, polkitd, util-linux, mount
+Description: Keeps Flint's hands off the host PC's disks and firmware
+ Flint runs from a USB stick on other people's computers. This package makes
+ sure it never changes anything on that computer:
+ .
+  * the PC's own disks (SATA, NVMe, virtio, SCSI, soldered-in eMMC, and
+    USB-attached disks built into the PC) are hidden from Files and the file
+    dialogs, refused by the disk service (udisks) even with the admin
+    password, and set read-only in the kernel
+  * external USB drives, SD cards, CD/DVDs and the Flint stick itself keep
+    working normally
+  * host RAID, LVM, bcache and ZFS sets are never assembled, host swap and
+    hibernated systems are never used or resumed
+  * the PC's firmware settings (EFI variables) are read-only while Flint runs,
+    and crash records are never written into or deleted from firmware
+ .
+ What each rule covers, and how to test it in a VM, is written next to the
+ rule; the tests are listed in packages/flint-hostguard/TESTS.md in Flint's
+ source.
