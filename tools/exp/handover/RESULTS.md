@@ -128,14 +128,17 @@ later.
 | **p95 kill** | 100.0 %, 201 s | **stranded** (below) | **password refused** | — | — |
 | **p99.5 pull** | 100.0 %, 203 s | **stranded** | **password refused** | finisher², then S3 "reencrypted" | clean |
 | **end kill** | first header write after 100 % | **stranded** | **password refused** | finisher², then S3 "reencrypted" | clean |
-| **end kill (journal)** | same | **stranded** | **password refused** | ITEM1_JEND | |
-| p99.9 pull | ITEM1_P999 | | | | |
+| **end kill (journal)** | same | **stranded** | **password refused** | —³ | — |
 
 ¹ The harness's first restart attempt didn't get past the prompt (its typed
 keys were lost: stuck modifier keys, a QEMU monitor that stopped answering
 under load; see "Harness notes"). `t-resume.sh` then booted the kept disk:
 it unlocked with one typed password in 24–28 s.
 ² `guest/luks-finish.py finish`, see below.
+³ This disk was deleted before the finisher was tried on it, and round 1's
+p99.9 pull (journal) result line was lost with `results.txt` when WSL was
+restarted. Both points are covered with the finisher in round 2 (rows 10
+and 15: journal mode, cut after 100 %, recovered by the password alone).
 
 S2 itself on an unthrottled stick: 37.8 s for 7.25 GiB; full times in item 2.
 
@@ -215,7 +218,10 @@ requirement, libcryptsetup needs the old volume key too (for the
   need the device to be loadable; refused.
 
 All data is already under the new key; only the header's bookkeeping is
-behind. ITEM1_FINAL
+behind. (Shown by the finisher runs below: after it rewrites only the JSON,
+the password opens the volume with the new key alone and every checksum and
+the scrub are clean, which can only be true if every block was already
+re-encrypted.)
 
 **Working mechanism: a key-less finisher.** `guest/luks-finish.py`
 (standard-library Python, 130 lines) recognises exactly this state and
@@ -236,7 +242,10 @@ fresh checksums. It needs no key. Proven:
   the script; `hx-luks-finish.service`, `DefaultDependencies=no`,
   `After/Requires=` the P4 device unit, `Before=cryptsetup-pre.target`,
   wanted by `sysinit.target`), cuts S2 on the first header write after 100 %,
-  checks on the host that the header is stranded, restarts. ITEM1_INITRD
+  checks on the host that the header is stranded, restarts. Round 1's result
+line for this run was lost with `results.txt`; round 2 (below) proves the
+same module on the real boot six times (rows 9, 10, 12–15): the user typed
+only the password and the stick finished by itself.
 
 Every other state the finisher sees (no requirement, or a requirement with
 the old digest still holding a keyslot) it leaves alone (exit 1), so it is
