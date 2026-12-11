@@ -25,6 +25,8 @@
 #    REUSE_ROOTFS=1   skip step 1 and reuse out/work/rootfs from the last build
 #    KEEP_ROOTFS=1    don't delete out/work/rootfs at the end
 #    IMAGE_SIZE=11G   size of the image file (default 11G)
+#    SKIP_COMPRESS=1  skip step 5 (no .img.zst): saves several minutes and
+#                     ~3.5 GB of disk when you only want to test in a VM
 # =============================================================================
 set -euo pipefail
 
@@ -322,8 +324,12 @@ LOOP=""
 # =============================================================================
 log "5/5  Compressing"
 # =============================================================================
-zstd -T0 -9 --force "$IMG" -o "$IMG.zst"
-(cd "$OUT" && sha256sum "$(basename "$IMG.zst")" > "$(basename "$IMG.zst").sha256")
+if [ "${SKIP_COMPRESS:-0}" = 1 ]; then
+    echo "SKIP_COMPRESS=1: not compressing"
+else
+    zstd -T0 -9 --force "$IMG" -o "$IMG.zst"
+    (cd "$OUT" && sha256sum "$(basename "$IMG.zst")" > "$(basename "$IMG.zst").sha256")
+fi
 
 if [ "${KEEP_ROOTFS:-0}" != 1 ]; then rm -rf "$ROOTFS"; fi
 rm -rf "$MNT"
@@ -331,12 +337,14 @@ rm -rf "$MNT"
 # Hand the results back to the user who ran sudo, so tools/run-vm.sh works
 # without root. (The apt cache and work dir stay root-owned.)
 if [ -n "${SUDO_UID:-}" ]; then
-    chown "$SUDO_UID:$SUDO_GID" "$OUT" "$IMG" "$IMG.zst" "$IMG.zst.sha256" "$LOGFILE"
+    for f in "$OUT" "$IMG" "$IMG.zst" "$IMG.zst.sha256" "$LOGFILE"; do
+        [ ! -e "$f" ] || chown "$SUDO_UID:$SUDO_GID" "$f"
+    done
 fi
 
 ELAPSED=$(( $(date +%s) - START ))
 log "Done in $((ELAPSED / 60)) min $((ELAPSED % 60)) s"
 echo "Image:       $IMG ($(du -h "$IMG" | cut -f1) used of $IMAGE_SIZE)"
-echo "Compressed:  $IMG.zst ($(du -h "$IMG.zst" | cut -f1))"
+[ ! -e "$IMG.zst" ] || echo "Compressed:  $IMG.zst ($(du -h "$IMG.zst" | cut -f1))"
 echo "Test it:     tools/run-vm.sh uefi-sb   (or: uefi, bios)"
 echo "Build log:   $LOGFILE"
