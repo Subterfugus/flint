@@ -239,6 +239,36 @@ Everything else in item 1 is CONFIRMED: every cut before 100 % resumed from
 the keyring password and ended clean, in checksum and journal mode, and the
 initramfs needs nothing new for those states.
 
+### Job 2 (in progress, 2026-12-11 10:25): re-verification on the fixed stick
+
+Interim note, committed early; the full table replaces it.
+Image rebuilt: `flint-DEV-20261211-090648.img` (m2-integration `c48ada3`),
+`mkbase.sh` → same geometry as before (P4 7440 MiB at sector 3,149,824,
+btrfs 7,784,628,224 B). `mkfix.sh` → `base-fix.qcow2`: the finisher in the
+initramfs (`95hxfinish`) and `hx-s3.service` (automatic resume with the
+keyring password). Initramfs 139 MB before, 136 MB after (python3 adds
+nothing visible next to the dev image's firmware).
+
+- Clean so far with nothing typed but the password: t1, first#1, t4 (S2
+  again), p1, p30 pull, hdrA@50 (`--resume-only`), p99 pull, end#1, end#2,
+  p99.9 pull journal (stranded → finisher in the initramfs → unlocked).
+- **A third lockout state** (cut `kslot@85` checksum, and `end#1` journal):
+  the cut lands in cryptsetup's multi-pass wipe of the OLD password slot's
+  area (write at P4+290,816 = slot 1's area), before the JSON drops that slot.
+  The JSON still binds slot 1 to the old digest, its key material is half
+  overwritten, so the password opens nothing ("Keyslot 0 unusable for digest
+  0", saved header `hdr-b3-kslot@85.img`), and the first finisher refused
+  ("a keyslot still holds the old key"). Fix (commit `c4de6f5`): the finisher
+  now finishes whenever the one data segment is the final layout under the
+  `backup-final` digest, drops every slot not bound to it and zeroes their
+  areas. Offline on that header: before, password refused; after, it opens.
+- **The final phase is long.** On the synthetic stick, after the data pass
+  cryptsetup writes ~80 times (10 MB) over the old slot's 252 KiB area (the
+  `kold` window), updates the JSON (old slot gone, requirement kept: the
+  stranded state), then ~4,260 times (≈540 MB) over the 16 MiB reencrypt
+  keyslot area, and only then writes the final JSON. The stranded state lasts
+  for those 540 MB: ~9 s at 60 MB/s, ~36 s at 15 MB/s, ~90 s at 6 MB/s.
+
 ## Item 2: time, and whether the desktop stays usable (HO-1)
 
 ITEM2_PLACEHOLDER
