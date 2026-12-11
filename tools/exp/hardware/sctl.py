@@ -12,6 +12,8 @@ screenshot, quit, status, key, type, run, wait-agent, powerdown) and adds:
                                      backing node; "stick2": svm.sh --stick2)
   sctl.py NAME speed BPS             limit the stick to BPS bytes/s (0 = no
                                      limit; 1 = in effect a stick that hangs)
+  sctl.py NAME detach                (unplugged) let go of the stick's image file
+  sctl.py NAME attach FILE.qcow2     open it again
   sctl.py NAME wake                  system_wakeup
   sctl.py NAME gone [S]              wait up to S s for QEMU to exit (guest
                                      powered off); prints the seconds; exit 1 if not
@@ -101,6 +103,23 @@ def main(argv):
         vmctl.qmp(name, "device_add", {"driver": "usb-storage", "bus": "usbc.0", "port": port,
                                        "drive": node, "id": "stick-dev", "removable": True,
                                        "serial": serial})
+        return 0
+    if verb == "detach":
+        for n in ("stick", "stickq", "stickf"):
+            for _ in range(50):      # device_del finishes a moment later
+                try:
+                    vmctl.qmp(name, "blockdev-del", {"node-name": n}); break
+                except vmctl.VMError as e:
+                    err = e; time.sleep(0.2)
+            else:
+                raise err
+        return 0
+    if verb == "attach":
+        f = os.path.realpath(args[0])
+        for a in ({"driver": "file", "node-name": "stickf", "filename": f, "discard": "unmap"},
+                  {"driver": "qcow2", "node-name": "stickq", "file": "stickf", "discard": "unmap"},
+                  {"driver": "throttle", "node-name": "stick", "throttle-group": "tg", "file": "stickq", "discard": "unmap"}):
+            vmctl.qmp(name, "blockdev-add", a)
         return 0
     if verb == "speed":
         vmctl.qmp(name, "qom-set", {"path": "/objects/tg", "property": "limits",

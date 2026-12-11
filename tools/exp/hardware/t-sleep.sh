@@ -15,12 +15,17 @@
 #       replug-late    unplug during sleep, wake, plug back 3 s after waking
 #       swap           during sleep, put ANOTHER Flint stick ($IMG2) with the
 #                      same model and serial into the port
+#       elsewhere      during sleep, unplug the stick, start ANOTHER PC (VM) from
+#                      it, save a file there, shut that one down, plug the stick
+#                      back, wake the first PC
 #       nopersist      USB-persist switched off for the stick, then plain
 #       pull-early     200 MB unwritten and a 10 MB/s stick: unplug 3 s after
 #                      "sleep" was chosen, while Linux is still writing
 #       cycles         10 x suspend and wake
 # --s2idle suspend-to-idle ("modern standby") instead of S3: no reset of the
 #          PC's hardware; the PC's clock alarm wakes it
+# --guard  run the prototype guest/wake-guard.c in the guest
+# --shots  screenshots every 0.3 s or so right after waking
 # --watch  stop flint-unplugd first, to see what the kernel and btrfs do
 #          on their own; then the VM is powered off by the script.
 # NetworkManager is told to leave the network card alone, or it takes it
@@ -32,7 +37,7 @@
 # measures Linux, not a stick's cache).
 set -uo pipefail
 . "$(dirname "$0")/env.sh"
-SCEN=$1; shift; MODE=uefi WATCH=0 CTRL=xhci S2I=0 LABEL=""
+SCEN=$1; shift; MODE=uefi WATCH=0 CTRL=xhci S2I=0 GUARD=0 BURST=0 LABEL=""
 while [ $# -gt 0 ]; do
     case $1 in
         --mode) MODE=$2; shift ;;
@@ -41,10 +46,12 @@ while [ $# -gt 0 ]; do
         --label) LABEL=-$2; shift ;;
         --s2idle) S2I=1 ;;
         --watch) WATCH=1 ;;
+        --guard) GUARD=1 ;;
+        --shots) BURST=1 ;;
         *) die "unknown option $1" ;;
     esac; shift
 done
-TAG=$SCEN-$MODE$([ $CTRL = xhci ] || echo "-$CTRL")$([ $S2I = 1 ] && echo -s2idle)$([ $WATCH = 1 ] && echo -watch)$LABEL
+TAG=$SCEN-$MODE$([ $CTRL = xhci ] || echo "-$CTRL")$([ $S2I = 1 ] && echo -s2idle)$([ $WATCH = 1 ] && echo -watch)$([ $GUARD = 1 ] && echo -guard)$LABEL
 N=w05$RANDOM; PORT=$((7000 + RANDOM % 2000))
 S="python3 $HW/sctl.py $N"
 KM=$EXP/$TAG.kmsg; OUT=$EXP/$TAG.log; : > "$KM"; : > "$OUT"
@@ -78,12 +85,27 @@ if [ "$SCEN" = cycles ]; then
     grun 'journalctl -b -k --no-pager | grep -iE "reset .*USB|disconnect|descriptor" | tail -25; btrfs device stats / | grep -v " 0$" || echo "btrfs: no device errors"; journalctl -b --no-pager -u flint-unplugd | tail -3; echo ok > /home/flint/x && sync -f /home/flint && echo write-ok'
     say "RESULT 10 cycles done"; exit 0
 fi
+if [ $GUARD = 1 ]; then
+    gcc -O2 -Wl,-z,now -s -o "$EXP/vm/$N.guard" "$HW/guest/wake-guard.c" 2>/dev/null
+    grun "base64 -d <<'B' | gunzip > /run/wake-guard; chmod 755 /run/wake-guard
+$(gzip -9c "$EXP/vm/$N.guard" | base64)
+B
+M=\$(findmnt -no SOURCE / | sed 's/\\[.*//'); systemd-run -q -p OOMScoreAdjust=-1000 /run/wake-guard /dev/sda4 \$M \$(findmnt -no UUID /); sleep 1; dmesg | grep wake-guard"
+fi
 [ "$SCEN" = pull-early ] && { $S speed 10000000; grun 'head -c 200M /dev/urandom > /home/flint/big.bin; grep -E "Dirty|Writeback:" /proc/meminfo'; }
 BEFORE="echo before-sleep-\$(date +%s.%N) > /home/flint/before-$TAG.txt"
 say "suspend"
 gone_now() { say "stick unplugged (VM state $($S state 2>/dev/null))"; }
 act() {   # what happens to the stick while the PC sleeps
-    case $SCEN in pull|replug-*|swap) $S pull; gone_now; sleep 1 ;; esac
+    case $SCEN in pull|replug-*|swap|elsewhere) $S pull; gone_now; sleep 1 ;; esac
+    if [ "$SCEN" = elsewhere ]; then
+        $S detach; local S1=$S; S="python3 $HW/sctl.py $N-b"
+        "$HW/svm.sh" "$N-b" --stick "$o" --mode "$MODE" 2>>"$OUT"; $S wait-agent 300 >/dev/null || say "FAIL other PC did not start"
+        say "the other PC runs from the stick"; sleep 15
+        grun "echo made-elsewhere > /home/flint/elsewhere.txt; head -c 30M /dev/urandom > /home/flint/elsewhere.bin; sync; cat /sys/fs/btrfs/*-*/generation"
+        $S powerdown >/dev/null; $S gone 90 >/dev/null || { say "other PC did not power down"; $S quit; }; sleep 1
+        S=$S1; $S attach "$o"; $S plug W05STICK1 2; say "stick back in the first, sleeping PC"
+    fi
     case $SCEN in
         replug-same) $S plug W05STICK1 2; say "same stick plugged back, port 2" ;;
         replug-other) $S plug OTHERSER99 2; say "stick plugged back with another serial, port 2" ;;
@@ -107,6 +129,7 @@ else
     say "suspended after ${t}s"
     sleep 4; act; sleep 2
     $S wake; say "wake"
+    [ $BURST = 1 ] && for i in $(seq -w 12); do $S screenshot "$SHOTS/$TAG-wake-$i.png" >/dev/null 2>&1; say "shot $i"; done
 fi
 T0=$(date +%s.%N)
 [ "$SCEN" = replug-late ] && { sleep 3; $S plug W05STICK1 2 2>&1 | tee -a "$OUT"; say "stick plugged back 3 s after wake"; }
@@ -129,7 +152,7 @@ loginctl show-session $(loginctl list-sessions --no-legend | awk "{print \$1; ex
         say "RESULT agent does not answer"
     fi
     [ $WATCH = 1 ] && { sleep 30; $S screenshot "$SHOTS/$TAG-2-later.png" >/dev/null; }
-    [ "$SCEN" = swap ] && sleep 15
+    case $SCEN in swap|elsewhere) sleep 15 ;; esac
     $S quit >/dev/null 2>&1; sleep 2
 fi
 say "kernel messages around sleep and wake (netconsole):"
@@ -138,7 +161,7 @@ second() {   # second boot: what survived?
     say "second boot of $1"
     "$HW/svm.sh" "$N" --stick "$2" --mode "$MODE" --ctrl "$CTRL" 2>>"$OUT"
     if $S wait-agent 240 >/dev/null; then
-        grun "cat /home/flint/before-$TAG.txt 2>/dev/null || echo BEFORE-FILE-MISSING; ls -la /home/flint/big.bin 2>/dev/null
+        grun "cat /home/flint/before-$TAG.txt 2>/dev/null || echo BEFORE-FILE-MISSING; ls -la /home/flint/big.bin /home/flint/elsewhere* 2>/dev/null; md5sum /home/flint/elsewhere.bin 2>&1 | head -c 300
 findmnt -no OPTIONS /; btrfs device stats / | grep -v ' 0\$' || echo 'btrfs: no device errors'
 btrfs scrub start -B / 2>&1 | grep -iE 'error|status|summary' | head -5
 dmesg | grep -i 'btrfs.*\(error\|warn\|corrupt\|replay\)' | head
@@ -146,6 +169,6 @@ journalctl -b -1 --no-pager -n 3 2>&1 | tail -3" 240
         $S powerdown >/dev/null; $S gone 60 >/dev/null || $S quit
     else say "FAIL second boot of $1: no agent"; $S screenshot "$SHOTS/$TAG-3-noboot.png"; $S quit; fi
 }
-if [ $GONE = 1 ] || [ $WATCH = 1 ] || [ $SCEN = swap ]; then second "the same stick" "$o"; fi
+if [ $GONE = 1 ] || [ $WATCH = 1 ] || [ $SCEN = swap ] || [ $SCEN = elsewhere ]; then second "the same stick" "$o"; fi
 [ $SCEN = swap ] && { sleep 2; second "the OTHER stick" "$o2"; }
 say "done $TAG"
