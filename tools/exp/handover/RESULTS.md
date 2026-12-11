@@ -517,7 +517,67 @@ writes it, records the phases from `--progress-json`
 (`guest/progress-times.py`), takes screenshots, then `verify.sh`.
 `STOP_AT=N` stops a run at N % for rate samples (used for the mitigations).
 
-ITEM2_RESULTS
+**Times** (full S2 runs on the 7.25 GiB test root, one run each, then
+`verify.sh`: every run clean, one argon2id slot, no requirement). "After
+100 %" = from the last progress line to the command's exit (the old-slot and
+reencrypt-slot wipes and the last header writes, about 600 MB of writes,
+round 3). "Shipped" scales the data pass to the real image's root: the
+measured dev image holds 4.83 GB in 5.68 GB of allocated chunks, so the
+build-plan recipe (allocated + 1 GiB) gives a 6.71 GB root without this
+test's 1 GiB file set.
+
+| Stick | Mode | S2 total, 7.25 GiB | Data pass | First progress line | After 100 % | Shipped root 6.71 GB (projected) |
+|---|---|---|---|---|---|---|
+| good USB 3 (`flash-good`) | checksum | **3.7 min** (222 s) | 200 s, 38.9 MB/s | 17 s | 21 s | 3.2 min |
+| good USB 3 | journal | ITEM2_GJ |
+| cheap USB 3 (`flash-cheap`) | checksum | **18.6 min** (1114 s) | 1002 s, 7.8 MB/s | 68 s | 112 s | 16.3 min |
+| cheap USB 3 | journal | **35.9 min** (2154 s) | 2056 s, 3.8 MB/s | 3 s | 98 s | **31.2 min** |
+| cheap stick, USB 2 port (`flash-cheap-usb2`) | checksum | **41.7 min** (2499 s) | 2293 s, 3.4 MB/s | 182 s | 206 s | 36.4 min |
+| cheap stick, USB 2 port | journal | ITEM2_UJ |
+
+Journal mode writes every hotzone twice (journal, then data; round 3 counts
+2,154 MiB of header-area writes for a 1.5 GiB stick), so its data pass is
+about half as fast wherever the stick's write speed is the limit.
+
+**Is the desktop usable during S2?** `guest/latency.sh` samples (one every
+second when nothing blocks it; fewer samples = the probe itself was stuck).
+Idle on the same stick before S2: 4 KiB read 11 ms, 4 KiB write + fsync
+27 ms, a 1–8 MiB file 27 ms (p50).
+
+| Run | Samples / S2 time | 4 KiB read p50 / p95 / max | 4 KiB write + fsync p50 / p95 / max | 1–8 MiB file read p50 / p95 / max |
+|---|---|---|---|---|
+| good, checksum | 39 / 222 s | 26 ms / 97 ms / **16 s** | 31 ms / **15.8 s** / 16 s | 72 / 747 / 747 ms |
+| cheap, checksum | 65 / 1114 s | 152 ms / 2.0 s / **68 s** | 0.5 s / **87 s** / **128 s** | 0.8 / 2.6 / 2.6 s |
+| cheap, journal | 556 / 2154 s | 231 ms / 1.2 s / 3.0 s | 1.9 s / 6.0 s / 15.8 s | 58 ms / 1.9 s / 5.9 s |
+| cheap USB 2, checksum | 68 / 2499 s | 372 ms / 4.5 s / **200 s** | 1.2 s / **188 s** / **199 s** | 1.0 / 6.8 / 6.8 s |
+| cheap USB 2, checksum, hotzone 16 MiB (first 25 %) | 130 / 762 s | 206 ms / 3.3 s / 9.8 s | 3.8 s / 8.5 s / 21 s | 216 ms / 2.3 s / 8.6 s |
+| cheap USB 2, checksum, `--use-directio` (first 33 %) | 37 / 997 s | 79 ms / 2.5 s / 3.0 s | 0.2 s / **183 s** / **365 s** | 303 / 566 / 566 ms |
+| cheap USB 3, checksum, hotzone 16 MiB | ITEM2_C16 |
+
+What this means for the screens:
+
+- **Checksum mode with the default hotzone freezes the desktop.** The
+  default hotzone here is 617 MiB (`overlay segment lengths`: 1,263,904
+  sectors). Any `fsync` that touches the stick waits until the whole
+  hotzone is written: 16 s on a good stick, 1.5–2 min on a cheap one, over
+  3 min on USB 2 (the maxima match one hotzone's write time). Saving a file,
+  the wizard writing its state, a browser profile: each can hang that long.
+  The progress bar also moves only once per hotzone (the first line after
+  68 s on a cheap stick, 182 s on USB 2, then jumps of 8 %).
+- **A small hotzone fixes that.** With 16 MiB (checksum) or the journal's
+  own ~15.5 MiB hotzone (31,696 sectors, limited by the 16 MiB keyslot area),
+  the worst `fsync` falls to 16–21 s and the typical one to 2–4 s; reads of
+  programs and documents stay under 2 s at p95. Sluggish but usable: the
+  wizard's questions (decision 3) can be answered while S2 runs, and the
+  progress bar moves every few seconds.
+- `--use-directio` changed nothing (same rate, same minute-long stalls).
+- A 16 MiB hotzone did not slow checksum mode on USB 2 (2.55 MB/s for the
+  first 25 % against 2.6 MB/s with the default hotzone).
+- Screenshots during S2 couldn't judge responsiveness: the guest blanked the
+  display after the idle timeout, so only the measured I/O latency above is
+  used.
+
+ITEM2_MITIGATION
 
 ## Item 3: keyslots through re-encryption
 
