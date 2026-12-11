@@ -14,8 +14,11 @@ import ipaddress
 import struct
 import sys
 
-# QEMU's default network card address for the VM. Frames from it are the VM's.
-GUEST_MAC = bytes.fromhex("525400123456")
+# Which frames are the VM's: Flint gives every network its own random card
+# address (flint-privacy), so the VM's address is not QEMU's 52:54:00:12:34:56.
+# Everything else on QEMU's user network comes from QEMU itself, whose
+# addresses start with 52:55 (gateway, DNS) or 52:56 (IPv6 router).
+QEMU_SIDE = (bytes.fromhex("5255"), bytes.fromhex("5256"))
 
 
 def packets(path):
@@ -65,7 +68,7 @@ def main(path):
     targets = collections.Counter()
     for frame in packets(path):
         total += 1
-        if len(frame) < 14 or frame[6:12] != GUEST_MAC:
+        if len(frame) < 14 or frame[6:8] in QEMU_SIDE:
             continue
         from_vm += 1
         ethertype, ip = struct.unpack(">H", frame[12:14])[0], frame[14:]
