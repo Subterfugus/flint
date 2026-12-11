@@ -5,7 +5,10 @@
 ## Setup (all items)
 
 **Image:** private copies of `flint-DEV-20261211-055117.img` (integrated
-`m2-integration`), turned into a "shipped" stick by `mkbase.sh`:
+`m2-integration`; item 1 round 1, items 3–6, 8) and, after WSL was restarted,
+of the rebuilt `flint-DEV-20261211-090648.img` (`c48ada3`; item 1 rounds 2–3,
+items 2 and 7, Extras A and B), each turned into a "shipped" stick by
+`mkbase.sh` with the same geometry:
 
 - a 1 GiB known file set (`/srv/hx-fileset`, 507 incompressible files) plus
   SHA-256 manifests of it and of all of `/usr` (126,167 files);
@@ -27,8 +30,10 @@ Versions: cryptsetup 2.7.5, systemd 257.13, kernel 6.12.121
 (`CONFIG_BLK_DEV_WRITE_MOUNTED=y`), btrfs-progs 6.14, QEMU 10.0.13. VMs: KVM in
 WSL2 (i7-14700F), 2 vCPUs, 2560 MiB, the stick as `usb-storage` on `qemu-xhci`,
 UEFI (OVMF) unless noted, at most two VMs at a time. "Pull" is QMP
-`device_del stick-dev`; "kill" is QMP `quit` (power cut). Speeds are QEMU
-`throttling.bps-read/-write` on the stick:
+`device_del stick-dev`; "kill" is QMP `quit` (power cut). Speeds for items 1,
+3–8 are QEMU `throttling.bps-read/-write` on the stick (bandwidth only; item 2
+uses the `flash-*` profiles defined there, which also model small writes and
+stalls):
 
 | Profile | Read | Write |
 |---|---|---|
@@ -159,9 +164,10 @@ S2 itself on an unthrottled stick: 37.8 s for 7.25 GiB; full times in item 2.
 keyslot (argon2id 524288/4/4), one `dynamic` segment, no requirement. HO-3's
 question: **0 `damaged`** in 12 cuts during the data pass (8 checksum kills or
 pulls inside the run, 3 header-area kills, 1 journal pull). That is fewer than
-HO-3's 10 + 10; no cut came anywhere near a torn sector problem, and QEMU's
-write path never tears a 4 KiB write, so torn sectors were not tested (could
-not test: needs real sticks).
+HO-3's 10 + 10; round 2 adds 16 more and round 3 another 21 on a synthetic
+stick. QEMU's write path never tears a 4 KiB write, so torn sectors are
+simulated in round 3 (a torn block written by the harness after the cut);
+real sticks' tearing could not be tested.
 
 **What the initramfs needs mid-re-encryption (HO-2/HO-3).** Nothing beyond
 what is there. In every state with the `online-reencrypt-v2` requirement, the
@@ -422,8 +428,8 @@ window of round 2):
 | `end#6` | 6th | stranded | **refused** | same |
 
 "Clean" = 0 bad files, scrub 0 errors, one keyslot under the final key, no
-requirement. Every point from the first old-slot write to the last JSON write
-locks a stick without the finisher and recovers with it.
+requirement. Every point tested, from the first old-slot write to the last
+JSON write, locks a stick without the finisher and recovers with it.
 
 ITEM1_TORN_VERDICT
 
