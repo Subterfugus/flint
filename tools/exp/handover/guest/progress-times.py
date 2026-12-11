@@ -20,7 +20,12 @@ if not rows:
     print("no progress lines"); raise SystemExit
 size = rows[-1][2]
 t100 = next((t for t, b, s in rows if b >= s), None)
-gap = max((b2[0] - b1[0], b1[1]) for b1, b2 in zip(rows, rows[1:]) if b2[1] == b1[1]) if len(rows) > 1 else (0, 0)
+# longest stretch with no progress (consecutive lines with the same device_bytes)
+gap, since = 0.0, rows[0]
+for r in rows[1:]:
+    if r[1] != since[1]:
+        since = r
+    gap = max(gap, r[0] - since[0])
 # progress-json time_ms counts from the start of the data pass; DONE secs from the command start
 out = [f"size={size/2**30:.2f}GiB", f"data_pass={t100:.0f}s" if t100 else "data_pass=?",
        f"mean={size/1e6/t100:.1f}MB/s" if t100 else ""]
@@ -34,5 +39,5 @@ for k in range(10):
     a = next((t for t, b in dec if b >= size * k / 10), None); z = next((t for t, b in dec if b >= size * (k + 1) / 10), None)
     if a is not None and z is not None:
         worst = max(worst, z - a)
-out.append(f"slowest_10%={worst:.0f}s longest_no_progress={gap[0]:.0f}s")
+out.append(f"slowest_10%={worst:.0f}s longest_no_progress={gap:.0f}s first_line_at={rows[0][0]:.0f}s")
 print(" ".join(x for x in out if x))
