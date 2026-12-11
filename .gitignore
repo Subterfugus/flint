@@ -1,2 +1,5 @@
 # Build output: images, logs, apt cache, VM overlays, screenshots
 out/
+# Python's compiled bytecode (made automatically when tools/art/*.py run)
+__pycache__/
+*.pyc

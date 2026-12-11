@@ -2,115 +2,489 @@
 # =============================================================================
 #  build.sh: builds the Flint disk image.
 #
-#  Usage:   sudo ./build.sh
-#  Output:  out/flint-<date>.img      raw disk image (write it to a USB stick,
-#                                     or test it with tools/run-vm.sh)
-#           out/flint-<date>.img.zst  the same image, compressed
+#  Usage:   sudo ./build.sh               build an image (a dev build, see below)
+#           sudo FLINT_DEV=0 ./build.sh   build without the dev-only pieces
+#           sudo ./build.sh --cleanup     release what a killed build left behind
+#
+#  Output:  out/flint-DEV-<date>-<time>.img   raw disk image of a dev build
+#           out/flint-<date>-<time>.img       ...of a non-dev build
+#           (the same name + .zst)            the image, compressed
+#           (the same name + .zst.sha256)     checksum of the compressed image
+#           out/build-<date>-<time>.log       everything the build printed
+#           Write the image to a USB stick, or test it with tools/run-vm.sh.
 #
 #  What it does (see SPEC.md "Build system" for the why):
 #    1. mmdebstrap builds a Debian 13 "trixie" system in out/work/rootfs.
+#       Its last step, hooks/bootstrap/vendor-apps.sh, adds the apps that come
+#       from their makers' own repos (Brave, Signal, Element, Proton).
 #    2. Our files from overlay/ are copied in, Flint's own packages
-#       (packages/flint-*) are built and installed, then hooks/*.sh run inside it.
+#       (packages/flint-*) are built and installed, then hooks/*.sh run inside
+#       it. Then the finished system is checked.
 #    3. A sparse image file is partitioned (BIOS boot, EFI, /boot, LUKS root),
 #       the root is encrypted with the factory key and formatted as btrfs,
 #       and the system is copied in.
 #    4. GRUB is installed for legacy BIOS and for UEFI (with Secure Boot).
 #    5. The image is compressed with zstd.
 #
-#  Only files under out/ are ever written. The only block devices touched are
-#  the loop device this script attaches to the image file, and the encrypted
-#  mapping on top of it. Everything is cleaned up on exit, even on failure.
+#  Dev builds (FLINT_DEV=1, the default until milestone 4's setup wizard):
+#    they include a test user "flint" (password "flint", with admin rights)
+#    and log into it automatically. Anyone holding such a stick gets
+#    everything on it, so a dev image must never become someone's real stick.
+#    Its file name says "DEV", and /etc/flint/build-info inside it says
+#    FLINT_DEV=1. With FLINT_DEV=0 the dev-only pieces (listed below, at
+#    DEV_ONLY_HOOKS and DEV_ONLY_FILES) are left out, and the build fails if
+#    anything dev-like is still in the system. Until milestone 4, such an
+#    image has no user account at all, so nobody can log in yet.
 #
-#  Developer options (environment variables):
-#    REUSE_ROOTFS=1   skip step 1 and reuse out/work/rootfs from the last build
-#    KEEP_ROOTFS=1    don't delete out/work/rootfs at the end
-#    IMAGE_SIZE=11G   size of the image file (default 11G)
+#  Safety rules this script keeps:
+#    - It only writes under out/, plus a lock file in /run/lock and temporary
+#      folders that packages/build-debs.sh makes in /tmp.
+#    - Every "delete" is checked to be inside out/ (see remove_work_dir).
+#    - The only block devices it touches are the loop device it attaches to
+#      its own image file, and the encrypted mapping it opens on top of that.
+#      It remembers exactly what it attached, opened and mounted, and on exit
+#      (success or failure) releases exactly that, nothing else.
+#    - Only one Flint build runs at a time on a PC: a second one waits.
+#    - If the build is killed so hard that it can't clean up (a crash, or
+#      "kill -9"), the next build refuses to start and tells you to run
+#      "sudo ./build.sh --cleanup".
+#
+#  Options (environment variables, put them after "sudo"):
+#    FLINT_DEV=1      1 = dev build (default), 0 = without dev-only pieces
 #    SKIP_COMPRESS=1  skip step 5 (no .img.zst): saves several minutes and
 #                     ~3.5 GB of disk when you only want to test in a VM
+#    KEEP_IMAGES=3    after a successful build, keep only this many of the
+#                     newest images in out/ (0 = keep them all)
+#    REUSE_ROOTFS=1   dev builds only: skip step 1 and reuse out/work/rootfs
+#                     from the last build. Changes to config/packages/,
+#                     config/apt/*.sources and vendor-apps.sh are NOT picked
+#                     up then.
+#    KEEP_ROOTFS=1    don't delete out/work/rootfs at the end
+#    IMAGE_SIZE=11G   size of the image file (default 11G)
 # =============================================================================
 set -euo pipefail
+umask 022     # everything this script creates: readable by all, writable by root
 
-# --- Paths and settings -------------------------------------------------------
-FLINT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# --- Paths --------------------------------------------------------------------
+# pwd -P: the real folder, with any symbolic links resolved.
+FLINT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 CONFIG=$FLINT_DIR/config
 OUT=$FLINT_DIR/out
-WORK=$OUT/work                 # scratch space, recreated by every build
+WORK=$OUT/work                 # scratch space for one build
 ROOTFS=$WORK/rootfs            # the Debian system before it goes into the image
+ROOTFS_DONE=$WORK/rootfs.complete   # exists only if step 1 finished
 MNT=$WORK/mnt                  # where the image's filesystems get mounted
 APT_CACHE=$OUT/cache/apt       # downloaded .deb files, kept between builds
+LOCK=/run/lock/flint-build-run.lock # held while a build runs (one at a time)
 
 SUITE=trixie
-IMAGE_SIZE=${IMAGE_SIZE:-11G}
-DATE=$(date +%Y%m%d)
-IMG=$OUT/flint-$DATE.img
 FACTORY_KEY=$CONFIG/factory.key
-MAPPER=flint-build-root        # name of the temporary unlocked-root device
+BTRFS_OPTS=noatime,compress=zstd:1,commit=10
 
-LOOP=""                        # set once the image is attached
+# Dev-only pieces: used only in dev builds (FLINT_DEV=1). A non-dev build
+# skips them, and fails if any of them still ends up in the system.
+DEV_ONLY_HOOKS=(50-dev-user.sh)                              # in hooks/
+DEV_ONLY_FILES=(etc/sddm.conf.d/zz-flint-dev-autologin.conf) # in overlay/
 
-log() { echo -e "\n\033[1;33m==> $*\033[0m"; }
-die() { echo -e "\033[1;31mERROR: $*\033[0m" >&2; exit 1; }
+log()  { echo -e "\n\033[1;33m==> $*\033[0m"; }
+warn() { echo -e "\033[1;35mWARNING: $*\033[0m" >&2; }
+die()  { echo -e "\033[1;31mERROR: $*\033[0m" >&2; exit 1; }
 
-# --- Safety checks ------------------------------------------------------------
+# =============================================================================
+#  Checks that come before anything else
+# =============================================================================
 [ "$(id -u)" -eq 0 ] || die "run me as root: sudo ./build.sh"
 
+# The folder Flint is in. Its path may only contain plain letters, digits and
+# / . _ -   Several safety checks below compare paths as text, and a space
+# or a special character could make them miss something.
+case "$FLINT_DIR" in
+    *[!A-Za-z0-9/._-]*)
+        die "the path '$FLINT_DIR' contains a space or a special character.
+       Please put Flint in a folder whose path has only letters, digits
+       and / . _ - (for example ~/flint)." ;;
+esac
+# Not from the Windows drive (WSL shows it under /mnt/c), nor from any other
+# Windows or USB-stick filesystem: builds there are very slow and break,
+# because those filesystems can't store Linux file owners and permissions.
+case "$FLINT_DIR" in
+    /mnt/*) die "build from a Linux folder such as ~/flint, not from $FLINT_DIR (see README)" ;;
+esac
+case "$(findmnt -n -o FSTYPE -T "$FLINT_DIR")" in
+    9p|drvfs|virtiofs|fuseblk|ntfs*|vfat|exfat|msdos)
+        die "build from a Linux folder such as ~/flint, not from a Windows/USB drive (see README)" ;;
+esac
+# out/ and out/work must be real folders, not links that lead somewhere else,
+# so that nothing the build deletes can be outside out/.
+for d in "$OUT" "$WORK" "$OUT/debs"; do
+    [ ! -L "$d" ] || die "$d is a symbolic link; it must be a normal folder"
+done
+
+# =============================================================================
+#  Leftovers of earlier builds of this copy of Flint
+# =============================================================================
+# Each function prints one item per line. Image file names and out/ never
+# contain spaces (checked above), so comparing them as text is exact.
+
+# Folders under out/work/ that something is still mounted on, deepest first.
+leftover_mounts() {
+    local m
+    findmnt -rn -o TARGET | sort -r | while read -r m; do
+        case "$m" in "$WORK"/*) echo "$m" ;; esac
+    done
+}
+# Loop devices whose backing file is an image in out/.
+leftover_loops() {
+    local name file
+    losetup -l -n --raw -O NAME,BACK-FILE | while read -r name file; do
+        case "$file" in "$OUT"/flint-*) echo "$name" ;; esac
+    done
+}
+# Unlocked encrypted roots (flint-build-*) sitting on one of those loops.
+leftover_mappers() {
+    local m name dev back
+    for m in /dev/mapper/flint-build-*; do
+        [ -e "$m" ] || continue
+        name=$(basename "$m")
+        dev=$(cryptsetup status "$name" 2>/dev/null | awk '$1 == "device:" {print $2}') || true
+        # /dev/loop3p4 -> /dev/loop3 (the loop device of the whole image)
+        back=$(losetup -n -O BACK-FILE "${dev%p*}" 2>/dev/null | xargs) || true
+        case "$back" in "$OUT"/flint-*) echo "$name" ;; esac
+    done
+}
+
+# --cleanup: release what a killed build of this copy of Flint left behind.
+if [ "${1:-}" = --cleanup ]; then
+    mkdir -p /run/lock
+    exec 9>>"$LOCK"
+    flock -n 9 || die "a Flint build is running right now. That's not a stuck build:
+       wait for it to finish, then try again."
+    ok=1
+    for m in $(leftover_mounts);  do echo "unmounting $m";   umount "$m"           || ok=0; done
+    for d in $(leftover_mappers); do echo "closing $d";      cryptsetup close "$d" || ok=0; done
+    for l in $(leftover_loops);   do echo "detaching $l";    losetup -d "$l"       || ok=0; done
+    if [ "$ok" = 1 ]; then
+        rm -f "$OUT"/flint-*.part     # half-built images (only ever made by build.sh)
+        echo "Nothing is left over. You can build again."
+        exit 0
+    fi
+    die "something is still in use. Restarting the PC (in WSL: run 'wsl --shutdown'
+       in Windows) releases everything; then run sudo ./build.sh --cleanup again."
+fi
+[ $# -eq 0 ] || die "unknown option: $1 (see the top of build.sh)"
+
+# =============================================================================
+#  A private "mount table" for this build
+# =============================================================================
+# Re-start this script in its own mount namespace: a private copy of the
+# PC's list of mounted filesystems. Everything the build mounts exists only
+# in that copy, so the rest of the PC never sees it, and when the build ends,
+# however it ends (even if it is killed), the kernel unmounts all of it.
+# (Loop devices and encrypted mappings are not covered by this; the build
+# releases those itself, see release_image.)
+if [ "${FLINT_BUILD_NAMESPACE:-}" != 1 ]; then
+    command -v unshare >/dev/null || die "missing tool: unshare (apt install util-linux)"
+    export FLINT_BUILD_NAMESPACE=1
+    exec unshare --mount --propagation private -- /bin/bash "$FLINT_DIR/build.sh"
+fi
+
+# In that private copy, hide the Windows drives (WSL mounts them as /mnt/c
+# and so on). Nothing in the build needs them. This is a speed bump for a
+# misbehaving package script, not a wall: a program running as root can
+# still find other ways to reach Windows (see README, "How safe is building").
+for m in $(findmnt -rn -t 9p,drvfs,virtiofs -o TARGET || true); do
+    umount -l "$m" 2>/dev/null || true
+done
+
+# One build at a time on this PC. Builds share the PC's loop devices and
+# need a lot of memory and disk, so a second build waits for the first.
+mkdir -p /run/lock
+exec 9>>"$LOCK"
+if ! flock -n 9; then
+    echo "Another Flint build is running. This one starts as soon as it's done..."
+    flock 9
+fi
+
+# =============================================================================
+#  Settings and the remaining checks
+# =============================================================================
+FLINT_DEV=${FLINT_DEV:-1}
+case "$FLINT_DEV" in 0|1) ;; *) die "FLINT_DEV must be 1 (dev build) or 0" ;; esac
+export FLINT_DEV       # hooks can read it too
+IMAGE_SIZE=${IMAGE_SIZE:-11G}
+KEEP_IMAGES=${KEEP_IMAGES:-3}
+case "$KEEP_IMAGES" in ''|*[!0-9]*) die "KEEP_IMAGES must be a number" ;; esac
+REUSE_ROOTFS=${REUSE_ROOTFS:-0}
+if [ "$REUSE_ROOTFS" = 1 ] && [ "$FLINT_DEV" != 1 ]; then
+    die "REUSE_ROOTFS=1 is for dev builds only: a non-dev build always starts fresh"
+fi
+
 for tool in mmdebstrap sgdisk losetup cryptsetup mkfs.btrfs mkfs.ext4 \
-            mkfs.vfat rsync zstd uuidgen findmnt udevadm; do
+            mkfs.vfat btrfs rsync zstd uuidgen findmnt udevadm flock hostname \
+            sha256sum; do
     command -v "$tool" >/dev/null || die "missing tool: $tool (see README)"
 done
 [ -f /usr/share/keyrings/debian-archive-keyring.gpg ] \
     || die "missing Debian keyring: apt install debian-archive-keyring"
 [ -s "$FACTORY_KEY" ] || die "missing $FACTORY_KEY"
-[ ! -e "/dev/mapper/$MAPPER" ] \
-    || die "/dev/mapper/$MAPPER already exists (left over from a crashed build?)"
+PREF_FILES=("$CONFIG"/apt/*.pref)
+[ -f "${PREF_FILES[0]}" ] || die "no config/apt/*.pref files found"
+# A folder overlay/lib (or bin, sbin, lib64) would replace Debian's link
+# /lib -> /usr/lib with a real folder and break the system.
+for d in bin sbin lib lib64; do
+    [ ! -e "$FLINT_DIR/overlay/$d" ] \
+        || die "overlay/$d is not allowed: put those files under overlay/usr/$d instead"
+done
 
-mkdir -p "$OUT" "$APT_CACHE"
-LOGFILE=$OUT/build-$DATE.log
-exec > >(tee "$LOGFILE") 2>&1
+# Nothing may be left over from a build that was killed.
+LEFTOVERS=$(leftover_mounts; leftover_mappers; leftover_loops)
+[ -z "$LEFTOVERS" ] || die "an earlier build of this copy of Flint left these behind:
+$LEFTOVERS
+       Run:  sudo ./build.sh --cleanup"
+
+# --- Names for this build's files ----------------------------------------------
+# Date and time make every build's files new, so a build never overwrites
+# the image or log of an earlier one (which a VM might still be using).
+STAMP=$(date +%Y%m%d-%H%M%S)
+if [ "$FLINT_DEV" = 1 ]; then IMG=$OUT/flint-DEV-$STAMP.img; else IMG=$OUT/flint-$STAMP.img; fi
+IMG_PART=$IMG.part      # the image while it's being built; renamed when done
+MAPPER=flint-build-$STAMP   # name of this build's unlocked-root device
+LOGFILE=$OUT/build-$STAMP.log
+BUILD_HOST=$(hostname)  # the build PC's name, which must not end up in the image
+COMMIT=$(git -c safe.directory="$FLINT_DIR" -C "$FLINT_DIR" describe --always --dirty 2>/dev/null || echo unknown)
+
+mkdir -p "$OUT" "$APT_CACHE" "$WORK"
+# Copy everything printed into the log too. The log keeper ignores Ctrl+C,
+# so it still records the cleanup messages after one; 9>&- means it doesn't
+# hold the build lock.
+exec > >(trap '' INT; exec tee -a "$LOGFILE" 9>&-) 2>&1
 START=$(date +%s)
+log "Flint build $STAMP: commit $COMMIT, $([ "$FLINT_DEV" = 1 ] && echo DEV build || echo non-dev build)"
 
-# --- Cleanup: always runs on exit, success or failure -------------------------
-cleanup() {
-    set +e
-    # Unmount everything under out/work/, deepest first.
-    findmnt -rn -o TARGET | grep "^$WORK/" | sort -r | while read -r m; do
-        umount "$m" || umount -l "$m"
+# =============================================================================
+#  Releasing what this build attached, opened and mounted
+# =============================================================================
+LOOP=""          # the loop device, once attached
+MAPPER_OPEN=0    # 1 while this build's encrypted root is unlocked
+MOUNTED=()       # the image's filesystems this build mounted, in order
+
+# Mount something and remember it. Usage: mount_tracked SOURCE TARGET [OPTIONS]
+mount_tracked() {
+    local source=$1 target=$2; shift 2
+    mount "$@" "$source" "$target"
+    MOUNTED+=("$target")
+}
+# Unmount what mount_tracked mounted, last one first.
+unmount_tracked() {
+    local i
+    for (( i = ${#MOUNTED[@]} - 1; i >= 0; i-- )); do
+        umount "${MOUNTED[$i]}" || return 1
+        unset 'MOUNTED[i]'
     done
-    [ -e "/dev/mapper/$MAPPER" ] && cryptsetup close "$MAPPER"
-    [ -n "$LOOP" ] && losetup -d "$LOOP"
 }
-trap cleanup EXIT
+# Unmount, close and detach exactly what this build set up. Safe to run
+# twice. Returns failure (and stops) as soon as something won't let go.
+release_image() {
+    unmount_tracked || return 1
+    if [ "$MAPPER_OPEN" = 1 ]; then
+        cryptsetup close "$MAPPER" || return 1
+        MAPPER_OPEN=0
+    fi
+    if [ -n "$LOOP" ]; then
+        losetup -d "$LOOP" || return 1
+        LOOP=""
+    fi
+}
+# Give the results to the user who ran sudo, so tools/run-vm.sh works
+# without root. (The apt cache and out/work stay root's.)
+hand_back_to_user() {
+    [ -n "${SUDO_UID:-}" ] || return 0
+    local f
+    for f in "$OUT" "$LOGFILE" "$IMG" "$IMG.zst" "$IMG.zst.sha256"; do
+        [ ! -e "$f" ] || chown "$SUDO_UID:$SUDO_GID" "$f" || true
+    done
+}
+# Runs whenever the script ends, after success or failure.
+on_exit() {
+    local status=$?
+    if ! release_image; then
+        warn "could not release everything this build set up.
+         Run:  sudo ./build.sh --cleanup"
+        status=1
+    elif [ "$status" -ne 0 ]; then
+        # A failed build leaves no half-finished image behind.
+        rm -f "$IMG_PART" "$IMG.zst.part" "$IMG.zst.sha256.part"
+    fi
+    hand_back_to_user
+    if [ "$status" -ne 0 ]; then
+        echo -e "\n\033[1;31mBUILD FAILED (exit code $status). Log: $LOGFILE\033[0m" >&2
+    fi
+    exit "$status"
+}
+trap on_exit EXIT
 
-# Mount the pseudo-filesystems a program running inside a chroot expects.
-# A fresh sysfs (not the host's) means the host's EFI variables are not
-# reachable, so nothing in the chroot can change the host's boot entries.
-chroot_prepare() {
-    local root=$1
-    mount -t proc proc "$root/proc"
-    mount -t sysfs sysfs "$root/sys"
-    mount --bind /dev "$root/dev"
-    mount --bind /dev/pts "$root/dev/pts"
-    mount -t tmpfs tmpfs "$root/run"
+# =============================================================================
+#  Helpers
+# =============================================================================
+# Delete a folder, but only if it's inside out/work, and never across into
+# a filesystem mounted inside it (--one-file-system makes rm stop with an
+# error there instead).
+remove_work_dir() {
+    case "$1" in
+        "$WORK"/?*) rm -rf --one-file-system -- "$1" ;;
+        *) die "refusing to delete $1: it is not inside $WORK" ;;
+    esac
 }
-chroot_release() {
-    local root=$1
-    umount "$root/run" "$root/dev/pts" "$root/dev" "$root/sys" "$root/proc"
+
+# Run a program with the hostname "flint", so package install scripts
+# don't record the build PC's name (they read it from the running kernel,
+# and unshare --uts gives this program a private copy of it).
+with_flint_hostname() {
+    unshare --uts -- /bin/sh -c 'hostname flint && exec "$@"' flint "$@" 9>&-
 }
-# Run a command inside a chroot with a clean environment.
+
+# Run a command inside a chroot (a folder that acts as "/" for it).
+# The command gets a clean environment, the hostname "flint", and its own
+# private mount table with the /proc, /sys, /dev and /run a Linux system
+# expects. Those mounts exist only while the command runs and vanish with
+# it, so they can never be left behind.
+# Be aware: a chroot is NOT a security boundary. Package install scripts
+# and hooks run as the real root of the build PC and could, if they misbehaved,
+# change the build PC too. The fresh /sys (not the build PC's) keeps the PC's
+# firmware settings (EFI variables) out of easy reach, but a program running
+# as root could still get to them. See README, "How safe is building".
 in_chroot() {
     local root=$1; shift
-    chroot "$root" /usr/bin/env -i \
-        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@"
+    unshare --mount --uts --propagation private -- /bin/bash -euc '
+        root=$1; shift
+        hostname flint
+        mount -t proc  proc  "$root/proc"
+        mount -t sysfs sysfs "$root/sys"
+        mount --bind /dev     "$root/dev"
+        mount --bind /dev/pts "$root/dev/pts"
+        mount -t tmpfs tmpfs  "$root/run"
+        exec chroot "$root" /usr/bin/env -i \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
+            FLINT_DEV="$FLINT_DEV" "$@"
+    ' in_chroot "$root" "$@" 9>&-
 }
 
-# Start from a clean work directory (nothing may still be mounted in it).
-if findmnt -rn -o TARGET | grep -q "^$WORK/"; then
-    die "something is still mounted under $WORK; unmount it first"
+# Is $1 one of the dev-only hooks?
+is_dev_only_hook() {
+    local h
+    for h in "${DEV_ONLY_HOOKS[@]}"; do [ "$1" = "$h" ] && return 0; done
+    return 1
+}
+
+# =============================================================================
+#  Checks on the finished system (out/work/rootfs), before it goes into the image
+# =============================================================================
+# Every app in the pinned-apps list (Start menu and taskbar) must be installed.
+check_pinned_apps() {
+    local list=$ROOTFS/usr/share/flint/pinned-apps id missing=""
+    [ -f "$list" ] || die "$list is missing (it comes from packages/flint-desktop)"
+    while read -r id _; do
+        id=${id%%#*}                     # anything after # is a comment
+        [ -n "$id" ] || continue
+        case "$id" in */*) die "pinned-apps: '$id' must be a plain .desktop file name" ;; esac
+        # -L too: Flatpak's entries are links, which only make sense inside the image.
+        if [ ! -e "$ROOTFS/usr/share/applications/$id" ] &&
+           [ ! -L "$ROOTFS/usr/share/applications/$id" ] &&
+           [ ! -e "$ROOTFS/var/lib/flatpak/exports/share/applications/$id" ] &&
+           [ ! -L "$ROOTFS/var/lib/flatpak/exports/share/applications/$id" ]; then
+            missing="$missing $id"
+        fi
+    done < "$list"
+    [ -z "$missing" ] || die "the pinned apps list names apps that aren't installed:$missing
+       Fix packages/flint-desktop/root/usr/share/flint/pinned-apps (use the
+       .desktop file names from /usr/share/applications in the built system)."
+}
+
+# Checks for both kinds of build. In a dev build, problems that only matter
+# for a real stick are warnings; in a non-dev build they stop the build.
+check_finished_system() {
+    local problems="" found f
+
+    # mmdebstrap's "don't start services" helper must be gone.
+    [ ! -e "$ROOTFS/usr/sbin/policy-rc.d" ] || die "/usr/sbin/policy-rc.d is still in the system"
+
+    # apt's pin files: owned by root, changeable only by root.
+    found=$(find "$ROOTFS/etc/apt/preferences.d" -mindepth 1 \( ! -uid 0 -o ! -gid 0 -o -perm /022 \) -print)
+    [ -z "$found" ] || die "these apt pin files are not root-owned 0644:
+$found"
+
+    # Dev-only files.
+    for f in "${DEV_ONLY_FILES[@]}"; do
+        if [ -e "$ROOTFS/$f" ] || [ -L "$ROOTFS/$f" ]; then
+            problems="$problems
+  - dev-only file /$f"
+        fi
+    done
+    # Human user accounts (uid 1000 and up; 65534 is "nobody"). Milestone 4's
+    # wizard creates the real one on the stick itself.
+    found=$(awk -F: '$3 >= 1000 && $3 < 65534 {print $1}' "$ROOTFS/etc/passwd")
+    [ -z "$found" ] || problems="$problems
+  - user accounts: $found"
+    # Members of the admin group.
+    found=$(awk -F: '$1 == "sudo" {print $4}' "$ROOTFS/etc/group")
+    [ -z "$found" ] || problems="$problems
+  - members of the sudo (admin) group: $found"
+    # root must have no usable password.
+    case "$(awk -F: '$1 == "root" {print $2}' "$ROOTFS/etc/shadow")" in
+        '!'*|'*'*) ;;
+        *) problems="$problems
+  - the root account has a usable password" ;;
+    esac
+    # Files outside /home owned by a user (uid/gid 1000 and up, except
+    # "nobody"): a user could change them without admin rights.
+    found=$(find "$ROOTFS" -xdev \
+        \( -path "$ROOTFS/home" -o -path "$ROOTFS/var/mail" -o -path "$ROOTFS/var/spool/mail" \) -prune \
+        -o \( \( -uid +999 ! -uid 65534 \) -o \( -gid +999 ! -gid 65534 \) \) -print)
+    [ -z "$found" ] || problems="$problems
+  - files outside /home owned by a user account:
+$(head -n 20 <<<"$found" | sed "s|^$ROOTFS|      |")"
+    # The build PC's name, written into a config file by some package.
+    # (Skipped for short or generic names, which would match all over /etc.)
+    case "$BUILD_HOST" in
+        localhost|flint|debian|ubuntu|?|??|???) ;;
+        *)  found=$(grep -rlswIF -- "$BUILD_HOST" "$ROOTFS/etc" || true)
+            [ -z "$found" ] || problems="$problems
+  - the build PC's name ($BUILD_HOST) appears in:
+$(sed "s|^$ROOTFS|      |" <<<"$found")" ;;
+    esac
+
+    [ -n "$problems" ] || return 0
+    if [ "$FLINT_DEV" = 1 ]; then
+        warn "this dev image has things a real stick must not have (expected for a dev build):$problems"
+    else
+        die "this is not a dev build (FLINT_DEV=0), but the system contains:$problems"
+    fi
+}
+
+# Delete older images of the same kind (dev or non-dev), keeping the newest
+# KEEP_IMAGES, this one included. (Images from before dev builds had "DEV"
+# in their name count as non-dev here.)
+prune_old_images() {
+    [ "$KEEP_IMAGES" -gt 0 ] || return 0
+    local pattern images old
+    if [ "$FLINT_DEV" = 1 ]; then pattern="flint-DEV-*.img"; else pattern="flint-[0-9]*.img"; fi
+    mapfile -t images < <(cd "$OUT" && ls -1t $pattern 2>/dev/null || true)
+    for old in "${images[@]:$KEEP_IMAGES}"; do
+        case "$old" in flint-*.img) old=$OUT/$old ;; *) continue ;; esac
+        echo "Removing an older image (KEEP_IMAGES=$KEEP_IMAGES): $(basename "$old")"
+        rm -f -- "$old" "$old.zst" "$old.zst.sha256"
+    done
+}
+
+# =============================================================================
+#  Start from a clean work directory
+# =============================================================================
+remove_work_dir "$MNT"
+if [ "$REUSE_ROOTFS" != 1 ]; then
+    rm -f "$ROOTFS_DONE"
+    remove_work_dir "$ROOTFS"
 fi
-rm -rf "$MNT"
-if [ "${REUSE_ROOTFS:-0}" != 1 ]; then rm -rf "$ROOTFS"; fi
-mkdir -p "$WORK"
 
 # Unique IDs for this image's filesystems. The kernel command line and fstab
 # find the disks by these IDs, so they're chosen up front.
@@ -123,8 +497,12 @@ ESP_UUID="${ESP_ID:0:4}-${ESP_ID:4:4}"                 # how fstab writes it
 # =============================================================================
 log "1/5  Building the Debian $SUITE system with mmdebstrap"
 # =============================================================================
-if [ "${REUSE_ROOTFS:-0}" = 1 ] && [ -d "$ROOTFS/etc" ]; then
+if [ "$REUSE_ROOTFS" = 1 ]; then
+    [ -e "$ROOTFS_DONE" ] && [ -d "$ROOTFS/etc" ] \
+        || die "REUSE_ROOTFS=1, but there is no complete system from an earlier
+       build to reuse (step 1 of the last build didn't finish). Build without it."
     echo "REUSE_ROOTFS=1: reusing $ROOTFS"
+    echo "(changes to config/packages/, config/apt/*.sources and vendor-apps.sh are NOT picked up)"
 else
     # All package lists, minus comments and blank lines, comma-separated.
     PACKAGES=$(sed 's/#.*//' "$CONFIG"/packages/*.list | xargs | tr ' ' ',')
@@ -132,12 +510,17 @@ else
     # force-unsafe-io: skip dpkg's per-file disk syncs while building (much
     # faster; a crash mid-build just means building again). It's removed from
     # the finished system by hooks/99-cleanup.sh.
+    # The setup hooks, before any package is installed:
+    #   - give the new system the hostname "flint" (otherwise mmdebstrap
+    #     copies in the build PC's /etc/hostname),
+    #   - install every config/apt/*.pref (packages Flint never installs, and
+    #     the like), root-owned, so they apply from the first package on.
     # The apt cache trick: copy previously downloaded .debs in before apt
     # runs (sync-in), and copy the new ones back out afterwards (sync-out).
     # In between, hooks/bootstrap/vendor-apps.sh adds the apps that come from
     # their makers' own repos (Brave, Signal, Element, Proton), so their
     # downloads are cached too.
-    mmdebstrap \
+    with_flint_hostname mmdebstrap \
         --mode=root \
         --variant=important \
         --architectures=amd64 \
@@ -146,25 +529,50 @@ else
         --dpkgopt=force-unsafe-io \
         --include="$PACKAGES" \
         --skip=download/empty --skip=essential/unlink \
-        --setup-hook="mkdir -p \"\$1\"/etc/apt/preferences.d \"\$1\"/var/cache/apt/archives" \
-        --setup-hook="copy-in $CONFIG/apt/flint.pref /etc/apt/preferences.d/" \
+        --setup-hook='mkdir -p "$1/etc/apt/preferences.d" "$1/var/cache/apt/archives"' \
+        --setup-hook='echo flint > "$1/etc/hostname"' \
+        --setup-hook="install -m 0644 -o root -g root ${PREF_FILES[*]} \"\$1/etc/apt/preferences.d/\"" \
         --setup-hook="sync-in $APT_CACHE /var/cache/apt/archives/" \
         --essential-hook="chroot \"\$1\" debconf-set-selections < $CONFIG/debconf.preseed" \
         --customize-hook="bash \"$FLINT_DIR/hooks/bootstrap/vendor-apps.sh\" \"\$1\"" \
         --customize-hook="sync-out /var/cache/apt/archives $APT_CACHE" \
         "$SUITE" "$ROOTFS" "$CONFIG/apt/debian.sources"
+    touch "$ROOTFS_DONE"
 fi
 
 # =============================================================================
 log "2/5  Adding Flint's files and running the hooks"
 # =============================================================================
-# overlay/ is copied verbatim, owned by root and never group/world-writable
-# (whatever the permissions in your git checkout are).
-rsync -a --chown=root:root --chmod=go-w "$FLINT_DIR/overlay/" "$ROOTFS/"
+# overlay/ is copied as it is, but always owned by root, never writable by
+# anyone else, and always readable (whatever the permissions in your git
+# checkout are). -K: if the system has a link to a folder where overlay/ has
+# a folder (such as /var/run -> /run), follow the link instead of replacing it.
+# Note: a folder in overlay/ also sets the owner and permissions of the same
+# folder in the system. For folders with special owners (such as
+# /etc/polkit-1/rules.d), write the file from a hook instead.
+# A non-dev build leaves out the dev-only files.
+RSYNC_EXCLUDES=()
+if [ "$FLINT_DEV" != 1 ]; then
+    for f in "${DEV_ONLY_FILES[@]}"; do RSYNC_EXCLUDES+=(--exclude="/$f"); done
+fi
+rsync -aK --chown=root:root --chmod=go-w,a+rX "${RSYNC_EXCLUDES[@]}" \
+    "$FLINT_DIR/overlay/" "$ROOTFS/"
+
+# apt's pin files, again (they may have changed since step 1, under REUSE_ROOTFS).
+install -m 0644 -o root -g root "${PREF_FILES[@]}" "$ROOTFS/etc/apt/preferences.d/"
 
 # The factory LUKS key. It's public by design (identical on every fresh stick)
 # and gets replaced by the user's password in the setup wizard (milestone 4).
 install -D -m 0400 "$FACTORY_KEY" "$ROOTFS/etc/flint/factory.key"
+
+# Which build this system came from (the desktop can use FLINT_DEV=1 to
+# show that it's a dev build).
+cat > "$ROOTFS/etc/flint/build-info" <<EOF
+# Written by Flint's build.sh: the build this system came from.
+FLINT_DEV=$FLINT_DEV
+FLINT_COMMIT=$COMMIT
+FLINT_BUILD=$STAMP
+EOF
 
 # Re-apply our debconf answers (in case a package reset them on install).
 in_chroot "$ROOTFS" debconf-set-selections < "$CONFIG/debconf.preseed"
@@ -172,7 +580,6 @@ in_chroot "$ROOTFS" debconf-set-selections < "$CONFIG/debconf.preseed"
 # Where the root, /home and /boot filesystems are.
 # btrfs options: noatime + zstd compression spare the stick; commit=10 means at
 # most ~10 s of writes are lost if the stick is pulled out.
-BTRFS_OPTS=noatime,compress=zstd:1,commit=10
 cat > "$ROOTFS/etc/fstab" <<EOF
 # /etc/fstab, written by Flint's build.sh.
 # <file system>      <mount point>  <type> <options>                        <dump> <pass>
@@ -196,39 +603,58 @@ GRUB_CMDLINE_LINUX="rd.luks.uuid=$LUKS_UUID rd.luks.key=$LUKS_UUID=/etc/flint/fa
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 EOF
 
+# While Flint's packages and the hooks are installed, no service may start
+# (they would run on the build PC). mmdebstrap's own version of this rule
+# ended with step 1. Removed again below, after the hooks.
+printf '#!/bin/sh\n# Flint build.sh: start no services while building.\nexit 101\n' \
+    > "$ROOTFS/usr/sbin/policy-rc.d"
+chmod 0755 "$ROOTFS/usr/sbin/policy-rc.d"
+
 # Flint's own packages (packages/flint-*: the look, the desktop layout...).
 # They're built as normal .deb files and installed with apt like any other
 # package, so a newer version can later arrive as a normal update (see
 # packages/README.md). Their dependencies are already installed by step 1
 # (config/packages/45-flint.list), so this needs no download. A copy of the
 # .debs stays in out/debs/.
+#   --reinstall   also when the same version is there already (REUSE_ROOTFS)
+#   --no-remove   stop with an error rather than remove any other package
 log "     installing Flint's own packages"
 bash "$FLINT_DIR/packages/build-debs.sh" "$OUT/debs"
-rm -rf "$ROOTFS/tmp/flint-debs"
+remove_work_dir "$ROOTFS/tmp/flint-debs"
 mkdir -p "$ROOTFS/tmp/flint-debs"
 cp "$OUT"/debs/flint-*.deb "$ROOTFS/tmp/flint-debs/"
-chroot_prepare "$ROOTFS"
-in_chroot "$ROOTFS" sh -c 'apt-get install -y --no-install-recommends /tmp/flint-debs/*.deb'
-chroot_release "$ROOTFS"
-rm -rf "$ROOTFS/tmp/flint-debs"
+in_chroot "$ROOTFS" sh -c 'apt-get install -y --reinstall --no-remove --no-install-recommends /tmp/flint-debs/*.deb'
+remove_work_dir "$ROOTFS/tmp/flint-debs"
 
-# Run hooks/*.sh in order, inside the new system.
+# Lock the root account: admin tasks go through sudo.
+in_chroot "$ROOTFS" passwd -l root >/dev/null
+
+# Run hooks/*.sh in order, inside the new system. (Copied fresh each time,
+# so a renamed or deleted hook never runs from an earlier, failed build.)
+remove_work_dir "$ROOTFS/tmp/flint-hooks"
 mkdir -p "$ROOTFS/tmp/flint-hooks"
-cp "$FLINT_DIR"/hooks/*.sh "$ROOTFS/tmp/flint-hooks/"
-chroot_prepare "$ROOTFS"
-for hook in "$ROOTFS"/tmp/flint-hooks/*.sh; do
+for hook in "$FLINT_DIR"/hooks/*.sh; do
     name=$(basename "$hook")
+    if [ "$FLINT_DEV" != 1 ] && is_dev_only_hook "$name"; then
+        log "     hook: $name  (skipped: dev builds only)"
+        continue
+    fi
+    cp "$hook" "$ROOTFS/tmp/flint-hooks/"
     log "     hook: $name"
     in_chroot "$ROOTFS" /bin/bash "/tmp/flint-hooks/$name"
 done
-chroot_release "$ROOTFS"
-rm -rf "$ROOTFS/tmp/flint-hooks"
+remove_work_dir "$ROOTFS/tmp/flint-hooks"
+rm -f "$ROOTFS/usr/sbin/policy-rc.d"
+
+log "     checking the finished system"
+check_pinned_apps
+check_finished_system
+echo "OK"
 
 # =============================================================================
 log "3/5  Creating and partitioning the image ($IMAGE_SIZE, sparse)"
 # =============================================================================
-rm -f "$IMG" "$IMG.zst" "$IMG.zst.sha256"
-truncate -s "$IMAGE_SIZE" "$IMG"     # sparse: takes no space until written
+truncate -s "$IMAGE_SIZE" "$IMG_PART"     # sparse: takes no space until written
 
 # GPT layout (SPEC.md "Disk layout"). sgdisk works on the image *file*.
 #   1  BIOS boot   1 MiB    GRUB core for legacy BIOS
@@ -242,13 +668,13 @@ sgdisk --clear --align-end \
     --new=2:0:+512MiB     --typecode=2:EF00 --change-name=2:"EFI system" \
     --new=3:0:+1GiB       --typecode=3:8300 --change-name=3:"Flint boot" \
     --new=4:0:0           --typecode=4:8309 --change-name=4:"Flint root" \
-    "$IMG"
+    "$IMG_PART"
 
 # Attach the image as a loop device, with one device per partition.
-LOOP=$(losetup --find --show --partscan "$IMG")
+LOOP=$(losetup --find --show --partscan "$IMG_PART")
 # Paranoia: make sure the loop device really is our image file.
-[ "$(losetup -n -O BACK-FILE "$LOOP" | xargs)" = "$IMG" ] \
-    || die "$LOOP is not backed by $IMG"
+[ "$(losetup -n -O BACK-FILE "$LOOP" | xargs)" = "$IMG_PART" ] \
+    || die "$LOOP is not backed by $IMG_PART"
 udevadm settle
 for n in 1 2 3 4; do
     [ -b "${LOOP}p$n" ] || die "partition ${LOOP}p$n did not appear"
@@ -268,23 +694,25 @@ cryptsetup luksFormat --batch-mode --type luks2 \
     --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
     --sector-size 4096 \
     --key-file "$FACTORY_KEY" "${LOOP}p4"
+[ ! -e "/dev/mapper/$MAPPER" ] || die "/dev/mapper/$MAPPER already exists"
 cryptsetup open --allow-discards --key-file "$FACTORY_KEY" "${LOOP}p4" "$MAPPER"
+MAPPER_OPEN=1
 
 log "     creating btrfs with subvolumes @, @home, @snapshots"
 mkfs.btrfs -q -f -L flint -U "$ROOT_UUID" "/dev/mapper/$MAPPER"
 mkdir -p "$MNT"
-mount "/dev/mapper/$MAPPER" "$MNT"
+mount_tracked "/dev/mapper/$MAPPER" "$MNT"
 for sv in @ @home @snapshots; do btrfs subvolume create "$MNT/$sv"; done
-umount "$MNT"
+unmount_tracked
 
 # Mount everything the way the finished system will see it.
-mount -o "subvol=@,$BTRFS_OPTS" "/dev/mapper/$MAPPER" "$MNT"
+mount_tracked "/dev/mapper/$MAPPER" "$MNT" -o "subvol=@,$BTRFS_OPTS"
 mkdir -p "$MNT/home" "$MNT/.snapshots" "$MNT/boot"
-mount -o "subvol=@home,$BTRFS_OPTS" "/dev/mapper/$MAPPER" "$MNT/home"
-mount -o "subvol=@snapshots,$BTRFS_OPTS" "/dev/mapper/$MAPPER" "$MNT/.snapshots"
-mount "${LOOP}p3" "$MNT/boot"
+mount_tracked "/dev/mapper/$MAPPER" "$MNT/home"       -o "subvol=@home,$BTRFS_OPTS"
+mount_tracked "/dev/mapper/$MAPPER" "$MNT/.snapshots" -o "subvol=@snapshots,$BTRFS_OPTS"
+mount_tracked "${LOOP}p3" "$MNT/boot"
 mkdir -p "$MNT/boot/efi"
-mount "${LOOP}p2" "$MNT/boot/efi"
+mount_tracked "${LOOP}p2" "$MNT/boot/efi"
 
 log "     copying the system into the image"
 # -aHAX keeps permissions, hard links, ACLs and extended attributes.
@@ -294,8 +722,6 @@ rsync -aHAX --numeric-ids --info=stats1 --exclude=/boot/efi "$ROOTFS/" "$MNT/"
 # =============================================================================
 log "4/5  Installing GRUB (legacy BIOS + UEFI with Secure Boot)"
 # =============================================================================
-chroot_prepare "$MNT"
-
 # Legacy BIOS: GRUB core into the BIOS boot partition of OUR loop device.
 in_chroot "$MNT" grub-install --target=i386-pc --boot-directory=/boot "$LOOP"
 
@@ -306,7 +732,6 @@ in_chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
 
 # Generate /boot/grub/grub.cfg (kernel entries + our command line).
 in_chroot "$MNT" update-grub
-chroot_release "$MNT"
 
 # Check the results before calling it done.
 CFG=$MNT/boot/grub/grub.cfg
@@ -316,14 +741,16 @@ for f in BOOTX64.EFI grubx64.efi; do
     [ -f "$MNT/boot/efi/EFI/BOOT/$f" ] || die "EFI/BOOT/$f is missing"
 done
 # shim's fallback loader (fbx64.efi) would create boot entries in the PC's
-# firmware. It must never sit next to the removable-path shim.
-[ ! -e "$MNT/boot/efi/EFI/BOOT/fbx64.efi" ] || rm -f "$MNT/boot/efi/EFI/BOOT/fbx64.efi"
+# firmware. It must never sit next to the removable-path shim: remove it if
+# grub-install put it there.
+rm -f "$MNT/boot/efi/EFI/BOOT/fbx64.efi"
 echo "EFI partition contents:"; (cd "$MNT/boot/efi" && find . -type f | sort)
 
 log "     unmounting and closing the image"
 sync
-cleanup            # unmount, close LUKS, detach the loop device
-LOOP=""
+release_image || die "could not release the image (unmount, close or detach failed)"
+[ ! -e "/dev/mapper/$MAPPER" ] || die "/dev/mapper/$MAPPER is still open"
+mv "$IMG_PART" "$IMG"     # only now does the image get its real name
 
 # =============================================================================
 log "5/5  Compressing"
@@ -331,24 +758,28 @@ log "5/5  Compressing"
 if [ "${SKIP_COMPRESS:-0}" = 1 ]; then
     echo "SKIP_COMPRESS=1: not compressing"
 else
-    zstd -T0 -9 --force "$IMG" -o "$IMG.zst"
-    (cd "$OUT" && sha256sum "$(basename "$IMG.zst")" > "$(basename "$IMG.zst").sha256")
+    # Written under temporary names, renamed only once both are complete.
+    zstd -T0 -9 --force "$IMG" -o "$IMG.zst.part"
+    HASH=$(sha256sum < "$IMG.zst.part" | cut -d' ' -f1)
+    echo "$HASH  $(basename "$IMG.zst")" > "$IMG.zst.sha256.part"
+    mv "$IMG.zst.part" "$IMG.zst"
+    mv "$IMG.zst.sha256.part" "$IMG.zst.sha256"
 fi
 
-if [ "${KEEP_ROOTFS:-0}" != 1 ]; then rm -rf "$ROOTFS"; fi
-rm -rf "$MNT"
-
-# Hand the results back to the user who ran sudo, so tools/run-vm.sh works
-# without root. (The apt cache and work dir stay root-owned.)
-if [ -n "${SUDO_UID:-}" ]; then
-    for f in "$OUT" "$IMG" "$IMG.zst" "$IMG.zst.sha256" "$LOGFILE"; do
-        [ ! -e "$f" ] || chown "$SUDO_UID:$SUDO_GID" "$f"
-    done
+if [ "${KEEP_ROOTFS:-0}" != 1 ]; then
+    rm -f "$ROOTFS_DONE"
+    remove_work_dir "$ROOTFS"
 fi
+remove_work_dir "$MNT"
+prune_old_images
 
 ELAPSED=$(( $(date +%s) - START ))
 log "Done in $((ELAPSED / 60)) min $((ELAPSED % 60)) s"
 echo "Image:       $IMG ($(du -h "$IMG" | cut -f1) used of $IMAGE_SIZE)"
 [ ! -e "$IMG.zst" ] || echo "Compressed:  $IMG.zst ($(du -h "$IMG.zst" | cut -f1))"
+if [ "$FLINT_DEV" = 1 ]; then
+    echo "This is a DEV build (test user flint/flint, logs in by itself)."
+    echo "Never use it as a real, everyday stick."
+fi
 echo "Test it:     tools/run-vm.sh uefi-sb   (or: uefi, bios)"
 echo "Build log:   $LOGFILE"
