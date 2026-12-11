@@ -64,8 +64,11 @@ for spec in brave-origin.desktop=/opt/brave.com/brave-origin=brave-origin \
             proton-mail.desktop=/usr/lib/proton-mail=proton-mail \
             proton-pass.desktop=/usr/lib/proton-pass=proton-pass; do
     IFS== read -r desktop dir word <<< "$spec"
-    file=/usr/share/applications/$desktop
-    [ -f "$file" ] || { problems+=("$desktop is missing"); continue; }
+    [ -f "/usr/share/applications/$desktop" ] || { problems+=("$desktop is missing"); continue; }
+    # The file the Start menu uses: Flint's adjusted copy if there is one
+    # (/usr/lib/flint/rename-apps), else the app's own.
+    file=/usr/share/flint/xdg/applications/$desktop
+    [ -f "$file" ] || file=/usr/share/applications/$desktop
     # The Exec line, minus the %u/%U/%f... placeholders a launcher fills in.
     cmd=$(sed -n 's/^Exec=//p' "$file" | head -n 1 | sed 's/ *%[a-zA-Z]//g')
     echo "=== $desktop: $cmd"

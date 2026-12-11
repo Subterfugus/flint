@@ -11,6 +11,15 @@
 #  (Their Windows shortcuts, Win+I and Ctrl+Shift+Esc, are set per user by
 #  /usr/lib/flint/user-setup.)
 #
+#  It also gives some apps an extra start-up option, the same way (FLAGS):
+#
+#      Element            --ozone-platform=x11
+#
+#  Element (an Electron app) waits for its hidden main window to be drawn
+#  before showing it, and on Wayland a hidden window is never drawn: started
+#  from the Start menu it showed only a tray icon, never a window (seen in
+#  the integration VM, every time). Run through XWayland it opens normally.
+#
 #  How: the apps' own .desktop files (in /usr/share/applications) are left
 #  untouched. A renamed copy of each goes into /usr/share/flint/xdg/applications,
 #  which Plasma searches first (see /etc/xdg/plasma-workspace/env/flint-desktop.sh).
@@ -58,6 +67,24 @@ echo "$TABLE" | while IFS='|' read -r id name; do
         main && /^Keywords=/ { kw = 1; print "Keywords=" old ";" substr($0, 10); next }
         { print }
         END { if (main && !kw) print "Keywords=" old ";" }
+    ' "$SRC/$id" > "$tmp/$id"
+    install -m 0644 "$tmp/$id" "$DST/$id"
+done
+
+# desktop file | option added after the program on every Exec= line
+FLAGS='
+element-desktop.desktop|--ozone-platform=x11
+'
+echo "$FLAGS" | while IFS='|' read -r id flag; do
+    [ -n "$id" ] || continue
+    [ -f "$SRC/$id" ] || continue
+    awk -v flag="$flag" '
+        /^Exec=/ && index($0, flag) == 0 {
+            line = substr($0, 6); prog = line; rest = ""
+            if ((i = index(line, " ")) > 0) { prog = substr(line, 1, i - 1); rest = substr(line, i) }
+            print "Exec=" prog " " flag rest; next
+        }
+        { print }
     ' "$SRC/$id" > "$tmp/$id"
     install -m 0644 "$tmp/$id" "$DST/$id"
 done

@@ -31,11 +31,14 @@ compare() {   # $1 = what, $2 = list file, stdin = what the system has
     [ -z "$missing" ] || problems+=("$1 missing: $missing")
 }
 
-find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null \
-    | compare "setuid/setgid programs" "$FLINT_REPO/tools/test/setuid-allowed.txt"
+# (Not "find | compare": a function at the end of a pipe runs in a subshell
+# and its problems+=() would be lost.)
+compare "setuid/setgid programs" "$FLINT_REPO/tools/test/setuid-allowed.txt" \
+    < <(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null)
 
-systemctl list-unit-files --type=service,socket,timer,path,mount --state=enabled --no-legend --no-pager \
-    | awk '{print $1}' | compare "enabled system units" "$FLINT_REPO/tools/test/enabled-units.txt"
+compare "enabled system units" "$FLINT_REPO/tools/test/enabled-units.txt" \
+    < <(systemctl list-unit-files --type=service,socket,timer,path,mount --state=enabled \
+            --no-legend --no-pager | awk '{print $1}')
 
 # Files owned by a user account (uid/gid 1000 and up, except nobody) outside
 # /home and the temp folders.
