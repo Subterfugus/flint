@@ -62,7 +62,9 @@ def main(argv):
                 wait = 5
         return 1
     if verb == "killwhen":
-        lo, hi = (int(x) for x in args[0].split("-"))
+        rng, _, nth = args[0].partition("#")
+        lo, hi = (int(x) for x in rng.split("-"))
+        nth = int(nth or 1); seen = 0
         path = os.path.join(vmctl.VMDIR, f"{name}.trace")
         with open(path) as f:
             f.seek(0, 2)
@@ -77,7 +79,7 @@ def main(argv):
                     off = int(parts[parts.index("offset") + 1]); n = int(parts[parts.index("bytes") + 1])
                 except (ValueError, IndexError):
                     continue
-                if off < hi and off + n > lo:
+                if off < hi and off + n > lo and (seen := seen + 1) >= nth:
                     try:
                         vmctl.qmp(name, "quit")
                     except vmctl.VMError:
