@@ -38,7 +38,7 @@ prepare)
     sudo bash -s "$D" "$FACTORY_KEY" "$PW" "$FLINT_PBKDF_ARGS" <<'EOS'
 set -e; D=$1 FK=$2 PW=$3 PB=$4
 rm -f "$D/syn.raw"; truncate -s 1536M "$D/syn.raw"
-sgdisk -n1:2048:-2048 -t1:8309 "$D/syn.raw" >/dev/null
+sgdisk -n1:2048:3141631 -t1:8309 "$D/syn.raw" >/dev/null   # a 4 KiB multiple
 L=$(losetup -f --show -P "$D/syn.raw")
 trap 'umount "$D/m" 2>/dev/null; cryptsetup close hx-synprep 2>/dev/null; losetup -d $L' EXIT
 cryptsetup luksFormat --batch-mode --type luks2 --label flint-root --pbkdf pbkdf2 \
@@ -65,6 +65,7 @@ umount "$D/m"; cryptsetup close hx-synprep
 cryptsetup luksDump --dump-json-metadata "${L}p1" | python3 -c 'import json,sys; print([d["salt"] for d in json.load(sys.stdin)["digests"].values() if "0" in d["segments"]][0])' > "$D/vk_digest"
 cryptsetup luksDump "${L}p1" | grep -E "^\s+[0-9]+: luks2|Priority|Memory"
 EOS
+    [ $? = 0 ] || die "prepare failed"
     sudo chown -R "$(id -u):$(id -g)" "$D"
     result "syn prepare: $(du -h --apparent-size "$D/syn.raw" | cut -f1) apparent, $(du -h "$D/syn.raw" | cut -f1) used, $(wc -l < "$D/fileset.sha256") files"
     exit 0 ;;
