@@ -25,7 +25,7 @@ Keys that expire, and how a stick keeps up
     Proton VPN   whole key expires            2027-03-03
     Element      signing subkey expires       2027-03-15 (main key 2033)
     Flathub      key and signing subkey       2027-06-14
-                 (overlay/etc/flatpak/remotes.d/flathub.flatpakrepo)
+                 (packages/flint-apps/root/etc/flatpak/remotes.d/flathub.flatpakrepo)
     Brave        2032-12-24 and later; Signal: no expiry
 
 Before such a date the vendor publishes the *same* key with a later date.

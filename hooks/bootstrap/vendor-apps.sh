@@ -74,9 +74,11 @@ fi
 mapfile -t PKGS < <(sed 's/#.*//' "$CONFIG/apps/vendor.list" | xargs -n1)
 [ ${#PKGS[@]} -gt 0 ] || die "config/apps/vendor.list lists no apps"
 
-# Flint's helper scripts used below (see each one for what it does).
+# Flint's helper scripts used below (see each one for what it does). They
+# belong to the flint-apps package, which is installed later (build step 2)
+# and then owns these files.
 for helper in vendor-keys-refresh proton-apps-update vendor-app-permissions; do
-    put 0755 "$OVERLAY/usr/lib/flint/$helper" "/usr/lib/flint/$helper"
+    put 0755 "$FLINT_DIR/packages/flint-apps/root/usr/lib/flint/$helper" "/usr/lib/flint/$helper"
 done
 
 # --- 1. The makers' signing keys --------------------------------------------------

@@ -4,14 +4,10 @@
 # makers' own by hooks/bootstrap/vendor-apps.sh.
 set -euo pipefail
 
-# --- Flathub: the Flatpak app source in Discover -------------------------------
-# Added system-wide, so every user sees Flathub apps in Discover without
-# being asked anything. The file (from overlay/) carries Flathub's signing key.
-flatpak remote-add --system --if-not-exists --from flathub \
-    /etc/flatpak/remotes.d/flathub.flatpakrepo
+# Flathub (the App Store's Flatpak source) is added by flint-apps' postinst.
 
 # --- Brave Origin is the default browser -----------------------------------------
-# For desktop apps, overlay/etc/xdg/mimeapps.list makes Brave Origin open web
+# For desktop apps, /etc/xdg/mimeapps.list (flint-apps) makes Brave Origin open web
 # links and web pages. This covers older programs that ask Debian's
 # "x-www-browser" instead.
 update-alternatives --set x-www-browser /usr/bin/brave-origin-stable
@@ -53,15 +49,12 @@ for svc in org.gnome.keyring.service org.freedesktop.impl.portal.Secret.service;
 done
 
 # --- Apps from their makers: updates, signing keys, permissions -------------------
-# A few times a day: renew the makers' signing keys if they published a
-# renewed copy, and bring new Proton Mail / Proton Pass versions to the
-# "Update" button (/usr/lib/flint/vendor-keys-refresh and
-# proton-apps-update; the timer is in overlay/etc/systemd/system/).
-systemctl enable flint-vendor-refresh.timer
-# At every start-up (and after every update, via
-# /etc/apt/apt.conf.d/80flint-vendor-app-permissions): no world-writable
-# files in the makers' apps, and no needless setuid-root chrome-sandbox.
-systemctl enable flint-vendor-app-permissions.service
+# flint-apps ships and enables the timer that renews the makers' signing
+# keys and brings new Proton Mail / Proton Pass versions to the "Update"
+# button, and the start-up service that keeps the makers' apps' permissions
+# safe (also run after every update, via
+# /etc/apt/apt.conf.d/80flint-vendor-app-permissions). Run it once now:
+# no world-writable files, no needless setuid-root chrome-sandbox.
 /usr/lib/flint/vendor-app-permissions --build
 
 # --- "Update" installs with one click, no password -------------------------------
@@ -144,7 +137,9 @@ python3 -c 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' \
     /usr/lib/libreoffice/share/registry/flint.xcd \
     || { echo "ERROR: flint.xcd is not valid XML" >&2; exit 1; }
 # Every app named as a default in mimeapps.list must really be installed.
-for app in $(grep -o '[A-Za-z0-9._-]*\.desktop' /etc/xdg/mimeapps.list | sort -u); do
+# (flint-windows-program.desktop is exempt only until build-plan task W1.4
+# ships it; W1.9 must remove the exemption.)
+for app in $(grep -o '[A-Za-z0-9._-]*\.desktop' /etc/xdg/mimeapps.list | sort -u | grep -vx flint-windows-program.desktop); do
     [ -f "/usr/share/applications/$app" ] \
         || { echo "ERROR: mimeapps.list names $app, which isn't installed" >&2; exit 1; }
 done

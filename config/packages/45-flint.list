@@ -37,7 +37,10 @@ network-manager
 
 # flint-unplugd (packages/flint-unplugd): needs only systemd (static binary).
 
-# The vendor-app helpers in overlay/usr/lib/flint: kwallet-unlock talks to
-# KDE Wallet over D-Bus, vendor-keys-refresh checks renewed signing keys.
+# flint-apps (packages/flint-apps): its helpers in /usr/lib/flint
+# (kwallet-unlock talks to KDE Wallet over D-Bus, vendor-keys-refresh checks
+# renewed signing keys), Flathub, and deb-systemd-helper for its units.
 python3-dbus
 gnupg
+flatpak
+init-system-helpers
