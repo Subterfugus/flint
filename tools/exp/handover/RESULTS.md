@@ -435,9 +435,13 @@ JSON write, locks a stick without the finisher and recovers with it.
 hotzone by comparing each block's checksum with the old and the new
 ciphertext. A torn block matches neither, so it is left as it is and later
 decrypted under the new key: 4 KiB of garbage. On the synthetic stick those
-blocks happened to be unused, so the file checksums and scrub stayed clean,
-but any torn block inside a file or btrfs metadata is lost (a file read
-error at best; a broken tree at worst). In journal mode the hotzone's
+blocks happened to be unused, so the file checksums and scrub stayed clean.
+What a torn block costs depends on where it lands: in free space, nothing
+(btrfs writes before it reads); in a file or in metadata (5.68 of the
+shipped root's 6.71 GB are allocated), S4's scrub finds an uncorrectable error or
+repairs metadata from its second copy, and an uncorrectable one means
+`damaged`, screen 8, write the stick again; in a NOCOW file (journald's logs
+on btrfs) nothing notices. In journal mode the hotzone's
 plaintext is in the journal, so recovery rewrites the torn block correctly
 (4 of 4 checked). QEMU cannot tell whether a real stick tears a 4 KiB write
 on power loss; NAND pages are 4–16 KiB and cheap controllers give no
@@ -447,15 +451,21 @@ guarantee, so the risk cannot be ruled out.
 journal mode if HO-3 shows any damage with the chosen mode. Checksum mode
 damaged the torn block in 8 of 8 cuts; journal mode restored it every time.
 The handover must run S2 with `--resilience journal`. Its cost in time is in
-item 2 (about twice as long on a cheap stick); it also keeps the desktop far
-more usable during S2, because the journal limits the hotzone to about
-15 MiB.
+item 2 (about twice as long on a cheap stick). Its small hotzone (about
+15 MiB, set by the journal's size) also keeps the desktop usable, which
+checksum mode with its default 617 MiB hotzone does not.
+
+*The alternative, for the owner to weigh:* checksum mode with
+`--hotzone-size 16M` was the fastest and smoothest run on a cheap stick
+(16.5 min, `fsync` p95 1.7 s, item 2). Its cost is the torn-block case
+above: on a stick that tears a sector when the power goes, an interrupted
+S2 can end at screen 8 (a used data block). R2 as written rules it out.
 
 **Item 1 verdict: FAILED as written, fixed by three proven changes:** the
 S3 row for the unbound early slot, the key-less finisher for cuts after the
 data pass, and journal resilience instead of checksum. With the fix for its
-state in place, every cut tested (22 real-image cuts in round 1, 13 so far in
-round 2, 29 synthetic in round 3) ended with the password opening the stick
+state in place, every cut tested (22 real-image cuts in round 1, 16 in round 2,
+29 synthetic in round 3) ended with the password opening the stick
 and S2 finishing by itself; the data was intact in every cut except the
 checksum-mode torn blocks, which journal mode fixes.
 
