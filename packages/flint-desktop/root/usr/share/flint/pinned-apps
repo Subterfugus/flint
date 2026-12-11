@@ -1,0 +1,27 @@
+# The pinned apps: shown, in this order, as the Start menu's pinned apps and
+# as the taskbar's pinned icons for every new user.
+#
+# One app per line, by its .desktop file name (look in /usr/share/applications,
+# or /var/lib/flatpak/exports/share/applications for Flatpaks). Anything after
+# a "#" is a comment.
+#
+# To change the list, edit this file in the Flint repo
+# (packages/flint-desktop/root/usr/share/flint/pinned-apps) and rebuild. It's
+# used in two places, both filled in from here:
+#   - the taskbar: copied into the first-login layout when the package is
+#     built (packages/flint-desktop/prepare.sh);
+#   - the Start menu: made the Start menu's default list when the package is
+#     installed (/usr/lib/flint/pin-apps).
+# It applies to users who log in for the first time after the change. People
+# can always pin and unpin apps themselves (right-click an app).
+#
+# Apps that aren't installed are left out: the taskbar skips them, and the
+# Start menu hides them until they're installed.
+
+brave-browser.desktop          # Brave web browser
+org.kde.dolphin.desktop        # Files
+libreoffice-writer.desktop     # LibreOffice Writer
+me.proton.Mail.desktop         # Proton Mail (Flatpak)
+signal-desktop.desktop         # Signal
+org.kde.discover.desktop       # App Store
+systemsettings.desktop         # Settings

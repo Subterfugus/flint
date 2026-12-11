@@ -1,0 +1,20 @@
+# flint-theme: how Flint looks. (Lines starting with # are removed at build time.)
+# "Version" is the base version; packages/build-debs.sh appends +gitN.gHASH.
+# Raise the base version only for big changes; normal commits bump it anyway.
+Package: flint-theme
+Version: 1.0
+Architecture: all
+Section: x11
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Depends: plymouth, plymouth-themes, sddm, qml6-module-qtquick, plasma-workspace, breeze, breeze-icon-theme, fonts-noto-core, fontconfig
+Description: Flint's look: colours, wallpapers, boot splash and sign-in screen
+ Flint's visual identity: warm charcoal neutrals with an ember accent.
+ .
+ Contains the Flint Dark and Flint Light colour schemes and matching Plasma
+ global themes, the Flint wallpapers (light and dark), the Flint boot splash
+ (Plymouth, including the disk-unlock password prompt), the Flint sign-in
+ screen (SDDM) and the Flint mark. It makes Flint Dark the default look for
+ every new user.
+ .
+ Switch the current user between light and dark with: flint-look light|dark

@@ -1,0 +1,6 @@
+# Run postinst ("triggered") whenever a package adds, changes or removes an
+# app's .desktop file, so the renamed copies follow (see /usr/lib/flint/rename-apps),
+interest-noawait /usr/share/applications
+# and whenever Debian's Start menu (Kickoff) is upgraded, so Flint's copy of it
+# follows (see /usr/lib/flint/pin-apps).
+interest-noawait /usr/share/plasma/plasmoids/org.kde.plasma.kickoff

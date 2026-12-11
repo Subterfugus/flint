@@ -1,0 +1,21 @@
+# flint-desktop: how Flint's desktop is laid out and behaves.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends +gitN.gHASH.)
+Package: flint-desktop
+Version: 1.0
+Architecture: all
+Section: x11
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin
+Recommends: dolphin, plasma-discover, systemsettings, plasma-systemmonitor
+Description: Flint's Windows 11 style desktop layout and behaviour
+ Sets up Plasma so it feels familiar to Windows 11 users, for every new user:
+ .
+  * one taskbar at the bottom with the Start button and app icons in the
+    middle, and the system tray, network, sound, battery and clock on the right
+  * a Start menu with search first and the pinned apps in a grid
+  * Windows keyboard shortcuts (Win+E Files, Win+I Settings, Win+L lock,
+    Win+D desktop, Win+Tab all windows, Win+Up/Down, Ctrl+Shift+Esc...)
+  * minimise, maximise and close on the right of every window
+  * friendlier app names: App Store, Files, Settings, Task Manager

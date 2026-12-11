@@ -1,0 +1,22 @@
+# /etc/xdg/kwinrc: Flint's window manager defaults (from the flint-desktop
+# package). Users' own changes go to ~/.config/kwinrc and win over this file.
+
+# Window title bar buttons, Windows style: the window menu (app icon) on the
+# left; minimise, maximise and close on the right.
+[org.kde.kdecoration2]
+ButtonsOnLeft=M
+ButtonsOnRight=IAX
+library=org.kde.breeze
+theme=Breeze
+
+# Alt+Tab shows a grid of window thumbnails, like Windows.
+[TabBox]
+LayoutName=thumbnail_grid
+
+# Don't open the overview when the mouse touches the top-left corner
+# (Windows doesn't do that; it surprises people). Win+Tab opens it instead.
+[Effect-overview]
+BorderActivate=9
+
+[ElectricBorders]
+TopLeft=None

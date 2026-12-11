@@ -1,0 +1,36 @@
+# What "Flint Light" sets when it is applied (System Settings > Global Theme,
+# or: flint-look light). Format: [config file][group] then key=value.
+[kdeglobals][KDE]
+widgetStyle=Breeze
+
+[kdeglobals][General]
+ColorScheme=FlintLight
+
+[kdeglobals][Icons]
+Theme=breeze
+
+[plasmarc][Theme]
+name=default
+
+[kcminputrc][Mouse]
+cursorTheme=breeze_cursors
+
+# Alt+Tab: a grid of window thumbnails, like Windows.
+[kwinrc][WindowSwitcher]
+LayoutName=thumbnail_grid
+
+[kwinrc][DesktopSwitcher]
+LayoutName=org.kde.breeze.desktop
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.breeze
+theme=Breeze
+
+# The Flint wallpaper package has a light and a dark picture; Plasma shows
+# the one that matches the colour scheme.
+[Wallpaper]
+Image=Flint
+
+# The "desktop is loading" splash: Flint's own (in the dark global theme).
+[KSplash]
+Theme=org.flint.dark.desktop

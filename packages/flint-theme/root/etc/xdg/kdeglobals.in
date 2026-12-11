@@ -1,0 +1,36 @@
+# /etc/xdg/kdeglobals: Flint's system-wide KDE defaults (from the flint-theme package).
+#
+# KDE reads this for every setting a user hasn't changed themselves. New users
+# therefore start with the Flint Dark look; their own changes (for example
+# switching to light with "flint-look light") are saved in ~/.config/kdeglobals
+# and win over this file. Package updates replace this file, so don't edit it
+# here: change packages/flint-theme in the Flint repo instead.
+
+[KDE]
+# The global theme ("look and feel") everything below belongs to. Plasma also
+# uses it to build each new user's desktop the first time they log in.
+LookAndFeelPackage=org.flint.dark.desktop
+# The light and dark pair offered by Settings > Quick Settings > Theme
+# (Plasma's own default pair is Breeze and Breeze Dark).
+DefaultLightLookAndFeel=org.flint.light.desktop
+DefaultDarkLookAndFeel=org.flint.dark.desktop
+widgetStyle=Breeze
+# Open files and folders with a double-click, like Windows.
+SingleClick=false
+
+[General]
+ColorScheme=FlintDark
+# Fonts: Noto Sans covers every language. 10 pt is Plasma's normal size and
+# slightly larger than Windows' 9 pt, which suits a laptop screen.
+font=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+menuFont=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+toolBarFont=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+smallestReadableFont=Noto Sans,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+fixed=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[WM]
+activeFont=Noto Sans,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1
+
+[Icons]
+# Breeze icons, in their light-on-dark version to match Flint Dark.
+Theme=breeze-dark

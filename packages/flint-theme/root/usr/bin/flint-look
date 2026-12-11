@@ -1,0 +1,20 @@
+#!/bin/sh
+# flint-look: switch the current user between Flint's light and dark looks.
+#
+#   flint-look dark     Flint Dark  (the default for new users)
+#   flint-look light    Flint Light
+#
+# Run it inside the user's desktop session (the setup wizard does). It applies
+# the whole global theme at once: colours, icons, window borders, the
+# wallpaper's light/dark picture and the lock screen. The desktop layout is
+# left alone. It's the same as picking "Flint Light"/"Flint Dark" in
+# System Settings > Colours & Themes > Global Theme.
+set -eu
+
+case "${1:-}" in
+    dark)  id=org.flint.dark.desktop ;;
+    light) id=org.flint.light.desktop ;;
+    *)     echo "usage: flint-look light|dark" >&2; exit 2 ;;
+esac
+
+exec plasma-apply-lookandfeel --apply "$id"

@@ -1,0 +1,4 @@
+# The splash screen shown while the desktop loads (from the flint-theme package).
+[KSplash]
+Engine=KSplashQML
+Theme=org.flint.dark.desktop

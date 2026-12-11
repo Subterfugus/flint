@@ -1,0 +1,12 @@
+# Plasma's own look (from the flint-theme package). "default" is the Breeze
+# Plasma style, which takes its colours from the colour scheme, so the panel
+# and pop-ups follow Flint Dark / Flint Light automatically.
+[Theme]
+name=default
+
+# Plasma's fallback wallpaper: the Flint wallpaper package.
+[Wallpapers]
+defaultWallpaperTheme=Flint
+defaultFileSuffix=.jpg
+defaultWidth=3840
+defaultHeight=2160

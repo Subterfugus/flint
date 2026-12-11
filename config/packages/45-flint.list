@@ -1,0 +1,22 @@
+# What Flint's own packages (packages/flint-theme, packages/flint-desktop)
+# depend on. They're installed after step 1 without downloading anything, so
+# everything they need must already be here. (Duplicates with other lists are
+# harmless.)
+
+# Look: Breeze (window style, icons), the boot splash engine, the sign-in
+# screen's QML, Noto fonts.
+breeze
+breeze-icon-theme
+plymouth
+plymouth-themes
+sddm
+qml6-module-qtquick
+fonts-noto-core
+fontconfig
+# Taskbar: sound and battery/power icons, network (plasma-nm is in 40-desktop.list).
+plasma-pa
+powerdevil
+# kwriteconfig6, used to write per-user keyboard shortcuts.
+libkf6config-bin
+# "Task Manager" (Ctrl+Shift+Esc), like Windows.
+plasma-systemmonitor

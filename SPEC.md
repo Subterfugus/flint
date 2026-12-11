@@ -145,23 +145,99 @@ the LUKS keyslot and the account password together so they never drift apart.
 
 ## Desktop: Windows 11 layout
 
-KDE Plasma 6 (as shipped in trixie), preconfigured system-wide:
+KDE Plasma 6 (as shipped in trixie), preconfigured system-wide by Flint's own
+packages `flint-theme` (the look) and `flint-desktop` (layout and behaviour);
+see [Flint's own packages](#flints-own-packages). Nothing is written into
+users' home folders at build time: every new user, including the dev user,
+gets the defaults on their first login.
 
-- **Taskbar:** one bottom panel, with icon-only task manager centered and the Start
-  button on its left. On the right: system tray, network, sound, battery, clock.
-- **Start menu:** Kickoff in grid mode with pinned favourites and search first,
-  plus a "Show all apps" path. Pinned: Brave, Files, LibreOffice Writer, Proton
-  Mail, Signal, Discover (labelled "App Store"), Settings, Back up Flint.
-- **Look:** Breeze with a Flint colour scheme (warm charcoal neutrals, ember
-  accent), rounded corners, Flint wallpapers in light and dark sets, and a
-  Flint Plymouth and SDDM theme. Light or dark is chosen in the wizard.
-- **Behaviour:** double-click to open (like Windows), Windows-style keyboard
-  shortcuts (Meta opens Start, Alt+Tab, Meta+E Files, Meta+L lock),
-  minimise/maximise/close on the right.
+- **Taskbar:** one full-width bottom panel, 48 px, not floating. The Start
+  button and the icon-only task manager sit in the middle (two flexible
+  spacers centre them); system tray (network, sound, battery...), clock with
+  date, and a "show desktop" strip on the right. It's a Plasma panel template
+  (`org.flint.desktop.taskbar`), so it also appears under *Add Panel > Flint
+  Taskbar* if someone deletes it.
+- **Start menu:** Kickoff with the Flint mark as its icon; search field first,
+  pinned apps as a grid, *All Applications* as a list. The Windows key opens it.
+- **Pinned apps** (Start menu and taskbar, in this order): Brave, Files,
+  LibreOffice Writer, Proton Mail, Signal, App Store, Settings (Back up Flint
+  joins in milestone 5). The list is one file,
+  `packages/flint-desktop/root/usr/share/flint/pinned-apps` (one `.desktop`
+  name per line). The package build copies it into the taskbar layout, and on
+  install `/usr/lib/flint/pin-apps` makes it the Start menu's default pinned
+  list. (Kickoff reads its pinned list before the first-login layout can set
+  it, so its built-in default has to change: a copy of Debian's Kickoff with
+  only that default changed goes into `/usr/share/flint/xdg`, searched first;
+  a dpkg trigger refreshes the copy whenever Kickoff is upgraded.) Apps that
+  aren't installed are skipped on the taskbar and hidden in the Start menu
+  until installed. A change applies to users who log in for the first time
+  afterwards; people can pin and unpin apps themselves.
+- **App names** a Windows user looks for: Discover is **App Store**, Dolphin
+  **Files**, System Settings **Settings**, System Monitor **Task Manager**.
+  Renamed copies of their `.desktop` files are generated in
+  `/usr/share/flint/xdg/applications` (searched first; the originals are
+  untouched and the old names stay searchable). A dpkg trigger regenerates
+  them whenever an app is installed, updated or removed.
+- **Behaviour:** double-click to open; minimise/maximise/close on the right
+  (window menu on the left); Alt+Tab shows a grid of window thumbnails; no hot
+  corner. Shortcuts: Win (Start), Alt+Tab, Win+E (Files), Win+I (Settings),
+  Win+L (lock), Win+D (desktop), Win+Tab (all windows), Win+Up/Down
+  (maximise/minimise), Win+Left/Right (snap), Win+R (search/run), Win+V
+  (clipboard), Win+. (emoji), Win+Shift+S and Print (screenshot), Win+P
+  (displays), Ctrl+Shift+Esc (Task Manager), Alt+F4. Most are Plasma's own
+  defaults; the rest are written once per user at session start by
+  `/usr/lib/flint/user-setup` (KDE reads global shortcuts only from the
+  user's own file, and app shortcuts only from Debian's original `.desktop`
+  files, not the renamed copies). Its steps are numbered, so a later version
+  can add shortcuts for existing users without touching their own changes.
+- **Look:** Breeze styled by the Flint colour schemes, *Flint Dark* (the
+  default) and *Flint Light*: warm charcoal neutrals with an ember accent.
+  Each is a complete Plasma global theme (`org.flint.dark.desktop`,
+  `org.flint.light.desktop`) with matching icons, splash and wallpaper. The
+  palette lives in `tools/art/palette.py`; `tools/art/make-colors.py` writes
+  the colour schemes from it and checks every text colour meets WCAG AA
+  contrast (4.5:1).
+
+  | | Dark | Light |
+  |---|---|---|
+  | Window | `#211e1c` | `#f2efec` |
+  | Lists, fields | `#1a1816` | `#fbfaf9` |
+  | Title bars | `#272320` | `#e9e4e0` |
+  | Text / secondary | `#efe8e3` / `#a69c94` | `#221e1b` / `#675e57` |
+  | Accent (ember) | `#f26b3a`, dark text on it | `#c2410c`, white text on it |
+  | Links | `#ff8a5c` | `#a8380a` |
+
+- **Switching light/dark** is one action: *Settings > Quick Settings > Theme*
+  offers exactly Flint Light and Flint Dark (kdeglobals
+  `DefaultLightLookAndFeel` / `DefaultDarkLookAndFeel`), or one command in the
+  user's session, `flint-look light` / `flint-look dark` (it runs
+  `plasma-apply-lookandfeel`; takes about a second, no logout). The
+  milestone 4 wizard calls the command.
+- **Wallpaper:** "Strata", original generated artwork (`tools/art/make-art.py`):
+  layers of stone with one glowing ember edge and a burst of sparks. One
+  Plasma wallpaper package (`/usr/share/wallpapers/Flint`) holds the light and
+  dark pictures (3840x2160); Plasma shows the one matching the colour scheme
+  on the desktop. The lock screen and the sign-in screen always use the dark
+  picture, because their text is always white.
+- **Boot to desktop:** the Plymouth theme `flint` (two-step engine): charcoal
+  background, the Flint mark at 40% height, an ember spinner, and its own
+  password box for the disk password. The desktop-loading splash (KSplash)
+  repeats the mark in the same spot, so boot, unlock and login feel like one
+  screen. The SDDM theme `flint` is a Windows 11 style sign-in screen
+  (dimmed wallpaper, initial or photo, name, password box, time and date,
+  restart and shut down). The GRUB menu (shown for 3 seconds at every start)
+  uses the theme `flint`: the mark, an ember highlight bar and a countdown.
+  Once an entry starts, GRUB's own "Loading Linux ..." lines appear on a plain
+  charcoal background (`GRUB_BACKGROUND`), not black. With Secure Boot,
+  Debian's signed GRUB refuses to load font files, so it draws the menu in its
+  small built-in font; the layout is made to work with either. The terminal (Konsole) gets a matching colour scheme
+  and Noto Sans Mono.
 - **Hide the scary stuff:** no Konsole in favourites. Developer, partition and
-  disk tools are left out of the image or hidden. Plasma System Settings is
-  trimmed to sensible pages.
-- **Fonts:** Noto family (full Unicode and emoji coverage for every language).
+  disk tools are left out of the image or hidden. (Trimming System Settings to
+  sensible pages is still to do.)
+- **Fonts:** Noto Sans 10 pt for the interface, Noto Sans Mono for code;
+  fontconfig prefers Noto for every app that asks for sans-serif, serif or
+  monospace.
 
 ## Apps
 
@@ -307,6 +383,9 @@ What protects the data:
   password prompt for updating what's already installed (a polkit rule in
   `hooks/60-apps.sh`, matching what Debian already allows for full upgrades).
   Installing or removing Debian packages still asks for the password.
+- Flint's own pieces are `flint-*` packages (see
+  [Flint's own packages](#flints-own-packages)), so once a Flint apt
+  repository is published, Flint improvements arrive through the same button.
 - Kernel updates go through Debian's normal flow (`update-grub`, dracut) with
   the removable-only/no-NVRAM settings above.
 - Nice-to-have, invisible: a btrfs snapshot of `@` before each update, so a broken
@@ -360,6 +439,32 @@ Secure Boot (OVMF with Microsoft keys), plain UEFI and legacy BIOS, and runs
 on a throwaway copy of the image. Screenshots are taken over QMP for automated
 checks.
 
+### Flint's own packages
+
+Everything Flint makes (look, desktop layout, and later the wizard, backup
+app and pull-to-shutdown daemon) is a small Debian package built from
+`packages/flint-NAME/` by `packages/build-debs.sh` with plain `dpkg-deb` (no
+build dependencies). Each directory has a `control` file, a `root/` tree of
+files and optional maintainer scripts; `packages/README.md` explains it.
+
+- **Now:** `flint-theme` (the look) and `flint-desktop` (layout and
+  behaviour; depends on `flint-theme`). Split because `flint-desktop` is tiny
+  and changes often, while `flint-theme` carries the wallpapers and rebuilds
+  the initramfs when the boot splash changes.
+- **Versions:** `BASE+gitN.gHASH`, where N counts the commits that touched
+  that package, so every change is a higher version and unchanged packages
+  keep theirs. Uncommitted builds get `.dirtyTIMESTAMP`.
+- **Defaults, not user files:** packages put defaults in `/etc/xdg` (which
+  KDE reads for anything a user hasn't changed), in Plasma packages and in
+  first-login scripts. Package updates replace those freely; users' own
+  choices live in their home folders and are never touched.
+- **Publishing (later):** a `flint-archive-keyring` package will add Flint's
+  signing key and `/etc/apt/sources.list.d/flint.sources`, and a publish step
+  will put `out/debs/*.deb` from a clean `main` build into a signed apt
+  repository (e.g. `reprepro`) on static hosting. Discover then offers new
+  `flint-*` versions like any other update. Nothing in the packages needs to
+  change for that.
+
 ### Repo layout
 
 ```
@@ -368,7 +473,11 @@ build.sh                 # one command → out/flint-*.img.zst
 config/                  # package lists, repo keys, debconf preseeds
 overlay/                 # files copied verbatim into the rootfs
 hooks/                   # numbered chroot scripts (hooks/bootstrap/: run during mmdebstrap)
-src/flint-welcome/       # setup wizard (Python + PySide6/QML)
+packages/                # Flint's own .deb packages (flint-theme, flint-desktop...)
+  build-debs.sh          #   builds them into out/debs/
+assets/icon.svg          # the Flint mark
+tools/art/               # palette + generators for wallpapers, splash images, colour schemes
+src/flint-welcome/       # setup wizard (Python + PySide6/QML), packaged as packages/flint-welcome
 src/flint-unplugd/       # pull-to-shutdown daemon (C)
 src/flint-backup/        # Back up Flint app
 src/flint-firstboot/     # privileged helpers (LUKS handover, grow)
@@ -396,7 +505,6 @@ out/                     # build output (git-ignored)
 
 ## Open questions
 
-- Exact Flint colour palette and wallpaper art (do mockups in milestone 2).
 - Whether Quad9 DoT `opportunistic` behaves well on real captive portals.
 - Proton Mail and Pass come from Proton's `.deb`s (not verified on Flathub as
   of 2026-12-10), so the Update button doesn't cover them. Recheck Flathub

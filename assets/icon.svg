@@ -1,4 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#4f46e5"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">F</text>
+  <!-- The Flint mark: a rounded tile with an "F". Ember gradient (see
+       tools/art/palette.py). The F is drawn as shapes, not as text, so it
+       looks the same everywhere, with or without fonts installed. -->
+  <defs>
+    <linearGradient id="ember" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8550"/>
+      <stop offset="1" stop-color="#d9441a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#ember)"/>
+  <g fill="#ffffff">
+    <rect x="22" y="17" width="6.5" height="30" rx="1.2"/>
+    <rect x="22" y="17" width="20" height="6.5" rx="1.2"/>
+    <rect x="22" y="29.5" width="16" height="6" rx="1.2"/>
+  </g>
 </svg>

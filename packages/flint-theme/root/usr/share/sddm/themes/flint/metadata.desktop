@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=Flint
+Description=Flint's sign-in screen
+Author=Flint
+License=GPL-2.0-or-later
+Type=sddm-theme
+Version=1.0
+Website=
+Screenshot=preview.png
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=flint
+Theme-API=2.0
+QtVersion=6

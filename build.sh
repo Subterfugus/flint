@@ -9,7 +9,8 @@
 #
 #  What it does (see SPEC.md "Build system" for the why):
 #    1. mmdebstrap builds a Debian 13 "trixie" system in out/work/rootfs.
-#    2. Our files from overlay/ are copied in, then hooks/*.sh run inside it.
+#    2. Our files from overlay/ are copied in, Flint's own packages
+#       (packages/flint-*) are built and installed, then hooks/*.sh run inside it.
 #    3. A sparse image file is partitioned (BIOS boot, EFI, /boot, LUKS root),
 #       the root is encrypted with the factory key and formatted as btrfs,
 #       and the system is copied in.
@@ -194,6 +195,22 @@ cat > "$ROOTFS/etc/default/grub.d/20-flint-root.cfg" <<EOF
 GRUB_CMDLINE_LINUX="rd.luks.uuid=$LUKS_UUID rd.luks.key=$LUKS_UUID=/etc/flint/factory.key rd.luks.options=$LUKS_UUID=discard systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 EOF
+
+# Flint's own packages (packages/flint-*: the look, the desktop layout...).
+# They're built as normal .deb files and installed with apt like any other
+# package, so a newer version can later arrive as a normal update (see
+# packages/README.md). Their dependencies are already installed by step 1
+# (config/packages/45-flint.list), so this needs no download. A copy of the
+# .debs stays in out/debs/.
+log "     installing Flint's own packages"
+bash "$FLINT_DIR/packages/build-debs.sh" "$OUT/debs"
+rm -rf "$ROOTFS/tmp/flint-debs"
+mkdir -p "$ROOTFS/tmp/flint-debs"
+cp "$OUT"/debs/flint-*.deb "$ROOTFS/tmp/flint-debs/"
+chroot_prepare "$ROOTFS"
+in_chroot "$ROOTFS" sh -c 'apt-get install -y --no-install-recommends /tmp/flint-debs/*.deb'
+chroot_release "$ROOTFS"
+rm -rf "$ROOTFS/tmp/flint-debs"
 
 # Run hooks/*.sh in order, inside the new system.
 mkdir -p "$ROOTFS/tmp/flint-hooks"

@@ -1,0 +1,3 @@
+# Files outside packages/flint-theme that prepare.sh copies into the package.
+# A commit that changes one of them gives flint-theme a new version, too.
+assets/icon.svg

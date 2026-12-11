@@ -1,0 +1,70 @@
+# Flint's boot splash (Plymouth). Shown from the moment Linux starts until
+# the desktop appears, and when shutting down. It's also where the disk
+# password is typed at every boot once the stick has its own password
+# (milestone 4): Plymouth draws the password box itself (entry.png, with
+# bullet.png for each typed character, lock.png beside it and capslock.png
+# when Caps Lock is on).
+#
+# It uses Plymouth's built-in "two-step" engine, the same one as Debian's own
+# themes, so it needs no scripting and is well tested. The pictures here are
+# made by tools/art/make-art.py; colours are from tools/art/palette.py.
+#
+# Positions are fractions of the screen: 0.5 = centred. The Flint mark sits
+# at 40% height (the desktop-loading splash uses the same spot), the spinner
+# and any messages below it, and the password box in between.
+[Plymouth Theme]
+Name=Flint
+Description=Flint boot splash with the disk password prompt
+ModuleName=two-step
+
+[two-step]
+Font=Noto Sans 12
+TitleFont=Noto Sans Light 24
+MonospaceFont=Noto Sans Mono 11
+ImageDir=/usr/share/plymouth/themes/flint
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.40
+HorizontalAlignment=.5
+VerticalAlignment=.72
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.62
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.56
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x141210
+BackgroundEndColor=0x141210
+ProgressBarBackgroundColor=0x2e2a27
+ProgressBarForegroundColor=0xf26b3a
+MessageBelowAnimation=true
+
+[boot-up]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[shutdown]
+UseEndAnimation=false
+
+[reboot]
+UseEndAnimation=false
+
+[updates]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Installing updates
+SubTitle=Please don't unplug Flint or turn off the computer
+
+[system-upgrade]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Upgrading Flint
+SubTitle=Please don't unplug Flint or turn off the computer
+
+[firmware-upgrade]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Updating firmware
+SubTitle=Please don't unplug Flint or turn off the computer
