@@ -1,0 +1,16 @@
+# Flint (flint-system): notes when Flint was not shut down properly (stick
+# pulled, power cut), for the notice shown at the next sign-in
+# (/usr/lib/flint/session-marker).
+[Unit]
+Description=Flint: notice when Flint was not shut down properly
+After=local-fs.target
+RequiresMountsFor=/var/lib
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/flint/session-marker start
+ExecStop=/usr/lib/flint/session-marker stop
+
+[Install]
+WantedBy=multi-user.target

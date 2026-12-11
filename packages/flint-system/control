@@ -1,0 +1,19 @@
+# flint-system: the clock, sleep, memory and stick-health settings, and
+# flint-health, Flint's one notifier (docs/design/clock-power-health.md,
+# decisions G1-G9). (Lines starting with # are removed at build time.)
+Package: flint-system
+Version: 1.0
+Architecture: all
+Section: admin
+Priority: optional
+Maintainer: Flint <flint@localhost>
+Depends: systemd, systemd-timesyncd, systemd-zram-generator, systemd-oomd, btrfs-progs, util-linux, python3, libnotify-bin, polkitd, xdg-user-dirs
+Recommends: kde-cli-tools, systemsettings, pciutils, usbutils
+Description: Flint's clock, sleep, memory and stick-health settings
+ Keeps the host PC's hardware clock untouched (read as local time, as
+ Windows does, never written), turns hibernation off, sizes compressed
+ swap in memory and closes the biggest app before memory runs out, gets
+ saved files onto the stick sooner, spares the stick needless writes, and
+ watches the stick's health: a monthly check of every block, error and
+ USB-reset watch, 1 GiB of emergency space. flint-health shows all of
+ Flint's notices in plain words.

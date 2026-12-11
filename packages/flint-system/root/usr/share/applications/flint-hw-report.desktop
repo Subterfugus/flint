@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Save a hardware report
+GenericName=Hardware report
+Comment=Save a file about this PC in Documents, to ask for help. Nothing is sent.
+Exec=/usr/lib/flint/hw-report
+Icon=document-save
+Terminal=false
+Categories=Settings;System;
+Keywords=hardware;report;help;problem;support;

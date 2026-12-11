@@ -1,0 +1,36 @@
+#!/bin/sh
+# space-reserve: Flint's 1 GiB emergency space (docs/design/clock-power-health.md
+# §4.2 item 3, decision 7).
+#   create   set aside 1 GiB in /.snapshots/flint-space-reserve, if it is missing
+#            and more than 4 GiB is free. "fallocate" only reserves the space;
+#            nothing is written to the stick. It lives in the @snapshots
+#            subvolume, which snapshots of / and /home don't include, so
+#            deleting it really frees the space.
+#   release  give it back (flint-space-reserve-release.service, started by
+#            flint-health when less than 512 MiB is free) and note the time
+#            in /var/lib/flint/health/reserve-released for notice H-5.
+set -eu
+RESERVE=/.snapshots/flint-space-reserve
+STAMP=/var/lib/flint/health/reserve-released
+
+case "${1:-}" in
+    create)
+        [ -d /.snapshots ] || exit 0
+        [ -e "$RESERVE" ] && exit 0
+        free_kib=$(df --output=avail -k / | tail -n 1 | tr -d ' ')
+        [ "$free_kib" -gt $((4 * 1024 * 1024)) ] || exit 0
+        fallocate -l 1G "$RESERVE.tmp"
+        chmod 0600 "$RESERVE.tmp"
+        mv "$RESERVE.tmp" "$RESERVE"
+        ;;
+    release)
+        [ -e "$RESERVE" ] || exit 0
+        rm -f "$RESERVE"
+        mkdir -p "${STAMP%/*}"
+        date -Iseconds > "$STAMP"
+        ;;
+    *)
+        echo "usage: $0 create|release" >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,12 @@
+# Flint's discard quirk list (package flint-system, docs/design/clock-power-health.md
+# "Changed after the gap analysis"). USB sticks listed here never receive
+# "discard" (TRIM: telling the stick which blocks are free). Every other stick
+# does. Stick qualification (build-plan task W5.2) adds a model here when it
+# mishandles discard (errors, hangs, or lost data after a discard).
+#
+# One stick per line: USB vendor id, a colon, product id (lowercase hex, as
+# lsusb prints them), then a space and the model name, e.g.
+#   0781:5583 SanDisk Ultra Fit (example only, not a known bad model)
+#
+# prepare.sh turns this list into /usr/lib/udev/rules.d/60-flint-discard-quirks.rules.
+# Empty in v1.

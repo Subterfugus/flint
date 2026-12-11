@@ -1,0 +1,6 @@
+# Flint (flint-system): file search finds files by name, not by the words
+# inside them. A full-text index is hundreds of MB, rewritten often, which
+# wears out a USB stick (decisions G7). Key: KF6 baloo src/lib/baloosettings.kcfg.
+# Check: tools/test/checks/66-fewer-writes.sh.
+[General]
+only basic indexing=true

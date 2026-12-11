@@ -1,0 +1,13 @@
+# Flint (flint-system): runs flint-scrub.service 20 minutes after start-up
+# and then every hour. Most runs only read a few small files and exit; the
+# monthly check itself starts only when it is due (see stick-check).
+[Unit]
+Description=Flint: check the stick's health regularly
+
+[Timer]
+OnBootSec=20min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

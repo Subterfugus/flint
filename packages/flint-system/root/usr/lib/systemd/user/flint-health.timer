@@ -1,0 +1,13 @@
+# Flint (flint-system): flint-health runs 2 minutes after signing in, then
+# every 2 minutes. Each run reads a few small files and exits; it writes only
+# when something changed.
+[Unit]
+Description=Flint: check for notices regularly
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=2min
+AccuracySec=20s
+
+[Install]
+WantedBy=timers.target

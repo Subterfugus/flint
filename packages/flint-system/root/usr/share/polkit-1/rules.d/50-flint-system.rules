@@ -1,0 +1,21 @@
+// Flint (flint-system): two things the person at the PC may do without a
+// password.
+//  - Set the time zone, as on Windows (Settings -> Date & Time, and the
+//    "Set your time zone" notice). Debian asks for an admin password.
+//    Setting the time itself still asks.
+//  - Give back the 1 GiB emergency space when the stick is almost full
+//    (flint-health starts flint-space-reserve-release.service). Nothing else.
+polkit.addRule(function(action, subject) {
+    if (!subject.local || !subject.active) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id == "org.freedesktop.timedate1.set-timezone") {
+        return polkit.Result.YES;
+    }
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "flint-space-reserve-release.service" &&
+        action.lookup("verb") == "start") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

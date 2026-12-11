@@ -1,0 +1,4 @@
+// Flint (flint-system): delete downloaded update packages once they are
+// installed, so they don't fill the stick (hundreds of MB per round of
+// updates; decisions G7).
+APT::Keep-Downloaded-Packages "false";

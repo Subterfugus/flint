@@ -1,0 +1,13 @@
+#!/bin/sh
+# no-idle-sleep WHY COMMAND [ARGS...]: run a long Flint job (setup, Back up
+# Flint, updates) so the PC doesn't fall asleep ON ITS OWN while it runs.
+# Closing a laptop lid still sleeps it: the job is frozen and carries on after
+# waking (decisions G3; docs/design/clock-power-health.md §2.3). Blocking
+# "sleep" too would keep a closed laptop running hot in a bag.
+# The job's window should say: "Flint won't go to sleep on its own until this
+# is finished."
+set -eu
+[ $# -ge 2 ] || { echo "usage: $0 WHY COMMAND [ARGS...]" >&2; exit 2; }
+why=$1
+shift
+exec systemd-inhibit --what=idle --mode=block --who=Flint --why="$why" "$@"

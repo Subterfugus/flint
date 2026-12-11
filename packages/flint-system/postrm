@@ -1,0 +1,15 @@
+#!/bin/sh
+# flint-system: after removal.
+set -e
+case "$1" in
+    remove|purge)
+        systemctl --global disable flint-health.timer >/dev/null 2>&1 || true
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            for unit in flint-scrub.timer flint-space-reserve.service \
+                        flint-session-marker.service; do
+                deb-systemd-helper purge "$unit" >/dev/null || true
+            done
+        fi
+        ;;
+esac
+exit 0

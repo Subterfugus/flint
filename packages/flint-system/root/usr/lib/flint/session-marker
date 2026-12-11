@@ -1,0 +1,30 @@
+#!/bin/sh
+# session-marker: notices that Flint was not shut down properly last time
+# (stick pulled, power cut) for notice H-8 (docs/design/clock-power-health.md
+# §8.4). Run by flint-session-marker.service:
+#   start  (each start-up) if /var/lib/flint/session-running is still there,
+#          the previous start-up never reached a clean shutdown: write the time
+#          to /var/lib/flint/last-unclean. Then create session-running.
+#   stop   (clean shutdown, before /var is unmounted) delete session-running.
+# Two tiny writes per start-up.
+set -eu
+DIR=/var/lib/flint
+RUNNING=$DIR/session-running
+
+case "${1:-}" in
+    start)
+        mkdir -p "$DIR"
+        if [ -e "$RUNNING" ]; then
+            date -Iseconds > "$DIR/last-unclean.tmp"
+            mv "$DIR/last-unclean.tmp" "$DIR/last-unclean"
+        fi
+        : > "$RUNNING"
+        ;;
+    stop)
+        rm -f "$RUNNING"
+        ;;
+    *)
+        echo "usage: $0 start|stop" >&2
+        exit 2
+        ;;
+esac

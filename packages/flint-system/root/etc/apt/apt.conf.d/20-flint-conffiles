@@ -1,0 +1,5 @@
+// Flint (flint-system): an update never stops to ask about a changed setting
+// file. If a file under /etc was changed on this stick, the changed version is
+// kept and the package's new one is saved next to it as FILE.dpkg-dist, which
+// is what the App Store (PackageKit) does too (docs/design/flint-apt-repo.md).
+Dpkg::Options { "--force-confdef"; "--force-confold"; };

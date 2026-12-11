@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+# stick-check: Flint's root-side stick health work (flint-scrub.service,
+# started by flint-scrub.timer 20 minutes after start-up, then every hour).
+# docs/design/clock-power-health.md §4.2, decisions G5, G9.
+#
+# Each run, quickly:
+#   1. USB connection resets of the Flint stick's own USB device: from this
+#      start-up's kernel messages ("usb 2-1: reset ..."), any 10 minutes with
+#      more than 5 resets marks the day. The days go into
+#      /var/lib/flint/health/usb-resets.json, which flint-health reads (H-9).
+#   2. The 1 GiB emergency space (/.snapshots/flint-space-reserve) is set
+#      aside again once more than 4 GiB is free.
+#   3. The monthly check of every block on the stick ("scrub"), only if ALL of:
+#      the last finished check is 30 days old (a new stick waits 30 days
+#      first), the PC is on mains power, it has been on for 20 minutes, and no
+#      Flint job (backup, update, setup) is running. It reads at most
+#      10 MB/s (ordinary USB flash drives read 25-90 MB/s, so the desktop
+#      stays responsive) and writes only what it repairs. An interrupted
+#      check is resumed. The result goes to /var/lib/flint/health/scrub.json.
+# Nothing is written unless something changed.
+#
+# --dry-run: print what would be done (tools/test/checks/64-health-services.sh).
+# FLINT_HEALTH_LIB replaces /var/lib/flint (tests).
+
+import datetime
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+LIB = os.environ.get("FLINT_HEALTH_LIB", "/var/lib/flint")
+HEALTH = f"{LIB}/health"
+RESERVE = "/.snapshots/flint-space-reserve"
+GiB = 1 << 30
+SCRUB_EVERY = 30 * 86400
+SCRUB_LIMIT = "10M"
+
+
+def read(path, default=None):
+    try:
+        with open(path) as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+def read_json(path, default=None):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = json.dumps(data, indent=1, sort_keys=True)
+    if read(path) == text:
+        return
+    with open(path + ".tmp", "w") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(path + ".tmp", path)
+
+
+def run(*cmd, **kw):
+    return subprocess.run(list(cmd), capture_output=True, text=True, **kw)
+
+
+def stick_usb_port():
+    """'2-1' for the USB device holding the root file system, or None."""
+    src = run("findmnt", "-no", "SOURCE", "/").stdout.strip().split("[", 1)[0]
+    try:
+        rdev = os.stat(src).st_rdev
+    except OSError:
+        return None
+    node = os.path.realpath(f"/sys/dev/block/{os.major(rdev)}:{os.minor(rdev)}")
+    for _ in range(4):
+        slaves = glob.glob(node + "/slaves/*")
+        if slaves:
+            node = os.path.realpath(slaves[0])
+        elif os.path.exists(node + "/partition"):
+            node = os.path.dirname(node)
+        else:
+            break
+    path = node
+    while path not in ("/", "/sys/devices"):
+        if os.path.exists(path + "/idVendor") and re.fullmatch(r"\d+-[\d.]+",
+                                                               os.path.basename(path)):
+            return os.path.basename(path)
+        path = os.path.dirname(path)
+    return None
+
+
+def usb_resets(dry):
+    port = stick_usb_port()
+    if not port:
+        print("usb resets: the root is not on a USB device")
+        return
+    out = run("journalctl", "-k", "-b", "0", "-o", "short-unix", "--no-pager",
+              "-q", "-g", rf"usb {re.escape(port)}: reset ").stdout
+    stamps = []
+    for line in out.splitlines():
+        try:
+            stamps.append(float(line.split()[0]))
+        except (ValueError, IndexError):
+            pass
+    days = set()
+    j = 0
+    for i, t in enumerate(stamps):          # sliding 10-minute window
+        while stamps[j] < t - 600:
+            j += 1
+        if i - j + 1 > 5:
+            days.add(datetime.date.fromtimestamp(t).isoformat())
+    print(f"usb resets: port {port}, {len(stamps)} this start-up, "
+          f"burst days {sorted(days)}")
+    path = f"{HEALTH}/usb-resets.json"
+    old = read_json(path, {}) or {}
+    today = datetime.date.today()
+    keep = {d for d in old.get("days", []) + sorted(days)
+            if (today - datetime.date.fromisoformat(d)).days < 8}
+    new = {"days": sorted(keep)}
+    if new != {"days": old.get("days", [])} and not dry:
+        write_json(path, new)
+
+
+def free_bytes():
+    st = os.statvfs("/")
+    return st.f_bavail * st.f_frsize
+
+
+def reserve(dry):
+    if os.path.exists(RESERVE) or not os.path.isdir("/.snapshots"):
+        return
+    if free_bytes() > 4 * GiB:
+        print("emergency space: setting aside 1 GiB")
+        if not dry:
+            subprocess.run(["/usr/lib/flint/space-reserve", "create"])
+
+
+def on_mains():
+    supplies = glob.glob("/sys/class/power_supply/*")
+    batteries = [p for p in supplies if read(p + "/type") == "Battery"]
+    if not batteries:
+        return True
+    return any(read(p + "/online") == "1" for p in supplies
+               if read(p + "/type") in ("Mains", "USB"))
+
+
+def flint_job_running():
+    out = run("systemd-inhibit", "--list", "--no-pager", "--no-legend").stdout
+    return any(line.split()[:1] == ["Flint"] or " Flint " in f" {line} "
+               for line in out.splitlines())
+
+
+def scrub_due(state):
+    now = time.time()
+    first = state.get("first_seen") or now
+    last = state.get("finished_epoch") or first
+    reasons = []
+    if now - last < SCRUB_EVERY:
+        reasons.append(f"last check {int((now - last) // 86400)} days ago")
+    if not on_mains():
+        reasons.append("on battery")
+    if float(read("/proc/uptime", "0").split()[0]) < 1200:
+        reasons.append("started less than 20 minutes ago")
+    if flint_job_running():
+        reasons.append("a Flint job is running")
+    return reasons
+
+
+def scrub(dry):
+    path = f"{HEALTH}/scrub.json"
+    state = read_json(path, {}) or {}
+    if not state.get("first_seen"):
+        state["first_seen"] = time.time()
+        if not dry:
+            write_json(path, state)
+    reasons = scrub_due(state)
+    if reasons:
+        print("monthly check: not now (" + "; ".join(reasons) + ")")
+        return
+    status = run("btrfs", "scrub", "status", "/").stdout
+    resume = "interrupted" in status or "aborted" in status
+    print("monthly check: " + ("resuming" if resume else "starting"))
+    if dry:
+        return
+    cmd = ["btrfs", "scrub", "resume" if resume else "start", "-B", "-R"]
+    if not resume:
+        cmd += ["--limit", SCRUB_LIMIT]
+    res = run(*cmd, "/")
+    counts = {}
+    for key, val in re.findall(r"(\w+):\s+(\d+)", res.stdout):
+        counts[key] = int(val)
+    if res.returncode not in (0, 3) or "canceled" in res.stdout + res.stderr:
+        print("monthly check did not finish: " + (res.stderr or res.stdout)[-300:])
+        return
+    state.update({
+        "finished": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "finished_epoch": time.time(),
+        "csum_errors": counts.get("csum_errors", 0),
+        "uncorrectable": counts.get("uncorrectable_errors", 0),
+        "corrected": counts.get("corrected_errors", 0),
+    })
+    write_json(path, state)
+    print(f"monthly check finished: {state}")
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    for step in (usb_resets, reserve, scrub):
+        try:
+            step(dry)
+        except Exception as e:   # one broken step must not stop the others
+            print(f"{step.__name__}: {e}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

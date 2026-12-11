@@ -1,0 +1,14 @@
+# Flint (flint-system): set aside 1 GiB of emergency space at start-up, if it
+# is missing and there is room (/usr/lib/flint/space-reserve).
+[Unit]
+Description=Flint: set aside emergency space on the stick
+After=local-fs.target
+RequiresMountsFor=/.snapshots
+ConditionPathExists=!/.snapshots/flint-space-reserve
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/space-reserve create
+
+[Install]
+WantedBy=multi-user.target

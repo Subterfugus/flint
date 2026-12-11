@@ -1,0 +1,40 @@
+#!/bin/sh
+# flint-system: runs after install/upgrade (also in the image build's chroot).
+set -e
+
+case "$1" in
+    configure)
+        # The PC's hardware clock is local time, as Windows keeps it, and is
+        # never written (decisions G1, W0.1 A3). timedated owns and rewrites
+        # /etc/adjtime, so it is not shipped as a package file: written once
+        # if missing (a stick where someone chose otherwise keeps its choice).
+        if [ ! -e /etc/adjtime ]; then
+            printf '0.0 0 0.0\n0\nLOCAL\n' > /etc/adjtime
+        fi
+        mkdir -p /var/lib/flint/health
+        chmod 0755 /var/lib/flint /var/lib/flint/health
+
+        for unit in flint-scrub.timer flint-space-reserve.service \
+                    flint-session-marker.service; do
+            # Enabled on a first install; an upgrade keeps the stick's choice.
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
+        # Per-user notifier, for every user.
+        systemctl --global enable flint-health.timer >/dev/null 2>&1 || true
+
+        # On a running stick (an update arrived): apply now.
+        if [ -d /run/systemd/system ] && ! systemd-detect-virt --chroot >/dev/null 2>&1; then
+            systemctl daemon-reload || true
+            systemctl restart systemd-sysctl.service || true
+            systemctl try-restart systemd-timesyncd.service || true
+            systemctl start flint-scrub.timer flint-session-marker.service || true
+            udevadm control --reload || true
+        fi
+        ;;
+esac
+
+exit 0

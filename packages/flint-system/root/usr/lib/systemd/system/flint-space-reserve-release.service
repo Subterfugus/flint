@@ -1,0 +1,11 @@
+# Flint (flint-system): give the 1 GiB emergency space back. Started by
+# flint-health (as the signed-in user, allowed by
+# /usr/share/polkit-1/rules.d/50-flint-system.rules) when the stick is
+# almost full.
+[Unit]
+Description=Flint: use the emergency space on the stick
+RequiresMountsFor=/.snapshots
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/space-reserve release

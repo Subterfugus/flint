@@ -1,0 +1,19 @@
+# Flint (flint-system): stick health, run as root by flint-scrub.timer.
+# Counts USB connection resets of the stick, sets the emergency space aside
+# again when there is room, and once a month (on mains power, only when
+# nothing else of Flint's is running) checks every block on the stick.
+# See /usr/lib/flint/stick-check and docs/design/clock-power-health.md §4.
+[Unit]
+Description=Flint: check the stick's health
+ConditionPathIsDirectory=/var/lib
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/stick-check
+# Shutting down never waits for the monthly check: it is cancelled and
+# resumed next time.
+ExecStop=-/usr/bin/btrfs scrub cancel /
+TimeoutStopSec=20
+Nice=19
+IOSchedulingClass=idle

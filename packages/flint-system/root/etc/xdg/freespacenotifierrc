@@ -1,0 +1,5 @@
+# Flint (flint-system): Plasma's own "low disk space" warning is off. Flint's
+# notices (flint-health) already say when the stick is getting full, in plain
+# words, so the user hears one voice, not two (decisions G5).
+[General]
+enableNotification=false
