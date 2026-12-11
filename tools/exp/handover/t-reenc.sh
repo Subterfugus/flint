@@ -17,7 +17,12 @@ N=$1 P=$2 R=$3 KEEPAS=${4:-}
 space "reenc $N $P $R"
 OV=$EXP/run-$N.qcow2
 overlay "$EXP/base.img" "$OV"
-vm_up "$N" "$OV" || die "boot"
+# a boot can fail when the host is busy (QEMU's monitor stops answering, typed
+# keys are lost): stop that VM and boot once more before giving up
+if ! vm_up "$N" "$OV"; then
+    log "first boot failed: retrying once"; vm_kill "$N"; overlay "$EXP/base.img" "$OV"
+    vm_up "$N" "$OV" || { vm_kill "$N"; done_disk "$OV"; result "reenc $N $P $R: did not boot twice (harness)"; die "boot"; }
+fi
 gpush "$N" >/dev/null
 TAG="reenc speed=$P resil=$R hotzone=${HOTZONE:-default}${EXTRA:+ extra=$EXTRA}${STOP_AT:+ stop-at=$STOP_AT%}"
 # the profile, with its stalls (flash-* profiles) from a host loop for the whole run
