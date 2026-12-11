@@ -1,0 +1,14 @@
+[Unit]
+Description=Flint startup keyboard
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+Before=plymouth-start.service systemd-vconsole-setup.service cryptsetup-pre.target
+Before=systemd-ask-password-plymouth.path systemd-ask-password-console.path
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/flint/flint-boot-keyboard
+
+[Install]
+WantedBy=sysinit.target

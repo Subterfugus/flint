@@ -1,0 +1,48 @@
+#!/bin/sh
+# EXPERIMENT ONLY (tools/exp/boot-unlock). Prototype of flint-boot's
+# /etc/grub.d/05_flint (first-boot-handover.md §8.3) plus test entries.
+# Every entry boots the newest kernel with the normal command line, changed
+# as the entry needs.
+set -e
+. "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+linux=$(version_find_latest /boot/vmlinuz-*); ver=${linux#/boot/vmlinuz-}
+ROOTUUID=$(grub-probe --target=fs_uuid /)
+ACCESS=$(prepare_grub_to_access_device "$(grub-probe --target=device /boot)" | sed 's/^/\t/')
+U=$(printf '%s\n' "$GRUB_CMDLINE_LINUX" | sed -n 's/.*rd\.luks\.uuid=\([^ ]*\).*/\1/p')
+BASE="$GRUB_CMDLINE_LINUX"
+DEF="$GRUB_CMDLINE_LINUX_DEFAULT"
+T3=$(printf %s "$BASE" | sed 's/tries=0/tries=3/')
+NOEMERG=$(printf %s "$T3" | sed 's/ rd\.shell=0//; s/ rd\.emergency=reboot//')
+entry() {   # id  initrd  "args"  [extra GRUB lines before linux]
+    echo "menuentry 'exp: $1' --id $1 {"
+    printf '\tload_video\n\tinsmod gzio\n\tset gfxpayload=keep\n'
+    echo "$ACCESS"
+    [ -n "${4:-}" ] && printf '%s\n' "$4"
+    echo "	linux /vmlinuz-$ver root=UUID=$ROOTUUID ro rootflags=subvol=@ $3"
+    echo "	initrd /$2"
+    echo "}"
+}
+I=initrd.img-$ver
+entry flint-setup "$I" "$BASE rd.luks.key=$U=/etc/flint/factory.key flint.setup=factory $DEF"
+entry flint-proof "$I" "$T3 flint.proof=handover $DEF"
+entry exp-t3-default "$I" "$NOEMERG $DEF"
+for L in us de fr es gb pl tr; do
+    entry exp-kbd-$L "$I" "$BASE flint.kbd=$L $DEF"
+    entry exp-txt-$L "$I" "$BASE flint.kbd=$L $DEF plymouth.enable=0"
+    entry exp-leg-$L "$I" "$BASE flint.kbd=$L $DEF plymouth.use-legacy-input"
+done
+for L in de fr; do
+    if [ -f /boot/initrd-A-$L.img ]; then
+        entry exp-A-$L     initrd-A-$L.img "$BASE $DEF"
+        entry exp-A-txt-$L initrd-A-$L.img "$BASE $DEF plymouth.enable=0"
+    fi
+done
+# Signed GRUB: does it have smbios? (HW-T3). The value goes onto the command line.
+entry exp-smbios "$I" "$BASE rd.luks.key=$U=/etc/flint/factory.key flint.setup=factory flint.smbios=\${flint_smb} flint.smbiosrc=\${flint_smbrc} $DEF" \
+"	set flint_smb=none
+	set flint_smbrc=failed
+	if smbios --type 1 --get-uuid 8 --set flint_smb; then set flint_smbrc=ok; fi"
+# HO-6: a key file that opens no slot must fall back to the password prompt.
+entry exp-badkey "$I" "$BASE rd.luks.key=$U=/etc/flint/boot-hints $DEF"
+# Proof entry for the password-change check (flint-check, decisions D3/D4).
+entry flint-check "$I" "$T3 flint.proof=change flint.hint=changed $DEF"

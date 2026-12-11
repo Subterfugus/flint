@@ -1,0 +1,13 @@
+[Unit]
+Description=Flint startup password hints
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+After=plymouth-start.service
+Conflicts=initrd-switch-root.target
+Before=initrd-switch-root.target
+
+[Service]
+ExecStart=/usr/lib/flint/flint-boot-hints
+
+[Install]
+WantedBy=sysinit.target

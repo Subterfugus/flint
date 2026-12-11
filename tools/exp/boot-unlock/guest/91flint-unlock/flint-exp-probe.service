@@ -1,0 +1,13 @@
+[Unit]
+Description=Flint EXPERIMENT probe (prompt timing and memory)
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+After=flint-boot-keyboard.service
+Conflicts=initrd-switch-root.target
+Before=initrd-switch-root.target
+
+[Service]
+ExecStart=/usr/lib/flint/flint-exp-probe
+
+[Install]
+WantedBy=sysinit.target

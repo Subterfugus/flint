@@ -1,0 +1,6 @@
+HINT_CHANGED="You changed your password: type the new one."
+HINT_WRONG="That didn't work. Check Caps Lock, then try again."
+HINT_FOREIGN="Using a different keyboard? Press the keys where they would be on your startup keyboard."
+HINT_RECOVERY="You can also type your recovery key: 24 letters in groups of 4."
+HINT_PROOF="Type the password you just chose, to check it works."
+HINT_PROOF_GIVEUP="Not working? Turn the computer off and on again. Setup will start again so you can choose another password."
