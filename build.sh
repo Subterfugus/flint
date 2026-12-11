@@ -852,12 +852,12 @@ for f in BOOTX64.EFI grubx64.efi; do
     [ -f "$MNT/boot/efi/EFI/BOOT/$f" ] || die "EFI/BOOT/$f is missing"
 done
 # shim's fallback loader (fbx64.efi) would create boot entries in the PC's
-# firmware. It must never sit next to the removable-path shim: remove it if
-# grub-install put it there (say so, so a change in Debian's grub-install
-# gets noticed).
+# firmware. It must never sit next to the removable-path shim. If
+# grub-install put it there, stop: deleting it here would hide that Debian's
+# grub-install changed, and the same grub-install runs again on the stick at
+# every GRUB update (audit 1 M1.4; the smoke test checks the running system too).
 if [ -e "$MNT/boot/efi/EFI/BOOT/fbx64.efi" ]; then
-    warn "grub-install put fbx64.efi into EFI/BOOT; removing it"
-    rm -f "$MNT/boot/efi/EFI/BOOT/fbx64.efi"
+    die "grub-install put shim's fallback (fbx64.efi) into EFI/BOOT; it would write boot entries into the host PC's firmware"
 fi
 echo "EFI partition contents:"; (cd "$MNT/boot/efi" && find . -type f | sort)
 
