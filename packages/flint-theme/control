@@ -1,6 +1,8 @@
 # flint-theme: how Flint looks. (Lines starting with # are removed at build time.)
-# "Version" is the base version; packages/build-debs.sh appends +gitN.gHASH.
+# "Version" is the base version; packages/build-debs.sh appends the date of
+# the newest commit that changed the package (+YYYYMMDD.HHMMSS.gHASH).
 # Raise the base version only for big changes; normal commits bump it anyway.
+# "Architecture: all" = no compiled programs (packages/README.md).
 Package: flint-theme
 Version: 1.0
 Architecture: all

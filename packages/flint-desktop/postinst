@@ -1,6 +1,8 @@
 #!/bin/sh
 # flint-desktop: runs after install/upgrade, and when an app's .desktop file
 # or Debian's Start menu changes (the triggers in packages/flint-desktop/triggers).
+# Safe in the image build's chroot: both helpers only copy and edit files
+# under /usr/share/flint; no services, no network.
 set -e
 
 case "$1" in

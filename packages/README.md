@@ -2,7 +2,7 @@
 
 Everything Flint adds on top of Debian is shipped as small Debian packages
 named `flint-*`. The image build installs them with apt like any other package.
-Once they're published in a Flint apt repository, a newer version reaches
+Once they're published in the Flint apt repository, a newer version reaches
 sticks already in use through the normal **Update** button, with no need to
 rebuild or rewrite the stick.
 
@@ -21,8 +21,8 @@ rebuild the initramfs. Later milestones add `flint-welcome` (setup wizard),
 
 ```
 packages/flint-NAME/
-  control      name, base version, dependencies, description (Debian format;
-               lines starting with # are comments and get stripped)
+  control      name, base version, architecture, dependencies, description
+               (Debian format; lines starting with # are comments and get stripped)
   root/        the files, exactly where they go on the system
                (root/usr/bin/foo is installed as /usr/bin/foo)
   postinst     optional scripts dpkg runs after install/upgrade (postrm after
@@ -30,56 +30,227 @@ packages/flint-NAME/
   triggers     optional: paths that make dpkg re-run postinst ("triggered")
                when another package changes them
   prepare.sh   optional: runs on the staging copy before packing, for files
-               that are generated or copied from elsewhere in the repo
+               that are generated, copied from elsewhere in the repo, or compiled
   sources      optional: those other repo paths, one per line, so that
                changing them also gives the package a new version
+  modes        optional: "path mode" lines for the rare file that needs a
+               special mode, e.g.  etc/sudoers.d/flint 0440
 ```
 
-Files under `usr/bin`, `usr/sbin`, `usr/lib/flint` and
-`etc/xdg/plasma-workspace/env` are made executable; everything else is
-readable by all. Files in `/etc` are *not* marked as user-editable config
-files: the package owns them and replaces them on every update. That's on
-purpose, because they are defaults (KDE reads `/etc/xdg` only for settings a
-user hasn't changed, and users' own changes live in their home folder).
+`build-debs.sh` adds the rest itself: `usr/share/doc/NAME/copyright` and
+`changelog.gz`, and the `md5sums`, `conffiles` and `Installed-Size` that Debian
+expects. It also refuses to build a package that breaks one of the rules below,
+and says which rule.
+
+### Permissions
+
+- Files are readable by everyone (0644) and directories 0755.
+- **Programs are executable (0755) when git says so.** Windows doesn't keep
+  the "executable" mark on files, but git does. Set it once, from the repo,
+  with `git update-index --chmod=+x packages/flint-NAME/root/usr/bin/foo`.
+  Files that `prepare.sh` creates keep the mark it gives them.
+- A file in `usr/bin` or `usr/sbin` that isn't executable stops the build
+  (it's always that mistake). A script elsewhere under `usr/lib` that starts
+  with `#!` but isn't executable gives a warning.
+- Anything special (0600, 0440, a 0750 directory) goes in the `modes` file.
+  Leave shared directories such as `/etc` alone: they keep 0755.
+- Every file belongs to root.
+
+### Files in /etc (conffiles) and files Flint always controls
+
+Decided rule:
+
+- **Every file a package puts under `/etc` is a "conffile".** If nobody has
+  edited it, an update replaces it silently, as before. If someone has (an
+  admin by hand, or a Flint helper by mistake), dpkg keeps their version and
+  saves Flint's new one next to it as `FILE.dpkg-dist`. Discover's update
+  keeps the edited file too. That is Debian's normal behaviour and what
+  lintian checks for.
+- **Files Flint must always control go under `/usr`**, which dpkg always
+  replaces on update: programs and helpers (`/usr/lib/flint`), data
+  (`/usr/share/flint`), Plasma themes and layouts, keyrings
+  (`/usr/share/keyrings`). Where a program reads a vendor directory under
+  `/usr` as well as `/etc`, use the `/usr` one for Flint's defaults, for
+  example `/usr/lib/systemd/system`, `/usr/lib/sysctl.d`,
+  `/usr/lib/NetworkManager/conf.d`, `/usr/lib/udev/rules.d`,
+  `/usr/lib/modprobe.d`, `/usr/lib/tmpfiles.d`, `/usr/share/polkit-1/rules.d`.
+  That leaves `/etc` free for someone who wants to override a default.
+- **Flint's own helpers and the setup wizard never edit a package's file.**
+  They write their own file that is read after it, for example
+  `/etc/sddm.conf.d/zz-flint-user.conf` next to the package's
+  `50-flint-theme.conf`, or `/etc/default/grub.d/90-flint-user.cfg`. That way
+  updates never fight with the stick's own settings.
+- KDE and GTK defaults in `/etc/xdg` are conffiles too. Nobody needs to edit
+  them: users' own choices live in their home folder, and KDE only uses
+  `/etc/xdg` for settings a user hasn't changed.
+
+**Removing or renaming a file under `/etc` in a later version** needs one
+extra step, because dpkg leaves an old conffile behind on purpose. Add this
+line to the package's `preinst`, `postinst` and `postrm` (all three, each
+starting with `#!/bin/sh` and `set -e`), in the same commit that removes the
+file, with that day's date (UTC) after `BASE+`:
+
+```sh
+dpkg-maintscript-helper rm_conffile /etc/xdg/old-file 1.0+20270101~ flint-NAME -- "$@"
+```
+
+`1.0+20270101~` means "any version built before 1 January 2027", so sticks
+upgrading from an older version delete the file (unless someone edited it, in
+which case it's kept as `old-file.dpkg-bak`). For a rename use
+`mv_conffile /etc/OLD /etc/NEW 1.0+20270101~ flint-NAME -- "$@"`.
+
+### Helper programs: /usr/lib/flint
+
+Flint's helper programs (things the user doesn't run by name) live in
+**`/usr/lib/flint/`**, never in `/usr/libexec/flint/` (the build refuses that).
+`/usr/lib/flint` is what the existing packages use, and it can also hold a
+Python app's code next to its helpers. Programs a person may type go in
+`/usr/bin`.
+
+Still to move (see `docs/design/flint-apt-repo.md`, "Overlay files that
+should become package files"): `overlay/usr/libexec/flint/kwallet-unlock`
+becomes `/usr/lib/flint/kwallet-unlock`, and the `Exec=` line in
+`overlay/etc/xdg/autostart/flint-kwallet-unlock.desktop` and the comment in
+`hooks/60-apps.sh` follow.
+
+### Maintainer scripts
+
+`postinst` and friends run as root, on the stick during an update and also in
+the image build's chroot, where **no services run and there is no network**.
+So they must:
+
+- never start, stop or restart a service directly. Use
+  `deb-systemd-invoke` / `deb-systemd-helper` (they do nothing in a chroot),
+  or leave it to the next boot;
+- never download anything;
+- skip work that build.sh does anyway once the disk is ready (initramfs,
+  GRUB menu): check `systemd-detect-virt --chroot` like
+  `/usr/lib/flint/update-boot-splash` does;
+- start with `set -e`, only act on the arguments they know (`configure`,
+  `triggered`, `remove`, `purge`...) and `exit 0` otherwise.
 
 ## Building
 
 `build.sh` does this automatically during the image build (step 2). By hand:
 
 ```sh
-bash packages/build-debs.sh            # -> out/debs/flint-*_VERSION_all.deb
+bash packages/build-debs.sh            # -> out/debs/flint-*_VERSION_ARCH.deb
 ```
 
-It needs only `dpkg-deb` and `git`, which every Debian/Ubuntu system has.
+It needs `dpkg-deb` (on every Debian/Ubuntu system) and `git` (`sudo apt
+install git` if missing). It also writes `out/debs/flint-build-info.txt`: the
+commit it was built from and whether the checkout had uncommitted changes.
 
 ### Version numbers
 
-`BASE+gitN.gHASH`, for example `1.0+git7.g3f2a1bc`:
+`BASE+YYYYMMDD.HHMMSS.gHASH`, for example `1.0+20261210.153000.g3f2a1bc`:
 
 - `BASE` is the `Version:` in `control`. Raise it by hand only for big changes.
-- `N` counts the git commits that changed that package's directory, so every
-  commit that touches a package gives it a higher version and apt treats it
-  as an update. Commits that don't touch it leave its version alone, so it
-  isn't downloaded again for nothing.
-- Uncommitted changes add `.dirtyTIMESTAMP`, which sorts above the last commit
-  and below the next one. Never publish a dirty build.
+- `YYYYMMDD.HHMMSS` is the date and time (UTC) of the **newest git commit
+  that changed anything that goes into the package**: its directory, the
+  paths in its `sources` file, and `packages/build-debs.sh` itself (it decides
+  permissions and conffiles, so a change to it changes every package).
+  `gHASH` names that commit.
 
-## Adding a package
+Why a date and not a count of commits: a date only moves forward. Rebasing,
+squashing or cherry-picking makes new commits with today's date, so the
+version still goes up. A count can go down after those, and apt never
+installs a lower version, so a fix would silently never arrive. Commits that
+don't touch a package leave its version alone, so sticks don't download it
+again for nothing. Building the same commit twice gives the same version and
+the same files (every file gets the commit's date).
+
+Builds that can't be published:
+
+- **Uncommitted changes** in a package's inputs: the version uses the current
+  time and ends in `.dirty` (e.g. `1.0+20261210.160512.dirty`). It is above
+  the last commit, so a test stick accepts it, and below the next commit.
+- **No git** (a downloaded zip, or git not installed): the current time and
+  `.nogit`. The build still works, for testing.
+
+The publishing script refuses both, refuses any version that isn't higher than
+the one already published, and refuses a rebuilt package that has the same
+version but different contents.
+
+If the build stops with *"changed after commit X, but the change carries an
+older date"*: some commit was made with a wrong PC clock, or a rebase kept old
+dates, so the version wouldn't go up. Make a new commit that touches the
+package (any small edit) with the clock right. And if a version ever has to go
+backwards for a reason like that, raise `BASE` in `control` instead.
+
+## Compiled programs (for example flint-unplugd, in C)
+
+- Set `Architecture: amd64` in `control`. The file is then named
+  `flint-NAME_VERSION_amd64.deb`. (`all` packages may not contain compiled
+  programs; the build checks.) Only `all` and `amd64` are accepted.
+- Keep the source in `src/flint-NAME/`, list `src/flint-NAME` in `sources`,
+  and compile in `prepare.sh`, putting the result in the staging directory
+  (`$1`). `prepare.sh` gets these in its environment: `FLINT_PACKAGE`,
+  `FLINT_VERSION`, `FLINT_ARCH`, `SOURCE_DATE_EPOCH` (use it so two builds of
+  one commit are identical) and, if the caller set it, `FLINT_BUILD_CHROOT`.
+- **Compile against Debian 13, not against the build PC.** WSL runs Ubuntu,
+  whose system libraries differ. `FLINT_BUILD_CHROOT` is meant to name a
+  small Debian 13 system with the compiler in it; `prepare.sh` copies the
+  source in, runs `chroot "$FLINT_BUILD_CHROOT" sh -c 'cd /tmp/src && eval
+  "$(dpkg-buildflags --export=sh)" && make'` (dpkg-buildflags adds Debian's
+  hardening flags), strips the program (`strip --strip-unneeded`), and copies
+  it out. If `FLINT_BUILD_CHROOT` isn't set, `prepare.sh` must stop with an
+  error rather than use the build PC's compiler. (build.sh doesn't make that
+  system yet; see the note for build.sh in `docs/design/flint-apt-repo.md`.)
+- Write `Depends:` by hand (there is no automatic library detection here); a
+  program that only uses the C library needs `Depends: libc6`.
+
+## Python apps (for example flint-welcome)
+
+- `Architecture: all`. Code in `src/flint-NAME/`, listed in `sources`;
+  `prepare.sh` copies it to `$1/usr/lib/flint/NAME/`. The launcher is a short
+  executable script in `root/usr/bin/flint-NAME` (`#!/usr/bin/python3`, then
+  `sys.path.insert(0, "/usr/lib/flint/NAME")` and a call to `main()`).
+- Depend on Debian's packages (`python3`, `python3-pyside6.qtwidgets`...), not
+  on pip. Nothing may be downloaded at build or install time.
+- Don't ship compiled `.pyc` files (the build removes any `__pycache__`).
+  Python compiles the code in memory at start-up, which costs well under a
+  second for an app this size and leaves nothing behind for dpkg to track.
+
+## Adding a package (also: what flint-hostguard, flint-privacy and flint-unplugd need)
 
 1. `mkdir -p packages/flint-NAME/root` and put the files in `root/`.
-2. Write `control` (copy one of the existing ones). List every package it
-   needs in `Depends:`, and add those to `config/packages/45-flint.list` too:
-   the image build installs Flint's packages without downloading anything.
-3. That's it: `build-debs.sh` picks up every `packages/flint-*/` directory.
+2. Write `control` (copy one of the existing ones): `Package: flint-NAME`
+   (must match the directory), `Version: 1.0`, `Architecture: all` (or
+   `amd64` for compiled code), `Maintainer:` as in the others. List every
+   package it needs in `Depends:`, and add those to
+   `config/packages/45-flint.list` too: the image build installs Flint's
+   packages without downloading anything.
+3. Mark programs executable in git (`git update-index --chmod=+x FILE`).
+4. Helpers go in `/usr/lib/flint/`, not `/usr/libexec/`.
+5. Put defaults in a `/usr/lib/...` vendor directory where the program has
+   one; a file under `/etc` becomes a conffile (see above). Never ship a file
+   that another package or `overlay/` already provides: move it instead, and
+   delete the overlay copy in the same commit.
+6. If `prepare.sh` reads files outside the package directory, list them in
+   `sources`, or their changes won't raise the version.
+7. Maintainer scripts must follow the rules under "Maintainer scripts".
+8. That's it: `build-debs.sh` picks up every `packages/flint-*/` directory.
 
-## Publishing (later)
+Packages written before these rules need no change except steps 3–5: there is
+no new required file. The only behaviour change is that files git doesn't
+mark as executable are no longer made executable because of the directory
+they're in.
 
-Not done yet. When it is, it slots in without changing the packages:
+## Publishing
 
-1. A `flint-archive-keyring` package (built here like the others) installs
-   Flint's public signing key and `/etc/apt/sources.list.d/flint.sources`
-   pointing at the Flint repository.
-2. A small publish script takes `out/debs/*.deb` from a clean build of `main`,
-   adds them to a signed apt repository (e.g. with `reprepro`) and uploads it
-   to static web hosting.
-3. Sticks then see new `flint-*` versions in Discover like any Debian update.
+Not live yet. The design (signing key, hosting on GitHub Pages, how sticks
+trust the repository, key rotation, and the owner's step-by-step procedure)
+is in [`docs/design/flint-apt-repo.md`](../docs/design/flint-apt-repo.md).
+The tools are in [`tools/repo/`](../tools/repo/): they turn `out/debs/` into a
+signed repository in `out/repo/`, with a dry-run mode, and never upload
+anything themselves.
+
+## Open decisions (the owner's)
+
+- **Licence.** Each package says "no licence chosen yet, all rights reserved"
+  in `usr/share/doc/NAME/copyright` until one is picked (for example GPL-3.0,
+  which would match the planned USB Creator, a GPL program).
+- **Maintainer address.** `flint@localhost` works, but lintian reports it. A
+  real address (for example a GitHub "noreply" address) can go in each
+  `control` file.
