@@ -1,0 +1,169 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint vendor-keys-refresh: keeps the app makers' signing keys from
+#  running out on a stick that sat in a drawer.
+#
+#  Background: the Update button trusts Proton VPN, Element and Signal
+#  updates because each maker signs them with its own key, and the stick has
+#  a copy of that key in /usr/share/keyrings/. Some of those keys carry an
+#  expiry date (Proton VPN: 2027-03-03; Element's signing part: 2027-03-15;
+#  Flathub's: 2027-06-14). Before that date the maker publishes the *same*
+#  key with a later date. Proton and Element normally deliver it through a
+#  small package of their own, which works as long as the stick updates
+#  before the old date passes. A stick that's offline across that date is
+#  stuck: its copy has expired, so apt can no longer check the very update
+#  that would bring the renewed copy.
+#
+#  What this does, as root, a few times a day (flint-vendor-refresh.timer)
+#  and once during the image build:
+#    1. Downloads each maker's published key over HTTPS.
+#    2. Accepts it only if it is the exact key Flint already trusts (same
+#       fingerprint, listed below). An expiry date can only be extended by
+#       whoever holds that key's secret half, and gpg checks that signature
+#       when it reads the file, so a renewed copy is as trustworthy as the
+#       original no matter which website served it.
+#    3. Replaces the stick's copy only if the downloaded one stays valid for
+#       longer, so an old copy served by mistake can never shorten it.
+#  It never adds a new or different key. If a maker switches to a brand-new
+#  key, that still has to arrive through the maker's own package before the
+#  old key runs out, or through a Flint update (see config/apt/keys/README).
+#
+#  Brave isn't listed: its keys run to 2032 and later, and brave-keyring
+#  already keeps them current.
+# =============================================================================
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+# (name, keyring file apt uses, where the maker publishes the key,
+#  the key's fingerprint as recorded in config/apt/keys/README)
+APT_KEYS = [
+    ("Proton VPN", "/usr/share/keyrings/protonvpn-stable-archive-keyring.gpg",
+     "https://repo.protonvpn.com/debian/public_key.asc",
+     "84B0D3492C76C9C6F5873C18EDA3E22630349F1C"),
+    ("Element", "/usr/share/keyrings/element-io-archive-keyring.gpg",
+     "https://packages.element.io/debian/element-io-archive-keyring.gpg",
+     "12D4CD600C2240A9F4A82071D7B0B66941D01538"),
+    ("Signal", "/usr/share/keyrings/signal-desktop-keyring.gpg",
+     "https://updates.signal.org/desktop/apt/keys.asc",
+     "DBA36B5181D0C816F630E889D980A17457F6FB06"),
+]
+# Flathub (the Flatpak app source). Flatpak keeps its own copy of the key.
+FLATHUB = ("Flathub", "/var/lib/flatpak/repo/flathub.trustedkeys.gpg",
+           "https://dl.flathub.org/repo/flathub.gpg",
+           "6E5C05D979C76DAF93C081354184DD4D907A7CAE")
+NEVER = float("inf")
+
+
+def log(message):
+    print(f"vendor-keys-refresh: {message}", file=sys.stderr, flush=True)
+
+
+class SameHostRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to https on the same website."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new.scheme != "https" or new.hostname != old.hostname:
+            raise OSError(f"refusing redirect to {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "flint-vendor-keys-refresh"})
+    with urllib.request.build_opener(SameHostRedirects()).open(request, timeout=60) as r:
+        data = r.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise OSError(f"{url} is larger than any key file")
+    return data
+
+
+def read_key(data, fingerprint):
+    """Load key data into a throwaway gpg folder. Returns (the key with
+    that fingerprint, re-exported in its minimal binary form; and the expiry
+    date of each of its parts that can sign, as {key id: date}). gpg drops
+    any part whose signature doesn't check out, and only the requested key
+    is exported, whatever else the data contained."""
+    with tempfile.TemporaryDirectory() as home:
+        gpg = ["gpg", "--batch", "--no-tty", "--quiet", "--homedir", home]
+        subprocess.run(gpg + ["--import"], input=data, capture_output=True)
+        listing = subprocess.run(gpg + ["--with-colons", "--fixed-list-mode",
+                                        "--list-keys", fingerprint],
+                                 capture_output=True, text=True)
+        if listing.returncode != 0:
+            return None, {}
+        exported = subprocess.run(gpg + ["--export", "--export-options",
+                                         "export-minimal", fingerprint],
+                                  capture_output=True, check=True).stdout
+    # Makers often sign with a "subkey" that expires on its own date (Element's
+    # runs out in 2027 although the main key lasts to 2033), so each signing
+    # part is tracked separately: "s" in field 12, skipping revoked ones ("r").
+    expiries = {}
+    for line in listing.stdout.splitlines():
+        f = line.split(":")
+        if f[0] in ("pub", "sub") and "s" in f[11] and f[1] not in ("r", "i"):
+            expiries[f[4]] = float(f[6]) if f[6] else NEVER
+    return exported, expiries
+
+
+def refresh(name, path, url, fingerprint):
+    """Return the renewed key bytes if they should replace the stick's
+    copy, otherwise None."""
+    try:
+        new, new_dates = read_key(download(url), fingerprint)
+    except OSError as problem:
+        log(f"{name}: could not download the key this time ({problem})")
+        return None
+    if not new or not new_dates:
+        log(f"{name}: {url} does not contain the expected key {fingerprint}; ignored")
+        return None
+    old_dates = {}
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            _, old_dates = read_key(f.read(), fingerprint)
+    # Take the download only if some signing part lasts longer (or is new)
+    # and no part the stick already has would end sooner or go missing.
+    longer = any(date > old_dates.get(key, 0) for key, date in new_dates.items())
+    shorter = any(date > new_dates.get(key, 0) for key, date in old_dates.items())
+    if not longer or shorter:
+        return None  # nothing newer: the usual case
+    last = max(new_dates.values())
+    log(f"{name}: renewed key found, now valid until "
+        + ("no expiry" if last == NEVER else time.strftime("%Y-%m-%d", time.gmtime(last))))
+    return new
+
+
+def main():
+    if subprocess.run(["sh", "-c", "command -v gpg"], capture_output=True).returncode != 0:
+        log("gpg is not installed; skipping")
+        return 0
+    os.umask(0o022)
+    for name, path, url, fingerprint in APT_KEYS:
+        new = refresh(name, path, url, fingerprint)
+        if new:
+            # Same file the maker's own package would update. When that
+            # package updates later, it simply writes its (equal or newer)
+            # copy over this one.
+            with open(path + ".new", "wb") as f:
+                f.write(new)
+            os.chmod(path + ".new", 0o644)
+            os.replace(path + ".new", path)
+
+    name, path, url, fingerprint = FLATHUB
+    if os.path.exists(path):
+        new = refresh(name, path, url, fingerprint)
+        if new:
+            with tempfile.NamedTemporaryFile(suffix=".gpg") as f:
+                f.write(new)
+                f.flush()
+                subprocess.run(["flatpak", "remote-modify", "--system",
+                                f"--gpg-import={f.name}", "flathub"], check=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

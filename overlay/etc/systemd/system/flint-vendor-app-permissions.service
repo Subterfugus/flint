@@ -1,0 +1,15 @@
+# Flint: at every start-up, make sure the makers' apps (Signal, Element,
+# Proton Mail, Proton Pass) have safe file permissions and the right
+# chrome-sandbox setting for the kernel that is running.
+# See /usr/libexec/flint/vendor-app-permissions.
+[Unit]
+Description=Fix file permissions of Signal, Element and the Proton apps
+After=systemd-sysctl.service local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/flint/vendor-app-permissions
+
+[Install]
+WantedBy=multi-user.target

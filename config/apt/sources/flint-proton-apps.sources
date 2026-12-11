@@ -1,0 +1,18 @@
+# Proton Mail and Proton Pass, from a folder on the stick itself.
+#
+# Proton has no apt repository for these two apps, only loose .deb
+# downloads. /usr/libexec/flint/proton-apps-update (run a few times a day by
+# flint-vendor-refresh.timer) downloads each new version from proton.me,
+# checks it (see that script), and puts it in this folder. Discover then
+# offers it with the other updates.
+#
+# "Trusted: yes" because nothing here is signed: Proton doesn't sign these
+# files, so the folder's content is vouched for by the checks in that
+# script, and only root can write to the folder. It's a local folder, so
+# nothing is downloaded through this entry. /etc/apt/preferences.d/
+# flint-vendors.pref allows this folder to provide only proton-mail and
+# proton-pass.
+Types: deb
+URIs: file:/var/lib/flint/proton-apps
+Suites: ./
+Trusted: yes

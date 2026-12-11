@@ -1,0 +1,390 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint proton-apps-update: brings new Proton Mail and Proton Pass versions
+#  to the normal "Update" button.
+#
+#  The problem: Proton publishes these two apps only as loose .deb downloads,
+#  with no apt repository (checked 2026-12-10), and they aren't verified
+#  Proton apps on Flathub. Left alone they would never update, and the only
+#  way to update them would be "download a .deb in the browser and open it".
+#
+#  What this does, as root, a few times a day (flint-vendor-refresh.timer):
+#    1. Reads Proton's official release list for each app ("version.json",
+#       the same file Proton's own install guide tells people to check).
+#    2. Picks the newest Stable release that Proton has rolled out to everyone.
+#    3. If that is newer than the installed version, downloads the .deb and
+#       checks it, failing closed on anything unexpected:
+#         - every address (list, download, any redirect) is https://proton.me
+#         - the file's SHA-512 matches the one in Proton's release list
+#         - inside the .deb: the package name, version and architecture are
+#           exactly the expected ones and the maintainer is Proton
+#         - it doesn't claim to replace, provide or conflict with any
+#           package that isn't Proton's own
+#    4. Puts it in a small local package source on the stick,
+#       /var/lib/flint/proton-apps (a "file:" apt repository, configured in
+#       /etc/apt/sources.list.d/flint-proton-apps.sources).
+#  Discover then shows "Proton Mail" or "Proton Pass" in its normal list of
+#  updates, and the user's "Update" click installs it, like every other app.
+#  Nothing is installed without that click.
+#
+#  Once the new version is installed, the next run deletes the downloaded
+#  file again, so the stick doesn't keep ~100 MB per app around.
+#
+#  The build uses this same script (hooks/bootstrap/vendor-apps.sh, with
+#  --build), so the versions on a new stick went through the same checks.
+#
+#  Honest limits: Proton doesn't sign these files, so the release list over
+#  HTTPS from proton.me is what vouches for them (the checksum only proves
+#  the file is the one the list names). The package checks above stop a
+#  wrong or tampered file from going further, but not a malicious file that
+#  Proton's own website serves with a matching list.
+#
+#  Usage:  proton-apps-update            (what the timer runs)
+#          proton-apps-update --offline  (no network: only tidy up the folder)
+#          proton-apps-update --build --cache DIR   (image build; errors are fatal)
+# =============================================================================
+import argparse
+import email.utils
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+# The local package source. Root-owned; readable by apt's download user.
+REPO = "/var/lib/flint/proton-apps"
+# Name given to this source in its "Release" file. /etc/apt/preferences.d/
+# flint-vendors.pref lets this source provide only proton-mail and proton-pass.
+ORIGIN = "flint-proton-apps"
+
+# The apps, and Proton's official release list for each one.
+APPS = {
+    "proton-mail": "https://proton.me/download/mail/linux/version.json",
+    "proton-pass": "https://proton.me/download/PassDesktop/linux/x64/version.json",
+}
+# Only these web addresses may be contacted, also after a redirect.
+ALLOWED_HOSTS = {"proton.me"}
+MAX_LIST_SIZE = 4 * 1024 * 1024          # the release lists are ~60 KB
+MAX_DEB_SIZE = 1024 * 1024 * 1024        # the .debs are ~100 MB
+
+
+class Refused(Exception):
+    """Something didn't match what Flint expects: stop, keep what we have."""
+
+
+def log(message):
+    print(f"proton-apps-update: {message}", file=sys.stderr, flush=True)
+
+
+# --- Downloading, only from https://proton.me --------------------------------
+def check_url(url):
+    parts = urllib.parse.urlsplit(url)
+    if (parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS
+            or parts.port not in (None, 443)):
+        raise Refused(f"refusing to download {url}: only https://proton.me is allowed")
+
+
+class OnlyAllowedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only if it stays on an allowed https address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# Python checks the website's HTTPS certificate by default.
+OPENER = urllib.request.build_opener(OnlyAllowedRedirects())
+
+
+def open_url(url):
+    check_url(url)
+    request = urllib.request.Request(url, headers={"User-Agent": "flint-proton-apps-update"})
+    return OPENER.open(request, timeout=120)
+
+
+def fetch_small(url, limit):
+    with open_url(url) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise Refused(f"{url} is larger than expected")
+    return data
+
+
+def download(url, path, want_sha512):
+    """Download url into path, checking size and SHA-512 on the way."""
+    digest = hashlib.sha512()
+    size = 0
+    with open_url(url) as response, open(path, "wb") as out:
+        while chunk := response.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_DEB_SIZE:
+                raise Refused(f"{url} is larger than expected")
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != want_sha512:
+        os.unlink(path)
+        raise Refused(f"SHA-512 of {url} does not match Proton's release list")
+
+
+def sha_of_file(path, algorithm):
+    digest = hashlib.new(algorithm)
+    with open(path, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# --- Proton's release list -----------------------------------------------------
+def version_key(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def newest_stable_release(name, list_url):
+    """Return (version, .deb URL, SHA-512) of the newest fully rolled-out
+    Stable release in Proton's list."""
+    releases = json.loads(fetch_small(list_url, MAX_LIST_SIZE))["Releases"]
+
+    def rolled_out(release):
+        # Proton releases some versions to only part of its users first
+        # (0.5 = half). Flint waits until a version goes to everyone.
+        share = release.get("RolloutProportion", release.get("RolloutPercentage", 1))
+        return share is None or float(share) >= 1
+
+    stable = [r for r in releases if r.get("CategoryName") == "Stable" and rolled_out(r)]
+    if not stable:
+        raise Refused(f"{name}: no fully rolled-out Stable release in {list_url}")
+    release = max(stable, key=lambda r: version_key(r["Version"]))
+    version = release["Version"]
+    debs = [f for f in release.get("File", []) if f.get("Url", "").endswith(".deb")]
+    if len(debs) != 1:
+        raise Refused(f"{name} {version}: expected exactly one .deb in {list_url}")
+    url, sha512 = debs[0]["Url"], debs[0].get("Sha512CheckSum", "").lower()
+    # These end up in file names and apt's index, so they must look sane.
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.+~-]*", version):
+        raise Refused(f"{name}: unexpected version string {version!r}")
+    if not re.fullmatch(r"[0-9a-f]{128}", sha512):
+        raise Refused(f"{name} {version}: missing or malformed SHA-512")
+    check_url(url)
+    return version, url, sha512
+
+
+# --- What's inside a .deb, and what's installed -----------------------------------
+def deb_control(path):
+    """The .deb's control file, as text and as a dict of fields."""
+    text = subprocess.run(["dpkg-deb", "--field", path], check=True,
+                          capture_output=True, text=True).stdout
+    fields, key = {}, None
+    for line in text.splitlines():
+        if line[:1] in (" ", "\t") and key:
+            fields[key] += "\n" + line
+        elif ":" in line:
+            key, value = line.split(":", 1)
+            fields[key] = value.strip()
+    return text, fields
+
+
+def check_deb(path, name, version):
+    """Refuse a .deb that isn't exactly the Proton package we asked for."""
+    _, f = deb_control(path)
+    expected = {"Package": name, "Version": version, "Architecture": "amd64"}
+    for field, value in expected.items():
+        if f.get(field) != value:
+            raise Refused(f"{name}: the .deb says {field}: {f.get(field)!r}, expected {value!r}")
+    if not f.get("Maintainer", "").startswith("Proton"):
+        raise Refused(f"{name}: unexpected maintainer {f.get('Maintainer')!r}")
+    # These fields let a package take over or remove other packages. Proton's
+    # apps use none of them today; allow only Proton's own package names.
+    for field in ("Provides", "Replaces", "Conflicts", "Breaks"):
+        for entry in re.split(r"[,|]", f.get(field, "")):
+            other = entry.strip().split(" ")[0].split("(")[0]
+            if other and not other.startswith("proton-"):
+                raise Refused(f"{name}: the .deb's {field} names {other!r}")
+
+
+def installed_version(name):
+    result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${Version}", name],
+                            capture_output=True, text=True)
+    status = result.stdout.split()
+    if result.returncode == 0 and len(status) == 2 and status[0] == "ii":
+        return status[1]
+    return None
+
+
+def is_newer(version, than):
+    """True if Debian's version rules say version > than (than may be None)."""
+    if than is None:
+        return True
+    return subprocess.run(["dpkg", "--compare-versions", version, "gt", than]).returncode == 0
+
+
+def file_in_repo(name):
+    """(path, version) of this app's .deb in the local source, or None."""
+    for entry in sorted(os.listdir(REPO)):
+        match = re.fullmatch(re.escape(name) + r"_(.+)_amd64\.deb", entry)
+        if match:
+            return os.path.join(REPO, entry), match.group(1)
+    return None
+
+
+# --- Getting the newest version into the folder ---------------------------------
+def fetch_newest(name, list_url, cache):
+    """Return the path of a checked .deb newer than the installed version
+    (still named *.part), the existing one if already present, or None if
+    the installed version is already the newest."""
+    version, url, sha512 = newest_stable_release(name, list_url)
+    installed = installed_version(name)
+    if not is_newer(version, installed):
+        log(f"{name} {installed} is installed and is the newest Stable release")
+        return None
+    final = os.path.join(REPO, f"{name}_{version}_amd64.deb")
+    if os.path.exists(final) and sha_of_file(final, "sha512") == sha512:
+        log(f"{name} {version} is already waiting for the Update button")
+        return final
+    part = final + ".part"
+    cached = os.path.join(cache, os.path.basename(final)) if cache else None
+    if cached and os.path.exists(cached) and sha_of_file(cached, "sha512") == sha512:
+        log(f"{name} {version}: using {cached}")
+        shutil.copyfile(cached, part)
+    else:
+        log(f"{name} {version}: downloading {url}")
+        download(url, part, sha512)
+    check_deb(part, name, version)
+    os.chmod(part, 0o644)
+    if cached and not os.path.exists(cached):
+        shutil.copyfile(part, cached)  # the build keeps downloads between builds
+    log(f"{name} {version}: checked")
+    return part
+
+
+def keep_existing(name):
+    """Without new information, keep the app's file only if it's still an update."""
+    existing = file_in_repo(name)
+    if existing and is_newer(existing[1], installed_version(name)):
+        return existing[0]
+    return None
+
+
+# --- The folder apt reads ---------------------------------------------------------
+def write_atomically(path, data):
+    with open(path + ".new", "w") as f:
+        f.write(data)
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def lock_apt():
+    """Hold apt's lock while the folder changes, so a running "Update"
+    never sees a file disappear under it. Waits up to 10 minutes."""
+    fd = os.open("/var/lib/dpkg/lock-frontend", os.O_RDWR | os.O_CREAT, 0o640)
+    for _ in range(60):
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            time.sleep(10)
+    os.close(fd)
+    raise Refused("apt stayed busy for 10 minutes; trying again next time")
+
+
+def publish(wanted):
+    """Make the folder contain exactly the files in wanted ({app: path or
+    None}), then rewrite apt's index of it ("Packages" and "Release")."""
+    fd = lock_apt()
+    try:
+        final_paths = []
+        for name, path in wanted.items():
+            if path and path.endswith(".part"):
+                os.replace(path, path[:-len(".part")])
+                path = path[:-len(".part")]
+            if path:
+                final_paths.append(path)
+            # Remove this app's other versions and half-finished downloads.
+            for entry in os.listdir(REPO):
+                full = os.path.join(REPO, entry)
+                if entry.startswith(name + "_") and full != path:
+                    os.unlink(full)
+        # The index: each package's own control fields, plus where the file
+        # is and its checksum (the same layout as Debian's own index).
+        stanzas = []
+        for path in sorted(final_paths):
+            control, _ = deb_control(path)
+            stanzas.append(control.rstrip("\n") + "\n"
+                           + f"Filename: ./{os.path.basename(path)}\n"
+                           + f"Size: {os.path.getsize(path)}\n"
+                           + f"SHA256: {sha_of_file(path, 'sha256')}\n")
+        write_atomically(os.path.join(REPO, "Packages"), "\n".join(stanzas))
+        packages = os.path.join(REPO, "Packages")
+        write_atomically(os.path.join(REPO, "Release"),
+                         f"Origin: {ORIGIN}\n"
+                         "Label: Proton Mail and Proton Pass, checked by Flint\n"
+                         f"Date: {email.utils.formatdate(usegmt=True)}\n"
+                         "SHA256:\n"
+                         f" {sha_of_file(packages, 'sha256')} {os.path.getsize(packages)} Packages\n")
+    finally:
+        os.close(fd)
+
+
+def on_metered_network():
+    """True if NetworkManager says the connection is metered (for example a
+    phone hotspot); the ~100 MB downloads then wait for a normal network."""
+    result = subprocess.run(
+        ["busctl", "get-property", "org.freedesktop.NetworkManager",
+         "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Metered"],
+        capture_output=True, text=True)
+    # NetworkManager's values: 1 = metered, 3 = probably metered.
+    return result.returncode == 0 and result.stdout.split()[-1:] in (["1"], ["3"])
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="proton-apps-update")
+    parser.add_argument("--build", action="store_true",
+                        help="image build: no metered check, every problem is fatal")
+    parser.add_argument("--cache", help="folder of earlier downloads to reuse and fill")
+    parser.add_argument("--offline", action="store_true",
+                        help="don't download; only remove files that are no longer updates")
+    args = parser.parse_args()
+
+    os.umask(0o022)
+    os.makedirs(REPO, mode=0o755, exist_ok=True)
+    offline = args.offline or (not args.build and on_metered_network())
+    if offline and not args.offline:
+        log("metered network: not downloading this time")
+
+    wanted, refused = {}, False
+    for name, list_url in APPS.items():
+        if offline:
+            wanted[name] = keep_existing(name)
+            continue
+        try:
+            wanted[name] = fetch_newest(name, list_url, args.cache)
+        except Refused as problem:
+            if args.build:
+                raise
+            log(f"NOT updating {name}: {problem}")
+            refused = True
+            wanted[name] = keep_existing(name)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as problem:
+            # Usually just "no internet right now". Try again next time.
+            if args.build:
+                raise
+            log(f"could not check {name} this time: {problem}")
+            wanted[name] = keep_existing(name)
+    try:
+        publish(wanted)
+    except Refused as problem:
+        if args.build:
+            raise
+        log(str(problem))
+    # A refused file is unusual and worth a look (journalctl -u
+    # flint-vendor-refresh); being offline is normal and not an error.
+    return 1 if refused else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

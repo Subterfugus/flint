@@ -39,6 +39,30 @@ cat > "$SECRETS" <<'EOF'
 Name=org.freedesktop.secrets
 Exec=/usr/bin/kwalletd6
 EOF
+#   3. gnome-keyring's other two D-Bus entries are moved aside too, so
+#      nothing can start it by asking for its own name or its "Secret"
+#      portal (KDE answers the portal with KDE Wallet, see
+#      /usr/share/xdg-desktop-portal/kde-portals.conf). Its login-screen
+#      module, libpam-gnome-keyring, is never installed
+#      (config/apt/flint-vendors.pref).
+for svc in org.gnome.keyring.service org.freedesktop.impl.portal.Secret.service; do
+    if [ "$(dpkg-query -S "/usr/share/dbus-1/services/$svc" 2>/dev/null | cut -d: -f1)" = gnome-keyring ]; then
+        dpkg-divert --local --rename --divert "/usr/share/dbus-1/services/$svc.flint-disabled" \
+            --add "/usr/share/dbus-1/services/$svc"
+    fi
+done
+
+# --- Apps from their makers: updates, signing keys, permissions -------------------
+# A few times a day: renew the makers' signing keys if they published a
+# renewed copy, and bring new Proton Mail / Proton Pass versions to the
+# "Update" button (/usr/libexec/flint/vendor-keys-refresh and
+# proton-apps-update; the timer is in overlay/etc/systemd/system/).
+systemctl enable flint-vendor-refresh.timer
+# At every start-up (and after every update, via
+# /etc/apt/apt.conf.d/80flint-vendor-app-permissions): no world-writable
+# files in the makers' apps, and no needless setuid-root chrome-sandbox.
+systemctl enable flint-vendor-app-permissions.service
+/usr/libexec/flint/vendor-app-permissions --build
 
 # --- "Update" installs with one click, no password -------------------------------
 # Debian already lets the desktop's admin user (sudo group, sitting at the
@@ -63,12 +87,13 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 
-# --- The "never install" list must belong to root -------------------------------
-# build.sh copies config/apt/flint.pref in with the build user's file owner
+# --- Package rules and sources must belong to root --------------------------------
+# build.sh copies config/apt/*.pref in with the build user's file owner
 # (uid 1000, which is also the first user account on the stick). Only root
-# may be able to change which packages are blocked.
-chown root:root /etc/apt/preferences.d/flint.pref
-chmod 0644 /etc/apt/preferences.d/flint.pref
+# may be able to change which packages are blocked, which sources are used
+# or what each source may supply.
+chown root:root /etc/apt/preferences.d/* /etc/apt/sources.list.d/*
+chmod 0644 /etc/apt/preferences.d/* /etc/apt/sources.list.d/*
 
 # --- Checks: stop the build if something is wrong -------------------------------
 # Packages Flint must never contain (blocked in config/apt/flint.pref).
@@ -78,6 +103,24 @@ for pkg in firefox-esr plasma-welcome konqueror chromium fwupd; do
         exit 1
     fi
 done
+# Nothing in the system's own folders may be writable by everyone (Proton's
+# .debs ship such files; vendor-app-permissions fixes them).
+ww=$(find /usr /opt /etc -xdev ! -type l -perm -0002 ! -perm -1000 2>/dev/null | head -5)
+[ -z "$ww" ] || { echo "ERROR: world-writable system files: $ww" >&2; exit 1; }
+# The makers' Chromium sandbox helpers must not be setuid root (see
+# /usr/libexec/flint/vendor-app-permissions).
+for f in /usr/lib/proton-mail/chrome-sandbox /usr/lib/proton-pass/chrome-sandbox \
+         /opt/Signal/chrome-sandbox /opt/Element/chrome-sandbox; do
+    if [ -u "$f" ]; then echo "ERROR: $f is still setuid root" >&2; exit 1; fi
+done
+# Proton Mail and Proton Pass must be installed, and the stick's own repo
+# for their updates must be in place (it's empty after the build).
+for pkg in proton-mail proton-pass; do
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' \
+        || { echo "ERROR: $pkg is not installed" >&2; exit 1; }
+done
+[ -f /var/lib/flint/proton-apps/Packages ] \
+    || { echo "ERROR: /var/lib/flint/proton-apps has no index" >&2; exit 1; }
 # Brave silently ignores a policy file it can't read, and LibreOffice a
 # settings file it can't parse, so make sure they parse.
 for f in /etc/brave/policies/managed/*.json; do

@@ -1,0 +1,70 @@
+#!/bin/sh
+# =============================================================================
+#  flint vendor-app-permissions: fixes two permission problems in apps that
+#  come straight from their makers (Signal, Element, Proton Mail, Proton
+#  Pass), and keeps them fixed after every app update.
+#
+#  1. Proton Mail and Proton Pass ship some of their files "world-writable":
+#     any program on the computer, under any account, could change them,
+#     including pages the Proton Mail window shows. System files must only
+#     be changeable by root, so the "others/group may write" bit is removed.
+#
+#  2. "chrome-sandbox". These apps are built on Chromium, which keeps web
+#     content in a sandbox. On Debian 13 the sandbox uses a normal kernel
+#     feature (user namespaces) and needs no special rights. chrome-sandbox
+#     is an old fallback that only works with root rights ("setuid root"),
+#     which is a risk of its own and unneeded here. Proton ships it that
+#     way, and Signal's and Element's installers turn it on whenever the
+#     feature looks unavailable, which is always the case inside Flint's
+#     build. So:
+#       - if the running kernel allows user namespaces (Debian's default):
+#         chrome-sandbox gets no special rights (0755)
+#       - if something turned that feature off: setuid root (4755), the
+#         makers' own fallback, so the apps still start.
+#
+#  When it runs:
+#    - during the image build (hooks/60-apps.sh, with --build: decide by
+#      Debian's kernel default, since the build PC's kernel says nothing
+#      about the stick's)
+#    - after every package install or update
+#      (/etc/apt/apt.conf.d/80flint-vendor-app-permissions), because each
+#      update of these apps brings their original permissions back
+#    - at every boot (flint-vendor-app-permissions.service), so the
+#      chrome-sandbox choice always matches the kernel actually running.
+#  It never fails (an error here must not make an update look broken).
+#  Brave's own chrome-sandbox isn't covered here (Brave is set up separately).
+# =============================================================================
+
+APP_DIRS="/usr/lib/proton-mail /usr/lib/proton-pass /opt/Signal /opt/Element"
+
+# Can ordinary programs create user namespaces on this kernel?
+userns_works() {
+    [ "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 0)" -gt 0 ] || return 1
+    # Debian's own switch (absent on some kernels: then it's allowed).
+    if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+        [ "$(cat /proc/sys/kernel/unprivileged_userns_clone)" = 1 ] || return 1
+    fi
+    # Ubuntu-style AppArmor restriction (not used on Debian, checked anyway).
+    if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+        [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 0 ] || return 1
+    fi
+    return 0
+}
+
+if [ "$1" = --build ] || userns_works; then
+    SANDBOX_MODE=0755
+else
+    SANDBOX_MODE=4755
+fi
+
+for dir in $APP_DIRS; do
+    [ -d "$dir" ] || continue
+    # 1. Remove group/other write permission (links have no permissions).
+    find "$dir" -xdev ! -type l -perm /022 -exec chmod go-w {} + 2>/dev/null
+    # 2. The sandbox helper.
+    if [ -f "$dir/chrome-sandbox" ]; then
+        chown root:root "$dir/chrome-sandbox" 2>/dev/null
+        chmod "$SANDBOX_MODE" "$dir/chrome-sandbox" 2>/dev/null
+    fi
+done
+exit 0

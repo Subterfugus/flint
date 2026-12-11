@@ -1,0 +1,8 @@
+# Flint: KDE Wallet defaults (see /usr/libexec/flint/kwallet-unlock).
+# The wallet "kdewallet" is created and opened silently at login. These
+# settings make sure KDE's "set up your wallet" assistant never appears,
+# even if an app asks for the wallet before the login helper has finished.
+[Wallet]
+Enabled=true
+First Use=false
+Default Wallet=kdewallet

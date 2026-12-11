@@ -3,7 +3,9 @@
 #  Installs the apps that come straight from their makers instead of Debian
 #  (SPEC.md "Apps"):
 #    - Brave, Signal, Element and Proton VPN, from each maker's own apt repo
-#    - Proton Mail and Proton Pass, from Proton's official .deb downloads
+#    - Proton Mail and Proton Pass, from Proton's official .deb downloads,
+#      through a small apt repo on the stick that later brings their updates
+#      to the "Update" button (see overlay/usr/libexec/flint/proton-apps-update)
 #
 #  When this runs: during build.sh step 1, as an mmdebstrap "customize hook",
 #  on the BUILD PC (not inside the new system). $1 is the new system's folder.
@@ -11,37 +13,53 @@
 #  system's network set up, and build.sh copies every downloaded package to
 #  out/cache/apt/ right after this, so rebuilds don't download Brave & co again.
 #
-#  Why Proton Mail and Pass aren't Flatpaks: SPEC.md wanted them from Flathub
-#  only if Proton publishes them there itself. On 2026-12-10 neither was:
-#  Flathub's me.proton.Mail and me.proton.Pass are packaged by volunteers and
-#  are not "verified" (https://flathub.org/api/v2/verification/me.proton.Mail/status).
-#  So Flint uses Proton's own .debs from proton.me. They have no apt repo, so
-#  the Update button doesn't cover them; the apps tell the user when a new
-#  version is out.
+#  The helper scripts it uses live in overlay/ (build step 2 copies them into
+#  the system for good); this script copies the ones it needs in early.
 # =============================================================================
 set -euo pipefail
 
-ROOT=${1:?usage: vendor-apps.sh <rootfs>}
-CONFIG=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../config" && pwd)
+FLINT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+CONFIG=$FLINT_DIR/config
+OVERLAY=$FLINT_DIR/overlay
 CACHE=/var/cache/apt/archives      # inside the new system; build.sh syncs it
 
+die() { echo "vendor-apps.sh: $*" >&2; exit 1; }
+
+# --- Safety: only ever work on a freshly built system folder -------------------
+# Run by hand as "vendor-apps.sh /", this would add the vendor repos to the
+# build PC itself and install the apps there. Refuse anything that isn't a
+# separate Debian system folder.
+[ $# -eq 1 ] || die "usage: vendor-apps.sh <new system folder>"
+ROOT=$(realpath -e -- "$1") || die "$1 does not exist"
+[ "$ROOT" != / ] || die "refusing to work on the build PC's own system (/)"
+[ -f "$ROOT/etc/debian_version" ] || die "$ROOT is not a Debian system folder"
+# mmdebstrap mounts /proc etc. for its hooks. Check, because apt and the
+# installers below need them.
+[ -e "$ROOT/proc/self" ] || die "$ROOT/proc is not mounted"
+
 # Run a command inside the new system with a clean environment.
+# (Keep in step with build.sh's in_chroot.)
 in_root() {
     chroot "$ROOT" /usr/bin/env -i \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@"
 }
 
-# mmdebstrap mounts /proc etc. for its hooks. Check, because apt and the
-# installers below need them.
-[ -e "$ROOT/proc/self" ] || { echo "vendor-apps.sh: $ROOT/proc is not mounted" >&2; exit 1; }
+# Copy a file from this repo into the new system: owned by root, with the
+# given permissions. The file is written by a command running *inside* the
+# new system, so even a stray link there can never make it land on the
+# build PC.
+put() {  # put <mode> <file here> <path in the new system>
+    in_root install -D -o root -g root -m "$1" /dev/stdin "$3" < "$2"
+}
 
 # Name lookups (DNS) inside the new system. Installing systemd-resolved turned
 # its /etc/resolv.conf into a link to a file that only exists while the
 # system is running, so borrow the build PC's for the downloads below and put
-# the link back afterwards.
+# the link back afterwards. (Test for "is a link" rather than "exists": an
+# absolute link would otherwise be checked against the build PC's own files.)
 RESOLV=$ROOT/etc/resolv.conf
-if [ ! -e "$RESOLV" ]; then
+if [ -L "$RESOLV" ] || [ ! -e "$RESOLV" ]; then
     RESOLV_LINK=$(readlink "$RESOLV" || true)
     rm -f "$RESOLV"
     cp -L /etc/resolv.conf "$RESOLV"
@@ -52,15 +70,44 @@ if [ ! -e "$RESOLV" ]; then
     trap restore_resolv EXIT
 fi
 
-# --- 1. The makers' signing keys and package sources ---------------------------
+# The list of apps to install (config/apps/vendor.list, minus comments).
+mapfile -t PKGS < <(sed 's/#.*//' "$CONFIG/apps/vendor.list" | xargs -n1)
+[ ${#PKGS[@]} -gt 0 ] || die "config/apps/vendor.list lists no apps"
+
+# Flint's helper scripts used below (see each one for what it does).
+for helper in vendor-keys-refresh proton-apps-update vendor-app-permissions; do
+    put 0755 "$OVERLAY/usr/libexec/flint/$helper" "/usr/libexec/flint/$helper"
+done
+
+# --- 1. The makers' signing keys --------------------------------------------------
 # Same file names and places each maker's instructions use (see
 # config/apt/keys/README for where each key came from and its fingerprint).
-install -m 0644 -t "$ROOT/usr/share/keyrings" "$CONFIG"/apt/keys/*.gpg
-install -m 0644 -t "$ROOT/etc/apt/sources.list.d" "$CONFIG"/apt/sources/*.sources
-
-# --- 2. Apps from the makers' apt repos ----------------------------------------
+# gpg is needed to check renewed keys (Proton VPN's packages need it anyway).
 in_root apt-get update
-mapfile -t PKGS < <(sed 's/#.*//' "$CONFIG/apps/vendor.list" | xargs -n1)
+in_root apt-get install -y gnupg
+for key in "$CONFIG"/apt/keys/*.gpg; do
+    put 0644 "$key" "/usr/share/keyrings/$(basename "$key")"
+done
+# If a maker has published a renewed copy of its key (a later expiry date),
+# use that; a committed copy that has expired would otherwise stop the build.
+# Only the exact same keys are accepted (checked by fingerprint).
+in_root /usr/libexec/flint/vendor-keys-refresh
+
+# --- 2. Package sources and which packages each may supply -----------------------
+for src in "$CONFIG"/apt/sources/*.sources; do
+    put 0644 "$src" "/etc/apt/sources.list.d/$(basename "$src")"
+done
+# build.sh may install this too; doing it here makes sure the rules are in
+# place before anything is installed from the makers' repos.
+put 0644 "$CONFIG/apt/flint-vendors.pref" /etc/apt/preferences.d/flint-vendors.pref
+
+# --- 3. Proton Mail and Proton Pass into the stick's own small repo ----------------
+# Same script and same checks the stick uses later for updates. --build makes
+# every problem stop the build, and reuses (and fills) the download cache.
+in_root /usr/libexec/flint/proton-apps-update --build --cache "$CACHE"
+
+# --- 4. Install everything ------------------------------------------------------------
+in_root apt-get update
 # protonvpn-stable-release ships the same protonvpn-stable.sources we just put
 # in place. The files are identical, so dpkg takes it over silently; the
 # confold/confdef options only make sure it could never stop to ask.
@@ -68,65 +115,27 @@ in_root apt-get install -y \
     -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     "${PKGS[@]}"
 
-# --- 3. Proton Mail and Proton Pass (Proton's official .debs) ------------------
-# Proton publishes a small "version.json" per app listing its releases with a
-# download link and SHA-512 checksum. Pick the newest fully rolled-out Stable
-# release, reuse it from the apt cache if an earlier build already downloaded
-# it, otherwise download it and check the checksum.
-in_root python3 - "$CACHE" > "$ROOT/tmp/flint-proton-debs" <<'PY'
-import hashlib, json, os, re, sys, urllib.request
+# Check that the rules in flint-vendors.pref work: Proton's repo carries its
+# own copy of a Debian library (python3-dbus-fast), which must show priority
+# -1 ("never"). (apt-cache prints each version with its priority, followed by
+# the sources that offer it.)
+if ! in_root apt-cache policy python3-dbus-fast | awk '
+        $1 == "***" { prio = $3 }                              # installed version
+        NF == 2 && $2 ~ /^-?[0-9]+$/ { prio = $2 }             # other versions
+        /repo\.protonvpn\.com/ && prio != -1 { bad = 1 }
+        END { exit bad }'; then
+    die "flint-vendors.pref isn't working: Proton's repo may replace Debian packages"
+fi
 
-cache = sys.argv[1]
-apps = {
-    "proton-mail": "https://proton.me/download/mail/linux/version.json",
-    "proton-pass": "https://proton.me/download/PassDesktop/linux/x64/version.json",
-}
-
-def version_key(v):
-    return [int(n) for n in re.findall(r"\d+", v)]
-
-def fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "flint-build"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
-
-for name, url in apps.items():
-    releases = json.loads(fetch(url))["Releases"]
-    def rolled_out(r):
-        share = r.get("RolloutProportion", r.get("RolloutPercentage", 1))
-        return share is None or float(share) >= 1
-    stable = [r for r in releases if r.get("CategoryName") == "Stable" and rolled_out(r)]
-    if not stable:
-        sys.exit(f"{name}: no fully rolled-out Stable release in {url}")
-    rel = max(stable, key=lambda r: version_key(r["Version"]))
-    debs = [f for f in rel["File"] if f["Url"].endswith(".deb")]
-    if not debs:
-        sys.exit(f"{name} {rel['Version']}: no .deb in {url}")
-    deb = debs[0]
-    path = os.path.join(cache, f"{name}_{rel['Version']}_amd64.deb")
-    want = deb["Sha512CheckSum"].lower()
-
-    def ok(p):
-        if not os.path.exists(p):
-            return False
-        with open(p, "rb") as f:
-            return hashlib.sha512(f.read()).hexdigest() == want
-
-    if ok(path):
-        print(f"{name} {rel['Version']}: using cached {path}", file=sys.stderr)
-    else:
-        print(f"{name} {rel['Version']}: downloading {deb['Url']}", file=sys.stderr)
-        data = fetch(deb["Url"])
-        if hashlib.sha512(data).hexdigest() != want:
-            sys.exit(f"{name}: SHA-512 of {deb['Url']} does not match {url}")
-        with open(path + ".part", "wb") as f:
-            f.write(data)
-        os.replace(path + ".part", path)
-    print(path)
-PY
-mapfile -t PROTON_DEBS < "$ROOT/tmp/flint-proton-debs"
-rm -f "$ROOT/tmp/flint-proton-debs"
-# apt (not dpkg) installs a .deb file together with anything it depends on.
-in_root apt-get install -y "${PROTON_DEBS[@]}"
+# --- 5. Tidy up -----------------------------------------------------------------------------
+# The makers' keyring packages just wrote their own copy of their key; if
+# the copy fetched in step 1 is newer, put it back.
+in_root /usr/libexec/flint/vendor-keys-refresh
+# Proton's .debs are installed now, so the stick's repo needn't keep them
+# (~200 MB). The download cache keeps a copy for the next build.
+in_root /usr/libexec/flint/proton-apps-update --offline
+# Safe file permissions for the makers' apps (world-writable files in the
+# Proton apps; setuid chrome-sandbox helpers, see the script).
+in_root /usr/libexec/flint/vendor-app-permissions --build
 
 echo "vendor-apps.sh: done"
