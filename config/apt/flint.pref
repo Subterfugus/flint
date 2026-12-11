@@ -17,7 +17,7 @@ Pin-Priority: -1
 # Debian's KDE packages "recommend" these, so apt would otherwise pull them in,
 # both now and whenever a later update adds a new recommendation.
 
-# Brave is Flint's browser. A second browser would only confuse.
+# Brave Origin is Flint's browser. A second browser would only confuse.
 #   firefox-esr:  recommended (via webext-plasma-browser-integration).
 #   konqueror:    KDE's old browser/file manager, recommended by kde-baseapps.
 #   webext-plasma-browser-integration: a Firefox add-on. With Firefox blocked,

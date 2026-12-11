@@ -1,34 +1,39 @@
-Flint's settings for Brave (SPEC.md "Apps" and "Privacy defaults")
-==================================================================
+Flint's settings for Brave Origin (SPEC.md "Apps" and "Privacy defaults")
+=========================================================================
 
-Brave reads every .json file in managed/ at start-up and enforces it: the
-user can't switch these back on, and the matching buttons and menus vanish.
-(JSON has no comments, so the explanation lives here.)
+Flint's browser is Brave Origin (package brave-origin), the pared-down
+edition of Brave. Origin reads its rules from this same folder as regular
+Brave: every .json file in managed/ is read at start-up and enforced, and
+the user can't switch it back. (JSON has no comments, so the explanation
+lives here.) To see them working, open brave://policy.
 
 managed/flint.json:
-  BraveRewardsDisabled: true      no Brave Rewards (ads-for-crypto) or its icon
-  BraveWalletDisabled: true       no crypto wallet or its icon
-  BraveVPNDisabled: true          no "Brave VPN" button or upsell (Flint has Proton VPN)
-  BraveAIChatEnabled: false       no Leo AI assistant
-  BraveP3AEnabled: false          no "privacy-preserving product analytics"
-  BraveStatsPingEnabled: false    no daily usage ping
-  BraveWebDiscoveryEnabled: false no Web Discovery Project data sharing
-                                  (already off unless the user opts in)
-  MetricsReportingEnabled: false  no automatic crash/diagnostic reports
+  MetricsReportingEnabled: false  no automatic crash/diagnostic reports.
+                                  Already off in a new profile; this keeps
+                                  the switch locked off.
+
+Not needed with Origin (tested with Brave Origin 1.101.63, 2026-12-10):
+Origin is built without Brave Rewards, the crypto Wallet, Brave VPN,
+Leo AI, Brave News, "Private window with Tor", the daily usage ping,
+P3A product analytics and Web Discovery. Their menus, settings and pages
+(brave://rewards, brave://wallet) don't exist even with no policy at all.
+So the policies regular Brave needed for them (BraveRewardsDisabled,
+BraveWalletDisabled, BraveVPNDisabled, BraveAIChatEnabled, BraveP3AEnabled,
+BraveStatsPingEnabled, BraveWebDiscoveryEnabled) were dropped. Origin still
+accepts them (brave://policy shows "OK"), so adding them back is harmless
+if a later Origin ever brings one of those features back.
 
 Deliberately NOT set:
   - Shields: left on, as Brave ships them (blocks ads and trackers).
-  - TorDisabled: "New private window with Tor" stays exactly as Brave ships it.
 
-First start (not a policy): new accounts get an empty file
-~/.config/BraveSoftware/Brave-Browser/"First Run" (from /etc/skel). It is
-Chromium's own marker that first-run setup is done, so Brave opens on the
-new-tab page instead of "Welcome / set Brave as default browser" (Flint
-already makes Brave the default). On Brave 1.101 neither the
-PromotionsEnabled policy nor initial_preferences' first_run_tabs removed that
-page.
-
-Policy names were checked against Brave's own definitions on 2026-12-10:
-https://github.com/brave/brave-core/tree/master/components/policy/resources/templates/policy_definitions/BraveSoftware
-(the list behind https://support.brave.com/hc/en-us/articles/360039248271-Group-Policy).
-All are supported on Linux desktop. To see them working, open brave://policy.
+First start (not a policy). New accounts get two files from /etc/skel in
+~/.config/BraveSoftware/Brave-Origin/, so the first click on the browser
+lands on the new-tab page:
+  - "Local State" containing {"brave":{"origin":{"free_tier_accepted":true}}}
+    is the answer Origin itself saves when someone clicks "Proceed with
+    Origin for free on Linux" on its one-time "Support Brave by purchasing
+    Origin" screen. Without it, that screen comes first. Brave has no policy
+    for this. Origin fills in the rest of the file itself.
+  - an empty "First Run" file, Chromium's own marker that first-run setup is
+    done, so there is no "Welcome / set Brave as default browser" page
+    (Flint already makes Origin the default).
