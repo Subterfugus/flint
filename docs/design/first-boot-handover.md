@@ -700,7 +700,7 @@ of 4 KiB, on the raw disk). Let `E` be the current end of partition 4.
 ```
 sgdisk --move-second-header DISK
 sgdisk --align-end --delete=4 --new=4:<start>:0 --typecode=4:8309 \
-       --change-name=4:"Flint root" \
+       --change-name=4:"Flint" \
        --disk-guid=<guid_disk> --partition-guid=1:<guid_p1> \
        --partition-guid=2:<guid_p2> --partition-guid=3:<guid_p3> \
        --partition-guid=4:<guid_p4> DISK
