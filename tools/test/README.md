@@ -11,9 +11,20 @@ tools/test/smoke.py --only zram --only packages   # just some checks
 tools/test/smoke.py --help                # all options
 ```
 
-It takes about 5 minutes for all three modes (about 1 min 40 s each; most of
-that is waiting for the desktop to settle, so apps that start by themselves
-after login are running when the checks look). It exits
+It takes about 12 minutes for all three modes (about 4 minutes each: 1.5 min
+until the desktop has settled, so apps that start by themselves after login
+are running when the checks look, then about 45 s for `apt-get update` in
+`76-vendor-pins` and a minute for starting the five apps in `97-apps-start`).
+The full run, with the test disks attached (`sudo tools/test/make-test-disks.sh`
+makes them):
+
+```sh
+D=out/test-disks
+tools/test/smoke.py --memory 2560 --disk $D/host-ext4.img:nvme --disk $D/host-ntfs.img:sata \
+    --disk $D/host-lvm.img:nvme --disk $D/host-md-a.img:sata --disk $D/host-md-b.img:sata
+```
+
+It exits
 with status 1 if anything failed, so other scripts can use it. Everything it
 saves goes to `out/test/<date-time>/`:
 
