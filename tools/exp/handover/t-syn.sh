@@ -159,6 +159,8 @@ print(" ".join(f"{k}:{v.get(\"flags\",[\"\"])[0] or \"data\"}@{v[\"offset\"]}+{v
 result "$TAG cut: $what; $tear; state: $st0; segments: $hot"
 # --- recover as the fixed design does ---
 M=$D/mnt-$N; mkdir -p "$M"; MAP=hxsyn-$N
+# without the finisher, would the password open it? (cryptsetup's own key check)
+pre=$(printf '%s' "$PW" | sudo cryptsetup open --test-passphrase --key-file - "$p" 2>&1 && echo "password opens" || echo "password REFUSED")
 fin=$(sudo python3 "$HX/guest/luks-finish.py" finish "$p" 2>&1)
 if printf '%s' "$PW" | sudo cryptsetup open --allow-discards --key-file - "$p" "$MAP" 2>"$D/open-$N.err"; then
     sudo mount -o compress=zstd:1 "/dev/mapper/$MAP" "$M" || result "$TAG MOUNT FAILED"
@@ -182,7 +184,7 @@ print(" ".join(k for k,s in j["keyslots"].items() if s["type"]=="luks2" and not 
     reopen=$(printf '%s' "$PW" | sudo cryptsetup open --test-passphrase --key-file - "$p" 2>&1 && echo ok || echo FAILED)
     verdict=clean; { [ "$bad" != 0 ] || echo "$se" | grep -qE '=[1-9]'; } && verdict=DAMAGE
     case $st2 in reencrypted*) ;; *) verdict="$verdict NOT-SECURED" ;; esac
-    result "$TAG recover: finisher: $(echo "$fin" | tail -n1); opened (state $st1); S3 $act rc=$rc; files_bad=$bad scrub: $se; final $st2; reopen $reopen => $verdict"
+    result "$TAG recover: without finisher: $(echo "$pre" | tail -n1); finisher: $(echo "$fin" | tail -n1); opened (state $st1); S3 $act rc=$rc; files_bad=$bad scrub: $se; final $st2; reopen $reopen => $verdict"
 else
     sudo cryptsetup luksHeaderBackup --header-backup-file "$D/hdr-$N-$PT.img" "$p" 2>/dev/null
     result "$TAG recover: finisher: $(echo "$fin" | tail -n1); PASSWORD DOES NOT OPEN: $(tail -n1 "$D/open-$N.err") (header kept as hdr-$N-$PT.img) => LOCKED-OUT"
