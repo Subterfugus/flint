@@ -33,7 +33,10 @@ VKD=$EXP/vk_digest   # the shipped volume-key digest salt, for luks-state.py on 
 P4=$(( $(sgdisk -i 4 "$EXP/base.img" | awk '/First sector/{print $3}') * 512 ))
 overlay "$EXP/$BASE" "$OV"
 TRACE=; case $PT in hdr*|kslot*|end*|first*) TRACE=--trace; METHOD=kill ;; esac
-vm_up "$N" "$OV" $TRACE >/dev/null || die "first boot"
+if ! vm_up "$N" "$OV" $TRACE >/dev/null; then   # one retry: the host is shared and sometimes stalls QEMU
+    "$HCTL" "$N" screenshot "$SHOTS/int-$N-$PT-firstboot.png" >/dev/null 2>&1; vm_kill "$N"; overlay "$EXP/$BASE" "$OV"
+    vm_up "$N" "$OV" $TRACE >/dev/null || { vm_kill "$N"; done_disk "$OV" "$EXP/vm/$N.trace"; die "first boot (twice)"; }
+fi
 gpush "$N" >/dev/null
 "$HCTL" "$N" throttle "$SP"
 pct=0
@@ -97,6 +100,7 @@ result "$TAG interrupted $what (VM stopped: $gone); header: $(echo "$hs" | tr '\
 t1=$(date +%s)
 if [ "$METHOD" = reboot ]; then ok=$("$HCTL" "$N" unlock "$PW" 10 >/dev/null && echo y)
 else ok=$(vm_up "$N" "$OV" >/dev/null && echo y); fi
+[ "$ok" = y ] || { "$HCTL" "$N" agent 180 && ok=y && log "$N: agent answered late"; }
 if [ "$ok" != y ]; then
     "$HCTL" "$N" screenshot "$SHOTS/int-$N-$PT-noboot.png" >/dev/null
     result "$TAG RESTART NOT REACHED (screenshot int-$N-$PT-noboot.png)"

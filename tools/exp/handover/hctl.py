@@ -40,16 +40,31 @@ def main(argv):
         print(json.dumps(vmctl.qmp(name, args[0], json.loads(args[1]) if len(args) > 1 else None)))
         return 0
     if verb == "unlock":
+        # Type the password until the agent answers. Typed attempts are limited by
+        # HX_TRIES (default 6); QMP failures (QEMU busy: its main loop can stall for
+        # minutes under heavy host I/O, and then refuses connections with EAGAIN)
+        # don't use up a typed attempt, but the whole thing gives up after
+        # HX_UNLOCK_BUDGET seconds (default 420). Before each typing it checks
+        # whether the system is already up (keys typed before Plymouth shows its
+        # prompt are lost; a second typing is harmless with tries=0).
         pw = args[0] if args else os.environ.get("PW", "Flint-hand0ver")
         wait = float(args[1]) if len(args) > 1 else 15
-        t0 = time.monotonic()
         tries = int(os.environ.get("HX_TRIES", 6))
-        for attempt in range(1, tries + 1):
-            time.sleep(wait)
-            shots = os.environ.get("SHOTS", "/mnt/c/Users/Owner/flint/out/screenshots/exp-handover")
+        budget = float(os.environ.get("HX_UNLOCK_BUDGET", 420))
+        shots = os.environ.get("SHOTS", "/mnt/c/Users/Owner/flint/out/screenshots/exp-handover")
+        t0 = time.monotonic()
+        time.sleep(wait)
+        typed = 0
+        while typed < tries and time.monotonic() - t0 < budget:
             try:
-                vmctl.main([name, "screenshot", f"{shots}/unlock-{name}-attempt{attempt}.png"])
-            except Exception:
+                vmctl.agent_wait(name, 2)
+                print(f"unlocked after {typed} typed attempt(s), {time.monotonic() - t0:.0f} s")
+                return 0
+            except vmctl.VMError:
+                pass
+            try:
+                vmctl.main([name, "screenshot", f"{shots}/unlock-{name}-attempt{typed + 1}.png"])
+            except (Exception, SystemExit):
                 pass
             try:
                 with vmctl.QMP(name) as q:
@@ -60,18 +75,23 @@ def main(argv):
                         vmctl.press(q, k)
                     vmctl.type_text(q, pw)
                     vmctl.press(q, "ret")
-            except vmctl.VMError as e:   # QEMU busy: count it as a failed attempt
-                print(f"attempt {attempt}: QMP: {e}", file=sys.stderr)
-                wait = 5
+            except vmctl.VMError as e:   # QEMU busy: wait, don't count it
+                print(f"typing {typed + 1}: QMP: {e}", file=sys.stderr)
+                time.sleep(8)
                 continue
+            typed += 1
             try:
-                el = vmctl.agent_wait(name, 45 if attempt < tries else 150)
-                print(f"unlocked after {attempt} typed attempt(s), {time.monotonic() - t0:.0f} s")
+                vmctl.agent_wait(name, 45)
+                print(f"unlocked after {typed} typed attempt(s), {time.monotonic() - t0:.0f} s")
                 return 0
             except vmctl.VMError as e:
-                print(f"attempt {attempt}: no agent yet ({e})", file=sys.stderr)
-                wait = 5
-        return 1
+                print(f"attempt {typed}: no agent yet ({e})", file=sys.stderr)
+        try:   # last chance: maybe it unlocked and is just slow to answer
+            vmctl.agent_wait(name, 90)
+            print(f"unlocked after {typed} typed attempt(s), {time.monotonic() - t0:.0f} s (late agent)")
+            return 0
+        except vmctl.VMError:
+            return 1
     if verb == "agent":          # is the test agent up within WAIT seconds? (no typing)
         try:
             vmctl.agent_wait(name, float(args[0]) if args else 5)
