@@ -40,7 +40,7 @@ set -e; D=$1 FK=$2 PW=$3 PB=$4
 rm -f "$D/syn.raw"; truncate -s 1536M "$D/syn.raw"
 sgdisk -n1:2048:3141631 -t1:8309 "$D/syn.raw" >/dev/null   # a 4 KiB multiple
 L=$(losetup -f --show -P "$D/syn.raw")
-trap 'umount "$D/m" 2>/dev/null; cryptsetup close hx-synprep 2>/dev/null; losetup -d $L' EXIT
+trap 'umount "$D/m" 2>/dev/null; cryptsetup close hx-synprep 2>/dev/null; udevadm settle; losetup -d $L; true' EXIT
 cryptsetup luksFormat --batch-mode --type luks2 --label flint-root --pbkdf pbkdf2 \
     --pbkdf-force-iterations 1000 --sector-size 4096 --key-file "$FK" "${L}p1"
 printf '%s' "$PW" | cryptsetup luksAddKey --key-file "$FK" --new-keyfile - --new-key-slot 1 $PB "${L}p1"
