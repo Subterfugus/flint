@@ -533,7 +533,7 @@ The remaining passphrase is supplied and checked (`cryptsetup-luksKillSlot(8)`:
 "Except running in batch-mode (-q) a remaining passphrase must be supplied").
 Then verify that `luksDump --dump-json-metadata` lists exactly one keyslot, the
 user's. Record `phase=factory-slot-removed`. Then run `update-grub`: the setup
-entry disappears, because `05_flint_setup` only emits it before this phase.
+entry disappears, because `05_flint` only emits it before this phase.
 
 ### 4.4 Phase S: securing the stick (`factory-slot-removed → reencrypting → reencrypted`)
 
@@ -968,8 +968,9 @@ RuntimeDirectory=flint-setup
 Environment=HOME=/run/flint-setup XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
 EnvironmentFile=-/run/flint-setup.env   # XKB_DEFAULT_LAYOUT/VARIANT, LANG: written by the helper after A1/A2
 ExecStartPre=+/usr/bin/plymouth quit --retain-splash
+ExecStartPre=+-/usr/bin/pkill -KILL -x plymouthd   # a frozen splash must not hold tty1 (W1.8, decision D9)
 ExecStart=/usr/bin/dbus-run-session -- /usr/bin/kwin_wayland --no-lockscreen \
-          --no-global-shortcuts --exit-with-session=/usr/lib/flint/flint-welcome
+          --no-global-shortcuts --exit-with-session=/usr/lib/flint/flint-setup-ui
 Restart=always
 RestartSec=1
 LimitCORE=0
@@ -1114,13 +1115,15 @@ P4_START=$(sgdisk -i 4 "$IMG" | awk '/First sector/{print $3}')
 P4_GUID=$(sgdisk -i 4 "$IMG" | awk '/Partition unique GUID/{print $4}')
 P4_END=$(( P4_START + (TARGET + 16*1024*1024) / 512 - 1 ))   # + LUKS2 header (16 MiB offset)
 sgdisk --delete=4 --new=4:"$P4_START":"$P4_END" --typecode=4:8309 \
-       --change-name=4:"Flint root" --partition-guid=4:"$P4_GUID" "$IMG"
+       --change-name=4:"Flint" --partition-guid=4:"$P4_GUID" "$IMG"
 truncate -s $(( (P4_END + 1) * 512 + 1024*1024 )) "$IMG"
 sgdisk --move-second-header "$IMG" && sgdisk --verify "$IMG"
 ```
 
 Check that `P4_END + 1` is a multiple of 8. Size, `IMAGE_SIZE` and the log
-message become "built at 11G, shipped at N".
+message become "built at 11G, shipped at N". Partition 4 is named "Flint": the
+start-up prompt shows systemd's sentence, and the partition name is how it
+names Flint (`password-and-unlock.md` §11.1).
 
 **2. Kernel command line.** `20-flint-root.cfg` loses `rd.luks.key=` and gains
 `rd.shell=0 rd.emergency=reboot`:
@@ -1238,19 +1241,22 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
 
 ### 8.4 Packages
 
-- **New package `flint-firstboot`**, built from `packages/flint-firstboot/`
-  (sources in `src/flint-firstboot/`). It contains:
-  - `/usr/lib/flint/flint-setupd`
+- **New package `flint-firstboot`**, built from `packages/flint-firstboot/`.
+  It contains:
+  - `/usr/lib/flint/flint-setupd` and the wizard `/usr/lib/flint/flint-setup-ui`
   - `/usr/lib/systemd/system/{flint-setup.target, flint-setupd.service, flint-setup-ui.service, flint-handover-finish.service, flint-grow.service}`
   - `/usr/lib/systemd/system-generators/flint-setup-generator`
-  - `/etc/grub.d/05_flint_setup`
+  - `/usr/lib/flint/capacity-probe` and `/usr/lib/flint/luks-finish`
+  - `/usr/lib/dracut/modules.d/95flint-luks-finish/` (§8.2)
   - `/etc/pam.d/flint-setup`
   - `/usr/share/dbus-1/system.d/org.flint.Setup1.conf`
   - `/usr/share/dbus-1/system-services/org.flint.Setup1.service`
 
-  It creates no state. Its maintainer scripts never touch `S` or `A`.
-- **New package `flint-welcome`** (the wizard, Python plus PySide6/QML, from
-  `src/flint-welcome/`). It depends on `flint-firstboot`.
+  It creates no state. Its maintainer scripts never touch `S` or `A`. The
+  setup GRUB entries come from `/etc/grub.d/05_flint` in `flint-boot` (§8.3).
+- **The wizard** (Python plus PySide6/QML) is part of the same package, in
+  `packages/flint-firstboot/ui/` (build plan W2.4). `flint-welcome` is the
+  first-desktop tour, a separate package.
 - **Add to `config/packages`:** `gdisk` (sgdisk at runtime), `keyutils` (keyctl),
   `python3-dbus` (or `python3-gi`), and the PySide6 QML modules the wizard uses.
   `cryptsetup`, `btrfs-progs`, `dosfstools`, `dracut` and `kwin-wayland` are
@@ -1393,7 +1399,7 @@ there's nothing personal to find under `VK0`, at any moment, in any copy.
 | HO-1 | Times | Run the whole setup at the 3 `flash-*` profiles in journal mode, then on 3 real flash drives (good USB 3, cheap USB 3, a cheap stick in a USB 2 port; W5.2). Record the times of re-encryption, the time after 100 %, initramfs preparation and each boot, and the `fsync` latency during S2. | numbers recorded and section 6 updated |
 | HO-2 | Interrupt everywhere | 25 runs. In each, power-cut or pull at a random moment, including at least once inside every row of section 5. Restart and finish setup. | setup always completes or ends in `damaged` with screen 8. Never a stick that neither unlocks nor reaches setup. `btrfs scrub` clean at the end except in `damaged` runs |
 | HO-3 | Torn re-encryption | In journal mode: 10 power cuts during S2, each with a simulated torn write as W0.3 does (`t-syn.sh`: the first 4 KiB block of the cut write keeps half its new bytes); compare that block's plaintext after recovery, because scrub only sees blocks btrfs uses. Then 10 restarts (`systemctl reboot`) during S2: W0.3 saw one shutdown hang for over 5 minutes (checksum mode) in 3, followed by one refused correct password; its cause is unknown. Keep a console log of each restart. Then cuts on the 1st, 3rd and 6th header-area write after 100 % (the finisher, S3a). | every torn block restored; every restart reaches the firmware within 60 s and the next start unlocks with the password (at most one retype); every post-100 % cut finishes by itself after the password. Report any `damaged` |
-| HO-4 | GRUB one-time boot and IDs | After A3: `grub-editenv list` shows `next_entry`. The proof boot clears it (check from setup mode after a forced fail). The IDs `flint-setup` and `gnulinux-simple-…` match `grub.cfg`. `05_flint_setup`'s entry matches `10_linux`'s lines apart from the command line. | in all 3 modes, including Secure Boot (signed GRUB writes `grubenv` on ext4) |
+| HO-4 | GRUB one-time boot and IDs | After A3: `grub-editenv list` shows `next_entry`. The proof boot clears it (check from setup mode after a forced fail). The IDs `flint-setup` and `gnulinux-simple-…` match `grub.cfg`. `05_flint`'s setup entry matches `10_linux`'s lines apart from the command line. | in all 3 modes, including Secure Boot (signed GRUB writes `grubenv` on ext4) |
 | HO-5 | 3 wrong passwords | On the proof boot, type a wrong password 3 times. | the password box is still there after the 2nd wrong one; after the 3rd the PC restarts by itself within 15 s (`tries=4` + `FailureAction=reboot`), lands in setup, and shows screen 5. "Try again" with the right password proceeds. Prototype passed in W0.2 |
 | HO-6 | Key file no longer matches a slot | After P4, choose the old setup entry by hand (if a test build keeps it). | the Plymouth prompt appears (systemd-cryptsetup falls back) and the password works |
 | HO-7 | Keyring cache | On the proof boot, check `keyctl show @u` as root from the engine (debug build) and time the gap from unlock to `flint-setupd` start. Repeat with the first try wrong and the second right. | the cache is read with `KeyringMode=shared`; the wrong entry is skipped; the fallback prompt appears when the cache is gone (simulate by waiting out the 150 s expiry, not with `keyctl clear`). W0.2 measured the read with `shared`, 2.5 min lifetime, newest entry last |

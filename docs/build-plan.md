@@ -1,6 +1,7 @@
 # Flint build plan
 
-**Date:** 2026-12-11 (revised after W0.1, W0.2 and the outside gap analysis).
+**Date:** 2026-12-11 (revised after W0.1, W0.2, W0.3, the outside gap
+analysis, wave 1's first reports and the owner's answers O1–O7).
 This plan builds what `SPEC.md` and the design documents describe, in
 dependency order. Every decision it relies on is in `docs/decisions.md`. It
 ends at a stick you could hand to someone (SPEC milestone 8).
@@ -53,6 +54,24 @@ applies them all, builds and runs the smoke test.
   them.
 - Commit only owned paths, with `git add <path>` and `git commit -- <paths>`.
   Never push.
+- **Executable bits:** `git commit -m … -- <paths>` from the Windows checkout
+  drops git's exec bit (W1.3). Set it with `git update-index --chmod=+x`, and
+  check `git ls-tree` after committing.
+
+**Rules for builders on the owner's PC** (the owner's, 2026-12-11)
+- **No artificial load.** Never run busy loops, stress tools or extra VMs to
+  make the PC slow on purpose. The owner uses this PC while agents work. To
+  imitate a slow stick, use the VM's I/O limits (the `flash-good`,
+  `flash-cheap` and `flash-cheap-usb2` profiles from W0.3), which slow only
+  the VM's disk.
+- **Inject faults; don't wait for rare events.** When a bug is rare, cause it
+  on purpose (kill or freeze a process, cut power at a chosen moment, drop
+  writes with a fault target) and prove the fix against the injected fault.
+  Don't count dozens of ordinary boots hoping to catch it: W1.8 spent three
+  hours seeing 0 logouts in 90 boots, then reproduced it 14 of 14 times by
+  injecting the crash.
+- **About two hours per task.** Plan for it. At two hours, finish what works,
+  commit, and report what's left, rather than carrying on open-ended.
 
 **Check number ranges** (existing checks in brackets)
 
@@ -64,6 +83,7 @@ applies them all, builds and runs the smoke test.
 | (30, 32, 34) | W2.6 |
 | 31, 33 | W1.8 |
 | 35–39 | W2.1, then W3.1 (same package, later wave) |
+| 41 | W1.10 |
 | 43–44 | W1.6 |
 | 45–46 | W2.5 |
 | 47–49 | W4.1, then W4.4 |
@@ -71,7 +91,8 @@ applies them all, builds and runs the smoke test.
 | 55–59 | W3.2 |
 | (60), 61–69 | W1.2 |
 | 71–74, (76, 77), 78, 79, (97), 98 | W1.3 |
-| 81–84 | W1.4 |
+| 81–82, 84 | W1.4 (done) |
+| 83 | W1.4 (done), then W1.11 |
 | (85, 86) | W1.6 |
 | 87–89 | W1.5 |
 | all other existing checks | the wave's integration task |
@@ -96,8 +117,8 @@ builds on it.
 | **W0.6 btrfs swap and send** | R13 | `tools/exp/btrfs/**` | — | On trixie's kernel, `send/receive` into a staging subvolume plus `exch` (RENAME_EXCHANGE) of two subvolumes is atomic under power cuts (BK-14). |
 | **W0.7 Secure Boot trust variants** *(new, gap analysis R5)* | UP §16.1, decision E7 | `tools/exp/secureboot/**` | W0.1 image | Using `virt-fw-vars` (package `python3-virt-firmware`), build OVMF variable stores whose `db` trusts: Microsoft UEFI CA 2011 + 2023; 2011 only; 2023 only; plus Secure Boot off; plus a `dbx`/`SbatLevel` that revokes the image's shim. Start the image under each. Record `sbverify --list` of `shimx64.efi` (how many signatures, which CA) and the shim, GRUB and kernel SBAT lines. **Pass:** the first four start (or the 2023-only case fails, which proves W2.1 must require the dual-signed shim from Debian 13.6 or newer); the revoked case is refused with the firmware's message; host variables are unchanged apart from shim's own `SbatLevel`. The scripts become UP-23 in W2.1. |
 
-**Order.** W0.1 and W0.2 are done. W0.3 is running. W0.4 to W0.7 can run in
-any order, alongside wave 1 (see §4).
+**Order.** W0.1, W0.2 and W0.3 are done. W0.5 must finish before W1.7;
+W0.7 before W2.1; W0.4 and W0.6 before waves 3 and 4 (see §4).
 
 ---
 
@@ -132,11 +153,21 @@ Each block is a complete brief. "Read" lists what to read before starting;
   `tools/test/checks/6[1-9]-*`.
 - **Don't touch:** other packages; shared files (report the package-list
   line, enabled units and any blocked packages under "Needs in shared files").
-- **Depends:** W0.1; W0.5 (sleep findings).
+- **Depends:** W0.1; W0.5 (sleep findings). *W1.2 started before W0.5 (running
+  since about 17:00 on 2026-12-11). If W0.5 changes a sleep setting, a short
+  follow-up in `flint-system` applies it before W1.9.*
 - **Proven by:** CK-C1–C4, CK-S1, CK-S2, CK-P1, CK-P2, CK-H1–H6, CK-W1,
   CK-W2, CK-M1, CK-M2, as checks 60–69; smoke test green.
 
-### W1.3 `flint-apps`
+### W1.3 `flint-apps` ✅ Done 2026-12-11
+
+**Result:** the package is built and its checks 71–79, 97 and 98 pass. It holds
+which app opens which file (62 types), the Brave Origin policy, the Flathub
+source (added by `postinst`), the wallet helper, Proton's checked updates and
+`discoverrc`. Found: Proton Mail has no report setting (J11); `discoverrc`
+belongs to this package (UP §3.2); the bootstrap hook must read the helpers
+from this package's folder (AR appendix).
+
 
 - **Build** the new package `flint-apps`:
   - Move the overlay's app files into it, per the AR appendix: Brave policies
@@ -162,7 +193,15 @@ Each block is a complete brief. "Read" lists what to read before starting;
   each type in J4; no file is both in the overlay and a package; smoke test
   green.
 
-### W1.4 Desktop ease of use
+### W1.4 Desktop ease of use ✅ Done 2026-12-11
+
+**Result:** checks 80–86 pass in all three modes (head `1b1c0d1`). Settings
+shows only everyday pages; Help has 15 sections and switches feature sections
+on by marker files; a `.exe` gets Flint's own file type and the explainer;
+**Format drive** unmounts and locks the drive itself (K5); the lock screen asks
+only for the password (K7). One unexplained BIOS logout was later explained
+by W1.8.
+
 
 - **Build** in `flint-desktop`:
   - Hide table in `rename-apps` (decisions K1, K2); plain names with
@@ -212,7 +251,15 @@ Each block is a complete brief. "Read" lists what to read before starting;
 - **Proven by:** LA-3 to LA-19 (LA-1 and LA-2 belong to W2.2), as checks
   87–89 where they can run in the VM; smoke test green.
 
-### W1.6 Host guard follow-ups
+### W1.6 Host guard follow-ups ✅ Done 2026-12-11
+
+**Result:** the running stick is hidden and refused by udisks
+(`UDISKS_IGNORE`, `UDISKS_SYSTEM`, `UDISKS_AUTO=0`, `ID_FS_USAGE=other` on its
+LUKS partition) and keeps its `/dev/disk/by-uuid` links next to a second Flint
+stick (`link_priority=10`); `ntfs-3g` is not setuid; a disk in a USB case on an
+outside port counts as removable. Found: `ntfs3` mounts a hibernated Windows
+disk read-write, which the owner wants read-only (W1.10).
+
 
 - **Build** in `flint-hostguard`: `UDISKS_IGNORE` on the running stick's own
   partitions (H2); remove `ntfs-3g`'s setuid bit with `dpkg-statoverride`
@@ -238,7 +285,17 @@ Each block is a complete brief. "Read" lists what to read before starting;
 - **Proven by:** CK-U1–U3, CK-S3 as checks 51–54; checks 93 and
   `99-pull-stick.last.host.py` still pass.
 
-### W1.8 Plymouth: fallback, crashes, indicator, label *(new)*
+### W1.8 Plymouth: fallback, crashes, indicator, label ✅ Done 2026-12-11
+
+**Result:** the desktop that logged itself out is explained and fixed: SDDM now
+waits for `plymouth-quit.service` and kills a frozen `plymouthd` (commit
+`362355f`; with injected faults 14 of 14 hangs before, 0 of 16 after). The
+layout indicator and outline pass check 31; check 33 is rewritten. Open: the
+plain text prompt in some BIOS starts (2 of 35; `ShowDelay=` or a Plymouth
+patch, untested) and Debian's `plymouthd` crashing by itself in about 16 % of
+boots (harmless now). The prompt label needs partition 4 renamed (W2.6).
+Decision D9.
+
 
 - **Build and investigate:**
   - Copy `keyboard.png` and `keymap-render.png` into the Flint theme, with a
@@ -337,16 +394,19 @@ Each block is a complete brief. "Read" lists what to read before starting;
 
 ## 3. Wave 2: milestone 4 (first setup and the password)
 
-Start only after W0.3 passes, or after HO is changed to match its findings.
-W0.2's findings are already in PW, HO and UP.
+W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
+(W2.3 and W2.4 list W0.3's).
 
 ### W2.6 Factory image layout *(first in this wave)*
 
 - **Build** in `build.sh` and its config: `/boot` 2 GiB; root = system +
-  256 MiB (`ROOT_FREE=256M`, computed, HO §8.1); partition 4 named "Flint" (the
-  GPT partition name; it is what makes Plymouth's prompt read "Password for
-  Flint" instead of systemd's sentence with the LUKS UUID, PW §11.1; W1.8
-  could not change the label from the theme); fstab by PARTUUID with `/boot`
+  256 MiB (`ROOT_FREE=256M`, computed, HO §8.1; W0.3 found nothing that needs
+  more before setup grows the root); partition 4 named "Flint" (the GPT
+  partition name: Plymouth's two-step theme always shows systemd's prompt
+  sentence, and the partition name is how that sentence names Flint, PW
+  §11.1; W1.8); `gdisk` and `keyutils` in the image, with a build check that
+  fails if `sgdisk` or `keyctl` is missing (the M2 image had neither; HO
+  §8.4); fstab by PARTUUID with `/boot`
   `noatime,nofail` and the ESP automount (UP §5.4); command line with
   `tries=0`; debconf `force_efi_extra_removable=false`; `grub-pc` pin;
   `/var/cache/apt/archives` subvolume; the factory-key dracut config,
@@ -357,7 +417,8 @@ W0.2's findings are already in PW, HO and UP.
 - **Read:** HO §8.1–§8.2; UP §5; decisions B1, D1–D6.
 - **Owns:** `build.sh`, `config/debconf.preseed`, `overlay/etc/dracut.conf.d/**`,
   `overlay/etc/default/grub.d/**`, `hooks/50-dev-user.sh`,
-  `hooks/90-initramfs.sh`; checks 30, 32, 34.
+  `hooks/90-initramfs.sh`; the `gdisk` and `keyutils` lines in `config/packages/`;
+  checks 30, 32, 34.
 - **Depends:** W1.9.
 - **Proven by:** HO-15; image size about 8.7 GB; checks 30, 32, 34 updated;
   smoke test green.
@@ -379,7 +440,15 @@ W0.2's findings are already in PW, HO and UP.
     still missing, else `grub-reboot` and verify `next_entry`. No other Flint
     code calls `grub-reboot`.
   - Turn W0.7's scripts into the permanent **UP-23** host check.
-- **Read:** UP §4.3, §5, §7.3, §7.7, §16.1; PW §9.6; decisions D1–D9, E7.
+  - **For per-stick IDs** (HO A3 step 3a, decision B10): `install-bootloader
+    --self --force` must work on a stick whose LUKS and `/boot` UUIDs have
+    just changed: it finds the stick by the unlocked root's device number,
+    never by UUID, and writes the BIOS core with the new `/boot` UUID. The
+    ESP stub that searches the new `/boot` UUID and falls back to the old
+    one is written by W2.3 (A3 step 3a.1); the next ordinary
+    `install-bootloader` run replaces it with the plain stub.
+- **Read:** UP §4.3, §5, §7.3, §7.7, §16.1; PW §9.6; HO §4.2 A3 step 3a,
+  §8.6; decisions D1–D9, E7, B10.
 - **Owns:** `packages/flint-boot/**` (new); checks 35–39.
 - **Depends:** W2.6, W0.2 (done), W0.7.
 - **Proven by:** UP-6, UP-12, UP-14, UP-19, UP-21, UP-23, UP-26, HO-4 as
@@ -421,29 +490,69 @@ W0.2's findings are already in PW, HO and UP.
 - **Build** in `flint-firstboot` (not its `ui/`): `flint-setupd`
   (`org.flint.Setup1`); the state machine and state file; `flint-setup-generator`;
   phases A, P, S, G, C and F; the proof via `boot-once flint-proof`; never
-  unlink the keyring entry; the counterfeit **capacity probe**
-  `/usr/lib/flint/capacity-probe`, which Back up Flint reuses; the cleaner;
-  the release-image assertions. If W0.3's HO-3 recorded any `damaged`
-  result, use `--resilience journal` (HO §4.4 note).
-- **Read:** HO §3–§5, §7, §8 and its "W0.2 results applied" block; W0.3
-  RESULTS; decisions B1–B11, Q4.
+  unlink the keyring entry; the cleaner; the release-image assertions. From
+  W0.3 (all in HO):
+  - **Journal mode:** S2 runs `cryptsetup reencrypt --resilience journal`
+    (checksum mode lost every simulated torn block). S1 records the
+    segment-0 digest salt; S3 decides "re-encrypted" by that digest and the
+    unbound-slot row of its table, never by "any new digest".
+  - **The key-less finisher:** the dracut module `95flint-luks-finish`
+    (`/usr/lib/flint/luks-finish`, `flint-luks-finish.service`,
+    `DefaultDependencies=no`, before `cryptsetup-pre.target`). It is armed at
+    build time: its dracut `check()` includes it only while the marker `A`
+    exists, and the housekeeping's initramfs rebuild drops it (HO §4.4 S3a,
+    §8.2).
+  - **Per-stick IDs** in phase A, before the proof: A3 step 3a's five
+    ordered writes (ESP stub with NEW-or-OLD search; `tune2fs -U`;
+    `luksUUID` and the `grub.cfg` rewrite; `20-flint-root.cfg`;
+    `install-bootloader --self --force`), the stick found by the unlocked
+    root's device number, the new IDs recorded in `S` first so a repeat
+    finishes what's missing (HO §8.6).
+  - **The counterfeit check** at grow: the stride **capacity probe**
+    `/usr/lib/flint/capacity-probe` (HO G2), which Back up Flint reuses; a
+    counterfeit stick isn't grown and keeps about 1 GB free.
+  - **The keyring** is read once when `flint-setupd` starts (worst case 55 s
+    after the unlock, well inside the 150 s cache), with
+    `KeyringMode=shared`.
+  - **The USB port:** `flint-setupd` reads the stick's USB link speed when
+    setup starts and publishes `SlowPort` (480 Mbit/s = USB 2; HO §4.2,
+    §7.2). *Proposal, untested: HO-1 checks it in a USB 2 VM port.*
+  - **Progress and times:** the ETA from `--progress-json`, "Finishing
+    securing…" from 100 % until the command exits, and the HO §6 time table
+    (about 4–5 min on a good USB 3 stick, 22–28 min on a cheap one, about an
+    hour in a USB 2 port).
+  - `hooks/20-services.sh` must enable `flint-setupd` for `flint-setup.target`
+    (put the line under "Needs in shared files").
+- **Read:** HO §3–§5, §7, §8 and its "W0.2 results applied" and "W0.3
+  results are in the text" blocks; W0.3 RESULTS; decisions B1–B11, Q4. Timings and torn writes are
+  tested with W0.3's `flash-*` VM profiles and fault injection (HO §10),
+  never on the owner's disk at full speed.
 - **Owns:** `packages/flint-firstboot/**` except `packages/flint-firstboot/ui/**`;
   checks 11–15.
 - **Depends:** W2.1, W2.2, W2.6, W0.3.
-- **Proven by:** HO-0 to HO-10, HO-12, HO-13, HO-15 to HO-18 (HO-5: restart
-  within 15 s after 3 wrong tries; HO-18: a missing proof entry is caught
-  before any restart).
+- **Proven by:** HO-0 to HO-10, HO-12, HO-13, HO-15 to HO-18 (HO-3: 10
+  restarts during securing, torn writes injected, cuts after 100 %; HO-5:
+  restart within 15 s after 3 wrong tries; HO-13: an odd-sized fake stick and
+  a genuine one; HO-17: two fresh sticks, cuts inside step 3a, BIOS; HO-18: a
+  missing proof entry is caught before any restart).
 
 ### W2.4 Setup screens
 
-- **Build:** the kiosk session (`flint-setup-ui.service`, kwin_wayland kiosk)
-  and the QML app: screens 1–6 of HO §6 with decisions B2; the Accessibility
+- **Build:** the kiosk session (`flint-setup-ui.service`, kwin_wayland kiosk;
+  like SDDM, it kills a leftover frozen `plymouthd` before taking tty1, W1.8)
+  and the QML app `/usr/lib/flint/flint-setup-ui`: screens 1–6 of HO §6 with decisions B2; the Accessibility
   button; Qt Virtual Keyboard; country, keyboard and time-zone logic from LA
-  §4 and §7; strength meter from `password_rules.py`.
+  §4 and §7; strength meter from `password_rules.py`. From W0.3: screen 4's
+  **USB 2 notice** when `SlowPort` is true, with **Shut down to move it** and
+  **Continue here** (HO §6); screen 6's ETA wording before the first estimate
+  ("about 5–30 minutes", or "about an hour" in a USB 2 port), then the live
+  ETA, then "Finishing securing…" after 100 %; the note that screens respond
+  more slowly while securing runs.
 - **Read:** HO §6, §7 (the D-Bus API); LA §4, §7; decisions B2, L1–L5.
 - **Owns:** `packages/flint-firstboot/ui/**`; checks 16–19.
 - **Depends:** W2.2 (rules), W2.3 (D-Bus API).
-- **Proven by:** HO-11, HO-14 (with PW-K1), LA-16 to LA-19 in setup.
+- **Proven by:** HO-11, HO-14 (with PW-K1), LA-16 to LA-19 in setup; a
+  screenshot of the USB 2 notice (VM stick on a USB 2 controller).
 
 ### W2.5 `flint-welcome`
 
@@ -468,24 +577,26 @@ W0.2's findings are already in PW, HO and UP.
 
 ## 4. Launch order for waves 0 to 2 (two builders at a time)
 
-W0.3 is running now and holds one of the two slots. Start the next task in the
-queue whenever a slot frees up, unless its dependency hasn't finished.
+Done: W0.1, W0.2, W0.3, W1.3, W1.4, W1.6, W1.8. Running: W1.2 (slot A).
+Start the next task in the queue whenever a slot frees up, unless its
+dependency hasn't finished.
 
 | Step | Slot A | Slot B | Why this order |
 |---|---|---|---|
-| 1 | W0.3 (running) | W1.3 | W1.3 only needs W0.1 |
-| 2 | W1.4 | W0.7 | W2.5 waits on W1.4's Help; W2.1 waits on W0.7 |
-| 3 | W0.5 | W1.6 | W1.2 and W1.7 wait on W0.5 |
-| 4 | W1.2 | W1.5 | |
-| 5 | W1.8 | W1.7 | W1.8 can use W0.5's counts |
-| 6 | W0.4 | W0.6 | needed by waves 3 and 4, not 1 or 2 |
-| 7 | W1.9 | — | after W1.2–W1.8 |
-| 8 | W2.6 | — | changes `build.sh`; everything in wave 2 builds on it |
-| 9 | W2.1 | — | |
-| 10 | W2.2 | — | needs `boot-once` and `05_flint` |
-| 11 | W2.3 | W2.5 | W2.3 needs W0.3 |
-| 12 | W2.4 | — | needs W2.3's D-Bus API |
-| 13 | W2.9 | — | |
+| 1 | W1.2 (running) | W0.7 | W2.1 waits on W0.7 |
+| 2 | W0.5 | W1.5 | W1.7 needs W0.5's suspend findings (trigger B is "the stick is gone after waking"); W1.2 may need a sleep follow-up |
+| 3 | W1.7 | W1.10, then W1.11 | both small (about 1 h and 30 min); one builder can do them in turn |
+| 4 | W1.9 | W0.4 | W1.9 needs W1.2–W1.11; W0.4 is an experiment in `tools/exp/`, no shared files |
+| 5 | W2.6 | W0.6 | W2.6 changes `build.sh`; everything in wave 2 builds on it. W0.6 is needed by wave 4 |
+| 6 | W2.1 | — | needs W2.6 and W0.7 |
+| 7 | W2.2 | — | needs `boot-once` and `05_flint` |
+| 8 | W2.3 | W2.5 | W2.3 needs W0.3 (done), W2.1, W2.2, W2.6; W2.5 needs W1.4 and W2.2 |
+| 9 | W2.4 | — | needs W2.3's D-Bus API |
+| 10 | W2.9 | — | |
+
+Checked 2026-12-11: the coordinator's queue had W1.7 before W0.5, but W1.7
+depends on W0.5, so W0.5 moves up. W0.4 and W0.6 fill the second slot where
+wave 2 runs one task at a time.
 
 ---
 
@@ -506,8 +617,9 @@ queue whenever a slot frees up, unless its dependency hasn't finished.
 | **W4.1 `flint-backup`** | `flint-backupd` (`org.flint.Backup1`) and the app. Phases F, S, R, V, P, C and X. Pairing key, spare `keyslots.json`, `swap_ids` (including PARTUUID), `install-bootloader --disk`, header copy and repair (BK §14.1), `backup-status.json` for `flint-health`, "try starting from your spare", the **spare-proven** status (F8). Read: BK, including "Changed after the gap analysis" | `packages/flint-backup/**` (new); checks 47–49 | W3.3, W0.6 | BK-1 to BK-24, BK-28 |
 | **W4.4 Rescue from the spare** *(new, after W4.1)* | Started from a spare: **Check or repair another Flint stick** (start-up file check that can't be faked, repair from inside that stick's system, copy my files to this spare). Read: UP §16.4; BK "Changed after"; decision F12 | `packages/flint-backup/**`; checks 47–49 | W4.1 | BK-25 to BK-27 |
 | **W4.2 Release tooling** | `tools/sign-release.sh`; `tools/export-image.sh` (manifest and the bill of materials `flint-<version>.bom.tsv`, N8; cuts the `.img.zst` into numbered parts of at most 1.9 GiB with one `part=` line each in the manifest, N9); `tools/windows/Check Flint image.cmd` (checks the signature and each part, names a bad part, joins with `copy /b`, checks the whole, offers to delete the parts); `config/release-signers` (placeholder until O3); `docs/how-to-start-flint.md` from UC §8 with the gap-analysis symptoms, BitLocker and "which PCs can't start Flint" sections; the printed card with the trust and loss text (N7). Read: UC §3, §4, §6, §8 and "Changed after"; HW "PCs that cannot start Flint" | those paths | — (can run any time) | UC-2, UC-3, UC-8; checker tested on Windows 11 with a good, a tampered and an unsigned file, a missing part, a damaged part, and a joined file over 4 GB |
-| **W4.3 Repository go-live** *(after the owner answers O1 and O2)* | Owner makes the key (AR §1, with an agent guiding). Publish the first repository. Switch on `flint-archive-keyring` in the image. Add `flint-vendor-keys` (UP §9.3). | `tools/repo/**`; activation lines go to the wave's integration task | O1, O2 | AR §9's smoke test: an update from the live repository installs; `apt-cache policy` shows the pin |
+| **W4.3 Repository go-live** *(the owner answered O1 and O2; needs the owner to make the key)* | Owner makes the key (AR §1, with an agent guiding). Publish the first repository. Switch on `flint-archive-keyring` in the image. Add `flint-vendor-keys` (UP §9.3). | `tools/repo/**`; activation lines go to the wave's integration task | O1, O2 | AR §9's smoke test: an update from the live repository installs; `apt-cache policy` shows the pin |
 | **W4.9 Integration, wave 4** | Shared files; a `FLINT_DEV=0` release candidate; signed manifest and bill of materials | shared files | W4.1–W4.4 | Smoke test green; release checks |
+| **W4.10 Whole-branch review** *(asked for by the owner; once, last)* | One review of the whole `m2-integration` branch by **GPT-6.3 Astra** (provider codex, model `gpt-6.3-astra`, reasoning effort xhigh), after W4.9's integration and a green smoke test. It looks for bugs, missing or half-built features, security problems, and anything a new Linux user coming from Windows would trip on. Review only: it changes no files. Fixes go back to the owning tasks' packages | its report, `out/wave-reports/flint-w4-10-whole-branch-review.md` | W4.9 green | A report with each finding's file and line, severity, and how to reproduce it |
 
 ### Wave 5: milestone 7 (real hardware), with the owner
 
@@ -568,15 +680,15 @@ Every remaining test ID in the design documents stands on its own:
 ## 7. Order at a glance
 
 ```
-W0.1 ✅  W0.2 ✅
-W0.3 (running) ─────────────────────────────┐
-W0.4  W0.5  W0.6  W0.7   (alongside wave 1) │
-      │           │                         │
-W1.2 W1.3 W1.4 W1.5 W1.6 W1.7 W1.8          │
-                │                           │
-              W1.9                          │
-                │                           │
-              W2.6 ─ W2.1 ─ W2.2 ─┬─ W2.3 ◄─┘
+W0.1 ✅  W0.2 ✅  W0.3 ✅
+W0.7   W0.5 ─────────┐            W0.4   W0.6  (alongside)
+                     │
+W1.3 ✅ W1.4 ✅ W1.6 ✅ W1.8 ✅
+W1.2 (running)  W1.5  W1.7 (after W0.5)  W1.10  W1.11
+                │
+              W1.9
+                │
+              W2.6 ─ W2.1 ─ W2.2 ─┬─ W2.3
                                   ├─ W2.5
                                   └─ W2.4 (after W2.3)
                                        │
@@ -586,7 +698,9 @@ W1.2 W1.3 W1.4 W1.5 W1.6 W1.7 W1.8          │
                                               │
                          W4.1 ─ W4.4   W4.2   W4.3 (owner)
                                    │
-                                 W4.9 ─ W5.1 W5.2 W5.3 W5.4 ─ release
+                                 W4.9 ─ W4.10 Astra review
+                                           │
+                                 W5.1 W5.2 W5.3 W5.4 (with the owner) ─ release
 ```
 
 Two builders at a time keep this moving (§4).
