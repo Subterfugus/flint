@@ -6,6 +6,10 @@
 #  - the everyday pages stay;
 #  - "Switch user" and Files' terminal actions are switched off, and the
 #    "Run In Konsole" entry is gone from Files' right-click menu;
+#  - Info Center ("More System Information" on the About page) shows only
+#    About, System Monitor and Energy; its hardware read-outs are hidden too;
+#  - "Get New..." (KDE Store downloads) is switched off, and Files'
+#    right-click menu has no "Activities" entry;
 #  - About this System says Flint.
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
@@ -30,6 +34,11 @@ hide=(kcm_users kcm_sddm kcm_firewall kcm_lookandfeel kcm_desktoptheme kcm_splas
       kcm_kwintabbox kcm_kwinoptions kcm_activities kcm_krunnersettings kcm_plasmasearch
       kcm_smserver kcm_solid_actions kcm_desktoppaths kcm_netpref kcm_webshortcuts
       kcm_feedback kcm_kgamma kcm_kamera kcm_kwallet5)
+# Info Center's technical read-outs (they also show up in Start-menu search).
+info=(kcm_audio_information kcm_block_devices kcm_cpu kcm_edid kcm_egl
+      kcm_firmware_security kcm_glx kcm_interrupts kcm_kwinsupportinfo kcm_memory
+      kcm_network kcm_opencl kcm_pci kcm_samba kcm_usb kcm_vulkan kcm_wayland
+      kcm_xserver)
 # Pages that must stay (the ease-of-use audit's "keep" list, the ones installed).
 keep=(kcm_networkmanagement kcm_bluetooth kcm_pulseaudio kcm_kscreen kcm_nightlight
       kcm_printer_manager kcm_powerdevilprofilesconfig kcm_screenlocker kcm_notifications
@@ -38,7 +47,7 @@ keep=(kcm_networkmanagement kcm_bluetooth kcm_pulseaudio kcm_kscreen kcm_nightli
       kcm_autostart kcm_updates kcm_baloofile kcm_about-distro)
 
 problems=() hidden=0 kept=0
-for id in "${hide[@]}"; do
+for id in "${hide[@]}" "${info[@]}"; do
     v=$(read_kde kdeglobals "KDE Control Module Restrictions" "$id")
     if ! installed "$id"; then
         echo "absent  $id (not installed; restriction harmless)"
@@ -57,15 +66,19 @@ done
 for id in $(sed -n '/^\[KDE Control Module Restrictions\]/,/^\[/{s/^\(kcm[a-z0-9_-]*\)=false.*/\1/p}' /etc/xdg/kdeglobals); do
     installed "$id" || echo "note: $id is restricted but no such page is installed"
 done
-[ "$hidden" -ge 25 ] || problems+=("only $hidden of ${#hide[@]} pages hidden")
+[ "$hidden" -ge 40 ] || problems+=("only $hidden of $(( ${#hide[@]} + ${#info[@]} )) pages hidden")
 
 # Actions (decisions K1, K7).
 for a in switch_user start_new_session open_terminal open_terminal_here show_terminal_panel; do
     v=$(read_kde kdeglobals "KDE Action Restrictions" "action/$a")
     [ "$v" = false ] && echo "off     action/$a" || problems+=("action/$a is not switched off")
 done
+v=$(read_kde kdeglobals "KDE Action Restrictions" ghns)
+[ "$v" = false ] && echo "off     Get New... (KDE Store)" || problems+=("'Get New...' (KDE Store downloads) is not switched off")
 v=$(read_kde kservicemenurc Show runInKonsole)
 [ "$v" = false ] && echo "off     Files: Run In Konsole" || problems+=("Files still offers 'Run In Konsole'")
+v=$(read_kde kservicemenurc Show kactivitymanagerd_fileitem_linking_plugin)
+[ "$v" = false ] && echo "off     Files: Activities" || problems+=("Files' right-click menu still has 'Activities'")
 
 # Light/dark: only Flint's two looks (K4).
 for k in DefaultLightLookAndFeel:org.flint.light.desktop DefaultDarkLookAndFeel:org.flint.dark.desktop; do
@@ -80,4 +93,4 @@ echo "About this System: $name ($variant)"
 [ "$name" = Flint ] && [[ "$variant" == *"Debian 13"* ]] || problems+=("About this System says '$name ($variant)'")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "$hidden expert pages hidden, $kept everyday pages shown; Switch user and Files' terminal actions off; About says Flint"
+pass "$hidden expert and Info Center pages hidden, $kept everyday pages shown; Switch user, Files' terminal and Activities entries, and KDE Store downloads off; About says Flint"

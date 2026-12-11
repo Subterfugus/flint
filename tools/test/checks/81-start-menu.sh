@@ -4,8 +4,11 @@
 #    is visible, and no visible launcher opens a terminal;
 #  - the renamed apps carry their plain name, in English and German
 #    (Name[de], the languages review's bug), with the old name searchable;
-#  - Element keeps its XWayland start-up option;
-#  - Help and Wi-Fi sign-in page are there.
+#  - their descriptions (Comment=) say no "KDE" where the table rewrites them;
+#  - the drive pop-up's "Download Photos with Gwenview" reads "Import photos";
+#  - Element keeps its XWayland start-up option, and the App Store leaves
+#    out KDE Store add-ons (--backends);
+#  - Help, Wi-Fi sign-in page and Format drive are there.
 # It resolves each launcher the way the desktop does: the first copy found
 # along the session's XDG_DATA_DIRS (Flint's renamed copies come first).
 . "$FLINT_REPO/tools/test/lib/common.sh"
@@ -32,8 +35,8 @@ effective() {   # the .desktop file the desktop uses for an app id
     done
     return 1
 }
-key() {         # key FILE KEY: value in [Desktop Entry]
-    awk -v k="$2" 'BEGIN{n=length(k)+1} /^\[/{m=($0=="[Desktop Entry]")} m && substr($0,1,n)==k"=" {print substr($0,n+1); exit}' "$1"
+key() {         # key FILE KEY [GROUP]: value in [Desktop Entry] (or [GROUP])
+    awk -v k="$2" -v g="[${3:-Desktop Entry}]" 'BEGIN{n=length(k)+1} /^\[/{m=($0==g)} m && substr($0,1,n)==k"=" {print substr($0,n+1); exit}' "$1"
 }
 
 problems=()
@@ -78,16 +81,25 @@ current=""
 while IFS= read -r line; do
     case "$line" in
         '['*']') current=${line#[}; current=${current%]}; continue ;;
-        Name=*|'Name[de]='*) ;;
+        Name=*|'Name[de]='*|Comment=*|'Comment[de]='*) ;;
         *) continue ;;
     esac
-    [ -f "/usr/share/applications/$current" ] || continue
-    f=$(effective "$current")
+    case "$current" in
+        solid:*)    # a drive pop-up action: Flint's copy must be the one used
+            a=${current#solid:}
+            [ -f "/usr/share/solid/actions/$a" ] || continue
+            f=/usr/share/flint/xdg/solid/actions/$a
+            [ -f "$f" ] || { problems+=("drive action $a has no Flint copy"); continue; }
+            grp=$(key "$f" Actions); grp="Desktop Action ${grp%%;*}" ;;
+        *)
+            [ -f "/usr/share/applications/$current" ] || continue
+            f=$(effective "$current"); grp="Desktop Entry" ;;
+    esac
     want=${line#*=}; k=${line%%=*}
-    got=$(key "$f" "$k")
+    got=$(key "$f" "$k" "$grp")
     if [ "$got" = "$want" ]; then
         echo "ok    $current $k=$got"
-        [ "$k" = Name ] && renamed=$((renamed + 1))
+        [ "$k" = Name ] && [ "$grp" = "Desktop Entry" ] && renamed=$((renamed + 1))
     else
         problems+=("$current: $k is '$got', not '$want'")
     fi
@@ -101,14 +113,28 @@ if [ -f /usr/share/applications/org.kde.dolphin.desktop ]; then
 fi
 [ "$renamed" -ge 10 ] || problems+=("only $renamed apps carry their plain name")
 
-# ---- 4. Element's start-up option ----------------------------------------------
+# Every drive pop-up action the desktop shows, under the name it uses.
+for a in /usr/share/solid/actions/*.desktop; do
+    [ -f "$a" ] || continue
+    f=/usr/share/flint/xdg/solid/actions/${a##*/}; [ -f "$f" ] || f=$a
+    n=$(key "$f" Actions); n=$(key "$f" Name "Desktop Action ${n%%;*}")
+    echo "drive   ${a##*/}: $n"
+    case "$n" in *Gwenview*|*KDE*) problems+=("the drive pop-up offers '$n'") ;; esac
+done
+
+# ---- 4. Start-up options -------------------------------------------------------
 if [ -f /usr/share/applications/element-desktop.desktop ]; then
     f=$(effective element-desktop.desktop)
     grep -q '^Exec=.* --ozone-platform=x11' "$f" || problems+=("Element's launcher lost --ozone-platform=x11 ($f)")
 fi
+if [ -f /usr/share/applications/org.kde.discover.desktop ]; then
+    f=$(effective org.kde.discover.desktop)
+    grep -q '^Exec=.* --backends packagekit-backend,flatpak-backend' "$f" \
+        || problems+=("the App Store's launcher still shows KDE Store add-ons ($f)")
+fi
 
 # ---- 5. Flint's own entries ------------------------------------------------------
-for id in flint-help.desktop flint-wifi-signin.desktop; do
+for id in flint-help.desktop flint-wifi-signin.desktop flint-format-drive.desktop; do
     f=$(effective "$id") || { problems+=("$id is missing"); continue; }
     [ "$(key "$f" NoDisplay)" = true ] && problems+=("$id is hidden")
     echo "ok    $id: $(key "$f" Name) -> $(key "$f" Exec)"
@@ -117,6 +143,8 @@ f=$(effective flint-wifi-signin.desktop) && [ "$(key "$f" Exec)" = "kde-open htt
     || problems+=("Wi-Fi sign-in page doesn't open http://network-test.debian.org/nm")
 f=$(effective flint-help.desktop) && help=$(key "$f" Exec) && [ -f "${help#kde-open }" ] \
     || problems+=("Help's page ${help#kde-open } is missing")
+f=$(effective flint-format-drive.desktop) && [ -x "$(key "$f" Exec)" ] \
+    || problems+=("Format drive's launcher doesn't start /usr/lib/flint/format-drive")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "$visible launchers visible, no terminal or hidden tool among them; $renamed plain names (with German); Element via XWayland; Help and Wi-Fi sign-in page present"
+pass "$visible launchers visible, no terminal or hidden tool among them; $renamed plain names (with German); drive pop-up says Import photos; Element via XWayland; App Store without KDE Store; Help, Wi-Fi sign-in and Format drive present"

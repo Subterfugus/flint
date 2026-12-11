@@ -3,6 +3,9 @@
 #  - the Start menu's buttons are Lock, Sleep, Restart and Shut Down (in the
 #    user's own Start menu and as the default of Flint's copy of it);
 #  - no "Public" or "Templates" folder, and xdg-user-dirs won't make them;
+#  - the lock screen offers only the password: its fingerprint and smartcard
+#    sign-in services give up at once, without a word to the user (else the
+#    lock screen shows "or scan your finger" and "or use your smartcard");
 #  - on a development image, the "Development build" notice was shown at
 #    login (and never on a normal image).
 . "$FLINT_REPO/tools/test/lib/common.sh"
@@ -50,6 +53,40 @@ for d in Public Templates; do
     [ -e "$home/$d" ] && problems+=("$home/$d exists")
 done
 
+# ---- Lock screen: password only ---------------------------------------------------
+# The lock screen runs the PAM services kde-fingerprint and kde-smartcard next
+# to the password. It shows their hint unless the service fails with "module
+# unknown" or "authentication information unavailable" before saying anything.
+lock=$(python3 - "$FLINT_USER" <<'PY'
+import ctypes, sys
+pam = ctypes.CDLL("libpam.so.0")
+pam.pam_strerror.restype = ctypes.c_char_p
+CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+class Conv(ctypes.Structure):
+    _fields_ = [("conv", CB), ("appdata", ctypes.c_void_p)]
+class Msg(ctypes.Structure):
+    _fields_ = [("style", ctypes.c_int), ("msg", ctypes.c_char_p)]
+said = []
+def talk(n, msgs, resp, data):
+    arr = ctypes.cast(msgs, ctypes.POINTER(ctypes.POINTER(Msg)))
+    said.extend((arr[i].contents.msg or b"").decode(errors="replace") for i in range(n))
+    return 19  # PAM_CONV_ERR: nobody answers
+conv = Conv(CB(talk), None)
+for service in ("kde-fingerprint", "kde-smartcard"):
+    said.clear()
+    h = ctypes.c_void_p()
+    pam.pam_start(service.encode(), sys.argv[1].encode(), ctypes.byref(conv), ctypes.byref(h))
+    rc = pam.pam_authenticate(h, 0)
+    ok = rc in (9, 28) and not said  # PAM_AUTHINFO_UNAVAIL, PAM_MODULE_UNKNOWN
+    print(service, "off" if ok else "ON", rc, pam.pam_strerror(h, rc).decode(), "|", "; ".join(said) or "silent")
+    pam.pam_end(h, rc)
+PY
+)
+echo "$lock"
+for service in kde-fingerprint kde-smartcard; do
+    grep -q "^$service off " <<< "$lock" || problems+=("the lock screen still offers $service sign-in")
+done
+
 # ---- Development build notice -----------------------------------------------------
 if grep -qx 'FLINT_DEV=1' /etc/flint/build-info 2>/dev/null; then
     shown=$(journalctl -b -t flint-dev-notice --no-pager -o cat 2>/dev/null)
@@ -63,4 +100,4 @@ else
 fi
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "Start menu: Lock, Sleep, Restart, Shut Down; no Public or Templates folder; $dev"
+pass "Start menu: Lock, Sleep, Restart, Shut Down; no Public or Templates folder; lock screen asks only for the password; $dev"

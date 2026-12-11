@@ -19,7 +19,7 @@ owner=$(dpkg-query -S "$LIST" 2>/dev/null | cut -d: -f1)
 # The Windows-program explainer's launcher comes from flint-desktop (W1.4).
 # Until that is merged, its lines can't resolve; they are reported, not failed.
 # W1.9: set this to yes once flint-desktop ships the launcher.
-EXPLAINER_REQUIRED=no
+EXPLAINER_REQUIRED=yes
 EXPLAINER=flint-windows-program.desktop
 
 shell=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n 1)

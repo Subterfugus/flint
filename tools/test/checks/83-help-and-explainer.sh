@@ -7,8 +7,10 @@
 #  - a Windows program (.exe) has Flint's "Windows program" file type, and
 #    opening one the way a double-click does shows the explainer;
 #  - the explainer's App Store search words drop installer noise;
-#  - Format drive... is in Files' menu and the tray, and refuses Flint's own
-#    stick (and offers a USB stick attached with --disk FILE:usb).
+#  - Format drive... is in Files' menu, the tray and the Start menu, and
+#    refuses Flint's own stick; with a USB stick attached (--disk FILE:usb)
+#    it offers it and really formats it, exFAT and then FAT32, while it is
+#    open in Files, with the user's own permissions and no password box.
 # smoke-timeout: 180
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
@@ -128,17 +130,45 @@ EOF
 # ---- Format drive... ------------------------------------------------------------
 [ -f /usr/share/kio/servicemenus/flint-format-drive.desktop ] || problems+=("Files has no Format drive... entry")
 [ -f /usr/share/solid/actions/flint-format-drive.desktop ] || problems+=("the tray has no Format drive... entry")
+[ -f /usr/share/applications/flint-format-drive.desktop ] || problems+=("the Start menu has no Format drive entry")
 list=$(/usr/lib/flint/format-drive --list 2>&1); echo "$list"
 own=$(findmnt -n -o SOURCE / | sed 's/\[.*//')
 own_disk=$(lsblk -s -n -r -o NAME,TYPE "$own" | awk '$2=="disk"{print $1}' | head -n 1)
 echo "Flint's own disk: $own_disk"
 grep -E "^/dev/$own_disk\b.*offered" <<< "$list" && problems+=("Format offers Flint's own stick")
 /usr/lib/flint/format-drive --check "/home/$FLINT_USER" && problems+=("Format would format the home folder's drive")
+formatted=""
 if [[ " $FLINT_EXTRA_DISKS " == *" usb "* ]]; then
-    grep -q -E '^/dev/sd[a-z]+\s+usb\s.*offered$' <<< "$list" || problems+=("an extra USB disk is attached but Format doesn't offer it")
+    usb=$(awk -F'\t' '$2 == "usb" && $6 == "offered" {print $1; exit}' <<< "$list")
+    if [ -z "$usb" ]; then
+        problems+=("an extra USB disk is attached but Format doesn't offer it")
+    else
+        # Run the way the user's own apps run (a unit of their session's
+        # service manager), so the permissions system sees the logged-in user.
+        in_session() { as_user systemd-run --user --wait --pipe --quiet -p RuntimeMaxSec=300 "$@"; }
+        part=$(lsblk -n -r -o PATH,TYPE "$usb" | awk '$2 == "part" {print $1; exit}')
+        if [ -n "$part" ] && [ -n "$(lsblk -n -o FSTYPE "$part")" ] && [ -z "$(lsblk -n -o MOUNTPOINT "$part")" ]; then
+            in_session udisksctl mount --no-user-interaction -b "$part" || echo "note: couldn't open $part first"
+        fi
+        for row in "exfat|FLINT EXFAT|" "vfat|FLINTFAT32|FAT32"; do
+            IFS='|' read -r fs name version <<< "$row"
+            in_session /usr/lib/flint/format-drive --format-now "$usb" "$fs" "$name" \
+                || { problems+=("Format drive couldn't format $usb as $fs without a password"); continue; }
+            udevadm settle
+            p1=$(lsblk -n -r -o PATH,TYPE "$usb" | awk '$2 == "part" {print $1; exit}')
+            got="$(blkid -p -o value -s TYPE "$p1" 2>/dev/null)|$(blkid -p -o value -s LABEL "$p1" 2>/dev/null)"
+            [ -n "$version" ] && got="$got|$(blkid -p -o value -s VERSION "$p1" 2>/dev/null)"
+            want="$fs|$name"; [ -n "$version" ] && want="$want|$version"
+            echo "$usb after formatting as $fs: ${got} ($(lsblk -n -o MOUNTPOINT "$p1" | head -n 1))"
+            [ "$got" = "$want" ] && formatted="$formatted ${version:-exFAT}" \
+                || problems+=("formatted as $fs, the USB stick reads '$got', not '$want'")
+        done
+        mounted=$(lsblk -n -o MOUNTPOINT "$p1" 2>/dev/null | head -n 1)
+        [ -n "$mounted" ] && in_session udisksctl unmount --no-user-interaction -b "$p1" >/dev/null 2>&1
+    fi
 fi
 other=$(awk -F'\t' '$6 == "offered" && $2 != "usb" && $2 != "sdio"' <<< "$list")
 [ -z "$other" ] || problems+=("Format offers a drive that isn't USB or SD: $other")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "Help has its 15 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick"
+pass "Help has its 15 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick${formatted:+; a USB stick formatted as$formatted without a password}"

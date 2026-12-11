@@ -22,6 +22,10 @@
 #  For tests:  format-drive --list         the drives it would offer
 #              format-drive --check PATH   which drive PATH is on, and
 #                                          whether it may be formatted
+#              format-drive --format-now DEVICE exfat|vfat NAME
+#                  formats an offered drive without asking (same udisks
+#                  calls and permissions as the boxes; nothing is shown,
+#                  and it fails rather than ask for a password)
 # =============================================================================
 import os
 import subprocess
@@ -90,6 +94,13 @@ class UDisks:
         self.bus = dbus.SystemBus()
         manager = self.bus.get_object(UD, UD_PATH)
         self.objects = dbus.Interface(manager, "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
+        self.quiet = False  # True: fail rather than ask for a password
+
+    def opts(self, **more):
+        """udisks call options (with quiet, polkit may not show a prompt)."""
+        if self.quiet:
+            more["auth.no_user_interaction"] = True
+        return dbus.Dictionary(more, signature="sv")
 
     def iface(self, path, name):
         return dbus.Interface(self.bus.get_object(UD, path), name)
@@ -188,28 +199,28 @@ class UDisks:
             clear = str(self.objects[path].get(UD + ".Encrypted", {}).get("CleartextDevice", "/"))
             if clear != "/" and clear in self.objects:
                 if FS in self.objects[clear] and self.objects[clear][FS]["MountPoints"]:
-                    self.iface(clear, FS).Unmount({}, timeout=60)
-                self.iface(path, UD + ".Encrypted").Lock({}, timeout=60)
+                    self.iface(clear, FS).Unmount(self.opts(), timeout=60)
+                self.iface(path, UD + ".Encrypted").Lock(self.opts(), timeout=60)
         for path in mine:
             if FS in self.objects[path] and self.objects[path][FS]["MountPoints"]:
-                self.iface(path, FS).Unmount({}, timeout=60)
+                self.iface(path, FS).Unmount(self.opts(), timeout=60)
 
     def format(self, info, fstype, label):
         disk = info["disk"]
         self.close_all(info)
         # A new, empty partition table (the kind every PC, Mac, camera and TV
         # reads).
-        self.iface(disk, BLOCK).Format("dos", {}, timeout=LONG)
+        self.iface(disk, BLOCK).Format("dos", self.opts(), timeout=LONG)
         # mkfs.fat chooses FAT32 by itself for anything over about 512 MB
         # (every USB drive and SD card sold today); asking for it with udisks'
         # "mkfs-args" option would need a permission flint-hostguard refuses.
         ptype = "0x07" if fstype == "exfat" else "0x0c"
-        options = {"label": label}
         part = self.iface(disk, TABLE).CreatePartitionAndFormat(
-            dbus.UInt64(1024 * 1024), dbus.UInt64(0), ptype, "", {}, fstype, options, timeout=LONG)
+            dbus.UInt64(1024 * 1024), dbus.UInt64(0), ptype, "", self.opts(), fstype,
+            self.opts(label=label), timeout=LONG)
         # Open it again, so it is right back in Files.
         try:
-            return text(self.iface(part, FS).Mount({}, timeout=60))
+            return text(self.iface(part, FS).Mount(self.opts(), timeout=60))
         except dbus.DBusException:
             return ""
 
@@ -277,6 +288,19 @@ def main(argv):
             return 1
         print(f"{argv[1]}: {d['device']} {'may be formatted' if d['ok'] else 'refused: ' + d['why']}")
         return 0 if d["ok"] else 1
+    if argv[:1] == ["--format-now"] and len(argv) == 4 and argv[2] in ("exfat", "vfat"):
+        d = ud.drive_of(argv[1])
+        if not d or not d["ok"]:
+            print(f"{argv[1]}: refused: {d['why'] if d else 'not on any drive udisks knows'}")
+            return 1
+        ud.quiet = True
+        try:
+            where = ud.format(d, argv[2], argv[3])
+        except dbus.DBusException as e:
+            print(f"format-drive: {e.get_dbus_name()}: {e.get_dbus_message()}", file=sys.stderr)
+            return 1
+        print(f"{d['device']}: formatted {argv[2]} “{argv[3]}”, opened at {where or '(not opened)'}")
+        return 0
 
     # Which drive?
     if argv:
