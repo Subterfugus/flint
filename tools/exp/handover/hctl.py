@@ -45,6 +45,11 @@ def main(argv):
         t0 = time.monotonic()
         for attempt in range(1, 7):
             time.sleep(wait)
+            shots = os.environ.get("SHOTS", "/mnt/c/Users/Owner/flint/out/screenshots/exp-handover")
+            try:
+                vmctl.main([name, "screenshot", f"{shots}/unlock-{name}-attempt{attempt}.png"])
+            except Exception:
+                pass
             with vmctl.QMP(name) as q:
                 vmctl.type_text(q, pw)
                 vmctl.press(q, "ret")

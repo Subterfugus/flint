@@ -10,6 +10,7 @@ pw=$(python3 /usr/local/lib/hx/keyring.py read 2>/dev/null | tr '\0' '\n' | tail
 src=keyring; [ -n "$pw" ] || { pw=$(cat /usr/local/lib/hx/pw); src=file; }
 echo "$(date +%T.%N) $mode resil=$resil dev=$DEV pw-from=$src" >> /run/hx/reenc.log
 t0=$(date +%s.%N)
+if [ "$mode" = start ]; then mkdir -p /var/lib/hx; cryptsetup luksDump --dump-json-metadata "$DEV" | python3 -c 'import json,sys; print([d["salt"] for d in json.load(sys.stdin)["digests"].values() if "0" in d["segments"]][0])' > /var/lib/hx/vk_digest; sync; fi
 if [ "$mode" = start ]; then
     printf '%s' "$pw" | cryptsetup reencrypt --key-file - --resilience "$resil" --use-random \
         --progress-json --progress-frequency 1 $FLINT_PBKDF_ARGS "$@" "$DEV" >> /run/hx/reenc.log 2>&1

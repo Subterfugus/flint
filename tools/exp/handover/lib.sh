@@ -31,5 +31,5 @@ vm_gone() {  # wait until QEMU for NAME has exited (max $2 s)
 vm_kill() { "$HCTL" "$1" quit >/dev/null 2>&1; vm_gone "$1" 20; }
 overlay() { rm -f "$2"; qemu-img create -q -f qcow2 -b "$1" -F "$(qemu-img info -U --output=json "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" "$2"; }
 progress() {  # last progress-json percentage from the guest's reenc log
-    grun "$1" 20 'tac /run/hx/reenc.log 2>/dev/null | grep -m1 -o "\"device_bytes\":\"[0-9]*\",\"device_size\":\"[0-9]*\"" | tr -dc "0-9,\n" | awk -F, "{printf \"%.1f\n\", 100*\$1/\$2}"' 2>/dev/null
+    grun "$1" 20 "bash /usr/local/lib/hx/progress.sh" 2>/dev/null
 }
