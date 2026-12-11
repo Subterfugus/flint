@@ -1,0 +1,41 @@
+# W0.8 cut matrix, round 2: what round 1 had not reached when it was stopped, plus its one invalid row
+at:S-16M..S#1
+at:0..32768#7
+# first hotzone (writes into the free gap [S-32M,S-16M))
+at:S-32M..S-16M#1
+at:S-32M..S-16M#64
+at:S-32M..S-16M#128
+at:S-32M..S-16M#1 tear
+at:S-32M..S-16M#64 tear
+at:S-32M..S-16M#128 tear
+# middle of the data pass
+at:32M..S-32M#5800
+at:32M..S-32M#5888
+at:32M..S-32M#5950
+at:32M..S-32M#5801 tear
+at:32M..S-32M#5889 tear
+at:32M..S-32M#5951 tear
+# last hotzone (the moved first 16 MiB, written to [16M,32M))
+at:16M..32M#1
+at:16M..32M#64
+at:16M..32M#128
+at:16M..32M#2 tear
+at:16M..32M#100 tear
+# final phase: metadata after the last hotzone, wipe of the moved copy, wipe of the reencrypt keyslot, final header
+at:0..32768#1124
+at:0..32768#1127
+at:S-16M..S#129
+at:S-16M..S#200
+at:S-16M..S#256
+at:S-16M..S#150 tear
+at:32768..16M#129
+at:32768..16M#168
+at:0..32768#1130
+at:0..32768#1133
+at:0..32768#1135
+at:0..32768#1131 tear
+at:0..32768#1134 tear
+# just after the command returned
+after
+after
+after
