@@ -102,7 +102,23 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
    from the partition name, so renaming partition 4 to "Flint" (§11.1) gives
    "…for disk Flint (luks-…):", not "…for disk Flint:".
 
-(Caps Lock, Num Lock and dead keys: see Q1b below.)
+### Q1b. Caps Lock, Num Lock, number pad, dead keys (`t-keys.sh`, uefi)
+- **Caps Lock indicator: CONFIRMED.** Pressing Caps Lock shows the amber
+  Caps Lock arrow next to the layout code (`keys-uefi-capslock-on-typed.png`).
+- **Num Lock is off at the prompt: CONFIRMED.** Typing `Flint-us` + keypad 1
+  with Num Lock untouched delivered `Flint-us`. The keypad digit is
+  **silently dropped**, with no character and no text-view switch
+  (`keys-uefi-numpad-numlock-untouched.png`). After pressing Num Lock the
+  same keys delivered `Flint-us1` and unlocked. So §5's "no number pad" rule
+  is right; a user who types digits on the keypad gets "That didn't work"
+  with no clue. Add to `HINT_WRONG`: "…Check Caps Lock, and use the number
+  keys above the letters."
+- **Dead keys work: the design's assumption is wrong in the safe direction.**
+  On `fr`, dead `^` then `e` delivered `ê` (UTF-8 `303 252`). Because the
+  prompt uses the VT keymap, kernel dead-key composition applies. §5.1 may
+  keep the "one key (+Shift/AltGr) only" rule as a conservative choice (a
+  future Plymouth that switches to evdev would compose differently). It is no
+  longer a hard limit, so its rationale text should change.
 
 ### Verdict Q1
 **FAILED as written; working alternative proven.** Changes needed:
@@ -128,3 +144,66 @@ loads a console keymap for the text fallback (password-and-unlock.md §3, §4.3)
   the right map, but only if `/etc/default/keyboard` holds the start-up
   layout. Keep `/etc/default/keyboard` equal to `/etc/flint/boot-keyboard`
   (`boot-keyboard set`/`commit` write both), so both mechanisms agree.
+
+---
+
+## Q3. One-shot boot entries in GRUB (`t-grub.sh MODE`)
+
+**Setup.** The test disk has `GRUB_DEFAULT=saved`, `saved_entry=flint-setup`
+(the factory-key entry), and a separate ext4 `/boot` holding `grub/grubenv`.
+Debian's ESP stub `grub.cfg` (`search.fs_uuid <boot> root; set
+prefix=($root)'/grub'; configfile …`) loads the real `grub.cfg` from that ext4.
+Two additions:
+- `/etc/grub.d/01_flint_exp_count` is the boot counter from
+  `updates-and-recovery.md` §7.3 under another variable name. It uses
+  `load_env`, then 1→2→3 saturating, then `save_env` on every boot.
+- `exp-smbios` runs `smbios --type 1 --get-uuid 8 --set flint_smb` and puts
+  the value and the command's return status on the kernel command line.
+
+QEMU runs with `-uuid 4c4c4544-0042-3510-8051-b4c04f565431`, so the expected
+SMBIOS UUID is known.
+
+Steps (each step's flags and `grub-editenv list` are read from the booted
+system):
+0. Start, clear the counter.
+1. `grub-reboot exp-smbios`, then reboot.
+2. Plain reboot: the one-shot must not repeat.
+3. `grub-reboot exp-kbd-us`, reboot, and at that entry's password prompt
+   **cut the power** (QMP `quit`).
+4. Start again.
+
+| step | uefi-sb (shim + signed GRUB, Secure Boot on) | uefi (same signed binaries, SB off) | bios (i386-pc core) |
+|---|---|---|---|
+| 0 start | `flint-setup`, `saved_entry=flint-setup`, grubenv 1024 B | same | same |
+| 1 one-shot | booted `exp-smbios`; `flint.smbios=4c4c4544-0042-3510-8051-b4c04f565431 flint.smbiosrc=ok`; `next_entry=` (cleared); count=1 | same | same |
+| 2 plain reboot | back to `flint-setup`; count=2; `saved_entry` intact | same | same |
+| 3–4 power cut at the one-shot's prompt | back to `flint-setup`; `next_entry=`; count=3 (saturated) | back to `flint-setup`; `next_entry=`; count=3 (saturated) | same as uefi |
+
+Other checks (all modes):
+- `grep -c "insmod luks\|cryptomount" /boot/grub/grub.cfg` printed `0`.
+  GRUB never touches the LUKS container, so it does not need to understand
+  argon2id (see also Q6).
+- `mokutil --sb-state` printed `SecureBoot enabled` in uefi-sb.
+- grubenv stayed exactly 1024 bytes. GRUB refuses `save_env` if the file
+  changes size or is on btrfs, LVM, RAID or LUKS; on ext4 `/boot` it works.
+
+Screenshots: `grub-{uefi,uefi-sb,bios}-3-oneshot-prompt.png`.
+
+**Why a failed or power-cut one-shot cannot stick.** Debian's `00_header`
+runs `set next_entry=; save_env next_entry` *before* it boots the one-shot
+entry. So the one-shot is spent the moment GRUB starts it, whatever happens
+next. Step 3–4 shows this for a power cut. Q2/Q4 show it for a boot that
+fails at the password (`flint-proof` failed and came back into
+`flint-setup`).
+
+### Verdict Q3
+**CONFIRMED** in all three modes:
+- `grub-reboot` and `save_env` work in signed GRUB on ext4 `/boot`.
+- The one-shot is used exactly once, including after a power cut and after a
+  failed boot.
+- Signed GRUB 2.12 has `smbios`, `load_env`, `save_env` and `search`, and
+  needs nothing LUKS-related.
+
+No design change needed. One note for the designs that use `smbios`
+(`hardware-and-testing.md` HW-T3): the return value is usable (`if smbios
+…; then`), so they can detect a firmware without SMBIOS.

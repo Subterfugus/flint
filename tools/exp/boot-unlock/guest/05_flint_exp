@@ -37,6 +37,13 @@ for L in de fr; do
         entry exp-A-txt-$L initrd-A-$L.img "$BASE $DEF plymouth.enable=0"
     fi
 done
+# PW-K1 "us chosen with Russian as language" (prep-ru.sh): /etc/default/keyboard = us,ru.
+if [ -f /boot/initrd-R-mod.img ]; then
+    entry exp-R-mod     initrd-R-mod.img "$BASE flint.kbd=us $DEF"
+    entry exp-R-mod-txt initrd-R-mod.img "$BASE flint.kbd=us $DEF plymouth.enable=0"
+    entry exp-R-A       initrd-R-A.img   "$BASE $DEF"
+    entry exp-R-A-txt   initrd-R-A.img   "$BASE $DEF plymouth.enable=0"
+fi
 # Signed GRUB: does it have smbios? (HW-T3). The value goes onto the command line.
 entry exp-smbios "$I" "$BASE rd.luks.key=$U=/etc/flint/factory.key flint.setup=factory flint.smbios=\${flint_smb} flint.smbiosrc=\${flint_smbrc} $DEF" \
 "	set flint_smb=none
@@ -48,3 +55,5 @@ entry exp-badkey "$I" "$BASE rd.luks.key=$U=/etc/flint/boot-hints $DEF"
 entry flint-check "$I" "$T3 flint.proof=change flint.hint=changed $DEF"
 # Plymouth debug log (which input path it uses), de layout.
 entry exp-dbg-de "$I" "$BASE flint.kbd=de $DEF plymouth.debug=file:/run/plymouth-debug.log"
+# Proof entry with tries=4 (W0.2: tries=3 gives only 2 typed attempts).
+entry exp-proof-t4 "$I" "$(printf %s "$BASE" | sed 's/tries=0/tries=4/') flint.proof=handover $DEF"
