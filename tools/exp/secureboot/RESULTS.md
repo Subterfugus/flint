@@ -66,4 +66,26 @@ changeover touches only the shim**; GRUB and kernel updates are unaffected.
 
 ## 2. Firmware trust variants
 
-(filled in below as each verdict comes in)
+Each variable store is built by `make-vars.py` from Debian's blank
+`OVMF_VARS_4M.fd`: a throwaway test PK, Microsoft KEK CA 2011 and KEK 2K CA
+2023, then db as listed ("Windows" = the CA that signs Windows' own boot
+loader, "3rd party" = the CA that signs shim). `run-variant.sh` starts the
+image with that store (fresh copy each run), screenshots every 2 s for 40 s,
+waits for the test agent, reads Secure Boot state and the certificates the
+kernel loaded, and diffs the store before and after.
+
+| Variant | db | Result | Time to agent | In the guest |
+|---|---|---|---|---|
+| `both` | Windows PCA 2011, 3rd party 2011, Windows UEFI CA 2023, 3rd party 2023 | **Starts** | 44 s | `SecureBoot enabled`; lockdown on; kernel loaded all four db certs |
+| `2011only` | Windows PCA 2011, 3rd party 2011 | **Starts** | 44 s | `SecureBoot enabled` |
+| `2023only` | Windows UEFI CA 2023, 3rd party 2023 (a new PC with the 2011 CA left out) | **Starts** | 43 s | `SecureBoot enabled`; kernel loaded only the two 2023 certs + Debian Secure Boot CA |
+| `sboff` | as `both`, `SecureBootEnable` off | **Starts** | 44 s | `SecureBoot disabled` |
+
+Nothing appears on screen in the four starting cases apart from OVMF's two
+"BdsDxe: loading/starting Boot0001" lines and the normal Flint start
+(`raw/both-t02.png`, `raw/both-desktop.png`).
+
+**Verdict (first four):** CONFIRMED. Flint's current stick starts on a PC that
+trusts 2011 and 2023, only 2011, only 2023, and with Secure Boot off. The
+2023-only case passes because the shim really carries the 2023 signature;
+the negative control in §3 shows the firmware does refuse a shim without it.

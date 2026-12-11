@@ -3,7 +3,7 @@
 # IMAGE: the Flint image under test; only ever read (qcow2 overlays on top).
 FLINT=${FLINT:-$HOME/flint-w07}
 EXP=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-IMAGE=${IMAGE:-$(ls -t "$FLINT"/out/flint-*.img 2>/dev/null | head -n1)}
+IMAGE=${IMAGE:-$(ls -t "$FLINT"/out/flint-*.img 2>/dev/null | head -n1 || true)}
 WORK=$FLINT/out/exp-sb                 # vars files, overlays, dumps (deleted at the end)
 SHOTS=${SHOTS:-/mnt/c/Users/Owner/flint/out/screenshots/W0.7}
 VMCTL="python3 $FLINT/tools/vm-ctl.py"
