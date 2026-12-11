@@ -183,3 +183,20 @@ exists), or a Plymouth patch that retries the graphical splash on a later
 DRM change event. The prompt itself works (the text prompt took the password
 in `bios-P-008`), so decision D9 (nothing essential depends on the theme)
 holds.
+
+## 4. Wallpaper page, and the final smoke test
+
+The Settings Wallpaper page listed only Nuvole. `/usr/share/wallpapers/Flint/`
+held `contents/images/*` but no `metadata.json`, and Plasma 6 skips a
+wallpaper package without one. With a `metadata.json`
+(`KPlugin.Id`/`Name` "Flint") the page lists Flint first, ahead of Nuvole:
+`out/screenshots/W1.8/settings-wallpaper-page.png`. That file sits in W1.5's
+part of flint-theme, so it is NOT committed here; it is proposed in the
+W1.8 report.
+
+The final image (`flint-DEV-20261211-160945`) is m2-integration at `5dd3e9c` plus the
+two proposed files (the SDDM `After=plymouth-quit.service` drop-in and this
+`metadata.json`). Smoke test `out/test/20261211-164630` with 5 test disks:
+OVERALL PASSED in uefi-sb, uefi and bios. Check 31 (boot-splash indicator)
+and check 33 (splash to desktop) passed in all three modes. Without the drop-in, check
+33 fails on its first assertion, because `sddm.service` lacks the ordering.
