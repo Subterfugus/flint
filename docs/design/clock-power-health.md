@@ -9,6 +9,36 @@
 > **Labels used below:** *verified* means checked in upstream source, Debian
 > package contents or the built rootfs, with the source named. *Needs a test*
 > means unconfirmed, followed by the exact test.
+>
+> **Reconciled 2026-12-11.** Where this document and `docs/decisions.md`
+> differ, `decisions.md` wins; the edits below are already applied in the text.
+> This document **owns**: the clock and RTC policy, the travel hint, sleep
+> settings, the pull-loss statements and flush settings, stick health
+> (scrub, error watch, space reserve) and the **single notifier
+> `flint-health`**, fewer-writes settings, low-RAM handling, and the extra
+> `flint-unplugd` triggers. Package: **`flint-system`** (new), except where
+> noted. Changes made in reconciliation:
+>
+> 1. **One notifier** (decisions G5): `flint-health` also shows the update
+>    notices U-1…U-15 (`updates-and-recovery.md` §10.2) and Back up Flint's
+>    stale, failed and error notices (`backup.md` §14). `flint-backup-notify`
+>    is folded in.
+> 2. **Header copy** (§5, decision 6): the mechanism is specified in
+>    `backup.md` §14.1, which owns it; §5 keeps the reasoning.
+> 3. **Already built elsewhere, not duplicated here:** the journal cap
+>    (50 MB / 2 weeks) is shipped by `flint-privacy`; `noresume nohibernate`
+>    and the `systemd-hibernate-clear` mask by `flint-hostguard`;
+>    `systemd-timesyncd` by `flint-privacy`. `flint-system` ships the rest of
+>    §1–§8. Brave's `DiskCacheDir` policy goes into `flint-apps`' Brave policy
+>    files.
+> 4. **Time zone** (§1.4): asked on the "About you" screen during securing,
+>    pre-selected from the country chosen on screen 2 (decisions B2, B3).
+> 5. **Pull-to-shutdown** (§8): the daemon is built (`packages/flint-unplugd`,
+>    binary `/usr/sbin/flint-unplugd`, trigger A). Triggers B (disk gone
+>    after resume) and C (kernel gave up for 10 s) are new work.
+> 6. Long jobs inhibit idle only, never the lid (decisions G3), in every
+>    design.
+> 7. Test IDs `T-xn` are now `CK-xn`.
 
 ---
 
@@ -187,7 +217,7 @@ asking anyone online, from the PC's own clock:
 the PC kind (see §4.5 for how a PC kind is identified without serial numbers)
 and never asks again for it.
 
-**Needs a test:** T-C1 to T-C4 in §10.
+**Needs a test:** CK-C1 to CK-C4 in §10.
 
 ---
 
@@ -244,7 +274,7 @@ and never asks again for it.
   connected. In a VM, PowerDevil turns off idle and lid sleep (KDE bug 473835),
   which keeps QEMU tests stable. **So Flint ships no `powerdevilrc`.**
 - Lock on wake: kscreenlocker's `LockOnResume` defaults to true. **Needs a
-  test** (T-S2).
+  test** (CK-S2).
 
 ### 2.2 Configuration
 
@@ -314,7 +344,7 @@ Wording shown in the job's window:
 ### 3.2 Settings
 
 Keep the mount options `noatime,compress=zstd:1,commit=10`. Do not add
-`flushoncommit` (it stalls on slow sticks; tested as an alternative in T-P1).
+`flushoncommit` (it stalls on slow sticks; tested as an alternative in CK-P1).
 
 `/etc/sysctl.d/60-flint-writeback.conf`:
 
@@ -454,6 +484,9 @@ proves nothing about which exact PCs were used.
 
 ## 5. LUKS header copy (L3)
 
+**Reconciled:** decided as below (decisions C9); the owning specification is
+`backup.md` §14.1.
+
 **Facts.** A LUKS2 header keeps two copies of its binary header and JSON
 metadata. The keyslot area, which holds the encrypted volume key, exists once
 (cryptsetup LUKS2 on-disk format). On worn flash, losing that area means the
@@ -543,7 +576,7 @@ vm.page-cluster = 0
 
 **`commit=10` stays.** Each commit rewrites the superblock and tree roots (twice,
 DUP), so a shorter interval writes more when idle. **Measured, not guessed:**
-T-W1 compares `commit=10` and `commit=30`. If idle writes exceed 50 MB per hour
+CK-W1 compares `commit=10` and `commit=30`. If idle writes exceed 50 MB per hour
 with `commit=10`, switch to `commit=15` and change the 30-second claim to 40.
 
 ---
@@ -557,7 +590,7 @@ the upstream defaults: `/usr/lib/systemd/oomd.conf.d/10-oomd-defaults.conf`,
 list, 257.13-1~deb13u1). Plasma 6 starts each app in its own `app-*.scope`, so
 oomd closes the app under memory pressure (usually Brave) instead of letting
 the PC freeze while it re-reads programs from the stick. **Needs a test**
-(T-M1): the killed cgroup is the browser, never `plasmashell` or `kwin`.
+(CK-M1): the killed cgroup is the browser, never `plasmashell` or `kwin`.
 
 Notice, once per kind of PC, when `MemTotal` < 3.5 GiB (a "4 GB" PC reports
 about 3.7):
@@ -665,7 +698,7 @@ Before=sysinit.target
 ConditionPathExists=!/etc/initrd-release
 
 [Service]
-ExecStart=/usr/libexec/flint/flint-unplugd
+ExecStart=/usr/sbin/flint-unplugd
 Restart=always
 RestartSec=1
 OOMScoreAdjust=-1000
@@ -750,7 +783,7 @@ leaves `/.snapshots/flint-space-reserve` alone (M7).
 
 ### QEMU (`tools/run-vm.sh`, stick attached as `usb-storage`)
 
-- **T-C1, RTC never written.** Start QEMU with `TZ=America/New_York` and
+- **CK-C1, RTC never written.** Start QEMU with `TZ=America/New_York` and
   `-rtc base=localtime,clock=host`. Set Flint's zone to `America/New_York`.
   Record `d0 = $(cat /sys/class/rtc/rtc0/since_epoch) - $(date +%s)` (expect
   −18000 ±2). With network, wait until `NTPSynchronized=yes`, then 15 more
@@ -760,26 +793,26 @@ leaves `/.snapshots/flint-space-reserve` alone (M7).
   VM with `system_reset` (QEMU keeps the RTC): `d` still equals `d0`. Control
   run without `flint-no-rtc.conf`: `d` changes after `set-timezone`. Control run
   with `UTC` in `/etc/adjtime`: `d` becomes 0 within 11 minutes of sync.
-- **T-C2, time service.** `systemctl is-enabled systemd-timesyncd` is
+- **CK-C2, time service.** `systemctl is-enabled systemd-timesyncd` is
   `enabled`; `timedatectl show -p NTPSynchronized --value` is `yes` within 60 s
   of network; `timedatectl` shows `RTC in local TZ: yes`.
-- **T-C3, dead clock battery.** `-rtc base=2001-01-01T00:00:00`: before network
+- **CK-C3, dead clock battery.** `-rtc base=2001-01-01T00:00:00`: before network
   the clock is no older than the mtime of `/var/lib/systemd/timesync/clock`;
   after network it is correct and Brave loads an HTTPS page.
-- **T-C4, travel hint.** `TZ=Europe/Paris` with `-rtc base=localtime`, Flint
+- **CK-C4, travel hint.** `TZ=Europe/Paris` with `-rtc base=localtime`, Flint
   zone New York: after sync, no hint on day 1. Edit `health.json` to fake a
   first sighting a day earlier and rerun `flint-health`: the hint appears once;
   *Not on this PC* stops it. With `-rtc base=utc`, the hint never appears.
-- **T-S1, no hibernation.** `busctl get-property org.freedesktop.login1
+- **CK-S1, no hibernation.** `busctl get-property org.freedesktop.login1
   /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate` returns
   `"na"`. Plasma's power menu shows no Hibernate. `/proc/cmdline` has
   `noresume`. `systemctl is-enabled systemd-hibernate-clear` is `masked`.
-- **T-S2, sleep and wake.** q35 with `-global ICH9-LPC.disable_s3=0`:
+- **CK-S2, sleep and wake.** q35 with `-global ICH9-LPC.disable_s3=0`:
   `systemctl suspend`, then QMP `system_wakeup`. The screen is locked, no
   power-off happens, the journal shows no flint-unplugd line.
-- **T-S3, pulled while asleep.** Suspend, QMP `device_del` the stick,
+- **CK-S3, pulled while asleep.** Suspend, QMP `device_del` the stick,
   `system_wakeup`: the VM powers off within 3 s of waking.
-- **T-P1, loss window.** In the guest, write a line with a counter and
+- **CK-P1, loss window.** In the guest, write a line with a counter and
   `date +%s.%N` every 0.5 s to `~/a.txt` (no fsync), and the same to `~/b.txt`
   with `sync -d` after each line. Note the host time of QMP `device_del`. Boot
   again: `age = pull time − last surviving timestamp`. Twenty runs each with
@@ -788,52 +821,52 @@ leaves `/.snapshots/flint-space-reserve` alone (M7).
   ≤ 1 s. After every boot, `btrfs scrub start -B /` reports no errors and
   `error_stats` is unchanged. (QEMU writes everything it receives, so this
   measures Linux's window, not a stick's cache.)
-- **T-P2, dirty cap.** Copy a 2 GB file to `~` in Dolphin while
+- **CK-P2, dirty cap.** Copy a 2 GB file to `~` in Dolphin while
   `watch grep -E 'Dirty|Writeback:' /proc/meminfo`: Dirty stays ≤ about 260 MB,
   and the progress bar ends within seconds of the real write finishing.
-- **T-U1, unplugd stays quiet:** `partx -u /dev/sda`; `partprobe`;
+- **CK-U1, unplugd stays quiet:** `partx -u /dev/sda`; `partprobe`;
   `udevadm trigger --action=change /dev/sda`; `usbreset` on the stick;
-  hot-plug and remove a second `usb-storage` disk; T-S2. No power-off.
-- **T-U2, unplugd fires:** QMP `device_del` of the stick (≤ 1 s to power-off);
+  hot-plug and remove a second `usb-storage` disk; CK-S2. No power-off.
+- **CK-U2, unplugd fires:** QMP `device_del` of the stick (≤ 1 s to power-off);
   `echo -n <intf> > /sys/bus/usb/drivers/usb-storage/unbind` (power-off);
   `echo offline > /sys/block/sda/device/state` (power-off after about 10 s).
   Each time the serial console shows the kmsg line.
-- **T-U3, inactive on virtio:** boot with the image on `virtio-blk`: the journal
+- **CK-U3, inactive on virtio:** boot with the image on `virtio-blk`: the journal
   shows the daemon exited 0 with "root is not on USB".
-- **T-H1, error alerts.** Attach the image through QEMU `blkdebug` with a rule
+- **CK-H1, error alerts.** Attach the image through QEMU `blkdebug` with a rule
   injecting `EIO` on `read_aio` for a sector range holding a test file (find
   the range with `filefrag -v` on the file plus the LUKS data offset from
   `cryptsetup luksDump`; drop caches first). Read the file: `read_errs` rises,
   H-1 appears within 2 minutes and returns after re-login. A second run with a
   `write_aio`/`flush` rule raises H-2 only after the second session.
-- **T-H2, scrub scheduling.** Set the fake last-ok time 31 days back. On AC
+- **CK-H2, scrub scheduling.** Set the fake last-ok time 31 days back. On AC
   (QEMU has no battery) the timer starts a scrub limited to about 25 MB/s
   (`btrfs scrub status`). Shut down mid-scrub: shutdown is not delayed, and the
   next run resumes.
-- **T-H3, space.** `fallocate -l` filler files to reach < 3 GiB (H-4), < 1 GiB
+- **CK-H3, space.** `fallocate -l` filler files to reach < 3 GiB (H-4), < 1 GiB
   (H-3), < 512 MiB (reserve released, H-5, free space jumps by 1 GiB). Delete
   the fillers and reboot: the reserve is back.
-- **T-H4, backup age.** Write dates into `last-success` 13 and 15 days back;
+- **CK-H4, backup age.** Write dates into `last-success` 13 and 15 days back;
   remove it and fake 3 days of use: H-7 and H-6 appear as specified, at most one
   non-urgent notice per session.
-- **T-H5, unclean marker.** `device_del` pull, boot: H-8 appears. Clean
+- **CK-H5, unclean marker.** `device_del` pull, boot: H-8 appears. Clean
   shutdown, boot: nothing. The fourth unclean end shows nothing.
-- **T-W1, write volume.** Read field 7 (sectors written) of `/sys/block/sda/stat`
+- **CK-W1, write volume.** Read field 7 (sectors written) of `/sys/block/sda/stat`
   before and after (a) 1 hour idle on the desktop and (b) 1 hour of a scripted
   browsing loop in Brave. Compare `commit=10` with `commit=30`, and the Brave
   cache on disk with in RAM. Targets: idle < 50 MB/h; with the cache in RAM,
   `du -sh ~/.cache/BraveSoftware` < 5 MB. This also tests whether
   `DiskCacheDir` accepts `${user_name}` on Linux.
-- **T-W2, settings applied.** `balooctl6 config show contentIndexing` is `no`;
+- **CK-W2, settings applied.** `balooctl6 config show contentIndexing` is `no`;
   `lsattr -d /var/log/journal` shows `C`; `journalctl --disk-usage` < 50M after
   a day; `zramctl` shows `zstd` and a size equal to RAM; `sysctl vm.swappiness`
   is 180; `/var/cache/apt/archives/*.deb` is empty after an update through
   Discover; `btrfs filesystem df /` shows `Metadata, DUP`.
-- **T-M1, low RAM.** `-m 3072`: open Brave with 40 heavy tabs, LibreOffice and
+- **CK-M1, low RAM.** `-m 3072`: open Brave with 40 heavy tabs, LibreOffice and
   Elisa. The desktop stays responsive (cursor moves within 2 s). `oomctl` and the
   journal show oomd killing an `app-*brave*.scope`, never `plasmashell` or
   `kwin`. The low-memory notice appears once.
-- **T-M2, slow port.** Attach the stick to `usb-ehci` instead of `qemu-xhci`
+- **CK-M2, slow port.** Attach the stick to `usb-ehci` instead of `qemu-xhci`
   with an xHCI controller present: the "slow USB port" notice appears; without
   any xHCI controller, the "only slow USB ports" variant appears.
 
@@ -850,7 +883,7 @@ leaves `/.snapshots/flint-space-reserve` alone (M7).
   5 %.
 - **R-3, pull loop on the chosen stick models.** Record
   `dmesg | grep "drive cache"` and `cat /sys/block/sda/queue/write_cache`. Run
-  50 pulls under the T-P1 writer plus a large copy. After each boot, scrub. Any
+  50 pulls under the CK-P1 writer plus a large copy. After each boot, scrub. Any
   unmountable filesystem or `uncorrectable` error marks the model unsuitable for
   the "sticks known to work" list.
 - **R-4, write volume over a real day** (`/sys/block/sda/stat` at login and
@@ -997,7 +1030,7 @@ last time…" (first three times only).
   (L2, L9, M3 checklist item 1).
 
 **Not confirmed, each with its test above:** Plasma's kcm and PowerDevil read
-the `/etc/xdg` files (T-W2, T-S1); `LockOnResume` default (T-S2);
-`DiskCacheDir` with `${user_name}` on Linux (T-W1); USB-persist enabled in
-Debian's kernel (R-2); oomd's choice of victim (T-M1); whether a given stick
+the `/etc/xdg` files (CK-W2, CK-S1); `LockOnResume` default (CK-S2);
+`DiskCacheDir` with `${user_name}` on Linux (CK-W1); USB-persist enabled in
+Debian's kernel (R-2); oomd's choice of victim (CK-M1); whether a given stick
 model survives pulls (R-3).

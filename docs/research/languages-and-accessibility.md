@@ -5,6 +5,24 @@
 > Base checked: Debian 13 "trixie" as of today (Plasma 6.3.6, KWin 6.3.6,
 > Qt 6.8.2, plymouth 24.004.60-5, dracut 106-6, systemd 257.13, glibc 2.41).
 > Repo state read: the `m2-integration` worktree.
+>
+> **Reconciled 2026-12-11** (`docs/decisions.md`, group L). Decisions 1–6 and
+> 8–10 are taken as recommended; decision 7 (languages of Flint's own screens)
+> stays with the owner as O6, with English only for v1 as the default. Two
+> mechanisms here are superseded by their owning designs:
+>
+> - **Boot keyboard:** `password-and-unlock.md` §4 owns it (`flint.kbd=` and the
+>   dracut module `91flint-unlock`). The `install_items` line for
+>   `/etc/default/keyboard` (already merged in `ecae43e`) stays as a harmless
+>   default. The "first layout" rule becomes: the **start-up keyboard** is the
+>   first Latin layout (for example `us` for Russian); the desktop may have
+>   several layouts; passwords use only start-up-keyboard characters.
+> - **Wizard page order:** `first-boot-handover.md` §6 owns it (decisions B2).
+>   This note's §7 supplies the content of screen 1 (language) and screen 2
+>   (country and keyboard); the time zone moves to the "About you" screen,
+>   pre-selected from the country (decisions B3).
+>
+> Checklist items in §9 are numbered LA-1 to LA-19.
 
 ## Decisions for the owner
 
@@ -530,46 +548,46 @@ password fields force layout 1 (see §2).
 
 Run on a built image in all three boot modes unless noted.
 
-- [ ] **Boot keyboard:** pick German in the wizard, set a password containing
+- [ ] **LA-1** **Boot keyboard:** pick German in the wizard, set a password containing
       `z y ü @`, reboot. The Plymouth prompt accepts it and shows "DE".
       Repeat with French AZERTY and with Russian (`us,ru`: typed in Latin).
-- [ ] `lsinitrd /boot/initrd.img-* | grep etc/default/keyboard` finds the file
+- [ ] **LA-2** `lsinitrd /boot/initrd.img-* | grep etc/default/keyboard` finds the file
       after the wizard and after a kernel update.
-- [ ] Layout switching: Meta+Space cycles layouts in Dolphin, Brave, Signal and
+- [ ] **LA-3** Layout switching: Meta+Space cycles layouts in Dolphin, Brave, Signal and
       LibreOffice. The tray indicator appears only with 2+ layouts.
-- [ ] Lock screen (Meta+L) uses the session layout.
-- [ ] Fcitx: in zh-CN, Pinyin works in KWrite, LibreOffice, Brave, Signal and
+- [ ] **LA-4** Lock screen (Meta+L) uses the session layout.
+- [ ] **LA-5** Fcitx: in zh-CN, Pinyin works in KWrite, LibreOffice, Brave, Signal and
       Element, with the candidate window in the right place. Note whether
       Brave/Electron need `--enable-wayland-ime`. Japanese Mozc, Korean Hangul,
       Vietnamese Unikey Telex, Hindi m17n.
-- [ ] CJK glyph forms: 直 and 骨 render as Chinese forms in zh-CN and Japanese
+- [ ] **LA-6** CJK glyph forms: 直 and 骨 render as Chinese forms in zh-CN and Japanese
       forms in ja, in Plasma and in Brave.
-- [ ] Arabic and Hebrew: the desktop and taskbar mirror, the SDDM theme mirrors
+- [ ] **LA-7** Arabic and Hebrew: the desktop and taskbar mirror, the SDDM theme mirrors
       (after the fix), mixed Arabic/Latin text in Writer is correct. Thai and
       Devanagari shaping in KWrite and Brave.
-- [ ] Locale: `/etc/locale.conf` and `/etc/default/locale` agree after
+- [ ] **LA-8** Locale: `/etc/locale.conf` and `/etc/default/locale` agree after
       `localectl set-locale`. SDDM's clock and the Plasma clock use the chosen
       formats. en-US shows 12 h/Sunday, en-GB 24 h/Monday.
-- [ ] Region & Language page: choosing a new language generates the locale
+- [ ] **LA-9** Region & Language page: choosing a new language generates the locale
       after a password prompt, offline.
-- [ ] LibreOffice opens in the chosen language with spelling on. A
+- [ ] **LA-10** LibreOffice opens in the chosen language with spelling on. A
       non-preinstalled language (e.g. Swahili) falls back to English menus.
-- [ ] Renamed apps show translated names (App Store, Files…) in German and
+- [ ] **LA-11** Renamed apps show translated names (App Store, Files…) in German and
       Japanese.
-- [ ] Paper: a new printer queue defaults to Letter for US and A4 for Germany.
+- [ ] **LA-12** Paper: a new printer queue defaults to Letter for US and A4 for Germany.
       A new Writer document matches.
-- [ ] Brave: UI language follows the system. Find out where spell-check
+- [ ] **LA-13** Brave: UI language follows the system. Find out where spell-check
       dictionaries are downloaded from and whether a policy should preset them.
-- [ ] Flatpak: after switching language and running Update, a Flathub app shows
+- [ ] **LA-14** Flatpak: after switching language and running Update, a Flathub app shows
       the new language.
-- [ ] Orca: Ctrl+Win+Enter and Meta+Alt+S start it in the wizard. It reads every
+- [ ] **LA-15** Orca: Ctrl+Win+Enter and Meta+Alt+S start it in the wizard. It reads every
       wizard control. It reads the Plasma panel and Start menu, also when turned
       on *after* login (Qt bug check). It works on the lock screen.
-- [ ] Zoom (Meta+=), colour-blind filter, sticky keys, slow keys and bounce keys
+- [ ] **LA-16** Zoom (Meta+=), colour-blind filter, sticky keys, slow keys and bounce keys
       on Wayland. Mouse keys: record whether present.
-- [ ] Qt Virtual Keyboard: usable for every wizard field, including the password.
-- [ ] High-contrast scheme: all wizard and System Settings text ≥ 7:1.
-- [ ] HiDPI laptop (≥ 200% scale): wizard, SDDM and Plymouth are readable, and
+- [ ] **LA-17** Qt Virtual Keyboard: usable for every wizard field, including the password.
+- [ ] **LA-18** High-contrast scheme: all wizard and System Settings text ≥ 7:1.
+- [ ] **LA-19** HiDPI laptop (≥ 200% scale): wizard, SDDM and Plymouth are readable, and
       the password box is visible (contrast fix).
 
 ---

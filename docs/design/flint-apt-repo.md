@@ -4,6 +4,16 @@
 exist (`tools/repo/`); nothing has been published, no key has been made, and
 no stick trusts a Flint repository yet. The owner's decisions are at the end.
 
+**Reconciled 2026-12-11** (`docs/decisions.md`). Going ahead, the hosting
+account and the key are the owner's (decisions O1, O2, O7). Decided: no
+`Valid-Until` (P4); the keyring package goes into images only once the
+repository is live, and before the first real stick (P4); Proton's `.deb`s are
+not re-served (P5, J2). The repository also carries `flint-vendor-keys`
+(`updates-and-recovery.md` §9.3), which complements the built
+`vendor-keys-refresh`. Already done in the integration merge `ecae43e`:
+`--force-confnew` and the overlay/package overlap check in `build.sh`, and the
+move of `kwallet-unlock` to `/usr/lib/flint`.
+
 Addresses audit findings 2-supply-chain M4 and M5, security-sol D8 and L5,
 and 6-build-code-quality M5 (version numbers: see `packages/README.md`).
 
@@ -317,7 +327,7 @@ so their packages have exactly the published versions.
   `-dev` packages) and run `build-debs.sh` with
   `FLINT_BUILD_CHROOT=out/work/buildroot` (`packages/README.md`,
   "Compiled programs").
-- **Helper directory:** `overlay/usr/libexec/flint/kwallet-unlock` →
+- **Helper directory (done in `ecae43e`):** `overlay/usr/libexec/flint/kwallet-unlock` →
   `/usr/lib/flint/kwallet-unlock`; update `Exec=` in
   `overlay/etc/xdg/autostart/flint-kwallet-unlock.desktop` and the comment in
   `hooks/60-apps.sh`. (`build-debs.sh` refuses `/usr/libexec/flint` in

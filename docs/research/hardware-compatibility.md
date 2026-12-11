@@ -6,6 +6,31 @@ Inputs read: `SPEC.md`, `config/packages/*.list`, `config/apt/*`,
 (branch `m2-integration`). Nothing was built or booted. Every version below was
 checked on the web on 2026-12-10, unless a line says *(not re-checked)*.
 
+> **Reconciled 2026-12-11** (`docs/decisions.md`, group M and D5). Decisions
+> 1–7, 9 and 11 are taken as recommended. Changes:
+>
+> - **Decision 3 (safe graphics):** one start counter only, the one in
+>   `updates-and-recovery.md` §7.3 (2 minutes to "good"); this note's 30-second
+>   counter is dropped. The graphics watchdog (display failed within 60 s →
+>   safe graphics for this PC, restart) is kept and lives in `flint-boot`. The
+>   entry `flint-safe-graphics` is emitted by `41_flint`. Per-PC memory by SMBIOS
+>   UUID is used only if test **HW-T3** passes.
+> - **Decision 8 (sticks):** buying is the owner's (decisions O5). There is no
+>   Creator app (Raspberry Pi Imager is used), so the speed test moves to
+>   setup's grow check, and slow sticks or ports get a `flint-health` notice.
+> - **Decision 10 (hardware report):** written to `~/Documents` only, never to
+>   the ESP, which keeps `install-bootloader` as the ESP's single writer.
+> - **Tests named by the other documents:**
+>   - **HW-T1:** backports kernel A/B. Start under Secure Boot (OVMF with
+>     Microsoft keys) with the backports kernel and with 6.12. Then on each
+>     real test machine, compare graphics (nouveau with GSP), Wi-Fi and sleep.
+>     It gates decision 2.
+>   - **HW-T2:** safe-graphics fallback. Make KWin fail (`flint.test.breakgfx=1`
+>     on a dev image): the watchdog sets safe graphics within 60 s and restarts;
+>     three unfinished starts pick `flint-previous` or `flint-safe-graphics`.
+>   - **HW-T3:** in Debian's signed GRUB under Secure Boot, `smbios --type 1
+>     --get-uuid 8 --set u` works, and `[ -f /flint/safe/$u ]` reads `/boot`.
+
 ## Versions Debian 13 ships today (checked 2026-12-10)
 
 | Component | trixie (stable, 13.8) | trixie-backports | Source |

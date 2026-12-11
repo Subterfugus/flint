@@ -5,6 +5,36 @@
 > `4-unbuilt-design.md` L1 and M6, `security-sol.md` D7, and `1-encryption-boot.md`
 > M3 and L1. Facts about outside tools were checked on the web on 2026-12-10 (see
 > [Sources](#sources)). Anything marked **needs a test** was not confirmed.
+>
+> **Reconciled 2026-12-11.** Where this document and `docs/decisions.md`
+> differ, `decisions.md` wins; the edits below are already applied in the text.
+> This document **owns**: the writer (Raspberry Pi Imager), release signing
+> and the Windows checker, the release manifest, hosting advice, stick
+> buying advice and the "How to start Flint on a PC" guide. Changes made in
+> reconciliation:
+>
+> 1. Decisions 2–5 involve publishing, keys or money and stay with the owner
+>    (decisions O3, O4, O5); the recommendations here are the ones put to the
+>    owner.
+> 2. **First-boot steps (§7)** are owned by `first-boot-handover.md`:
+>    - the counterfeit check runs at the grow step and does not stop setup
+>      (decisions B9);
+>    - the cleaner overwrites through the mapper, with this document's fill
+>      file as the fallback if test HO-9 fails, and without discard
+>      (decisions B8);
+>    - the state file is `/var/lib/flint/handover/state`.
+> 3. **Decision 7 (per-stick identity)** is narrowed for v1 to new GPT GUIDs
+>    and lookup by PARTUUID (decisions B10). This document's full ID change
+>    in phase A (§7 step 2, done before any user data exists, so a crash only
+>    means rewriting the stick) is the planned fallback if test HO-17 fails.
+>    Any rewrite of start-up code uses `install-bootloader --self --force`.
+> 4. **Build switch:** `FLINT_DEV` (built by the build-safety work) replaces
+>    `FLINT_CHANNEL`. Release images are `flint-<YYYY.MM.DD>.img.zst`; dev images
+>    are `flint-DEV-…` (decisions N5).
+> 5. **Image size:** root partition = system + 1 GiB, `/boot` 2 GiB, about
+>    9.5 GB in total (decisions D6), replacing "used + 1.5 GiB".
+> 6. "Repair start-up files" is not in v1 (decisions N6).
+> 7. Test IDs `Tn` are now `UC-n`.
 
 ---
 
@@ -371,6 +401,9 @@ LUKS header and with it everything (`4-unbuilt-design.md` M6).
 
 ## 7. First-boot changes
 
+**Reconciled:** superseded by `first-boot-handover.md` (see the note at the top
+of this document); kept for the reasoning and as the fallback for test HO-17.
+
 These slot into the C1 "secure first, then set up the user" redesign in
 `4-unbuilt-design.md`. Each is a resumable, idempotent step recorded in
 `/var/lib/flint/handover.state`.
@@ -610,15 +643,15 @@ docs/design/             # design notes such as usb-creator-and-distribution.md
 
 | # | Test | Where |
 |---|---|---|
-| T1 | Raspberry Pi Imager (current 2.x, Windows 11) writes and verifies a Flint `.img.zst`; record the screens; confirm no customisation files are added | owner's PC |
-| T2 | Imager refuses a stick smaller than `img_bytes` | owner's PC |
-| T3 | `Check Flint image.cmd`: good, tampered-file and dev-build cases; no hang | owner's PC |
-| T4 | balenaEtcher with `.img.zst` (does it read it?) | optional |
-| T5 | Per-stick identity step, then boot under UEFI+SB, UEFI and BIOS in `tools/run-vm.sh`; two written sticks attached at once | VM |
-| T6 | Wrap-around check on a simulated fake (a dm-linear device that maps a "64 GB" disk onto 16 GB, which wraps) | VM |
-| T7 | Old-data clearing: write a marker pattern past the image, run first boot, confirm no marker survives | VM + one real stick |
-| T8 | `sbverify` sees the Microsoft UEFI CA 2023 signature on the shipped shim | build |
-| T9 | Boot-menu start on a BitLocker laptop, then Windows boots without asking for the recovery key | M6 |
+| UC-1 | Raspberry Pi Imager (current 2.x, Windows 11) writes and verifies a Flint `.img.zst`; record the screens; confirm no customisation files are added | owner's PC |
+| UC-2 | Imager refuses a stick smaller than `img_bytes` | owner's PC |
+| UC-3 | `Check Flint image.cmd`: good, tampered-file and dev-build cases; no hang | owner's PC |
+| UC-4 | balenaEtcher with `.img.zst` (does it read it?) | optional |
+| UC-5 | Per-stick identity step, then boot under UEFI+SB, UEFI and BIOS in `tools/run-vm.sh`; two written sticks attached at once | VM |
+| UC-6 | Wrap-around check on a simulated fake (a dm-linear device that maps a "64 GB" disk onto 16 GB, which wraps) | VM |
+| UC-7 | Old-data clearing: write a marker pattern past the image, run first boot, confirm no marker survives | VM + one real stick |
+| UC-8 | `sbverify` sees the Microsoft UEFI CA 2023 signature on the shipped shim | build |
+| UC-9 | Boot-menu start on a BitLocker laptop, then Windows boots without asking for the recovery key | M6 |
 
 ---
 

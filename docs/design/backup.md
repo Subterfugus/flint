@@ -6,6 +6,37 @@
 > `4-unbuilt-design.md` H4, M2 (spare part), L3, L4 and `security-sol.md` D3, D5,
 > and uses `1-encryption-boot.md` L1 (per-stick identifiers).
 > Read against `SPEC.md` and `build.sh` at `t3/m2-integration`.
+>
+> **Reconciled 2026-12-11.** Where this document and `docs/decisions.md`
+> differ, `decisions.md` wins; the edits below are already applied in the text.
+> This document **owns** Back up Flint, spares, pairing, restore and the
+> **LUKS header copy** (§14.1, moved here from `clock-power-health.md` §5,
+> which keeps the reasoning). It **uses**: `install-bootloader` and `own-disk`
+> (`updates-and-recovery.md` §5, package `flint-boot`), `$FLINT_PBKDF_ARGS`
+> and `keyslots.json` (`password-and-unlock.md` §6, §8.3), the handover's
+> state file (`first-boot-handover.md` §4), scrub and notices
+> (`clock-power-health.md` §4, `flint-health`). Changes made in
+> reconciliation:
+>
+> 1. Handover done = `/var/lib/flint/handover/state` has `phase=done`.
+> 2. Password changes are detected from `keyslots.json` `generation`; there
+>    is no `password-serial`. The "compromised password, recreate spares"
+>    action is not in v1 (decisions F9).
+> 3. Phase P writes the spare's **own** `/var/lib/flint/keyslots.json`
+>    (`device` = the spare's LUKS UUID; password slot 0 or 1, recovery 30,
+>    pairing 31), replacing the copy that came over in `@` (decisions F9).
+> 4. Start-up code on the spare is written with `install-bootloader --disk
+>    <by-diskseq path> --force` (§8.6 edited; decisions F10).
+> 5. Main-stick scrub and every notice (stale, failed, errors) go through
+>    `flint-system`'s scrub and the single `flint-health` notifier;
+>    `flint-backup-notify` is folded into it (decisions G5). Back up Flint
+>    still writes `backup-status.json`, which `flint-health` reads.
+> 6. Partition 4 is named "Flint" everywhere (also in `build.sh`).
+> 7. The recovery key, if made, is enrolled on every spare in slot 30
+>    (decisions C8, F2).
+> 8. After the first backup to a stick the result screen suggests one test
+>    start from it (decisions F8).
+> 9. Test IDs `Tn` are now `BK-n`.
 
 ---
 
@@ -67,7 +98,7 @@ what the rest of this document assumes.
 
 A typical stick holds about 10 GB of data (≈5 GB system, ≈5 GB home), about
 7 GB on disk after zstd. A week of use changes about 0.5–2 GB. Times below are
-estimates (they need test T15). "Write speed" is what the target stick sustains
+estimates (they need test BK-15). "Write speed" is what the target stick sustains
 after its cache fills: 80 MB/s for a good USB 3 stick, 25 MB/s for a budget
 one, 10 MB/s on a USB 2 port.
 
@@ -141,7 +172,7 @@ fails if a "previously received subvolume has been changed after it was
 received"; `btrfs-subvolume(8)` SUBVOLUME FLAGS). A new writable snapshot has
 its `received_uuid` cleared (kernel commit "Btrfs: clear received_uuid field
 for new writable snapshots"), so it can never be mistaken for a parent. Test
-T14 confirms this on trixie's kernel.
+BK-14 confirms this on trixie's kernel.
 
 On the **main stick**, all backup bookkeeping lives in `@snapshots`, which is
 never itself backed up, so keys and parents never travel to other sticks and
@@ -322,7 +353,7 @@ anything in that subvolume changes. At the very end of a run, after the last
 write into the new `@`, the helper records the backup stick's `@` and `@home`
 generations in the pair record. At the next run, if either is higher, the stick
 was used on its own: class B. Starting Flint from a stick always writes to both
-(logs, the boot log, Plasma's files in home). Test T6 checks that mounting the
+(logs, the boot log, Plasma's files in home). Test BK-6 checks that mounting the
 top level read-write for a run, without touching `@`, does not raise `@`'s
 generation, and that the value is stable when read twice.
 
@@ -347,7 +378,7 @@ PW=/proc/self/fd/3        # the password, exact bytes, no newline, from the app 
 
 Preconditions (otherwise the run doesn't start, and the app says why):
 
-- The first-boot handover is finished (`/var/lib/flint/handover.state` = `done`).
+- The first-boot handover is finished (`/var/lib/flint/handover/state` has `phase=done`).
 - No other backup is running (`flock /run/flint/backup.lock`).
 - `dpkg --audit` reports nothing (otherwise: "Finish installing your updates
   first", and `flint-repair` from H6 handles it).
@@ -375,7 +406,7 @@ udevadm lock --device=$T -- sh -c '
     --new=1:1MiB:+1MiB --typecode=1:EF02 --change-name=1:"BIOS boot" \
     --new=2:0:+512MiB  --typecode=2:EF00 --change-name=2:"EFI system" \
     --new=3:0:+1GiB    --typecode=3:8300 --change-name=3:"Flint boot" \
-    --new=4:0:0        --typecode=4:8309 --change-name=4:"Flint root" "$T"
+    --new=4:0:0        --typecode=4:8309 --change-name=4:"Flint" "$T"
   sgdisk --randomize-guids "$T"'               # sizes come from layout.conf
 udevadm settle; test -b $P4
 assert_target
@@ -447,8 +478,8 @@ release the dpkg lock
   crash-consistent (like pulling the plug at that moment). Apps' own databases
   (SQLite) handle that.
 - `--link-dest` makes unchanged `/boot` files hard links, so staging costs space
-  only for new kernels. `/boot/flint/` (the main stick's LUKS header backup from
-  audit L3) is never copied: it belongs to the main stick only.
+  only for new kernels. (Reconciled: there is no header copy on `/boot`; the copy lives in the
+  spare's encrypted space, §14.1.)
 - Nested subvolumes inside `@` (for example systemd's `/var/lib/machines`) are
   not part of a snapshot and are not sent (`btrfs-subvolume(8)`: "The empty
   subvolume will not be sent"). Any such subvolume that holds data Flint cares
@@ -477,7 +508,7 @@ btrfs filesystem sync $TOP
 - The helper pumps the pipe itself to count bytes for the progress bar. The
   total is estimated beforehand from a metadata-only stream:
   `btrfs send --no-data -p … | btrfs receive --dump` and summing the `len=` of
-  its `update_extent` lines (needs test T16; if it doesn't work, the full size is
+  its `update_extent` lines (needs test BK-16; if it doesn't work, the full size is
   `btrfs filesystem du -s` of the snapshot and the incremental bar just shows
   bytes copied, with no ETA).
 - `receive` marks the subvolume read-only only after it finishes. A partly
@@ -492,7 +523,7 @@ btrfs filesystem sync $TOP
 ```sh
 btrfs scrub start -B -r -d $TOP              # reads every block back and checks checksums
   exit 0 required; exit 3 = "scrub found uncorrectable errors" (btrfs-scrub(8))
-btrfs device stats --check $TOP              # every counter must be 0 (needs test T17 for --check)
+btrfs device stats --check $TOP              # every counter must be 0 (needs test BK-17 for --check)
 ```
 
 Scrub reads the whole backup stick, not only the new data, so it also catches
@@ -542,7 +573,7 @@ are the same on both sticks.
 
 The **initramfs is copied as is.** It is generic (`hostonly=no`,
 `hostonly_cmdline=no`), finds the root from `rd.luks.uuid=` on the kernel
-command line, and has no crypttab. Test T13 confirms that no initramfs contains
+command line, and has no crypttab. Test BK-13 confirms that no initramfs contains
 `etc/fstab`, `etc/crypttab` or any identifier of the main stick. If it does,
 the design must add an initramfs rebuild for the backup stick (several minutes
 per kernel); that is the main risk to check first.
@@ -551,15 +582,19 @@ per kernel); that is the main risk to check first.
 the M3 BIOS-refresh hook and Back up Flint, so the code that writes boot code is
 written and tested once:
 
+**Reconciled (decisions D1, F10):** the helper is `flint-boot`'s, specified in
+`updates-and-recovery.md` §5.1. Back up Flint calls it and writes no boot
+code itself:
+
 ```sh
-assert_target                                   # inside the helper, on --disk
-grub-install --target=i386-pc --boot-directory=$BOOTM $T      # core into partition 1 of $T only
-grub-install --target=x86_64-efi --efi-directory=$ESPM --boot-directory=$BOOTM \
-             --removable --no-nvram --uefi-secure-boot
-[ the EFI/flint/ copy, if the M3/L2 design adds it to main sticks ]
-test ! -e $ESPM/EFI/BOOT/fbx64.efi              # as build.sh checks
-record grub/shim package versions in $BOOTM/flint-bootloader.version
+/usr/lib/flint/install-bootloader --disk /dev/disk/by-diskseq/<N> --force \
+    --boot-dir $BOOTM --esp-dir $ESPM
 ```
+
+It asserts the target, installs the BIOS core and the removable-path
+shim/GRUB with `--no-nvram`, refuses `fbx64.efi`, keeps no `EFI/flint`, and
+records the versions (`updates-and-recovery.md` §5.1). The text below
+describes what it does.
 
 `grub-install` writes the ESP's `EFI/BOOT/grub.cfg` stub with a
 `search.fs_uuid` for the `/boot` it is given, so the stub points at the backup
@@ -590,7 +625,7 @@ packages that match the snapshot just taken.
   and exchanging two subvolumes is explicitly allowed ("two subvolumes can be
   exchanged from any parents", from the 2021 stable fix "btrfs: prevent rename2
   from exchanging a subvol with a directory from different parents"). After the
-  exchange, `@.new` holds the **previous** copy, which step 5 deletes. Test T14.
+  exchange, `@.new` holds the **previous** copy, which step 5 deletes. Test BK-14.
 - **Why `/boot` cannot go wrong in a harmful way.** Kernel files have versioned
   names, so step 1 only adds files and the previous copy still boots. A file
   with the same name but different content (an initramfs rebuilt for the same
@@ -638,7 +673,7 @@ mismatch means: "This stick isn't as big as it says (it really holds about
 8 GB)", with the real size estimated from the lowest bad offset. It takes
 seconds. Debian's `f3probe` (package `f3` 9.0 in trixie) does the same with
 more rigour, including resetting the USB device to defeat its cache; it can
-replace this if test T12 shows the simple probe misses a case.
+replace this if test BK-12 shows the simple probe misses a case.
 
 ---
 
@@ -893,8 +928,9 @@ reads it from the fd into a `bytearray`, passes it to `cryptsetup` as
   `luksKillSlot` takes the remaining key through `--key-file`
   (`cryptsetup-luksKillSlot(8)`).
 - **Knowing when the password changed**: the password design keeps a counter
-  `/var/lib/flint/password-serial` that rises on every change. The pair record
-  stores the value at the last update. If they differ, the run asks for the
+  `generation` counter in `keyslots.json` (reconciled; there is no
+  `password-serial`), which rises on every change. The pair record stores
+  the value at the last update. If they differ, the run asks for the
   password (decision 2) and updates the slot.
 - **Until the next backup, the backup stick opens with the old password.** The
   password-change page says so, and §9.6 reminds the user.
@@ -909,10 +945,13 @@ reads it from the fd into a `bytearray`, passes it to `cryptsetup` as
 
 From **first-boot handover** (`first-boot-handover.md`):
 
-1. `/var/lib/flint/handover.state` with a final value `done`; backup refuses
+1. `/var/lib/flint/handover/state` with `phase=done` (reconciled); backup refuses
    before it.
 2. Each stick's own identifiers randomised during handover (audit L1), or at
    least nothing that assumes they are fixed: backup reads them live.
+   *(Reconciled: the handover changes the GPT GUIDs and mounts `/boot` and the
+   ESP by PARTUUID, decisions B10; `swap_ids` must therefore also rewrite
+   `PARTUUID=` entries in `fstab`.)*
 3. No initramfs, `fstab` or `crypttab` that names the stick's identifiers
    anywhere except `fstab`, `/etc/default/grub.d/20-flint-root.cfg` and the
    generated `grub.cfg`. If the handover adds a file, it must be added to
@@ -924,7 +963,7 @@ From **password and unlock** (`password-and-unlock.md`):
 
 1. One shared definition of the pinned PBKDF arguments for password slots
    (`$FLINT_PBKDF_ARGS`) used by handover, Change password and backup.
-2. `/var/lib/flint/password-serial`, raised on every change.
+2. `keyslots.json` `generation`, raised on every change (reconciled).
 3. Keyslot conventions: password slots in 0–1, the pairing key in **31**, the
    recovery key (if any) in a fixed slot such as **30**, so each design knows
    which slots it owns.
@@ -932,7 +971,7 @@ From **password and unlock** (`password-and-unlock.md`):
    stick so backups enrol the **same** recovery key on each backup stick
    (recommended: the printed key then works on every stick), or state that backup
    sticks are password-only.
-5. A "compromised password" flag that backup can read to recreate spares.
+5. ~~A "compromised password" flag~~ (not in v1, decisions F9).
 6. The boot keyboard layout lives in the copied `@` and initramfs, so a backup
    stick types the password the same way as the main stick. Nothing extra is
    needed if the password design keeps it there.
@@ -957,6 +996,39 @@ or `install-bootloader`, M5 builds them, as specified here.
 - **Failed**: the last error per stick, cleared by the next success.
 - **Slow**: if a stick sustains less than 5 MB/s, the result screen adds
   "This stick is slow (4 MB/s). A USB 3 stick would make backups much quicker."
+
+**Reconciled (decisions G5):** the main stick's monthly scrub and daily device
+stats are `flint-system`'s (`clock-power-health.md` §4); every notice above is
+shown by `flint-health`, which reads `backup-status.json`.
+
+### 14.1 The LUKS header copy (owner; decisions C9)
+
+A worn or damaged LUKS header makes a stick unreadable even with the right
+password. LUKS2 keeps two binary headers and two JSON copies, but both sit in
+the first 16 MiB. Flint keeps a further copy **only inside encrypted space**,
+never in plaintext on `/boot` (a plaintext copy would keep old password slots
+attackable after a password change; `clock-power-health.md` §5 has the full
+reasoning).
+
+- **Both directions, every run, after Phase V.** The main stick's header goes
+  to the spare's `/var/lib/flint/sticks/<main LUKS UUID>.luksheader`; the
+  spare's header goes to the main stick's
+  `/var/lib/flint/sticks/<spare LUKS UUID>.luksheader`. Each comes with a
+  `.geometry` file: partition start, size, sector size and LUKS UUID.
+  `cryptsetup luksHeaderBackup` writes to a temporary name, then it is
+  renamed.
+- **Stale after a password change.** `password-and-unlock.md`'s
+  `keyslots-changed.d` hook sets `header_stale=true` in each pair record; the
+  next backup refreshes the copies and clears it.
+- **Repair.** When Back up Flint (running from either stick) finds the other
+  stick's LUKS header unreadable, and the geometry matches, it offers "Repair
+  the lock of your other Flint stick". It runs `luksHeaderRestore` from the
+  copy after a typed password opens the copy (`cryptsetup open --test-passphrase
+  --header <copy>`). If the password changed since the copy, it says which
+  password the repaired stick will take.
+- **Test BK-24** (added in reconciliation): corrupt both LUKS2 header copies
+  of a virtual main stick, start from the spare, repair, and start from the
+  main stick again.
 
 ---
 
@@ -1005,32 +1077,32 @@ test checks at the end that the host disks' first and last MiB are unchanged
 
 | # | Test | Pass |
 |---|---|---|
-| T1 | First backup of a dev-built, handed-over image to a blank spare; then boot the spare **alone** in `uefi-sb`, `uefi`, `bios` | Password unlocks; desktop; `sha256sum` list of `/home` and `/etc` equals the main stick's at snapshot time |
-| T2 | Identity: compare main and spare | All of LUKS UUID, fsid, `/boot` UUID, ESP serial, disk GUID, partition GUIDs differ; `luksDump` on the spare shows slot 0 argon2id with pinned params and slot 31 pbkdf2; volume keys differ (`luksDump --dump-volume-key`, test only) |
-| T3 | Incremental: change files, install an app, install a second kernel and remove the first, back up, boot the spare | Newest kernel boots with modules; changed files present; run used `-p` (helper log) |
-| T4 | Interruption matrix: each row of §15 × {fault-kill, `device_del` spare, `system_reset`}, 3 repeats | Spare boots to generation N−1 or N **exactly** (file list hash equals one of them); next run succeeds |
-| T5 | Commit window: fault between `@` exchange and `grub.cfg`, with a kernel change | Spare boots, `flint-backup-finish-boot` runs, after restart the new kernel boots |
-| T6 | "Used since": boot the spare alone, log out, shut down; back up from main | Class B dialog; Cancel leaves spare generations unchanged; also: mounting top level for a run without changes leaves `@`'s Generation unchanged; Generation read twice is stable |
-| T7 | Direction: boot from the spare with the main stick attached; back up | Main stick shows class D with "the stick this backup was copied from" |
-| T8 | Two spares of one main, made Monday and Friday; boot Monday's; target Friday's | Red "newer copy" text |
-| T9 | Both sticks attached at boot, try both boot orders (`bootindex`) | `findmnt /`, `/boot`, `/boot/efi` all on the booted stick's disk |
-| T10 | Target selection: host disks attached, a third USB stick mounted in Dolphin, the running stick | Host disks not listed; mounted stick greyed; running stick absent; `Start` with a forged id or token refused |
-| T11 | Swap after choosing: choose spare, `device_del` it, attach a different blank stick at once, press Start | Refused, nothing written to the new stick (hash) |
-| T12 | Fake capacity: on the host, a dm-linear table that maps a "64 GB" device onto a 16 GB file twice; pass it as the spare | Probe refuses with the real size about 16 GB; compare with `f3probe --destructive` |
-| T13 | Initramfs identifiers: `lsinitrd` every `/boot/initrd.img-*` on main and spare; `grep` for the main stick's identifiers and for `etc/fstab`, `etc/crypttab` | None found. If found, the design must add an initramfs rebuild |
-| T14 | btrfs semantics on trixie's kernel: writable snapshot of a received subvolume has Received UUID `-`; `exch` swaps two subvolumes atomically (run 1,000 times with a `system_reset` at a random moment; afterwards exactly one of each name exists) | As stated |
-| T15 | Timings: full and incremental at 7 GB / 1 GB on QEMU with host-side throttling (`throttling.bps-write` at 80, 25, 10 MB/s) | Record; update §3 |
-| T16 | Size estimate: `send --no-data | receive --dump`, sum of `update_extent len=` | Within 20 % of bytes actually sent |
-| T17 | `btrfs device stats --check` exit code on a healthy and on a corrupted device | Non-zero only with errors |
-| T18 | Read error on main: `blkdebug` on the main image injecting EIO at a block inside a home file | Run fails with the "main stick" message; spare unchanged |
-| T19 | Errors on spare: corrupt a few MiB of the spare's ciphertext on the host between runs | Scrub fails; "errors on backup stick" message |
-| T20 | Space: fill main to 92 %; back up; fill spare | Parents dropped automatically; "too full" refusal before writing |
-| T21 | Password drift: change password on main, back up | Asked for password; spare opens with the new one only; an interruption between add and kill leaves both, the next run removes the old |
-| T22 | Restore: delete the main image; boot spare; back up to a third blank stick; boot the third | Works; the spare's `origin.json` retired and `.flint-backup/` emptied |
-| T23 | Shutdown during copy (`systemctl poweroff` from the desktop) | Run cancels within 10 s; spare at N−1 |
+| BK-1 | First backup of a dev-built, handed-over image to a blank spare; then boot the spare **alone** in `uefi-sb`, `uefi`, `bios` | Password unlocks; desktop; `sha256sum` list of `/home` and `/etc` equals the main stick's at snapshot time |
+| BK-2 | Identity: compare main and spare | All of LUKS UUID, fsid, `/boot` UUID, ESP serial, disk GUID, partition GUIDs differ; `luksDump` on the spare shows slot 0 argon2id with pinned params and slot 31 pbkdf2; volume keys differ (`luksDump --dump-volume-key`, test only) |
+| BK-3 | Incremental: change files, install an app, install a second kernel and remove the first, back up, boot the spare | Newest kernel boots with modules; changed files present; run used `-p` (helper log) |
+| BK-4 | Interruption matrix: each row of §15 × {fault-kill, `device_del` spare, `system_reset`}, 3 repeats | Spare boots to generation N−1 or N **exactly** (file list hash equals one of them); next run succeeds |
+| BK-5 | Commit window: fault between `@` exchange and `grub.cfg`, with a kernel change | Spare boots, `flint-backup-finish-boot` runs, after restart the new kernel boots |
+| BK-6 | "Used since": boot the spare alone, log out, shut down; back up from main | Class B dialog; Cancel leaves spare generations unchanged; also: mounting top level for a run without changes leaves `@`'s Generation unchanged; Generation read twice is stable |
+| BK-7 | Direction: boot from the spare with the main stick attached; back up | Main stick shows class D with "the stick this backup was copied from" |
+| BK-8 | Two spares of one main, made Monday and Friday; boot Monday's; target Friday's | Red "newer copy" text |
+| BK-9 | Both sticks attached at boot, try both boot orders (`bootindex`) | `findmnt /`, `/boot`, `/boot/efi` all on the booted stick's disk |
+| BK-10 | Target selection: host disks attached, a third USB stick mounted in Dolphin, the running stick | Host disks not listed; mounted stick greyed; running stick absent; `Start` with a forged id or token refused |
+| BK-11 | Swap after choosing: choose spare, `device_del` it, attach a different blank stick at once, press Start | Refused, nothing written to the new stick (hash) |
+| BK-12 | Fake capacity: on the host, a dm-linear table that maps a "64 GB" device onto a 16 GB file twice; pass it as the spare | Probe refuses with the real size about 16 GB; compare with `f3probe --destructive` |
+| BK-13 | Initramfs identifiers: `lsinitrd` every `/boot/initrd.img-*` on main and spare; `grep` for the main stick's identifiers and for `etc/fstab`, `etc/crypttab` | None found. If found, the design must add an initramfs rebuild |
+| BK-14 | btrfs semantics on trixie's kernel: writable snapshot of a received subvolume has Received UUID `-`; `exch` swaps two subvolumes atomically (run 1,000 times with a `system_reset` at a random moment; afterwards exactly one of each name exists) | As stated |
+| BK-15 | Timings: full and incremental at 7 GB / 1 GB on QEMU with host-side throttling (`throttling.bps-write` at 80, 25, 10 MB/s) | Record; update §3 |
+| BK-16 | Size estimate: `send --no-data | receive --dump`, sum of `update_extent len=` | Within 20 % of bytes actually sent |
+| BK-17 | `btrfs device stats --check` exit code on a healthy and on a corrupted device | Non-zero only with errors |
+| BK-18 | Read error on main: `blkdebug` on the main image injecting EIO at a block inside a home file | Run fails with the "main stick" message; spare unchanged |
+| BK-19 | Errors on spare: corrupt a few MiB of the spare's ciphertext on the host between runs | Scrub fails; "errors on backup stick" message |
+| BK-20 | Space: fill main to 92 %; back up; fill spare | Parents dropped automatically; "too full" refusal before writing |
+| BK-21 | Password drift: change password on main, back up | Asked for password; spare opens with the new one only; an interruption between add and kill leaves both, the next run removes the old |
+| BK-22 | Restore: delete the main image; boot spare; back up to a third blank stick; boot the third | Works; the spare's `origin.json` retired and `.flint-backup/` emptied |
+| BK-23 | Shutdown during copy (`systemctl poweroff` from the desktop) | Run cancels within 10 s; spare at N−1 |
 
-Real hardware (milestone 6): T1, T4 (10 physical pulls), T12 with a known fake
-stick if one can be bought, T15 on three real sticks.
+Real hardware (milestone 6): BK-1, BK-4 (10 physical pulls), BK-12 with a known fake
+stick if one can be bought, BK-15 on three real sticks.
 
 ---
 
@@ -1123,10 +1195,10 @@ Web:
 - [block: add a sequence number to disks (diskseq)](https://lore.kernel.org/all/YOvgsTPba+uQLyDI@infradead.org/T/)
 - [Race-free block device opening (BLKGETDISKSEQ after open)](https://lkml.iu.edu/hypermail/linux/kernel/2204.3/04309.html)
 
-Needs a test (not confirmed by reading): T13 (no identifiers in the
-initramfs), T14 (`exch` on subvolumes and `received_uuid` clearing on trixie's
-kernel), T6 (generation stability), T16 (size estimate), T17
-(`device stats --check`), T12 (simple probe vs `f3probe`), and that
+Needs a test (not confirmed by reading): BK-13 (no identifiers in the
+initramfs), BK-14 (`exch` on subvolumes and `received_uuid` clearing on trixie's
+kernel), BK-6 (generation stability), BK-16 (size estimate), BK-17
+(`device stats --check`), BK-12 (simple probe vs `f3probe`), and that
 `grub-install` accepts a `/dev/disk/by-diskseq/…` path as the install device
 (otherwise the helper passes the resolved `/dev/sdX` right after
-`assert_target`; covered by T1).
+`assert_target`; covered by BK-1).
