@@ -8,21 +8,90 @@ A whole computer on an encrypted USB stick. See [SPEC.md](SPEC.md) for the desig
 
 ## Build the image
 
-On a Debian or Ubuntu PC (needs ~25 GB free space and an internet connection):
+On a Debian or Ubuntu PC (needs about 40 GB of free space and an internet
+connection):
 
 ```sh
-sudo apt install mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
+sudo apt install git mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
     dosfstools rsync zstd uuid-runtime grub-pc-bin grub-efi-amd64-bin \
-    qemu-system-x86 qemu-utils ovmf
+    qemu-system-x86 qemu-system-gui qemu-utils ovmf
 sudo ./build.sh
 ```
 
-This produces `out/flint-<date>.img` (raw disk image) and `out/flint-<date>.img.zst`
-(compressed). The first build downloads ~2.6 GB of packages and takes 30–40 min on an HDD
-(~10 min on a fast SSD);
-later builds reuse the downloads in `out/cache/apt/`. Add `SKIP_COMPRESS=1`
-(`sudo SKIP_COMPRESS=1 ./build.sh`) to skip the `.zst` when you only want to
-test in a VM.
+Put Flint in a folder whose path has only letters, digits and `/ . _ -`
+(for example `~/flint`). `build.sh` refuses other paths, and it refuses to
+build from a Windows drive.
+
+A build produces, in `out/`:
+
+| File | What it is |
+|---|---|
+| `flint-DEV-<date>-<time>.img` | the raw disk image (write it to a USB stick, or test it in a VM) |
+| `flint-DEV-<date>-<time>.img.zst` | the same, compressed (not made with `SKIP_COMPRESS=1`) |
+| `flint-DEV-<date>-<time>.img.zst.sha256` | checksum of the compressed image |
+| `build-<date>-<time>.log` | everything the build printed |
+
+Every build gets new file names, so a build never overwrites an earlier
+image. After a successful build, only the newest 3 images of the same kind
+are kept (`KEEP_IMAGES=5` keeps 5, `KEEP_IMAGES=0` keeps all). A failed
+build leaves no image behind, only its log.
+
+The first build downloads ~2.6 GB of packages and takes about 15 minutes on
+a fast PC (longer on an HDD). Later builds reuse the downloads in
+`out/cache/apt/`.
+
+Options go after `sudo`, for example `sudo SKIP_COMPRESS=1 ./build.sh`:
+
+- `SKIP_COMPRESS=1`: skip the `.zst` when you only want to test in a VM.
+- `FLINT_DEV=0`: leave out the dev-only pieces (see below).
+- `KEEP_IMAGES=N`: how many images to keep (see above).
+- `REUSE_ROOTFS=1` / `KEEP_ROOTFS=1` / `IMAGE_SIZE=11G`: for working on
+  `build.sh` itself; see the top of `build.sh`.
+
+### Dev builds
+
+Until milestone 4's setup wizard exists, every build is a **dev build** by
+default (`FLINT_DEV=1`). It has a test user `flint` with the password `flint`
+and admin rights, which logs in by itself. Anyone holding such a stick gets
+everything on it, so **never use a dev image as your real, everyday stick.**
+Its file name says `DEV`, and `/etc/flint/build-info` inside it says
+`FLINT_DEV=1`.
+
+`sudo FLINT_DEV=0 ./build.sh` builds without the dev-only pieces (listed
+near the top of `build.sh`) and fails if anything dev-like, such as a user
+account or a user-owned system file, is still in the system. Until milestone
+4, such an image has no user account at all, so nobody can log in to it yet.
+
+### If a build was stopped
+
+Builds run one at a time on a PC: a second build waits until the first one
+is done. When a build fails or is stopped with Ctrl+C, it cleans up after
+itself. Only if it is killed hard (a crash, or WSL shutting down in the
+middle) can something stay behind. The next build then refuses to start and
+says so. Run
+
+```sh
+sudo ./build.sh --cleanup
+```
+
+to release what was left behind; it only touches things that belong to this
+copy of Flint's `out/` folder. If it says something is still in use, restart
+the PC (in WSL: run `wsl --shutdown` in Windows) and run it again.
+
+### How safe is building
+
+`build.sh` only writes inside `out/` (plus a lock file in `/run/lock` and
+temporary folders in `/tmp`), checks every folder it deletes, and only
+touches the loop device and encrypted mapping it created for its own image.
+Its mounts are private to the build and vanish when it ends.
+
+But building runs the install scripts of every package in the image (from
+Debian and from Brave, Signal, Element and Proton) as the real root user of
+the build PC. A chroot is not a security wall, so a faulty or malicious
+package could change the build PC. The build hides the Windows drives and
+the PC's firmware settings from easy reach, but can't fully prevent that.
+This is why Flint is built in a WSL distro (or another PC or VM) that is used
+only for building, and not on a PC holding data you care about.
 
 ### On Windows 11 (WSL2)
 
@@ -36,26 +105,42 @@ wsl -d Debian -u root -- bash /mnt/c/Users/Owner/flint/tools/wsl-setup.sh
 wsl --shutdown
 ```
 
-Then build in a clone in the Linux home (never under `/mnt/c`: it is very
-slow and loses file permissions), sharing one apt download cache:
+WSL's own settings live in Windows, in `C:\Users\<you>\.wslconfig`. A build
+and a test VM need a fair amount of memory, and WSL shouldn't shut itself
+down between builds. The build PC uses:
+
+```ini
+[wsl2]
+# Memory WSL may use (a build plus a test VM need about 8 GB or more).
+memory=20GB
+# Don't stop WSL when it has been idle for a while.
+vmIdleTimeout=-1
+```
+
+Then build in a clone in the Linux home (never under `/mnt/c`: `build.sh`
+refuses that, because it is very slow and loses file permissions), sharing
+one apt download cache:
 
 ```sh
 cd ~
 git clone -b main /mnt/c/Users/Owner/flint flint && cd flint
 mkdir -p out/cache && ln -s /var/cache/flint-apt out/cache/apt
-flock /run/lock/flint-build.lock sudo SKIP_COMPRESS=1 ./build.sh
+sudo SKIP_COMPRESS=1 ./build.sh
 ```
 
 - To pick up new commits: `git fetch origin && git reset --hard origin/<branch>`.
   (Git worktrees made on Windows can't be used from Linux directly; their
   branches are all visible in the main checkout, which is why we clone that.)
-- The `flock` waits for any other build to finish first: builds share a fixed
-  device-mapper name and are heavy, so only one runs at a time.
+- Builds in different clones queue up by themselves: `build.sh` waits for any
+  other Flint build on the PC to finish first. (The older
+  `flock /run/lock/flint-build.lock sudo ...` wrapper still works, but isn't
+  needed any more.)
 - To run a Linux command from Windows, use
   `wsl -d Debian --cd ~ -e bash -lc '<command>'`. Start in the Linux home
   (`--cd ~`), because git inside a Windows worktree folder fails. Use `-e`, not
   `--`: with `--`, `$VARIABLES` get expanded too early and come out empty.
-- A first build took about 9 minutes on a 28-thread PC.
+- Windows doesn't record which files are programs. When you add a new
+  script, mark it as one in git: `git update-index --chmod=+x path/to/script.sh`.
 - `tools/run-vm.sh` opens its window on the Windows desktop (WSLg).
 
 ## Test it in a virtual machine
@@ -70,5 +155,6 @@ The VM writes to a throwaway file in `out/vm/`, never to the image itself.
 Add `--headless` to run without a window and use `tools/vm-ctl.py` to take
 screenshots or stop it.
 
-> **Milestone 1 dev build:** it logs straight into a test account `flint`
-> (password `flint`). The setup wizard replaces this in milestone 4.
+> **Dev build:** it logs straight into a test account `flint`
+> (password `flint`). The setup wizard replaces this in milestone 4
+> (see "Dev builds" above).
