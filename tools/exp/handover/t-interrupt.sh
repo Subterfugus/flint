@@ -88,8 +88,16 @@ else
 fi
 if [ "$METHOD" = reboot ]; then
     # the guest shuts down by itself (cryptsetup gets SIGTERM); measure how long
+    # Once the firmware starts again the shutdown is over (that is what this
+    # method tests). Then stop this QEMU and boot a fresh one: after a guest
+    # reboot this QEMU's monitor stopped accepting connections (EAGAIN) in two
+    # runs, so the password could not be typed into it.
+    SER=$EXP/vm/$N-serial.log; b0=$(grep -c "BdsDxe: starting" "$SER" 2>/dev/null)
     ts=$(date +%s); while "$HCTL" "$N" agent 1 >/dev/null 2>&1; do sleep 1; done
-    gone="rebooting, agent gone after $(( $(date +%s) - ts ))s"
+    ag=$(( $(date +%s) - ts ))
+    while [ "$(grep -c "BdsDxe: starting" "$SER" 2>/dev/null)" -le "$b0" ] && [ $(( $(date +%s) - ts )) -lt 300 ]; do sleep 1; done
+    gone="rebooting, agent gone after ${ag}s, firmware restarted after $(( $(date +%s) - ts ))s; stopped there"
+    vm_kill "$N"; METHOD=reboot-done
 else
     vm_gone "$N" 30 && gone=yes || { gone=NO; vm_kill "$N"; }
 fi
@@ -103,8 +111,7 @@ else hs="(not read: the VM kept running)"; fi
 result "$TAG interrupted $what (VM stopped: $gone); header: $(echo "$hs" | tr '\n' ' ')"
 # Restart, as the user would: same stick, password typed at the prompt.
 t1=$(date +%s)
-if [ "$METHOD" = reboot ]; then ok=$("$HCTL" "$N" unlock "$PW" 10 >/dev/null && echo y)
-else ok=$(vm_up "$N" "$OV" >/dev/null && echo y); fi
+ok=$(vm_up "$N" "$OV" >/dev/null && echo y)
 [ "$ok" = y ] || { "$HCTL" "$N" agent 180 && ok=y && log "$N: agent answered late"; }
 if [ "$ok" != y ]; then
     "$HCTL" "$N" screenshot "$SHOTS/int-$N-$PT-noboot.png" >/dev/null
