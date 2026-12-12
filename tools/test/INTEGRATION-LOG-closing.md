@@ -1,0 +1,48 @@
+# Integration log (closing pass: two small faults, the final dev and release images)
+
+Brief: from the lead agent, 2026-12-12 (closing pass). Started 2026-12-12 13:20.
+Budget: 3 hours (until 16:20), 3 image builds. Base: `m2-integration` at `4f990ab`.
+WSL clone `~/flint-final` (as in `INTEGRATION-LOG-final.md`); WSL 52 GB free at
+13:30. Rules: `out/briefs/integration-fixes.md`, "Rules that are new" (one heavy job
+at a time, a question, a stop condition and a budget per run, check the check first).
+Whoever takes over: read this, then go on at "Now / Next" at the end.
+
+## Steps
+
+### 1. Code only (from 13:20, about 40 min): the two open faults
+a) App Store's first page on a new stick (final log, section 9).
+b) Debian's `grub-common.service` rewrites `grubenv` at every start.
+
+Done (13:20 to 13:30), commits:
+- `69373d1` b) `grub-common.service` masked in `hooks/20-services.sh`. Confirmed first:
+  its unit (Debian 2.12-9+deb13u4) only runs `grub-editenv grubenv unset recordfail`
+  (and removes an empty `grubenv`); nothing of Flint's sets or reads `recordfail`
+  (`grep` over `packages/`, `hooks/`, `build.sh`: none; `01_flint_tries` counts with
+  `flint_tries`, `boot-ok` resets it with its own `grub-editenv`). Check 94 now says
+  "masked" is required, and it left `enabled-units.txt`. One line in
+  `updates-and-recovery.md` §7.3 ("The start counter").
+- `d9acf86`, `6f0af85` (mode 755), `fa20c33` (`readlink -m`): a) **shipped lists,
+  the preferred way.** `build.sh`, after Flint's packages: `apt-get update` (the image
+  has `appstream`, so apt fetches Debian's DEP-11 data too), `appstreamcli
+  refresh-cache --force`, `flatpak update --system --appstream flathub`, with the
+  build PC's name servers in that command's own `/run` only; the build stops if
+  either list is missing, and prints the sizes. `hooks/99-cleanup.sh` keeps apt's
+  lists now. New user service `flint-app-lists.service` (flint-apps, enabled for every
+  user, not for system users): waits for the internet (up to 30 min), `pkcon refresh`
+  and `flatpak update --appstream`, once; until it worked, the next sign-in tries
+  again; `Type=exec`, nothing waits on it. Checks 72 (files) and 73 (DEP-11 in apt's
+  lists, `appstreamcli` finds KMines as the person, Flathub's list over 1000 apps, the
+  service enabled). Size: see build 1.
+- Static: `bash -n` and `shellcheck -S warning` on everything changed (only old
+  warnings in 94), `systemd-analyze verify` on the unit.
+
+### 2. Build 1: the final dev image
+Question: does it build with the two fixes, and what do the lists add? Stop: build
+ends. Budget: 15 min. `sudo nice -n 10 ./build.sh` (SKIP_COMPRESS=1: a dev image is
+only for VMs). Before: deleted the old dev image `flint-DEV-20261212-095255.img`
+(its results are in the final log).
+
+## Now / Next
+Now: build 1 (dev) runs in WSL, `~/flint-final`, output `~/flint-closing-build1.out`.
+Next: smoke `uefi-sb` whole, then stage 2 checks 48 (uefi-sb) and 49 (bios), then the App
+Store by hand (network up, then unplugged); then step 3, the release image.
