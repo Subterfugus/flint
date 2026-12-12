@@ -20,9 +20,15 @@ before=$(systemctl show -p Before --value flint-unlock-sync.service)
     || note "unlock-sync doesn't come before the sign-in screen"
 journalctl -b -o cat --no-pager -u flint-unlock-sync.service | tail -n 5
 
+# The clock is corrected for the time zone before the stick's system starts:
+# later, the jump would make the typed password run out.
+journalctl -b -o cat --no-pager -u flint-clock-at-start.service | grep -q '^Finished' \
+    || note "the clock wasn't put right in the initramfs (flint-clock-at-start)"
+
 # Nothing in Flint removes the typed password from the keyring: others need it
 # after us, and it expires by itself.
-if grep -rnE 'keyctl[[:space:]]+(unlink|revoke|clear|purge|timeout|invalidate)|KEYCTL_UNLINK' \
+# (clock-at-start stops its time while it corrects the clock, then starts it again.)
+if grep -rnE --exclude=clock-at-start 'keyctl[[:space:]]+(unlink|revoke|clear|purge|timeout|invalidate)|KEYCTL_UNLINK' \
         /usr/lib/flint /usr/lib/dracut/modules.d/9*flint* /usr/lib/systemd/system/flint-*; then
     note "something in Flint removes keys from the keyring"
 fi

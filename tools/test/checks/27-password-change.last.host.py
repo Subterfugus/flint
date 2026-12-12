@@ -11,6 +11,8 @@ PW-R1, PW-S1, PW-S2, LA-1 for German):
   2. another change, but the old password typed: both stay, then back to the old
   3. a recovery key, typed at the prompt while a change waits, then a new
      password without knowing the old one
+All of it with the time zone of Los Angeles: the PC's clock shows local time,
+and correcting it must not make the typed password run out.
 Power cuts at every step: 23-password-change-powercuts.py."""
 import os
 import sys
@@ -69,8 +71,11 @@ def wait_sync():
           "journalctl -b -u flint-unlock-sync.service -o short-monotonic --no-pager | tail -n 4")
 
 
+zone = ""
 try:
     vm.prepare(FIRST)
+    zone = guest("readlink /etc/localtime; ln -sfn /usr/share/zoneinfo/America/Los_Angeles "
+                 "/etc/localtime").split()[0]
     expect("after setup", yes=[FIRST], account=FIRST, layout="us")
 
     # Refusals first: they must not change anything.
@@ -144,6 +149,8 @@ except (VMError, ValueError, IndexError) as e:
     note(str(e))
 
 try:
+    if zone:
+        guest(f"ln -sfn {zone} /etc/localtime")
     vm.restore()
     boot = vm.restart()
     if not vm.wait_up(boot, 240):

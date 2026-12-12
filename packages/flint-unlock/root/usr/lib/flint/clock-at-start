@@ -1,0 +1,26 @@
+#!/bin/sh
+# =============================================================================
+#  clock-at-start: puts the clock right early, so that the password typed at
+#  start-up can still be read (flint-clock-at-start.service in the initramfs,
+#  dracut module 91flint-unlock; runs inside the stick's own system).
+#
+#  systemd keeps the typed password in root's keyring for 2.5 minutes; that is
+#  how unlock-sync finishes a password change. The kernel counts those minutes
+#  on the clock. The PC's clock shows local time (/etc/adjtime says LOCAL, as
+#  on Windows), and only the stick's system knows the time zone, so the clock
+#  would jump by the time zone when that system takes over. In New York the
+#  password ran out at that moment; in Berlin it stayed for an hour and more.
+#
+#  So the jump is made here, with the password's time stopped around it.
+#  "hwclock --systz" doesn't touch the PC's clock; it tells the kernel the time
+#  zone, and the kernel corrects its time on the first such call only: systemd
+#  makes the same call later, and nothing jumps again.
+# =============================================================================
+[ "$(sed -n 3p /etc/adjtime 2>/dev/null)" = LOCAL ] || exit 0
+
+key=$(keyctl search @u user cryptsetup 2>/dev/null) || key=
+[ -z "$key" ] || keyctl timeout "$key" 90000 || true    # longer than any time zone
+hwclock --systz
+status=$?
+[ -z "$key" ] || keyctl timeout "$key" 150 || status=1
+exit "$status"

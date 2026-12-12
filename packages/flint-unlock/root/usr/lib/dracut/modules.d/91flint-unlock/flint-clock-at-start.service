@@ -1,0 +1,18 @@
+# In the initramfs only (dracut module 91flint-unlock): see
+# /usr/lib/flint/clock-at-start, which is run from the stick's system.
+[Unit]
+Description=Flint: put the clock right for the time zone
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+ConditionPathExists=/sysroot/usr/lib/flint/clock-at-start
+After=sysroot.mount initrd-root-fs.target
+Before=initrd-cleanup.service initrd-switch-root.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/chroot /sysroot /usr/lib/flint/clock-at-start
+# Without this, even root may not change the typed password's time.
+KeyringMode=shared
+TimeoutStartSec=20
