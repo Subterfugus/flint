@@ -1,13 +1,10 @@
 # Flint design: clock, sleep, data safety and stick health
 
-> **Status (2026-12-11): built.** The package `flint-system` implements this
-> document (task W1.2). It was built into an image and passed the smoke test in
-> all three start-up modes (commit `7a95bd2`); changes made since then
-> (`15771a5`, `5ccf2bd`, `2186ada`: more update and backup notices, and holding
-> low-space notices back) have not been run. Never tried: real sleep, a real
+> **Status (2026-12-12): built, and run in virtual PCs.** The package
+> `flint-system` implements this document (task W1.2); its checks (60–69) pass in
+> all three start-up modes. So do `flint-unplugd`'s (§8), with sleep, a swapped
+> stick and a dead one (51–54, 93, 99). Never tried: sleep on a real PC, a real
 > monthly check, long pull and low-memory runs, real hardware.
-> `flint-unplugd` (§8) has its first trigger tested; the other three have
-> checks that haven't run yet, except as an experiment (W0.5).
 > **Resolves:** audit 4 findings H2, H5, M3, M8, L3, L5, L6
 > (`out/audit/4-unbuilt-design.md`), security review D9 (`out/audit/security-sol.md`)
 > and runtime audit L9 (`out/audit/3-runtime-privacy.md`).
@@ -252,15 +249,16 @@ directly on its time-zone tab.
   The last case is the one that destroys a stick, and the likely victim is the
   owner's own spare, if both were bought together. So `flint-unplugd` checks after
   every wake that it is still looking at the same stick, and powers off if not (§8.2,
-  trigger D). One gap stays: a write that was already waiting when the PC woke may
-  reach the wrong stick before the check is done. Help says "Don't swap sticks while
+  trigger D). Two gaps stay: a write that was already waiting when the PC woke may
+  reach the wrong stick before the check is done, and a swap goes unnoticed if both
+  blocks the check reads were among those waiting writes. Help says "Don't swap sticks while
   the PC is asleep". Turning persist off for the root stick would instead turn every
   wake that cuts the USB power into a power-off.
 
   W0.5 stopped part-way (2026-12-11): the dead-stick case, the restart fallback for
   PCs that ignore the power-off, and its kernel part (the backports kernel, HW-T1)
-  were **not tried**. `flint-unplugd`'s answer to the last table row (W1.7) is
-  written but has not run.
+  were **not tried**. Since 2026-12-12 `flint-unplugd`'s answer to the last table row
+  (W1.7) and the dead-stick case pass in virtual PCs (checks 52 and 53).
 - **Plasma 6.3 defaults are already right once hibernation is off** (verified in
   PowerDevil v6.3.6 `daemon/powerdevilsettingsdefaults.cpp`). Lid close →
   Sleep. Idle sleep after 15 min on AC, 10 on battery, 5 on low battery. Power
@@ -468,7 +466,7 @@ together.
 | H-5 ⚠ | Less than 512 MiB was free, and the emergency space was given up | **Flint has used its emergency space so you can keep working** — Free up at least 3 GB, and Flint will set it aside again. | Open Files |
 | H-6 | No backup yet after 3 days of use. Weekly; never on a spare | **You haven't backed up Flint yet** — If this stick is lost or breaks, everything on it is gone. Back up to a second USB stick? *(Without Back up Flint: title **Keep a copy of your important files**.)* | Back up now · Remind me in a week |
 | H-7 | Last backup 14 or more days old. Weekly | **Your last backup was {days} days ago** — Back up Flint to your spare stick? | Back up now · Remind me in a week |
-| H-8 | The last session ended without a shutdown. The first 3 times only | **Flint wasn't shut down properly last time** — The stick was removed or the power went off. Anything unsaved, or saved in the last half minute or so, may be lost. Next time, use Start → Power → Shut down. | OK |
+| H-8 | The last session ended without a shutdown. The first 3 times only | **Flint wasn't shut down properly last time** — The stick was removed or the power went off. Anything unsaved, or saved in the last half minute or so, may be lost. Next time, choose Shut Down in the Start menu first. | OK |
 | H-9 | The stick's USB connection reset more than 5 times in 10 minutes, on two days within a week. Weekly | **Your Flint stick keeps losing its connection** — Try a different USB port, ideally one on the computer itself rather than a hub or front panel. If it keeps happening, back up Flint. | Back up now |
 
 **The clock and this PC (T, L, S)**
@@ -476,7 +474,7 @@ together.
 | ID | When, and how often | Title and text | Buttons |
 |---|---|---|---|
 | T-1 | No time zone set yet. Each sign-in | **Set your time zone** — Flint's clock isn't set to your time zone yet, so it may show the wrong time. Choose where you are, and the clock will be right from then on. | Choose time zone · Later |
-| T-2 | The PC's own clock shows another zone on two different days (§1.4). Once per PC | **Different time zone?** — This computer's clock is set for {UTC+01:00}, but Flint is set to {New York (UTC-05:00)}. | Change time zone · Not on this PC |
+| T-2 | The PC's own clock shows another zone on two different days (§1.4). Once per PC | **Different time zone?** — This computer's own clock shows {14:05}, but Flint shows {13:05}, the time in {city}. Is Flint set to the wrong time zone? | Change time zone · Not on this PC |
 | L-1 | Less than 3.5 GiB of memory. Once per PC | **This PC has little memory ({4} GB)** — Flint works, but keep to a few apps and browser tabs at a time. If memory runs out, Flint closes the app using the most so the rest keeps working. | OK |
 | S-1 | A USB 3 stick in a USB 2 port of a PC that has faster ones. Once per PC | **Flint is in a slow USB port** — Next time, plug the stick into a blue port or one marked "SS" and Flint will be much faster. | OK |
 | S-2 | The PC has only USB 2 ports. Once per PC | **This PC only has slow USB ports** — Flint will be slower here than usual. | OK |
@@ -507,16 +505,16 @@ each; U-9a is a question, not a notice, and is there)
 | U-7 | Put off: `own-disk` wasn't sure | **Updates weren't installed because Flint couldn't be sure which stick it was running from** — Unplug other USB sticks and drives, then restart Flint to install them. | OK |
 | U-8 | Installed without an undo copy | **Updates were installed** — There wasn't room to keep an undo copy this time. | OK |
 | U-9 | After an Undo | **Flint is back to how it was on {date}** — Your files, passwords and Wi-Fi networks were kept. Apps installed since then are gone. The App Store will offer the newer updates again. If they caused the problem, wait a few days before installing them. | OK |
-| U-10 | Downloaded updates waiting 7 days or more | **Updates have been waiting for {n} days** — To install them, choose Restart and then "Install Updates and Restart". It takes a few minutes. | OK · Remind me tomorrow |
-| U-11 ⚠ | An app maker's signing key has expired, or will within 30 days | Before: **{App} will stop getting updates on {date}** — Its security key expires then. … After: **{App} can't get updates any more** — Its security key has expired. {App} still works, but without security fixes. Install Flint's updates in the App Store. If this message comes back, you need a newer Flint stick. | OK |
+| U-10 | Downloaded updates waiting 7 days or more | **Updates have been waiting for {n} days** — To install them, choose Restart in the Start menu, then "Install Updates and Restart". It takes a few minutes. | OK · Remind me tomorrow |
+| U-11 ⚠ | An app maker's signing key has expired, or will within 30 days | Before: **{App} will stop getting updates on {date}** — The maker's signature that keeps its updates safe expires then. … After: **{App} can't get updates any more** — The maker's signature that keeps its updates safe has expired. … Both go on: {App} still works, but without security fixes. Install Flint's updates in the App Store. If this message comes back, you need a newer Flint stick. | OK |
 | U-12 | A source failed on 3 days and hasn't worked for 30 | **{App} hasn't received updates for {n} days** — Flint is checking. If this message stays for another two weeks, you may need a newer Flint stick. | OK |
 | U-12b | The maker has published nothing for 120 days, or declared the app finished | **{App} hasn't received updates from its maker for 4 months** *(or* **{App} is no longer kept up to date by its maker***)* — It still works, but security problems in it may not get fixed. Consider another app for anything important. | OK |
 | U-13 ⚠ | 90 days before Debian's support ends | **This version of Flint stops getting security updates on {date}** — Get a newer Flint stick before then. | OK |
-| U-14 | A new kernel has waited 7 days for a full start | **Restart Flint to finish a security update** *(no further text)* | Restart now · Later |
-| U-15 | Started with the previous kernel because the newest failed | **Flint started with the previous version of its system core** — The newest one didn't start properly on this computer. Everything works as before. Flint will try the newest one again after the next update. | OK |
-| U-16 | Space is short, but the undo copy must wait for a full start | **Restart your PC to finish the update** — Your Flint stick is getting full. After a restart, Flint can delete what it kept in case the update went wrong. | Restart now · Later |
-| U-17 ⚠ | A start-up file isn't what Flint wrote | **Flint's start-up files changed outside Flint** — If you didn't expect this, stop using this stick on computers you don't know. Start from your spare stick and repair this one with Back up Flint. *(Without Back up Flint: Copy your important files to another drive, then get a new Flint stick.)* | OK |
-| U-18 | The shim on the stick lost Microsoft's 2011 signature. Once ever | **Flint's start-up code was updated** — Some older PCs that haven't had Windows or firmware updates for a while may now refuse to start Flint. If that happens, see "When a computer won't start Flint" in Help. | Open Help · OK |
+| U-14 | A new kernel has waited 7 days for a full start | **Restart Flint to finish a security update** — The update takes effect when Flint starts again. | Restart now · Later |
+| U-15 | Started with the previous kernel because the newest failed | **Flint is using its previous version on this computer** — The newest version didn't start properly here. Everything works as before. Flint will try the newest one again after the next update. | OK |
+| U-16 | Space is short, but the undo copy must wait for a full start | **Restart Flint to finish the update** — Your Flint stick is getting full. After a restart, Flint can delete what it kept in case the update went wrong. | Restart now · Later |
+| U-17 ⚠ | A start-up file isn't what Flint wrote | **Something outside Flint changed how this stick starts** — If you didn't expect this, stop using this stick on computers you don't know. Start from your spare stick and repair this one with Back up Flint. *(Without Back up Flint: Copy your important files to another drive, then get a new Flint stick.)* | OK |
+| U-18 | The shim on the stick lost Microsoft's 2011 signature. Once ever | **Flint has updated how it starts** — Some older PCs that haven't had Windows Update or a BIOS update for a while may now refuse to start Flint. If that happens, see "When a computer won't start Flint" in Help. | Open Help · OK |
 | U-19 | Part of an update wasn't installed, nothing is broken | **Updates couldn't be installed this time** — Nothing is broken, and Flint works as before. They will be tried again the next time you choose "Install Updates and Restart". | OK |
 | U-20 | This PC got basic graphics | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. Everything works, but it may be slower. | OK · Try normal graphics next time |
 
@@ -535,7 +533,7 @@ each; U-9a is a question, not a notice, and is there)
 | the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — Your old password still works until then. |
 | the same | The change was undone at start-up | **Your password change didn't finish** — Nothing changed. Your password is still your old one. |
 | the same | A recovery key was made but never confirmed | **Your recovery key isn't finished** — You made a recovery key, but didn't confirm that you wrote it down. Open Password to make a new one. |
-| the same | The stick's keyslots don't match Flint's record (urgent, stays) | **Flint needs attention** — Flint found something unexpected about how your stick is locked. Your files are fine. Don't change your password until this is looked at. |
+| the same | The stick's keyslots don't match Flint's record (urgent, stays) | **Flint needs attention** — Flint found something unexpected about how your stick is locked. Your files are fine. Back up Flint now, and don't change your password until this message goes away. |
 | the same | Started with the recovery key, or with the old password during a change | Opens the Password app with its own question (`password-and-unlock.md` §9.5, §10.4) |
 | `dev-notice` (`flint-desktop`) | Each sign-in on a development image | **Development build** (never on a release image) |
 | `hw-report` (`flint-system`) | A hardware report was saved | **Hardware report saved** — It is in Documents, named "{file}". Nothing was sent anywhere. |
@@ -543,9 +541,9 @@ each; U-9a is a question, not a notice, and is there)
 
 The Windows-disk notices must appear the moment the disk is opened, and the others
 belong to the moment their program acts, so they don't go through `flint-health`'s
-one-per-sign-in queue. Whether the cleaner's three should go through `flint-health`
-instead, and a wording problem in "Flint needs attention", are in `decisions.md`, "For
-the integration task to check".
+one-per-sign-in queue. Whether the cleaner's notices should go through `flint-health`
+instead is still open, and so is whether one non-urgent notice per sign-in is enough
+(`decisions.md`, "For the integration task to check", points 6 and 5).
 
 The baseline for the error counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of
@@ -733,7 +731,7 @@ make it power the PC off:
 | **A** | The stick was pulled out | The kernel says that exact disk was removed, **and** it is really gone from `/sys` |
 | **B** | It was pulled while the PC slept, or a message was missed | After each wake, or after lost messages, the disk is gone from `/sys` |
 | **C** | It is plugged in but dead | The kernel has marked the disk `offline` for 10 seconds in a row. It does that only after its own error recovery gave up |
-| **D** | After waking, a **different** stick is in its place, or the same stick was used in another PC meanwhile | It reads 4 KiB, btrfs's main record (the superblock), through the encryption and compares the filesystem's ID and its change counter with the ones from before. Another stick gives nonsense or another ID; a counter that jumped or went back means the stick was changed elsewhere. Three bad readings in a row are needed, and a stick that can't be read yet gets up to a minute |
+| **D** | After waking, a **different** stick is in its place, or the same stick was used in another PC meanwhile | It reads 4 KiB, btrfs's main record (the superblock), through the encryption and compares the filesystem's ID and its change counter with the ones from before. Another stick gives nonsense or another ID; a counter that jumped or went back means the stick was changed elsewhere. Three bad readings in a row are needed, and a stick that can't be read yet gets up to a minute. **The record's spare copy, 64 MiB further in, must fit too** (since 2026-12-12): if the PC fell asleep in the middle of a batch of writes, the kernel finishes it on waking, before this check, and so puts the right record onto the wrong stick |
 
 It notices waking up through a timer the kernel cancels when the clock jumps, or
 when its own 2-second wait took more than 3 seconds. Setting the clock causes one
@@ -751,7 +749,9 @@ kernel's emergency key (`/proc/sysrq-trigger`).
 
 **Limits.** An SD card pulled out of a card reader looks like an empty reader, not a
 removed disk, so trigger A doesn't fire; trigger D does after a sleep. After a wake, a
-write that was already waiting can reach the wrong stick before trigger D is done.
+write that was already waiting can reach the wrong stick before trigger D is done, and
+if the record and its spare copy were both among the waiting writes, the swap isn't
+noticed. (With both copies read, 8 of 8 swaps were caught; check 52.)
 In the experiment D powered the virtual PC off 0.7 s (another stick) and 1.4 s (used
 elsewhere) after waking.
 
@@ -810,8 +810,8 @@ shown is below 3.
   `libnotify-bin`. `smartmontools` and `chrony` are absent.
 - **`/etc/adjtime`** comes from `hooks/10-system.sh`.
 - Back up Flint writes `/var/lib/flint/backup/last-success` and the header copies.
-- Checks: `tools/test/checks/60–69`, `93` and `99` have passed on an image; `51–54`
-  (sleep, a dead stick, not on USB) haven't run.
+- Checks: `tools/test/checks/60–69`, `51–54` (quiet, sleep, a dead stick, not on USB),
+  `93` and `99`. All have passed in virtual PCs.
 
 ---
 
