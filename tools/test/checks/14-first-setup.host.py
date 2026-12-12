@@ -298,8 +298,12 @@ def interrupted():
 def crash():
     """HO-7: the typed password has expired in the kernel, the engine ends:
     then the screens ask for it once more."""
-    guest("""up=$(cut -d. -f1 /proc/uptime); [ "$up" -ge 200 ] || sleep $((200 - up))
-systemctl kill --signal=KILL flint-setupd.service""", timeout=260)
+    guest("""for i in $(seq 100); do
+    systemd-run --quiet --wait --property=KeyringMode=shared keyctl search @u user cryptsetup || exit 0
+    sleep 2
+done
+echo "the kernel still has the typed password after 200 s"; exit 1""", timeout=300)
+    guest("systemctl kill --signal=KILL flint-setupd.service")
     time.sleep(5)
     now = wait_for(lambda p: p["NeedsPassphrase"], 60, "asking for the password once more")
     if now["PersonalGiven"]:
