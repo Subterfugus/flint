@@ -71,6 +71,9 @@ QML = os.environ.get("FLINT_SETUP_QML", "/usr/share/flint/setup-ui")
 NAME, PATH = "org.flint.Setup1", "/org/flint/Setup1"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 PR_SET_PDEATHSIG = 1
+# SetPersonal's optional accessibility answers (only those that are on are sent).
+ACCESS_ANSWERS = ("text_size", "high_contrast", "screen_reader", "touch_keyboard")
+TEXT_SIZES = ("normal", "large", "largest")
 
 
 def log(text):
@@ -191,6 +194,7 @@ class Setup(QObject):
         self.suggested = ""
         self.answers = {}                   # of "About you"
         self.sent = False                   # ...and they were sent to this engine
+        self.plain_answers = False          # the engine refused the accessibility answers
         self.problem = ""                   # a message ID; Texts.qml has the words
         self.asked = ""                     # the method that wasn't answered yet
         self.page = "connecting"
@@ -241,7 +245,14 @@ class Setup(QObject):
         if error:
             if method == "SetPersonal":
                 self.sent = False
-                if error == "BadValue":
+                if error == "BadValue" and (message == "unknown_field" or message in ACCESS_ANSWERS) \
+                        and not self.plain_answers:
+                    # An engine that doesn't take the accessibility answers:
+                    # setup goes on without them (the desktop starts as usual).
+                    log(f"SetPersonal: {message}; sending the answers without accessibility")
+                    self.plain_answers = True
+                    self.send_answers()
+                elif error == "BadValue":
                     self.ui.about = "place" if message in ("timezone", "country", "formats", "formats_time") \
                         else "look" if message == "look" else "name"
                     self.problem = message
@@ -590,8 +601,23 @@ class Setup(QObject):
         self.sent = True
         # The screens go on at once; a refusal leads back to the question.
         self.p["PersonalGiven"] = True
-        self.link.ask("SetPersonal", GLib.Variant("(a{sv})", (
-            {k: GLib.Variant("s", v) for k, v in self.answers.items()},)))
+        answers = {k: GLib.Variant("s", v) for k, v in self.answers.items()}
+        if not self.plain_answers:
+            # Carried over to the new account. Left out when off, which is
+            # also what an engine that doesn't know them does.
+            if self.access["text"] > 0:
+                answers["text_size"] = GLib.Variant("s", TEXT_SIZES[self.access["text"]])
+            for key, on in (("high_contrast", self.access["contrast"]), ("screen_reader", self.access["reader"]),
+                            ("touch_keyboard", self.access["touch_keyboard"])):
+                if on:
+                    answers[key] = GLib.Variant("b", True)
+        self.link.ask("SetPersonal", GLib.Variant("(a{sv})", (answers,)))
+
+    def access_answers_changed(self):
+        """An accessibility choice changed after the answers were sent."""
+        if self.sent:
+            self.sent = False
+            self.send_answers()
 
     # --- The end, and trouble ---
 
@@ -635,6 +661,7 @@ class Setup(QObject):
         self.access.update(values)
         self.remember()
         self.access_changed.emit()
+        self.access_answers_changed()
 
     @Slot(int)
     def setTextSize(self, size):
@@ -663,6 +690,7 @@ class Setup(QObject):
             self.stop_reader()
         self.remember()
         self.access_changed.emit()
+        self.access_answers_changed()
 
     def start_reader(self):
         try:

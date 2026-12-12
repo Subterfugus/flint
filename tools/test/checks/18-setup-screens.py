@@ -69,7 +69,8 @@ FRESH = {"Phase": "factory", "UnlockedBy": "key", "Job": "", "LastProgress": (""
          "DiskSize": 64 * 10**9, "SlowPort": False, "SlowStick": False, "Locale": "", "Keyboard": "",
          "BootKeyboard": "us:"}
 values, calls = dict(FRESH), []
-bus = Gio.DBusConnection.new_for_address_sync(
+old_engine = False      # True: SetPersonal refuses answers it doesn't know, as before 2026-12-12
+bus =Gio.DBusConnection.new_for_address_sync(
     address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
     None, None)
 with open("/usr/share/dbus-1/interfaces/org.flint.Setup1.xml", encoding="utf-8") as f:
@@ -91,6 +92,10 @@ def finished(job):
 def called(_bus, _sender, _path, _interface, method, arguments, invocation):
     given = arguments.unpack()
     calls.append((method, given))
+    if method == "SetPersonal" and old_engine and set(given[0]) - {
+            "full_name", "user_name", "timezone", "look", "country", "formats", "formats_time"}:
+        invocation.return_dbus_error(ui.NAME + ".Error.BadValue", "unknown_field")
+        return
     invocation.return_value(None)
     if method == "SetLocale":
         change(Phase="locale-set", Locale=given[0])
@@ -240,12 +245,51 @@ def rest():
             pump(0.1)
 
 
+def accessibility():
+    """Choices made in the Accessibility panel reach the engine with the answers,
+    also when changed afterwards; an engine that doesn't know them (older than
+    2026-12-12) still gets the answers, without them."""
+    global old_engine
+    answers = {"full_name": "Ann Smith", "user_name": "ann", "timezone": "Europe/Prague", "look": "dark"}
+
+    def last_answers():
+        sent = [given[0] for method, given in calls if method == "SetPersonal"]
+        return sent[-1] if sent else None
+
+    for old in (False, True):
+        old_engine = old
+        phase(Phase="reencrypting", Job="secure", LastProgress=("securing", 0.5, 4000))
+        setup.answers, setup.plain_answers = dict(answers), False
+        calls.clear()
+        setup.setTextSize(2)
+        setup.setContrast(True)
+        setup.send_answers()
+        pump(0.5)
+        got = last_answers()
+        wanted = dict(answers) if old else {**answers, "text_size": "largest", "high_contrast": True}
+        if got != wanted:
+            note(f"{'an old' if old else 'this'} engine was last given {got}, not {wanted}")
+        if not old:
+            calls.clear()
+            setup.setContrast(False)
+            pump(0.5)
+            got = last_answers()
+            if got != {**answers, "text_size": "largest"}:
+                note(f"after high contrast was switched off, the engine was given {got}")
+        setup.setTextSize(0)
+        setup.setContrast(False)
+        pump(0.3)
+    old_engine = False
+
+
 step = "start"
 try:
     step = "walk"
     registered = walk()
     step = "rest"
     rest()
+    step = "accessibility"
+    accessibility()
     step = "the engine goes away"
     phase(**{"Phase": "grown", "PersonalGiven": True})
     bus_call("ReleaseName", "(s)", (ui.NAME,))
