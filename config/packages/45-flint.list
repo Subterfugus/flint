@@ -128,6 +128,7 @@ python3-pyside6.qtqml
 qml6-module-qtquick
 qml6-module-qtquick-controls
 qml6-module-qtquick-layouts
+qt6-wayland
 qt6-virtualkeyboard-plugin
 fonts-noto-core
 orca
