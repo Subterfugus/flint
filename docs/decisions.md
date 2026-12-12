@@ -825,13 +825,19 @@ is decided. If you disagree with one, say which, by number.
       isn't. When Debian ships a 2023-only shim, Flint takes it and says once
       that very old, never-updated PCs may refuse it. Flint never writes a PC's
       certificate lists.
-    - A VM experiment (W0.7) and a permanent test (UP-23) start the image with
-      2011+2023, 2011 only, 2023 only, Secure Boot off, and a revoked shim.
-      Milestone 7 repeats it on real firmware.
-    - Help text covers "Security Policy Violation": update the stick on another
-      PC, or start from the spare. Turning Secure Boot off is the last resort,
-      on your own PC only, with a warning that Windows will then ask for its
-      BitLocker recovery key.
+    - W0.7 did this in a virtual PC (all as expected; the stock firmware
+      settings the smoke test uses trust only 2011): the image starts with
+      2011+2023, 2011 only, 2023 only, and Secure Boot off, and is refused with
+      a revoked shim or GRUB. UP-23 makes it permanent. Milestone 7 repeats it
+      on real firmware.
+    - Help text covers every refusal screen (W0.7: "Access Denied" and similar
+      from the firmware, "Security Policy Violation", "Verification failed:
+      Security Violation"): update the stick on another PC or start from the
+      spare; **but if Flint recently took a 2023-only shim and the PC is old,
+      update the PC instead** (Windows Update or the maker's firmware update).
+      It says not to press keys in the blue "MOK management" screen. Turning
+      Secure Boot off is the last resort, on your own PC only, with a warning
+      that Windows will then ask for its BitLocker recovery key.
   - **Why:** L-22, L-23. Old sticks can stop starting after firmware updates,
     and new PCs may trust only the 2023 CA (Debian bug #1112197).
   - **You'll notice:** nothing, normally.

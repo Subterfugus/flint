@@ -792,7 +792,10 @@ H1–H6.
   - `fwupd`, `efibootmgr`, `systemd-boot`, `refind` and `grub-pc` are blocked.
   - `systemd-hibernate-clear` is masked.
   - `ntfs-3g` loses its setuid bit.
-- **The one exception:** shim's `SbatLevel` update.
+- **The one exception:** shim's `SbatLevel` update. MokManager (`mmx64.efi`,
+  shipped with shim) appears after a refused GRUB and would write `MokList`
+  variables if the user enrolled anything there; Help tells the user not to
+  press keys in it.
 - **GRUB:** `os-prober` is disabled.
 - **External USB drives and SD cards** mount normally on click. A disk in a
   USB case on an outside port is removable.
@@ -924,13 +927,17 @@ Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
     with its last check and newest version.
   - Once the Flint repository is live, `flint-vendor-keys` carries replacement
     maker keys.
-- **Secure Boot revocations.** A stick refused with "Security Policy
-  Violation" is fixed by:
+- **Secure Boot revocations.** A stick refused by a PC's Secure Boot (the
+  screen says "Security Policy Violation", "Security Violation", "Access
+  Denied" or similar) is fixed by:
   - an update started on another PC, or with Secure Boot off for one start; or
   - starting from a spare.
 
-  Help explains both, and warns that changing Secure Boot can make a BitLocker
-  PC ask for its recovery key.
+  Exception: an old PC that never got Microsoft's 2023 certificate refuses
+  Flint once Flint's start-up code is signed only with that certificate; then
+  the PC needs its own update (Windows Update or the maker's). Help explains all
+  of this, and warns that changing Secure Boot can make a BitLocker PC ask for
+  its recovery key.
 - **Repair from the spare.** When the main stick won't start at all, a spare
   can check its start-up files, repair them, or copy your files off it (UP
   §16.4, decision F12).
@@ -1018,7 +1025,8 @@ O3–O5.
   - the boot-menu keys;
   - BitLocker recovery keys and Fast Startup;
   - allowing the Microsoft third-party UEFI CA on some laptops;
-  - "Security Policy Violation", a black screen, and a keyboard that doesn't
+  - a security refusal at start ("Security Policy Violation", "Security
+    Violation", "Access Denied"), a black screen, and a keyboard that doesn't
     work at the password prompt (try a USB keyboard), each with its own fix;
   - having the BitLocker recovery key before the first start;
   - which PCs can't start Flint;
@@ -1353,8 +1361,10 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 ### 7. Real hardware and real sticks
 **Test first:**
 - [ ] **R14.** Secure Boot start on firmware with only the Microsoft 2011
-      certificates, and on firmware with only the 2023 ones: in VM first
-      (W0.7, UP-23), then on real PCs (UP-15, W5.1).
+      certificates, and on firmware with only the 2023 ones. VM done (W0.7,
+      2026-12-11: starts on 2011-only, 2023-only, both, and Secure Boot off;
+      refused as expected when revoked); real PCs still to do (UP-15, W5.1),
+      recording each maker's refusal wording for Help.
 - [ ] No real personal data on a stick until HO-0 and HO-2 pass on a release
       image (decision Q4).
 
@@ -1409,7 +1419,8 @@ keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
 - Whether Debian's `plymouthd` crash is Plymouth issue 288 (no stack trace
   yet).
 - Secure Boot on firmware that trusts only the 2023 CA, and the exact shim in
-  the image (W0.7, W5.1).
+  the image (VM: works, W0.7; real firmware: W5.1). The smoke test's `uefi-sb`
+  mode is a 2011-only PC; a 2023-only mode is still to add.
 - Unlock time on slow real PCs (PW-C1, W5.1).
 - Element under XWayland on a high-DPI screen (W1.4).
 - Listening sockets while the apps are running (W1.3, check 98).
