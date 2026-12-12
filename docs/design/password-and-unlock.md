@@ -550,7 +550,7 @@ A D-Bus system service `org.flint.Unlock1` (`/usr/lib/flint/unlock-helper`, root
 
 **Proof of the recovery key** (security review, findings 4 and 8). After a start with the recovery key, an unlocked screen alone must not be enough to set a new password, nor a call without anything typed to mark a key as written down. The person types the key's **last group** (4 letters), not the whole key again. The helper compares it in constant time with the copy in `/var/lib/flint/recovery-key`. Wrong tries are counted in `/var/lib/flint/recovery-tries` before each look, and the count survives restarts. After three, the helper asks for the whole key and tries it on its own keyslot. The right key, a new key, or a start with the key sets the count back.
 
-Every keyslot operation in Flint (handover, this helper, Back up Flint, header backup) takes the same lock, `flock /run/lock/flint-luks.lock`.
+Every keyslot operation in Flint (handover, this helper, Back up Flint, header backup) takes the same lock, `flock /run/flint/locks/luks`.
 
 ### 9.3 The transaction
 

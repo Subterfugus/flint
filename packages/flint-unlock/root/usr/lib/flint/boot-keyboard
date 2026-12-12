@@ -29,7 +29,6 @@
 #
 #  Plasma's keyboard settings and /etc/default/keyboard never matter here.
 # =============================================================================
-import fcntl
 import glob
 import os
 import re
@@ -48,6 +47,7 @@ HINTS = ETC + "/boot-hints"
 GRUB_CFG = "/etc/default/grub.d/30-flint-keyboard.cfg"
 REBUILD = "/usr/lib/flint/rebuild-initramfs"
 RECOVERY_FILE = "/var/lib/flint/recovery-key"
+LOCK = "/run/flint/locks/boot-keyboard"
 
 
 def fail(text):
@@ -184,9 +184,11 @@ def main(argv):
     if os.geteuid() != 0:
         fail("only the system may change this")
     os.makedirs(ETC, mode=0o755, exist_ok=True)
-    os.makedirs("/run/lock", exist_ok=True)         # not there while the image is built
-    lock = open("/run/lock/flint-boot-keyboard.lock", "w", encoding="utf-8")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    lock = fl.open_lock(LOCK)       # held until this program ends
+    try:
+        fl.take_flock(lock, 900)    # "pending" rebuilds the start-up files: minutes
+    except fl.Busy:
+        fail("the start-up keyboard is being changed already")
     now = read_keyboard(MAIN)
 
     if command == "defaults":

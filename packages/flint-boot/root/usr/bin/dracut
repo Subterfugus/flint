@@ -72,8 +72,8 @@ if [ "$force" = 0 ] && [ -e "$out" ]; then exec "$REAL" "$@"; fi
 boot_is_there || { say "/boot is not mounted; not building $out"; exit 1; }
 
 # One initramfs at a time: two dracuts must not write the same new file.
-[ -d /run/flint ] || install -d -m 0755 /run/flint
-exec 9>/run/flint/initramfs.lock
+lock_folder || exit 1
+exec 9>$LOCKS/initramfs
 flock -w 3600 9 || { say "another start-up file is still being built"; exit 1; }
 
 new=$out.flint-new

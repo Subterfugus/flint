@@ -19,7 +19,8 @@ mode=${1:-}
 case $mode in --boot|--inline|--online) ;; *) sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;; esac
 mkdir -p "$UPD" "$NOTICES" "$RUN"
 
-exec 7>"$RUN/update-repair.lock"
+lock_folder || exit 1
+exec 7>$LOCKS/update-repair
 flock -w 3600 7 || { say "another repair is still running"; exit 1; }
 
 # What marks an interruption (§6.1). "dpkg --audit" reads the whole list of

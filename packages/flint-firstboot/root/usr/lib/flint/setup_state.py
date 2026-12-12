@@ -14,7 +14,6 @@ Rules:
   * For the encryption and the partition table, the stick itself is the truth;
     the state file only helps to know what was going on.
 """
-import fcntl
 import os
 
 import flint_luks as fl
@@ -75,7 +74,7 @@ class State:
         # The lock is on the folder: the file itself is replaced by each write.
         lock = os.open(os.path.dirname(self.path), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            fl.take_flock(lock, 900)        # (only root can open this folder)
             now = self.read()
             new = {**now, **changes}
             if new != now:

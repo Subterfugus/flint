@@ -524,7 +524,9 @@ def main():
     os.umask(0o022)
     for d in (UPD, NOTICES, RUN):
         os.makedirs(d, exist_ok=True)
-    with open(f"{RUN}/updates-daily.lock", "w") as lock:
+    # With Flint's other locks, where only root can open them.
+    os.makedirs(f"{RUN}/locks", mode=0o700, exist_ok=True)
+    with open(f"{RUN}/locks/updates-daily", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

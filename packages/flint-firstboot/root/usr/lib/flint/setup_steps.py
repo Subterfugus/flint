@@ -39,7 +39,7 @@ ROOT_CFG = "/etc/default/grub.d/20-flint-root.cfg"
 FSTAB = "/etc/fstab"
 GRUB_CFG = "/boot/grub/grub.cfg"
 GRUB_ENV = "/boot/grub/grubenv"
-BOOT_LOCK = "/run/flint/boot.lock"
+BOOT_LOCK = "/run/flint/locks/boot"
 WORK = "/run/flint/setup-mnt"            # own partitions are mounted here privately
 USER_FILE = "/var/lib/flint/user"
 TAIL_FILE = "/var/lib/flint/tail-state"  # as in the state file, but readable for everyone
@@ -187,8 +187,7 @@ def private_mount(device, fstype, options):
 @contextlib.contextmanager
 def boot_lock():
     """The lock flint-boot's programs take too. Don't start them while holding it."""
-    os.makedirs(os.path.dirname(BOOT_LOCK), mode=0o755, exist_ok=True)
-    fd = os.open(BOOT_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    fd = fl.open_lock(BOOT_LOCK)
     try:
         fl.take_flock(fd, 900)
         yield

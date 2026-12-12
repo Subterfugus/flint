@@ -400,7 +400,7 @@ PW=/proc/self/fd/3        # the password, exact bytes, no newline, handed to cry
 Preconditions (otherwise the run doesn't start, and the app says why):
 
 - The first-boot handover is finished (`/var/lib/flint/handover/state` has `phase=done`).
-- No other backup is running (`flock /run/flint/backup.lock`).
+- No other backup is running (`flock /run/flint/locks/backup`).
 - `dpkg --audit` reports nothing (otherwise: "Finish installing your updates
   first", and `flint-repair` from H6 handles it).
 - For classes C and D, and when the password serial changed (§13): the password

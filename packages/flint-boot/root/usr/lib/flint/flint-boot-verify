@@ -130,7 +130,8 @@ result=$(files compare); status=$?
 if [ $status = 1 ] || { [ $status = 0 ] && [ -n "$(lost)" ]; }; then
     # An update may be changing them at this very moment: look again while
     # nothing else can.
-    exec 9>/run/flint/initramfs.lock
+    lock_folder || exit 1
+    exec 9>$LOCKS/initramfs
     flock -w 3600 9 || { say "a start-up file is being built; not checked this time"; exit 0; }
     ! packages_change || { say "software is being installed; not checked this time"; exit 0; }
     result=$(

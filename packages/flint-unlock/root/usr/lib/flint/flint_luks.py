@@ -31,8 +31,9 @@ import time
 class Paths:
     params = "/usr/lib/flint/luks-params"
     own_disk = "/usr/lib/flint/own-disk"
-    lock = "/run/lock/flint-luks.lock"
-    backup_lock = "/run/flint/backup.lock"
+    # Only root can enter this folder (flint-boot's boot-lib.sh says why).
+    lock = "/run/flint/locks/luks"
+    backup_lock = "/run/flint/locks/backup"
     state_dir = "/var/lib/flint"
     run_dir = "/run/flint"
     keyslots = "/var/lib/flint/keyslots.json"
@@ -286,8 +287,7 @@ def set_priority(dev, slot, priority):
 @contextlib.contextmanager
 def luks_lock(wait=60):
     """Hold the lock that every Flint program takes before touching a keyslot."""
-    os.makedirs(os.path.dirname(Paths.lock), exist_ok=True)
-    fd = os.open(Paths.lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    fd = open_lock(Paths.lock)
     try:
         take_flock(fd, wait)
         yield
@@ -298,13 +298,22 @@ def luks_lock(wait=60):
 @contextlib.contextmanager
 def no_backup_running():
     """Keep Back up Flint from starting, or raise Busy if one is running."""
-    os.makedirs(os.path.dirname(Paths.backup_lock), mode=0o755, exist_ok=True)
-    fd = os.open(Paths.backup_lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    fd = open_lock(Paths.backup_lock)
     try:
         take_flock(fd, 0)
         yield
     finally:
         os.close(fd)
+
+
+def open_lock(path):
+    """The file of a lock, in a folder that only root can enter."""
+    folder = os.path.dirname(path)
+    if not os.path.isdir(os.path.dirname(folder)):
+        os.makedirs(os.path.dirname(folder), exist_ok=True)
+        os.chmod(os.path.dirname(folder), 0o755)        # /run/flint: everyone may read notices there
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
 
 
 def take_flock(fd, wait):

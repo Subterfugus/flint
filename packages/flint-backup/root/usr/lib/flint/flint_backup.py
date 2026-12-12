@@ -440,10 +440,10 @@ def packages_held_still(job, boot=True):
     for one that is going on. boot=False: no update only (the programs that make
     start-up files then take the other two locks themselves)."""
     locks = []
-    os.makedirs(Places.run, mode=0o755, exist_ok=True)
 
     def take(path, lock):
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o640)
+        fd = (os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o640) if path == Places.dpkg_lock
+              else fl.open_lock(path))
         locks.append(fd)
         end = time.monotonic() + 600
         while True:
@@ -465,8 +465,8 @@ def packages_held_still(job, boot=True):
             raise Problem("busy", "Finish installing your updates first, then try again.")
         # (In this order, as everyone else takes them.)
         if boot:
-            take(os.path.join(Places.run, "initramfs.lock"), fcntl.flock)
-            take(os.path.join(Places.run, "boot.lock"), fcntl.flock)
+            take(os.path.join(Places.run, "locks/initramfs"), fcntl.flock)
+            take(os.path.join(Places.run, "locks/boot"), fcntl.flock)
         yield
     finally:
         for fd in reversed(locks):

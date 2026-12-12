@@ -198,8 +198,9 @@ bootloader_names() {
 
 # ---- Changing the list ------------------------------------------------------------------------
 lock() {
-    [ -d /run/flint ] || install -d -m 0755 /run/flint
-    exec 7>/run/flint/boot-files.lock
+    . /usr/lib/flint/boot-lib.sh
+    lock_folder || exit 1
+    exec 7>$LOCKS/boot-files
     flock -w 120 7 || { echo "boot-files: the list is in use" >&2; exit 1; }
 }
 save() {        # the new list comes from stdin; in one step

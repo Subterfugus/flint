@@ -485,7 +485,7 @@ build hook `90-initramfs.sh`, goes through the wrappers.
 **`/usr/bin/dracut`** builds `/boot/initrd.img-X` as `initrd.img-X.flint-new`,
 after checking that `/boot` is mounted and has room (1.3 times the old file),
 forces it to the stick, and renames it over the old one. Only one build runs at a
-time (`/run/flint/initramfs.lock`). Any other use of `dracut` is passed straight
+time (`/run/flint/locks/initramfs`). Any other use of `dracut` is passed straight
 through.
 
 - The previous initramfs is never deleted or truncated: if anything fails, the
@@ -501,8 +501,13 @@ through.
 wrong it keeps the old menu, says so in the log and still reports success, because
 a failed status would make Debian's package scripts stop half-way. A caller that
 must know sets `FLINT_STRICT=1` and then gets exit code 4 (the handover and
-`boot-once` do). One lock, `/run/flint/boot.lock`, keeps menu changes, one-time
+`boot-once` do). One lock, `/run/flint/locks/boot`, keeps menu changes, one-time
 starts and `install-bootloader` from overlapping.
+
+All of Flint's own locks are in `/run/flint/locks`, a folder only root can enter, and
+every wait for one has a time limit. Linux lets anyone who can open a file, even just
+to read it, hold a lock on it, so a readable lock file would let any program stop
+updates and repairs (security review, finding 6).
 
 **`check-grub-cfg`** is a short awk script. It accepts the file only if every
 `menuentry` that has a `linux /vmlinuz-X` line also has an `initrd
@@ -560,7 +565,7 @@ one path the firmware boots.
 **What it does:**
 
 ```text
-1. Find the target: own-disk, or the disk given. Take /run/flint/boot.lock.
+1. Find the target: own-disk, or the disk given. Take /run/flint/locks/boot.
 2. Check that the source packages are installed and undamaged (dpkg --verify:
    shim-signed, shim-helpers-amd64-signed, grub-efi-amd64-signed,
    grub-efi-amd64-bin, grub-pc-bin).
@@ -924,7 +929,7 @@ GRUB silently starts the default. W0.2 hit exactly this: six "proof" starts
 were really factory-key starts. `/usr/lib/flint/boot-once <id>` (package
 `flint-boot`):
 
-1. takes the lock `/run/flint/boot.lock`;
+1. takes the lock `/run/flint/locks/boot`;
 2. runs `update-grub` if the entry is missing from `grub.cfg` or the menu is older
    than the state it depends on;
 3. if the entry is still missing, exits 3 and does **not** arm anything; the caller
