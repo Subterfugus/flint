@@ -58,8 +58,29 @@ Branch head at start: `751d4e3`. Stage 1 log says first dev build running.
 - Check 12 ran on stage 1's dev image (`~/f2dev/dev.img`, hard link) in
   `bios`: FAIL after 2.5 min, see step 5.
 
+### 5. D in `uefi`: first setup goes from the first screen to the desktop (00:55)
+Driven by hand with keys and mouse, screenshots `d-01` to `d-28`. Screens up
+15 s after power-on; "Restart now" to the prompt 50 s; securing 70 s here;
+last restart 10 s. Language, country, keyboard, password, real prompt,
+personal questions, "All set", desktop with the welcome tour, no failed units,
+housekeeping done (`phase=done`). Found and fixed on the way (the VM got the
+fixed files by hand; they are in no image yet):
+- `e453bde` + next (CODE, setup impossible without it): after the stick gets
+  its own LUKS ID, grub-probe finds no filesystem ID until the next start, so
+  `05_flint` stopped and Debian's entries would have named a device that is
+  gone after the restart. `40-flint-boot.cfg` asks blkid; the `update-grub`
+  wrapper keeps the entries' names.
+- `1527d35` scratch stick of checks 12/13: waits for udev (check 12 stopped
+  on partition files left from the time before).
+- Header repair in the initramfs: `inst_library` doesn't exist in dracut 106;
+  it worked without (Python's own SHA-256), now OpenSSL is left out on purpose.
+- flint-health ran (and failed) for setup's own account; password page's note
+  about "four random words" stayed for other passwords.
+Seen, not changed: the prompt says systemd's "Please enter passphrase for disk
+Flint (luks-...):" (known); CUPS starts during setup (QEMU's printer port).
+
 ## Next
-- D in `uefi`: `tools/run-vm.sh uefi --headless --image out/stick-agent.qcow2
-  --memory 4096` in `~/flint-final2`, then drive it with `tools/vm-ctl.py`.
-- Check 12: "cryptsetup open failed (4): /dev/loop0p4 does not exist", then
-  a mount fails: probably the check's own plug_in() (loop partitions).
+- D, checks of the result on the running VM `uefi` (password `lazy yodel 58
+  zebra`, user `robin`): old key, IDs, lock screen, Password app.
+- Then rebuild the release image with the fixes; rerun check 12 (dev image,
+  `bios`), then E.
