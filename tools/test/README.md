@@ -100,6 +100,9 @@ Each check is one small file in `checks/`, run in name order:
 | `40-secure-boot.sh` | Secure Boot is on **and enforced** in uefi-sb (off in uefi, absent in bios) |
 | `41-windows-disk-read-only.sh` | a USB disk with a hibernated Windows on it opens read-only, read-write is refused, one notice says why; a clean one opens read-write (the last part needs `--disk FILE:usb`, and erases that disk inside the VM) |
 | `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |
+| `47-backup-powercuts.py` | (15 to 60 minutes, on scratch disks) Back up Flint with the power cut at every point of a first backup and an update: the spare always has the old or the new copy, complete, and the next backup works; a used spare is never overwritten unasked; changed password, recovery key, damaged lock, unreadable files, a stick that lies about its size |
+| `48-backup-real-stick.py` | only with a big extra USB disk (`truncate -s 40G spare.img`, `--disk spare.img:usb`): only that stick is offered, made-up answers are refused, and the running system is backed up to it twice |
+| `49-spare-starts.host.py` | (uefi-sb and bios, about an hour, starts its own VMs, 40 GB in `out/vm`) the spare is pulled out during a backup and the PC stays on; the finished spare starts with the password; from it, the main stick is repaired twice and its files are saved |
 | `50-usb-stick.sh` | the system runs from a removable USB drive |
 | `51-unplugd-quiet.sh` | `flint-unplugd` keeps running and stays quiet through a partition re-read, replayed events, a USB reset of the stick and a clock change |
 | `52-unplugd-sleep.last.host.py` | another USB stick is ignored; sleep and wake is harmless; after waking without the stick, or with another one in its place, the VM powers off within 8 s (restarts it twice) |
