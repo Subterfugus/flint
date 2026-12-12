@@ -7,8 +7,11 @@ where it came from and its licence (decision N8).
 ROOT is the folder the system is in (a mounted image). Only files are read;
 nothing in ROOT is run. The result is a table, one program per line, columns
 separated by tabs, with a line of titles. Third-party programs (from anyone but
-Debian and Flint) come first: they are the ones the open question O8 is about.
-A summary of those goes to the screen (stderr).
+Debian and Flint) come first; since decision O8 there should be none in the
+image. Then what a stick fetches by itself the first time it is online
+(/usr/share/flint/first-apps: Brave, Signal, Element, Proton's apps), from whom
+and from where: those are not in the image, and are marked so in "kind". A
+summary goes to the screen (stderr).
 
 Where a package came from isn't recorded on an installed system. It follows from
 the rules apt itself obeyed (/etc/apt/preferences.d/flint-vendors.pref): each
@@ -171,6 +174,26 @@ def packages(root, commit):
         yield row
 
 
+def fetched(root, rules):
+    """What the stick installs by itself the first time it is online (decision
+    O8): not in the image; each maker's own packages, from the maker."""
+    for line in text_of(root, "/usr/share/flint/first-apps").splitlines():
+        fields = [f.strip() for f in line.split("#", 1)[0].split("|")]
+        if len(fields) != 3 or not fields[2]:
+            continue
+        app = fields[0]
+        for name in fields[2].split():
+            rule = next((r for r in rules if fnmatch.fnmatchcase(name, r[0])), None)
+            row = {"name": name, "kind": f"fetched when first online, for {app} (not in the image)"}
+            if rule:
+                row.update({"from": rule[1], "where": rule[2], "third_party": "yes",
+                            "licence": "the maker's own; not in the image"})
+            else:
+                row.update({"from": "Debian", "where": "https://deb.debian.org/debian",
+                            "third_party": "no", "licence": "see the package in Debian"})
+            yield row
+
+
 def flatpaks(root):
     """Programs and their building blocks from Flathub (or another Flatpak source)."""
     for kind in ("app", "runtime"):
@@ -201,19 +224,27 @@ def main():
     rows = list(packages(root, opts.commit)) + list(flatpaks(root))
     if not any(r["name"] == "base-files" for r in rows):
         sys.exit(f"bom.py: {root} doesn't hold a complete Debian system")
+    later = list(fetched(root, maker_rules(root)))
     rank = {"yes": 0, "no": 1}
     rows.sort(key=lambda r: (rank[r["third_party"]], r["from"] == "Debian", r["from"],
                              r["name"], r["architecture"]))
+    rows += later
     print("\t".join(COLUMNS))
     for row in rows:
         print("\t".join(re.sub(r"[\t\r\n]+", " ", str(row.get(c, ""))) for c in COLUMNS))
 
-    others = [r for r in rows if r["third_party"] == "yes"]
-    print(f"{len(rows)} programs and building blocks, {len(others)} of them not from "
+    inside_image = rows[:len(rows) - len(later)]
+    others = [r for r in inside_image if r["third_party"] == "yes"]
+    print(f"{len(inside_image)} programs and building blocks, {len(others)} of them not from "
           "Debian or Flint:", file=sys.stderr)
     for r in others:
         print(f"  {r['from']:<8} {r['name']} {r['version']}   (licence: {r['licence'][:60]})",
               file=sys.stderr)
+    print("Fetched by the stick itself the first time it is online (not in the image):",
+          file=sys.stderr)
+    for r in later:
+        if r["third_party"] == "yes":
+            print(f"  {r['from']:<8} {r['name']:<28} {r['where']}", file=sys.stderr)
     unknown = [r["name"] for r in rows if r["from"] == "UNKNOWN"]
     if unknown:
         sys.exit("bom.py: it isn't clear where these came from: " + " ".join(unknown)

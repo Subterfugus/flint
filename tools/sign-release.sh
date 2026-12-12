@@ -183,7 +183,7 @@ install -m 0644 "$TMP/manifest.sig" "$MANIFEST.sig"
 step "Signed"
 say "Next:
   To make sticks at home:   tools/export-image.sh --to-windows
-  To publish (only once decision O8 is settled, see docs/decisions.md): on GitHub, make
+  To publish: on GitHub, make
   a new release and drop in every file from this folder:
       $(wslpath -w "$DIR" 2>/dev/null || echo "$DIR")
   Then download it again on a Windows PC and double-click \"Check Flint image\"."
