@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 1, smoke runs 4 (each one VM start, plus the VMs of 14).
+Counts: builds 1, smoke runs 5 (each one VM start, plus the VMs of 14 and 49).
 
 ## Steps
 
@@ -111,8 +111,26 @@ prints the journal of any failed unit.
 Question: why does plymouth-start fail after Undo (and does it every time)?
 Stop: run ends. Budget: 15 min.
 
+Result (07:15 to 07:18): **56 PASS**, no failed unit. So the plymouth-start
+failure comes and goes (2 of 3 such starts: run 3's 56 and 14). Left open, with
+56's diagnostic in place for the next time it shows (see "Open" at the end).
+
+### 8. Run 5: uefi-sb, stage 2, checks 47 and 49 (agent A)
+Question: do all of 47's steps pass, the new ones included (`power_cuts` with a
+spare-alone start after every cut, `older_lock`, `bad_blocks`,
+`spare_recovery_key`, `boot_part_doubt`, `repair_last_look`,
+`read_only_stick`, `saved_during_copy`, `nested_in_home`)? Does 49's spare
+start with `flint.gen=` and flint-spare.service, and do both repairs work?
+47 runs in the smoke VM; 49 after it stopped, with its own VMs.
+Stop: run ends; 47 past 120 min. Budget: 135 min (47 earlier took 4.5 min,
+now has many more steps; 49 about 10 min). Read 47's log early.
+
 ## Now / Next
-Now: run 4 (section 7): 56 alone in uefi, to see why plymouth-start fails.
-Next: agent A's list: 47 (stage 2, one mode, long), 49 in uefi-sb and bios,
-then the three by-hand looks; then a rebuild with the security agent's commits
+Now: run 5 (section 8): 47 and 49 in uefi-sb (`~/flint-fixes-run5.out`).
+Next: 49 in bios (run 6); then agent A's three by-hand looks; then a rebuild with the security agent's commits
 and the final uefi-sb run.
+
+## Open
+- `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
+  the end of run 3's 14); not in run 4. Cause unknown yet: no journal of such a
+  start was kept. 56 now prints it if it happens again.
