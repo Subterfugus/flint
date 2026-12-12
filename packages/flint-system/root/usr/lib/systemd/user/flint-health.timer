@@ -3,6 +3,8 @@
 # when something changed.
 [Unit]
 Description=Flint: check for notices regularly
+# Only for people: not for first setup's screens or the sign-in screen.
+ConditionUser=!@system
 
 [Timer]
 OnStartupSec=2min

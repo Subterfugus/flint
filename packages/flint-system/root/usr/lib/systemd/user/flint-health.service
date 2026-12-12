@@ -2,6 +2,8 @@
 # the clock (/usr/lib/flint/flint-health). Started by flint-health.timer.
 [Unit]
 Description=Flint: notices about the stick, backups, updates and the clock
+# Only for people: not for first setup's screens or the sign-in screen.
+ConditionUser=!@system
 
 [Service]
 Type=oneshot
