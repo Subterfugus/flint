@@ -169,11 +169,17 @@ old key refused. Screenshots `f-bios-*`.
 - 14 in `uefi`, third run: the PC was gone before it had answered "Restart"
   (`77ec6e5` CHECK).
 
+- 14 in `uefi`, fourth run: all nine cuts and the restart fine; two wrong
+  conclusions of the check at its end (`7c48c29`). In `uefi-sb`, first run:
+  everything right (cut between the IDs, three wrong passwords, German
+  keyboard, desktop, nothing readable with the old key), but it searched the stick
+  for "wrong number", which many programs contain: CHECK, now "plonk vortex".
+
 ## Next
 - Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
   flint_sticks.py fix).
-- Running since 04:02: 14 in `uefi-sb` (`~/f2dev/e14-uefi-sb.out`); since 03:53 in
-  `uefi` (`~/f2dev/e14-uefi.out`).
+- Running: 14 in `uefi` since 04:15 (`~/f2dev/e14-uefi.out`) and in `uefi-sb`
+  since 04:23 (`~/f2dev/e14-uefi-sb.out`).
 - Then 15 in `uefi`; 49 in `uefi-sb` and `bios`:
   e.g. `tools/test/smoke.py --modes uefi --stage 2 --only 15- --image IMAGE`
   with `FLINT_IMAGE` set to the same image. Then tidy up and report.
