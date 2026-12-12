@@ -115,9 +115,22 @@ Flint (luks-...):" (known); CUPS starts during setup (QEMU's printer port).
   PackageKit forgot the prepared update (`c05b859`) and because the test agent
   didn't come back after a soft restart (`8926098`, dev images only).
 
+- 56 PASS in `uefi` (dev image 020308). Found by it: **CODE, `undo-copies`: the
+  system from before an Undo could never be deleted** (the downloads folder in it
+  is a subvolume): its space never came back. Fixed, tried, 56 checks it.
+
+### 8. F, first setup by hand in `bios` (02:33): works
+Release image `flint-20261212-010752.img` as it is, no file pushed. Power cut at
+15 % of "Securing your stick": after the password it carried on at 46 %, checked
+the files, and went on to the desktop. `check_finished`: no problems; own key,
+old key refused. Screenshots `f-bios-*`.
+
 ## Next
-- 56 again (dev image from `8926098` or later), then 14, 15, 48 in `uefi`,
-  19 and 49 in `uefi-sb`: each alone, with a dev image from the head
-  (`sudo FLINT_DEV=1 SKIP_COMPRESS=1 ./build.sh` in `~/flint-final2`), e.g.
-  `tools/test/smoke.py --modes uefi --stage 2 --only 14- --image IMAGE`
-  with `FLINT_IMAGE` set to the same image.
+- 14 in `uefi` is running since 02:24 (`~/f2dev/e14-uefi.out`,
+  `out/test/e14-uefi`); dev image `out/flint-DEV-20261212-020308.img`
+  (= `~/f2dev/dev.img`).
+- G by hand on the VM `bios` (finished stick, user robin, password `lazy yodel
+  58 zebra`): update through the App Store, Undo, backup to a spare, start it.
+- Then 15 and 48 in `uefi`, 19 and 49 in `uefi-sb`, then 14, 15, 49 in `bios`
+  and 14 in `uefi-sb`: each alone, e.g. `tools/test/smoke.py --modes uefi
+  --stage 2 --only 15- --image IMAGE` with `FLINT_IMAGE` set to the same image.
