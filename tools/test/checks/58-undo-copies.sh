@@ -19,7 +19,7 @@ cleanup() {
     for n in "${fakes[@]}"; do
         [ ! -d "$DIR/$n" ] || btrfs subvolume delete "$DIR/$n" > /dev/null
     done
-    rm -f /var/lib/flint/updates/need-start
+    rm -f /var/lib/flint/updates/need-start /var/lib/flint/updates/pending-copy
     "$undo" tidy        # (also removes the notes of copies that are gone)
 }
 trap cleanup EXIT
@@ -69,6 +69,30 @@ rm -f /var/lib/flint/updates/need-start
 [ ! -d "$DIR/$first" ] || note "the last copy wasn't deleted to make room"
 [ ! -e "$LAUNCHER" ] || note "Undo stays in the Start menu without a copy"
 ! grep -q -- "--id flint-undo " /boot/grub/grub.cfg || note "Undo stays in the start-up menu without a copy"
+
+# ---- The copy from before an update without a full start has no age limit (E9) ---------------------------
+# (The clock jumped, or the PC just stayed on that long.)
+fake 45; needed=$name
+fake 40; old=$name
+echo "$needed" > /var/lib/flint/updates/pending-copy
+touch /var/lib/flint/updates/need-start
+"$undo" tidy
+[ -d "$DIR/$needed" ] || note "the copy from before an untried update was deleted for its age"
+[ ! -d "$DIR/$old" ] || note "a copy that nothing needs was kept beyond its age"
+[ "$("$undo" newest | cut -d' ' -f1)" = "$needed" ] || note "Undo doesn't offer the only copy there is"
+grep -q "flint\.undo=$needed" /boot/grub/grub.cfg || note "the start-up menu doesn't offer it"
+# A newer copy, with the untried update in it: Undo offers that one, and for room
+# it goes first.
+fake 1; newer=$name
+"$undo" tidy
+[ "$("$undo" newest | cut -d' ' -f1)" = "$newer" ] || note "Undo wouldn't use the newest copy"
+"$undo" tidy 999999999999999
+[ -d "$DIR/$needed" ] && [ ! -d "$DIR/$newer" ] || note "for room, the wrong copy was deleted"
+# One good full start later, the usual limit counts again.
+rm -f /var/lib/flint/updates/need-start
+"$undo" tidy
+[ ! -d "$DIR/$needed" ] || note "an old copy stays for ever"
+[ ! -e /var/lib/flint/updates/pending-copy ] || note "the note about the needed copy is still there"
 
 # ---- The part in the initramfs --------------------------------------------------------------------
 files=$(lsinitrd "/boot/initrd.img-$(uname -r)" 2>/dev/null)

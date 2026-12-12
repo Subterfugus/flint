@@ -5,6 +5,9 @@
 #   undo-copies create         make one; prints its name
 #   undo-copies newest         "NAME KERNEL CREATED" of the copy Undo would use
 #                              (nothing and exit status 1 if there is none)
+#   undo-copies protected      the copy that stays, whatever its age, until the
+#                              updates after it have had a good, full start
+#                              (nothing and exit status 1 if there is none)
 #   undo-copies tidy [BYTES]   delete what is too old. If less than BYTES are
 #                              free afterwards (normally 3 GiB), more goes,
 #                              the oldest first.
@@ -41,17 +44,38 @@ age_days() { echo $(( (now - $(born "$1")) / DAY )); }
 kernel_is_there() {
     boot_is_there || return 0
     _k=$(value "$1" kernel)
-    [ -n "$_k" ] && [ -e "/boot/vmlinuz-$_k" ] && [ -e "/boot/initrd.img-$_k" ]
+    [ -n "$_k" ] && [ -s "/boot/vmlinuz-$_k" ] && [ -s "/boot/initrd.img-$_k" ]
+}
+usable() {      # whole, not used yet, and it can start
+    [ -n "$1" ] && [ -d "$COPIES/$1" ] && [ -s "$COPIES/$1.info" ] && [ ! -e "$COPIES/$1.used" ] && kernel_is_there "$1"
 }
 
-newest() {
-    for n in $(names update); do
-        [ -s "$COPIES/$n.info" ] && [ ! -e "$COPIES/$n.used" ] || continue
-        [ "$(age_days "$n")" -le 30 ] && kernel_is_there "$n" || continue
-        echo "$n $(value "$n" kernel) $(value "$n" created)"
+# The copy from before everything that has not had one good, full start yet
+# (decisions E9). "create" writes it down, so it is this one and no other, also
+# when there are newer copies or the clock jumps: no age limit while it's needed.
+# (Where the new kernel doesn't start, Flint stays on the previous one for good
+# and no start of the new one will ever come. There the age limit counts.)
+protected() {
+    start_pending || return 1
+    _limit=""
+    if grep -qw flint.fallback=1 /proc/cmdline; then _limit=30; fi
+    _p=$(cat "$PENDING_COPY" 2>/dev/null) || _p=""
+    for n in $_p $(names update); do
+        usable "$n" || continue
+        [ -z "$_limit" ] || [ "$(age_days "$n")" -le "$_limit" ] || continue
+        echo "$n"
         return 0
     done
     return 1
+}
+
+newest() {
+    _found=""
+    for n in $(names update); do
+        if usable "$n" && [ "$(age_days "$n")" -le 30 ]; then _found=$n; break; fi
+    done
+    [ -n "$_found" ] || _found=$(protected) || return 1
+    echo "$_found $(value "$_found" kernel) $(value "$_found" created)"
 }
 
 delete() {
@@ -97,8 +121,16 @@ newest)
     newest || exit 1
     ;;
 
+protected)
+    protected || exit 1
+    ;;
+
 create)
     mkdir -p "$COPIES" || exit 1
+    # Is there one already that an earlier update still needs? Then that one
+    # stays the one to keep: this copy has the untried update in it.
+    needed=$(cat "$PENDING_COPY" 2>/dev/null) || needed=""
+    if ! start_pending || ! usable "$needed"; then needed=""; fi
     name=update-$(date -u +%Y%m%d-%H%M%S)
     btrfs subvolume snapshot -r / "$COPIES/$name" >/dev/null || { say "no undo copy could be made"; exit 1; }
     test_point snapshot
@@ -107,6 +139,7 @@ created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
         delete "$name"
         exit 1
     fi
+    [ -n "$needed" ] || write_file "$PENDING_COPY" "$name" || say "could not note that $name is needed"
     btrfs filesystem sync / >/dev/null || sync
     follow
     echo "$name"
@@ -115,7 +148,6 @@ created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
 tidy)
     want=${2:-$((3 * GiB))}
     case $want in *[!0-9]*) say "usage: undo-copies tidy [BYTES]"; exit 1 ;; esac
-    before=$(newest)
     mkdir -p "$COPIES" || exit 1
 
     # An Undo that was cut short left its half-made system behind (it noted
@@ -131,10 +163,9 @@ tidy)
         fi
     fi
 
-    # The newest copy, until the updates after it have had one good, full
-    # start (decisions E9). Whatever else happens, this one stays.
-    keep=""
-    if [ -n "$before" ] && start_pending; then keep=${before%% *}; fi
+    # The copy from before the updates that have not had one good, full start
+    # yet (decisions E9). Whatever else happens, this one stays.
+    keep=$(protected) || keep=""
 
     count=0
     for n in $(names update); do
@@ -159,8 +190,9 @@ tidy)
 
     status=0
     if [ "$(room)" -lt "$want" ]; then
-        # shellcheck disable=SC2046
-        delete $(names undone) $(names update | tail -n +2)
+        for n in $(names undone) $(names update | tail -n +2); do
+            [ "$n" = "$keep" ] || delete "$n"
+        done
         # The last one goes too if it is that tight (§8.1: 1.5 GiB), or if this
         # makes room for a new copy.
         if [ "$want" -gt $((3 * GiB)) ]; then least=$want; else least=$((3 * GiB / 2)); fi
@@ -171,12 +203,15 @@ tidy)
         fi
         [ "$(room)" -ge "$least" ] || say "still only $(free_bytes) bytes free"
     fi
+    # The full start was good: from now on the ordinary rules are enough.
+    # (Without /boot there is no telling.)
+    if boot_is_there && ! start_pending; then rm -f "${PENDING_COPY:?}"; fi
     follow
     exit "$status"
     ;;
 
 *)
-    sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 1
     ;;
 esac
