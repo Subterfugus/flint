@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 1, smoke runs 5 (each one VM start, plus the VMs of 14 and 49).
+Counts: builds 2 (one running), smoke runs 5.
 
 ## Steps
 
@@ -125,10 +125,39 @@ start with `flint.gen=` and flint-spare.service, and do both repairs work?
 Stop: run ends; 47 past 120 min. Budget: 135 min (47 earlier took 4.5 min,
 now has many more steps; 49 about 10 min). Read 47's log early.
 
+Result (07:18 to 07:26): both FAIL, and **neither counts**: the run fetched
+head at 07:18, which already had the security agent's adapted checks 47 and
+49 (Repair and replacing a used spare now ask for the password), while the
+image was built from `405f6ed` without that code. 49: "a token for 'resume'
+without the password"; 47: "a used spare can be replaced without the
+password", and `boot_part_doubt` calling `restore_kernels()` with the new
+signature. All 47 steps ran in 310 s. To be run again on build 2.
+
+### 9. Change of plan (coordinator, 07:24)
+The security agent finished (`92ff8d9`, report
+`out/wave-reports/flint-security-fixes-repair-stick-root-hole-and-seven-more-code-only.md`).
+Budget raised to 7 hours (ends 13:20) and 8 builds. After build 2:
+1. final `uefi-sb` full run (stage 1), naming 23, 26, 27, 35, 36-bootloader,
+   36-start-file-check, 36-locks, 47-hostile-stick, 55, 57,
+   83-help-and-explainer in the result;
+2. stage 2 on the new image, one at a time: 47-backup-powercuts and 49 in
+   uefi-sb, 49 in bios (moved here: Repair changed, so bios on the old image
+   would not count), 48 alone with a 40 GB spare disk, and 12. 14 passed on
+   build 1 and nothing in first setup changed since, so not again;
+3. by hand, on the final image, once: agent A's three looks and the security
+   agent's three (Forget a spare: password window, Cancel changes nothing;
+   Repair: password window; backing up to a used spare: password, then
+   "Replace it"). Screenshots in `out/screenshots/integration-fixes/`.
+
+### 10. Build 2 (dev image from `92ff8d9` + log commits)
+Static sweep of the security commits (405f6ed..92ff8d9): nothing new beyond
+the known false positives. Question: does it build? Stop: build ends.
+Budget: 10 min.
+
 ## Now / Next
-Now: run 5 (section 8): 47 and 49 in uefi-sb (`~/flint-fixes-run5.out`).
-Next: 49 in bios (run 6); then agent A's three by-hand looks; then a rebuild with the security agent's commits
-and the final uefi-sb run.
+Now: build 2 (section 10).
+Next: the list in section 9, in this order: 47-backup + 49 in uefi-sb
+(stage 2), 49 bios, 48, 12, the final uefi-sb full run, the six by-hand looks.
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
