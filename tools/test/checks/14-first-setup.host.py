@@ -154,7 +154,7 @@ def three_wrong_passwords(boot):
             vm.screenshot("check-after-2-wrong")
             if sv.firmware_starts() != starts:
                 note("the check start gave up after two wrong passwords")
-        vm.keys(vm.us_keys(f"wrong number {number}"))
+        vm.keys(vm.us_keys(f"plonk vortex {number}"))
         last = time.monotonic()
         while number < 3 and time.monotonic() - last < 12:
             time.sleep(1)
@@ -170,7 +170,7 @@ def three_wrong_passwords(boot):
     if now["Phase"] != "proof-failed" or now["UnlockedBy"] != "key":
         note(f"after three wrong passwords: {now}")
     # Now the old key still reads everything, so this also proves the search.
-    found = search(public, [CANARY, PASSWORD, "wrong number"], on_the_stick=True)
+    found = search(public, [CANARY, PASSWORD, "plonk vortex"], on_the_stick=True)
     if CANARY not in found:
         note("the search with the public key finds nothing at all: it proves nothing")
     if found - {CANARY}:
