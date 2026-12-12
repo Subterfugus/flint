@@ -4,7 +4,11 @@ Status (2026-12-11): **written, not yet run.** The packages `flint-boot` and
 `flint-updates` implement this document (build plan tasks W2.1, W3.1, W3.2 and
 the rescue part of W4.4); their checks in `tools/test/checks/` (35–39, 55–59)
 have never run on an image. The Secure Boot part was proven in a virtual machine
-(§16.1, W0.7). The apt source for Flint's own packages (§9.3) exists only as a
+(§16.1, W0.7). The experiment meant to try the risky parts first (W0.4: a shim and
+GRUB update with read-only firmware variables, the soft restart after an offline
+update, OVMF variables unchanged) **never ran**, so the soft restart, Undo and the
+power-cut repair rest on documentation and source code only; checks 55–59 will be
+their first test. The apt source for Flint's own packages (§9.3) exists only as a
 design (`flint-apt-repo.md`, task W4.3). Anything not confirmed from a source or
 a test is marked **needs a test**, and section 14 gives the exact test.
 

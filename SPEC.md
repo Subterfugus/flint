@@ -1263,11 +1263,17 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 **Test first:**
 - [ ] **R1. Read-only firmware variables don't break updates.** Upgrade shim and
       GRUB with read-only efivarfs, under Secure Boot (audit gap 2, UP-19).
+      *Not yet tried: experiment W0.4 never ran; the integration task's checks
+      are the first test.*
 - [ ] **R2. Sleep and resume with the root on USB** don't trigger
       pull-to-shutdown or lose the stick (CK-S2, CK-S3). QEMU first, then two
-      real laptops.
+      real laptops. *QEMU part mostly done (W0.5, stopped part-way): six cases
+      pass or are handled, including another Flint stick of the same model
+      swapped in during sleep, which `flint-unplugd` now powers off for (W1.7,
+      written, not yet run). The dead-stick and restart cases were not tried.*
 - [ ] **R3. The backports kernel** is Debian-signed, starts under Secure Boot,
-      and works with nouveau+GSP (HW-T1).
+      and works with nouveau+GSP (HW-T1). *Not tried: W0.5 stopped before its
+      kernel part.*
 
 **Checklist:**
 - [ ] Host-guard and privacy checks pass in the VM, including the host-disk and
@@ -1340,9 +1346,10 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 **Test first:**
 - [ ] **R11.** PackageKit offline update followed by a soft restart keeps the
       stick unlocked, needs no second password, and reaches the desktop
-      (UP-1, UP-13).
+      (UP-1, UP-13). *Built from documentation and source only: W0.4 never
+      ran.*
 - [ ] **R12.** A pull at every stage of a kernel update is repaired at the next
-      start (UP-2, UP-21).
+      start (UP-2, UP-21). *Untested, as R11.*
 
 **Checklist:**
 - [ ] `flint-boot`, part 2: `01_flint_tries`, `41_flint` (previous, undo, safe
@@ -1356,7 +1363,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 ### 6. Back up Flint
 **Test first:**
 - [ ] **R13.** btrfs `send/receive` into a staging area, plus an atomic `exch`
-      swap of subvolumes on trixie's kernel (BK-14).
+      swap of subvolumes on trixie's kernel (BK-14). *Untested: W0.6 never ran;
+      Back up Flint was built on the documented behaviour.*
 
 **Checklist:**
 - [ ] `flint-backup`, with the header copy and repair, and the spare's

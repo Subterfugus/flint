@@ -182,7 +182,7 @@ fails if a "previously received subvolume has been changed after it was
 received"; `btrfs-subvolume(8)` SUBVOLUME FLAGS). A new writable snapshot has
 its `received_uuid` cleared (kernel commit "Btrfs: clear received_uuid field
 for new writable snapshots"), so it can never be mistaken for a parent. Test
-BK-14 confirms this on trixie's kernel.
+BK-14 is to confirm this on trixie's kernel; it has not run (W0.6 never ran).
 
 On the **main stick**, all backup bookkeeping lives in `@snapshots`, which is
 never itself backed up, so keys and parents never travel to other sticks and

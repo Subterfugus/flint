@@ -1376,7 +1376,7 @@ written when) is made there too, in the same commit.
 
 ## 13. A later candidate: encrypt at first setup instead of re-encrypting
 
-**Not part of this version** (decisions B12). Today the image ships encrypted with a
+**Not part of this version** (decisions B15). Today the image ships encrypted with a
 public key and setup encrypts everything again under a secret one, writing every block
 twice. The alternative ships the system **unencrypted** and encrypts it once, in place,
 at the first start (`cryptsetup reencrypt --encrypt --reduce-device-size 32M`; each

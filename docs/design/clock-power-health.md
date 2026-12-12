@@ -256,6 +256,11 @@ directly on its time-zone tab.
   reach the wrong stick before the check is done. Help says "Don't swap sticks while
   the PC is asleep". Turning persist off for the root stick would instead turn every
   wake that cuts the USB power into a power-off.
+
+  W0.5 stopped part-way (2026-12-11): the dead-stick case, the restart fallback for
+  PCs that ignore the power-off, and its kernel part (the backports kernel, HW-T1)
+  were **not tried**. `flint-unplugd`'s answer to the last table row (W1.7) is
+  written but has not run.
 - **Plasma 6.3 defaults are already right once hibernation is off** (verified in
   PowerDevil v6.3.6 `daemon/powerdevilsettingsdefaults.cpp`). Lid close →
   Sleep. Idle sleep after 15 min on AC, 10 on battery, 5 on low battery. Power
