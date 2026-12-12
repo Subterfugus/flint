@@ -22,10 +22,13 @@ sys.path.insert(0, os.path.join(os.environ["FLINT_DIR"], "packages/flint-unplugd
 import vmstick                                                   # noqa: E402
 from vmstick import failed, passed, VMError                      # noqa: E402
 
-# Seconds from waking up to power-off. On a "bios" VM, QEMU ignores the
-# power-off after sleep (any power-off, see tools/exp/hardware/RESULTS.md), so
-# there flint-unplugd has to restart the PC instead, which takes it longer.
-LIMIT = 60 if os.environ["FLINT_MODE"] == "bios" else 8
+# After a "bios" VM has slept once, QEMU ignores both power-off and sleep (any
+# power-off, see tools/exp/hardware/RESULTS.md) until its next start.
+SLEEPS_ONCE = os.environ["FLINT_MODE"] == "bios"
+
+# Seconds from waking up to power-off. In such a VM flint-unplugd has to restart
+# the PC instead, which takes it longer.
+LIMIT = 60 if SLEEPS_ONCE else 8
 
 
 def backing_file(overlay):
@@ -77,7 +80,13 @@ try:
             if not vm.can_sleep():
                 passed("another stick was ignored; the sleep cases were left out (this VM can't sleep)")
             plain_sleep(vm)
+            if SLEEPS_ONCE:
+                vm.run("systemd-run --quiet --on-active=1 systemctl reboot")
+                if vm.wait_state("shutdown", 120) is None:
+                    raise VMError(f"the VM didn't restart (state: {vm.state()})")
+                vm.start_again(replug=False)
 
+        with vm.catch_power_off():
             print("--- 3. the stick is pulled while the PC sleeps")
             vm.sleep()
             vm.unplug()
