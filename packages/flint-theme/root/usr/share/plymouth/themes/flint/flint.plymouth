@@ -38,7 +38,11 @@ ProgressBarBackgroundColor=0x2e2a27
 ProgressBarForegroundColor=0xf26b3a
 MessageBelowAnimation=true
 
+# Messages are shown everywhere: Flint writes what it is doing, and how far it
+# is, with "plymouth display-message". The last two groups are used for Flint's
+# own purposes: finishing an update after a restart, and Undo.
 [boot-up]
+SuppressMessages=false
 UseEndAnimation=false
 UseFirmwareBackground=false
 
@@ -49,22 +53,22 @@ UseEndAnimation=false
 UseEndAnimation=false
 
 [updates]
-SuppressMessages=true
+SuppressMessages=false
 ProgressBarShowPercentComplete=true
 UseProgressBar=true
 Title=Installing updates
 SubTitle=Please don't unplug Flint or turn off the computer
 
 [system-upgrade]
-SuppressMessages=true
+SuppressMessages=false
 ProgressBarShowPercentComplete=true
 UseProgressBar=true
-Title=Upgrading Flint
+Title=Finishing an update
 SubTitle=Please don't unplug Flint or turn off the computer
 
 [firmware-upgrade]
-SuppressMessages=true
+SuppressMessages=false
 ProgressBarShowPercentComplete=true
 UseProgressBar=true
-Title=Updating firmware
+Title=Undoing the last update
 SubTitle=Please don't unplug Flint or turn off the computer

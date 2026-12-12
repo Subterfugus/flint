@@ -5,8 +5,11 @@
 
 # The disk under a mount point: walk down from it (crypt -> partition -> disk).
 disk_of() {
-    local dev
-    dev=$(findmnt -n -o SOURCE --mountpoint "$1") || return 1
+    local dev only=()
+    # The EFI partition is mounted only while something uses it. Open it, and
+    # ask for the file system itself, not for the automount ("systemd-1").
+    if [ "$1" = /boot/efi ]; then ls "$1" > /dev/null; only=(-t vfat); fi
+    dev=$(findmnt -n "${only[@]}" -o SOURCE --mountpoint "$1") || return 1
     dev=${dev%%\[*}
     lsblk -s -n -r -o NAME,TYPE "$dev" | awk '$2 == "disk" {print $1; exit}'
 }

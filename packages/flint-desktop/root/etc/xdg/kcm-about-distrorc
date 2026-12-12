@@ -5,3 +5,5 @@ Name=Flint
 Variant=Based on Debian 13
 LogoPath=/usr/share/icons/hicolor/scalable/apps/flint.svg
 Website=
+# Extra lines under "Software": programs that print a name and a value.
+ExtraSoftwareData=/usr/lib/flint/about-start-up;/usr/lib/flint/about-updates

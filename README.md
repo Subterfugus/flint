@@ -15,7 +15,7 @@ connection):
 sudo apt install git mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
     dosfstools rsync zstd uuid-runtime grub-pc-bin grub-efi-amd64-bin \
     qemu-system-x86 qemu-system-gui qemu-utils ovmf \
-    gcc libc6-dev apt-utils
+    gcc libc6-dev apt-utils python3-virt-firmware sbsigntool
 sudo ./build.sh
 ```
 
@@ -46,8 +46,16 @@ Options go after `sudo`, for example `sudo SKIP_COMPRESS=1 ./build.sh`:
 - `SKIP_COMPRESS=1`: skip the `.zst` when you only want to test in a VM.
 - `FLINT_DEV=0`: leave out the dev-only pieces (see below).
 - `KEEP_IMAGES=N`: how many images to keep (see above).
-- `REUSE_ROOTFS=1` / `KEEP_ROOTFS=1` / `IMAGE_SIZE=11G`: for working on
-  `build.sh` itself; see the top of `build.sh`.
+- `IMAGE_SIZE=12G`: how big the image is while it's being built (default 12G for
+  a dev build, 11G for a release). It is then shrunk to what the system needs
+  plus `ROOT_FREE`.
+- `ROOT_FREE=3G`: the free space left inside the image (default 3G for a dev
+  build, 256M for a release, where first setup makes the system fill the stick).
+- `ALLOW_2023_ONLY_SHIM=1`: build even if Debian's start-up file (shim) is
+  signed only with Microsoft's 2023 certificate. Older PCs with Secure Boot on
+  refuse such a stick, so the build stops without this.
+- `REUSE_ROOTFS=1` / `KEEP_ROOTFS=1`: for working on `build.sh` itself; see the
+  top of `build.sh`.
 
 ### Dev builds
 

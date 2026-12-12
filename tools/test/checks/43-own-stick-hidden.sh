@@ -32,8 +32,17 @@ bprop() { udisksctl info -b "$1" 2>/dev/null | awk -v k="$2:" '$1 == k {print $2
 
 # ---- Which disk is Flint's own? ------------------------------------------------
 own=""
+# The EFI partition is mounted only while something uses it. Open it, and ask
+# for the file system itself: "findmnt" alone also finds the automount ("systemd-1").
+ls /boot/efi > /dev/null
+source_of() {
+    case "$1" in
+        /boot/efi) findmnt -n -f -v -t vfat -o SOURCE -M "$1" ;;
+        *)         findmnt -n -f -v -o SOURCE -M "$1" ;;
+    esac
+}
 for mp in / /boot /boot/efi; do
-    src=$(findmnt -n -f -v -o SOURCE -M "$mp") || { problems+=("$mp isn't mounted"); continue; }
+    src=$(source_of "$mp") || { problems+=("$mp isn't mounted"); continue; }
     d=$(lsblk -s -n -r -o NAME,TYPE "$src" | awk '$2 == "disk" {print $1}' | sort -u)
     echo "$mp: $src on disk $d"
     [ -z "$own" ] || [ "$own" = "$d" ] || problems+=("$mp is on $d, / is on $own")
@@ -65,10 +74,11 @@ done
 
 # ---- The desktop user can't unmount, power off or format it --------------------
 for mp in /boot/efi /boot; do
-    dev=$(findmnt -n -f -o SOURCE -M "$mp")
+    ls "$mp" > /dev/null
+    dev=$(source_of "$mp")
     out=$(in_session udisksctl unmount --no-user-interaction -b "$dev" 2>&1); st=$?
     echo "unmount $mp ($dev) as $FLINT_USER: exit $st: $out"
-    if ! findmnt -M "$mp" >/dev/null; then
+    if ! source_of "$mp" >/dev/null; then
         problems+=("$FLINT_USER could unmount $mp")
         mount "$mp"
     elif [[ "$out" != *NotAuthorized* || "$out" == *CanObtain* ]]; then
