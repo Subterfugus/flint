@@ -21,6 +21,9 @@
 # The desktop's plumbing: D-Bus system services, polkit password prompts.
 /usr/lib/dbus-1.0/dbus-daemon-launch-helper
 /usr/lib/polkit-1/polkit-agent-helper-1
+# "Undo the last update" (flint-updates' undo-request) asks for the admin
+# password through pkexec, which is setuid root (package pkexec, Debian 13).
+/usr/bin/pkexec
 # The sign-in screen (SDDM's greeter) runs on X11.
 /usr/lib/xorg/Xorg.wrap
 # Mobile broadband and VPN dial-up (NetworkManager's PPP plugin).

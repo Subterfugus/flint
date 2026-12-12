@@ -25,6 +25,8 @@ set -eu
 
 TABLE=${FLINT_INPUT_METHODS:-/usr/share/flint/input-methods}
 FCITX=/usr/share/applications/org.fcitx.Fcitx5.desktop
+# (A system service has no $HOME; "engine" is also asked for from those.)
+HOME=${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/flint
 DONE=$STATE/input-method        # engines set up before, one per line

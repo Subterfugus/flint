@@ -43,7 +43,16 @@ compare "enabled system units" "$FLINT_REPO/tools/test/enabled-units.txt" \
 # Files owned by a user account (uid/gid 1000 and up, except nobody) outside
 # /home and the temp folders.
 owned=$(find / -xdev \( -path /home -o -path /tmp -o -path /var/tmp \) -prune -o \
-        \( \( -uid +999 ! -uid 65534 \) -o \( -gid +999 ! -gid 65534 \) \) -print 2>/dev/null | head -n 20)
+        \( \( -uid +999 ! -uid 65534 \) -o \( -gid +999 ! -gid 65534 \) \) -print 2>/dev/null \
+        | while read -r f; do
+            # The one exception: each person's own wallet key (flint-unlock's
+            # unlock-sync), 0400 in a folder of root's, owned by that person.
+            case "$f" in
+                /var/lib/flint/wallet/*.key)
+                    [ "$(stat -c '%U %a' "$f")" = "$(basename "$f" .key) 400" ] && continue ;;
+            esac
+            echo "$f"
+        done | head -n 20)
 echo "=== owned by a user outside /home:"; echo "${owned:-    none}"
 [ -z "$owned" ] || problems+=("files outside /home owned by a user: $(echo $owned)")
 

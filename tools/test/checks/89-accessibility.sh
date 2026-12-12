@@ -91,7 +91,9 @@ as_user flint-look high-contrast toggle; echo "back: $(scheme)"
 
 echo "=== sign-in screen"
 theme=/usr/share/sddm/themes/flint/Main.qml
-grep -nE 'text: *"[A-Za-z]{2}|label: *"[A-Za-z]|"dddd, d MMMM"\)$' "$theme" && problems+=("the sign-in screen has fixed English text or dates")
+# (A date in a fixed order is a format written straight into toLocaleDateString;
+# a last-resort fallback after the language's own pattern is fine.)
+grep -nE 'text: *"[A-Za-z]{2}|label: *"[A-Za-z]|toLocaleDateString\([^,]*, *"[^"]*"\)' "$theme" && problems+=("the sign-in screen has fixed English text or dates")
 grep -q 'LayoutMirroring.enabled' "$theme" || problems+=("the sign-in screen doesn't turn round for right-to-left languages")
 grep -q 'fieldBorder: "#8a7f77"' "$theme" || problems+=("the password box's edge isn't the 3:1 colour")
 
