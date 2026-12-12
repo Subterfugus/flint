@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 2, smoke runs 6.
+Counts: builds 2, smoke runs 7.
 
 ## Steps
 
@@ -161,9 +161,21 @@ from `c229f76` (all security commits up to `92ff8d9`).
 Question: as section 8, now with image and checks from the same commit.
 Stop: run ends. Budget: 45 min (47 took 310 s in run 5; 49 about 10 min).
 
+Result (07:33 to 07:48): **47-backup-powercuts PASS** (5.5 min; every step,
+also `power_cuts` with a spare-alone start after each cut, `saved_during_copy`,
+`nested_in_home`, `read_only_stick`, `boot_part_doubt`, `repair_last_look`,
+`older_lock`, `bad_blocks`, `spare_recovery_key`, and the password before a
+used spare is replaced). **49 PASS** (8 min): the spare started with
+`flint.gen=` and flint-spare.service in its initramfs, with the password
+typed at the real prompt; both repairs (files deleted, start-up partitions
+wiped) worked with the password; its files saved.
+
+### 12. Run 7: bios, stage 2, 49 (build 2)
+Question: the same for 49 on a BIOS PC. Stop: run ends. Budget: 25 min.
+
 ## Now / Next
-Now: run 6 (section 11): 47-backup and 49 in uefi-sb, build 2.
-Next: the list in section 9, in this order: 49 bios, 48, 12, the final uefi-sb full run, the six by-hand looks.
+Now: run 7 (section 12): 49 in bios, build 2.
+Next: the list in section 9, in this order: 48, 12, the final uefi-sb full run, the six by-hand looks.
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
