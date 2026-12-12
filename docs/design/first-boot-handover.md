@@ -1,100 +1,38 @@
 # First-boot encryption handover (milestone 4)
 
-> **Status:** design, 2026-12-10, updated 2026-12-11 with W0.3's results.
-> Nothing here is built yet. `SPEC.md` "First setup" summarises it
-> ([section 11](#11-specmd)).
-> **Inputs:** SPEC.md and the code on `m2-integration` (`fb89e05`), audit
-> findings `4-unbuilt-design.md` C1, C2, M1, M6, I1–I4, L1, L3;
-> `security-sol.md` D1, D3, L2; `1-encryption-boot.md` M3, L1, I1, I2, I4 and its
-> "Outside my area" note. The sister document `docs/design/password-and-unlock.md`
-> (password strength, boot keyboard layout, PBKDF cost, change password, recovery
-> key) is referred to as **the password design**. Section 7.4 gives the interface
-> this design needs from it.
-
-> **Reconciled 2026-12-11.** Where this document and `docs/decisions.md`
-> differ, `decisions.md` wins; the edits below are already applied in the text.
-> This document **owns** the handover state machine, the setup kiosk and
+> **Status (2026-12-11): written, not yet run.** `flint-firstboot` implements this
+> document: the engine (task W2.3, head `d5a1a7e`), the setup screens (W2.4,
+> `a360885`) and the small factory image (W2.6, `7950112`). `flint-welcome` is the tour
+> afterwards (W2.5, `54a4738`). The checks 11–19 and 45–46 have never run on an
+> image; only parts were tried alone (the screens against a pretend engine, the
+> header repair on a scratch file). The re-encryption itself, its interruptions and
+> the IDs were proven earlier in a virtual machine (experiments W0.2 and W0.3). Real
+> sticks come in W5.2.
+>
+> Where this document and `docs/decisions.md` differ, `decisions.md` wins.
+> This document **owns** the handover state machine, the setup engine
 > `flint-setupd`, the setup screens and their order (decisions B1–B11), the
 > grow step, the counterfeit check and the background cleaner. It **uses**,
 > without redefining: the start-up menu entries, one-time starts and
-> `install-bootloader` (owned by `updates-and-recovery.md` §5, §7, package
-> `flint-boot`); keyslot roles, `keyslots.json`, the LUKS lock, the boot
-> keyboard, the shared PBKDF file and the proof contract (owned by
-> `password-and-unlock.md` §4, §6, §8.3, §12); the header copy (owned by
-> `backup.md` §14 and `clock-power-health.md` §5); notices (`flint-health`,
-> `clock-power-health.md` §4). Changes made in reconciliation:
+> `install-bootloader` (`updates-and-recovery.md` §5, §7, package `flint-boot`);
+> keyslot roles, `keyslots.json`, the encryption lock, the start-up keyboard, the
+> shared key-stretching file and the proof contract (`password-and-unlock.md` §4,
+> §6, §8.3, §12); the header copy (`backup.md` §14); notices (`flint-health`,
+> `clock-power-health.md` §4.3).
 >
-> 1. **Decision 6 is reversed** (decisions C9): no header copy on `/boot`.
->    Phase C step 5 is removed; Back up Flint keeps the only copy, inside
->    the spare's encrypted space.
-> 2. **Recovery key** is offered on the first desktop, not in phase C
->    (decisions C8); `SetPersonal` has no recovery field, interface PW-4 moves
->    to the welcome tour, PW-5 is withdrawn.
-> 3. **Screens** follow decisions B2: language → country and keyboard →
->    password → check → securing with "About you" (name, time zone
->    pre-selected from the country, look, privacy summary) → finishing.
-> 4. **Wrong password:** `tries=0` is permanent (`rd.luks.options`), together
->    with `rd.shell=0 rd.emergency=reboot`. Only the proof start, the
->    dedicated entry `flint-proof` with `flint.proof=handover` and `tries=4`
->    (3 typed attempts, W0.2), restarts after 3 wrong tries (decisions C5, D4). `05_flint_setup` is folded into
->    `/etc/grub.d/05_flint` in `flint-boot`, which emits both `flint-setup`
->    and `flint-proof`; phase A runs `boot-once flint-proof`, the checked
->    `grub-reboot` wrapper (decisions D3).
-> 5. **Keyslots:** factory key in slot 0, password added with
->    `--new-key-slot 1`. After re-encryption the surviving slot is read from
->    `luksDump` and written to `keyslots.json`; nothing later assumes a slot
->    number (decisions C6). *(Changed after W0.2:)* nobody unlinks the
->    keyring entry; its 2.5-minute expiry clears it (decisions C13).
-> 6. **Key stretching:** `` from `/usr/lib/flint/luks-params`.
-> 7. **Sizes:** `/boot` is 2 GiB (`updates-and-recovery.md` §4.1); the
->    shipped image is about 8.7 GB (decisions D6).
-> 8. **After the ID change** the ESP and BIOS code are rewritten with
->    `install-bootloader --self --force`, never with `grub-install`.
-> 9. **Identity:** decision 5 is extended by HO-17 (W0.3): the LUKS and
->    `/boot` IDs also change, in phase A (§8.6, decisions B10).
-> 10. Paths are `/usr/lib/flint` (packaging rule); tests H0–H16 are now
->     HO-0–HO-16.
->
-> **W0.2 results applied (2026-12-11)** (`tools/exp/boot-unlock/RESULTS.md`,
-> proven in QEMU):
->
-> 1. **Proof entry:** `tries=4`, not `tries=3`. systemd-cryptsetup's retry of
->    the cached password uses one try, so `tries=N` gives N−1 typed attempts.
-> 2. **Restart after the third wrong password:** `91flint-unlock` installs
->    `systemd-cryptsetup@.service.d/flint-failure.conf` (`FailureAction=reboot`)
->    in the initramfs. Without it dracut first waits `rd.retry` (180 s, measured
->    ~200 s). With it the PC restarts within seconds (HO-5 now expects 15 s).
-> 3. **Arming the proof:** `/usr/lib/flint/boot-once flint-proof` checks that
->    `grub.cfg` contains `--id flint-proof` (running `update-grub` once if
->    not) and refuses to restart otherwise. A plain `grub-reboot` with a
->    missing id silently boots the default, which here is the setup entry: the
->    proof would be reported as failed with no prompt ever shown.
-> 4. **Keyring:** `KeyringMode=shared` is required (the default denies the
->    read even to root); P2 no longer unlinks the entry.
-> 5. **Keyboard at the proof** comes from `91flint-unlock` with Debian's
->    `console-setup` dracut module omitted (`password-and-unlock.md` §4.3);
->    without that omission every non-US proof would fail.
-> 6. **Proven in the prototype (W0.2 Q4):** the proof via the one-shot entry,
->    detection from `/proc/cmdline` plus the keyring, safe return on failure
->    with all slots and data intact, P4's `luksKillSlot` refusing a wrong
->    passphrase from stdin or an fd, and HO-6 (a stale key file falls back to
->    the prompt).
->
-> **W0.3 results are in the text** (`tools/exp/handover/RESULTS.md`, QEMU,
-> 2026-12-11): journal resilience (§4.4 S2), the key-less finisher for a cut
-> after the data pass (S3a, §8.2), the S1/S3 rule for a cut in S2's first
-> seconds, per-stick LUKS and `/boot` IDs in phase A (A3 step 3a, §8.6), the
-> stride capacity probe (G2), measured times and the USB 2 notice (§6), the
-> keyring read at service start (P2), the surviving slot's number and priority
-> (S4), and a 256 MiB margin on the shipped root (§8.1). What changed and why
-> is in `docs/decisions.md` B7, B9, B10 and R2.
+> Words used below: the **factory key** is the public key every image ships with, so
+> a fresh stick can start by itself; a **keyslot** is a place in the encryption
+> header (LUKS2) where one password or key unlocks the stick's real key; the
+> **proof start** is the one restart where the new password is typed at the real
+> start-up prompt; the **engine** is the program that does the work as the system's
+> administrator, and the **screens** only talk to it.
 
 ---
 
-## Decisions for the owner
+## Decisions for the owner (all taken as recommended)
 
-Each has a recommendation. Everything else in this document follows from the
-audits and doesn't need your input.
+Everything else in this document follows from the audits and doesn't need your
+input.
 
 1. **Wi-Fi moves out of the setup wizard and onto the first desktop** (one hint
    in the tour: "click the network icon"). *Recommended: yes.* Setup needs no
@@ -118,10 +56,9 @@ audits and doesn't need your input.
    the ESP are then found by them. Without this, two sticks made from the same
    image and plugged in together at start-up mixed or failed to start in 6 of 6
    tries (W0.3). The btrfs ID stays as built (section 8.6).
-6. ~~Keep a copy of the encryption header on the stick's `/boot`.~~
-   **Reversed in reconciliation** (decisions C9): a plaintext copy keeps old
-   password slots attackable after a password change. The only copy lives
-   inside a backup stick's encrypted space (`backup.md` §14).
+6. **No copy of the encryption header on the stick's own `/boot`** (decisions C9):
+   a readable copy would keep old password slots attackable after a password change.
+   The only copy lives inside a backup stick's encrypted space (`backup.md` §14).
 7. **Test images keep the `flint`/`flint` dev user behind a `FLINT_DEV=1` build
    switch, and a normal build refuses to contain it.** *Recommended: yes.*
 
@@ -136,7 +73,7 @@ stick at the real start-up prompt.
 
 1. **First start (factory key).** The stick unlocks itself with the public
    factory key and boots into a minimal *setup mode*, a separate systemd target
-   with no networking. The wizard asks for **language, keyboard and the
+   with no networking. The screens ask for **language, country, keyboard and the
    password**. The language and keyboard are saved. The password lives only in
    memory.
 2. **Prepare the check.** A root helper adds the user's password as a second
@@ -230,9 +167,9 @@ sticks are measured in W5.2.
   reencrypt --encrypt --reduce-device-size 32M` has the same exposure as the
   factory key (man page: "the whole device must be treated as unencrypted"). It
   uses a datashift mode whose resilience can't be changed, and it needs a boot
-  path for both plaintext and LUKS roots. Its gains are a smaller download and,
-  possibly, one write per block instead of journal mode's two: section 13
-  weighs it as a proposal.
+  path for both plaintext and LUKS roots. Experiment W0.8 showed that it can be made
+  safe and would halve the securing time; it is a candidate for a later version, not
+  part of this one (section 13).
 
 ### (d1) Encrypt at write time in the Flint USB Creator: the best in theory, not for v1
 
@@ -329,7 +266,7 @@ Fields in `S`:
 | `locale`, `kbd_layout`, `kbd_variant` | the language and keyboard choices |
 | `luks_uuid_new`, `boot_uuid_new` | the stick's own LUKS and `/boot` IDs, chosen in A3 step 3a |
 | `guid_disk`, `guid_p1` … `guid_p4` | the new partition IDs, chosen up front |
-| `tail_state` | `blank`, `dirty`, `clean` or `counterfeit` |
+| `tail_state` | `blank`, `dirty`, `clean`, `counterfeit` or `fixed` (not a USB stick or SD card: the size stays). Also written to `/var/lib/flint/tail-state`, which other programs may read |
 | `clean_to` | how far the background wipe has got, in bytes |
 
 Phases, in order: `factory → locale-set → preparing → proof-pending (⇄
@@ -344,16 +281,16 @@ grown → configured → finalized → done`. There is also one terminal error p
 - LUKS2 with the factory keyslot 0 (pbkdf2/1000, as now).
 - A root partition shrunk to the system plus 256 MiB (section 8.1).
 - `S` with `phase=factory`, `factory_slot=0`, and the marker `A`.
-- The GRUB setup entry as default:
-  - `GRUB_DEFAULT=saved` in `/etc/default/grub.d/30-flint-setup.cfg`;
-  - `grub-editenv /boot/grub/grubenv set saved_entry=flint-setup`.
+- The GRUB setup entry as default: `saved_entry=flint-setup` in `grubenv`.
+  (`GRUB_DEFAULT=saved` is permanent and belongs to `flint-boot`,
+  `/etc/default/grub.d/40-flint-boot.cfg`.)
 - The kernel command line in `20-flint-root.cfg` **without** `rd.luks.key=`. Only
   the setup entry adds it (section 8.3).
 - A `flint-setup` system user (`useradd --system --no-create-home --shell
   /usr/sbin/nologin flint-setup`, no password, not in `sudo`).
-- Setup-time drop-ins:
-  - `/etc/systemd/journald.conf.d/50-flint-setup.conf` (`Storage=volatile`)
-  - `/etc/systemd/coredump.conf.d/50-flint-setup.conf` (`Storage=none`)
+- Setup-time drop-ins, named `60-` so they win over `flint-privacy`'s:
+  - `/etc/systemd/journald.conf.d/60-flint-setup.conf` (`Storage=volatile`)
+  - `/etc/systemd/coredump.conf.d/60-flint-setup.conf` (`Storage=none`)
 
 ### 4.2 Phase A: first start, factory key (`factory → locale-set → preparing → proof-pending`)
 
@@ -371,17 +308,22 @@ The helper validates them against the allow-lists (section 7.2) and writes:
 - `/etc/default/keyboard`;
 - through the password design's hook (PW-3), the boot keymap configuration.
 
-It records `S: phase=locale-set locale=… kbd_layout=… kbd_variant=…`. The kiosk
-restarts itself (about 2 s) so the new language and keyboard layout apply to the
-whole UI.
+It records `S: phase=locale-set locale=… kbd_layout=… kbd_variant=…`. The screens
+restart themselves (about 2 s) when the keyboard changed, and come back on "Try your
+keyboard". Their own texts stay English in this version; the language applies to the
+desktop and the apps.
+
+The engine does not keep the country: it is a fact about the person. It shapes the
+keyboard list now, and the screens ask for confirmation after the password check.
 
 **The USB port.** When setup mode starts, the helper reads the stick's link
 speed from `/sys/bus/usb/devices/<dev>/speed`, where `<dev>` is the USB device
 above the root's disk. `480` means a USB 2 port; USB 3 ports report 5000 or
-more. It publishes the answer as the property `SlowPort` (§7.2). The Check
-screen (section 6, screen 4) then shows the USB 2 notice before the user
+more. It publishes the answer as the property `SlowPort` (§7.2), and as `SlowStick` if the
+stick itself only knows USB 2, so another port wouldn't help. The Check
+screen (section 6) then says so before the user
 presses **Restart now**, when moving the stick costs nothing but a restart.
-*(Proposal from W0.3, not yet tested.)*
+*(Seen only against a pretend engine so far.)*
 
 **A3. Password.** The password design's pages produce a passphrase that has
 passed its checks. The wizard calls `PrepareCheck(passphrase)`. The helper then
@@ -421,8 +363,8 @@ runs the following steps, each one idempotent.
     (`luks_uuid_new`, `boot_uuid_new`), so a repeat uses the same values. Then,
     in this order:
     1. write the ESP's `EFI/BOOT/grub.cfg` stub to search the new `/boot`
-       UUID and fall back to the old one (`search --fs-uuid --set=root NEW ||
-       search --fs-uuid --set=root OLD`), temp file and rename;
+       UUID and fall back to the old one (two `search` commands with a test
+       between them, because GRUB's language has no `||`), temp file and rename;
     2. `tune2fs -U NEW` on the unmounted `/boot`;
     3. `cryptsetup luksUUID --uuid NEW P4`, then rewrite `rd.luks.uuid` and
        `search --fs-uuid` in `/boot/grub/grub.cfg` (temp file and rename);
@@ -432,8 +374,9 @@ runs the following steps, each one idempotent.
 
     The initramfs takes the LUKS UUID from the command line, so it needs no
     change for this. The proof boot then proves the new IDs. Nothing personal
-    exists yet: a crash between step 3's two writes costs at most a rewrite of
-    the stick. This step runs here, before S2, because `luksUUID` writes the
+    exists yet: a crash between step 3's two writes, a few thousandths of a second,
+    leaves a stick that can't start and must be written again. That is the one known
+    moment in all of setup with no automatic way back. This step runs here, before S2, because `luksUUID` writes the
     LUKS2 header that S2 holds, and before anything else writes to `/boot` or
     the ESP, so those writes go to this stick. W0.3 proved the step itself
     (4 of 4 clean starts next to another stick, both firmware orders); its own
@@ -483,7 +426,7 @@ with the keymap from phase A.
   default is still the setup entry, so the stick comes back to the wizard through
   the factory key. The helper sees `phase=proof-pending` and that the key was
   used (`rd.luks.key=` is in `/proc/cmdline`). It records `phase=proof-failed`,
-  and the wizard shows the failure screen (section 6, screen 5).
+  and the wizard shows the failure screen ("Your password didn't work", section 6).
   - **Try again:** `boot-once flint-proof` and reboot as in step 5.
   - **Choose a different password:** back to A3. Step 2 then removes the old
     user slot.
@@ -519,8 +462,8 @@ The helper does **not** unlink the keyring entry: `flint-unlock-sync` and a
 resumed phase may need it, and it expires by itself 2.5 minutes after the last
 typed attempt (W0.2 Q4/Q5; decisions C13).
 
-**P3.** Record `phase=proof-ok`. Then make the normal entry the default:
-`grub-set-default "gnulinux-simple-…"` (through `flint-boot`'s wrapper). From here on, an interruption brings the
+**P3.** Record `phase=proof-ok`. Then make the normal entry the default by clearing
+`saved_entry`. From here on, an interruption brings the
 user back to the password prompt, not to the factory key.
 
 **P4. Delete the factory slot.**
@@ -542,8 +485,10 @@ entry disappears, because `05_flint` only emits it before this phase.
 - Read the salt of the digest bound to segment `0` (the entry of `digests`
   whose `segments` contains `"0"`) from `luksDump --dump-json-metadata` and
   record it as `vk_digest`.
-- Take a logind inhibitor lock for `sleep:idle:handle-lid-switch` (shutdown stays
-  allowed, because SIGTERM is safe, per I3).
+- Keep the PC awake (a logind inhibitor lock; shutdown stays allowed, because SIGTERM
+  is safe, per I3). The built engine also blocks sleep when the lid is closed, which
+  goes against decision G3 ("never the lid"): see `decisions.md`, "For the
+  integration task to check".
 - If UPower reports the PC is on battery and under 50 %, the wizard asks the user
   to plug in the charger. It doesn't block.
 
@@ -654,7 +599,7 @@ If `interruptions > 0`, also run `btrfs scrub start -B /`, read-only in practice
 it repairs metadata from btrfs's second copy where it can. Journal mode
 restores torn blocks, so the scrub is the check after an interruption, not the
 repair for one. If the scrub reports
-uncorrectable errors, record `phase=damaged` and show screen 8 ("write Flint to
+uncorrectable errors, record `phase=damaged` and show "Flint has to be put on the stick again" ("write Flint to
 the stick again"). There is no user data yet, so nothing is lost.
 
 Record `phase=reencrypted`. Release the inhibitor.
@@ -667,8 +612,8 @@ All of this runs while the passphrase is still in memory.
 
 **G1. Pick and check the disk** (rule 7). `lsblk -ndo TRAN DISK` must be `usb`
 or `mmc`. The `MAJ:MIN` of `findmnt -no SOURCE /boot` must equal `DISK`
-partition 3, and of `/boot/efi` partition 2. `P4` must be partition 4. Otherwise
-stop with an internal error and don't grow.
+partition 3, and of `/boot/efi` partition 2. `P4` must be partition 4. A disk that is
+neither USB nor an SD card keeps its size (`tail_state=fixed`) and setup goes on.
 
 **G2. Read-only capacity check and blank check** (helper code, `O_DIRECT` reads
 of 4 KiB, on the raw disk). Let `E` be the current end of partition 4.
@@ -689,7 +634,7 @@ of 4 KiB, on the raw disk). Let `E` be the current end of partition 4.
   check uses the same reads.
 - **If counterfeit:** record `tail_state=counterfeit`, skip G3 to G6, and keep
   the current size (about 1 GB free, the shipped margin plus the slack inside
-  btrfs's allocated chunks). Show screen 9.
+  btrfs's allocated chunks). Show the "holds less than it says" screen.
 
 **G3. New IDs** (decision 5). Choose `guid_disk` and `guid_p1` … `guid_p4` once
 (random UUIDs) and record them in `S`.
@@ -738,7 +683,7 @@ Let `B` be the btrfs device size. The region of `/dev/mapper/MAP` beyond `B` is
 mapped but unused by btrfs, which never writes past its device size. Write one
 random 4 KiB block at every 1 GiB boundary there (`O_DIRECT` plus `fdatasync`),
 then read each one back. A mismatch means the stick silently drops writes:
-record `counterfeit` and show screen 9. Writes through `/dev/mapper` while btrfs
+record `counterfeit` and show the same screen. Writes through `/dev/mapper` while btrfs
 is mounted are allowed: `CONFIG_BLK_DEV_WRITE_MOUNTED=y` on trixie's 6.12
 kernel (W0.3). G7 is what catches a stick whose upper part reads as zeros and
 drops writes; G2 has already excluded wrapping, so its writes land beyond the
@@ -752,17 +697,23 @@ Record `phase=grown`.
 
 ### 4.6 Phase C: personal settings, applied under the new key (`grown → configured`)
 
-The wizard has collected these during phase S, in memory only (decision 3):
+The screens have collected these during phase S, in memory only (decision 3):
 
-- full name and user name;
-- time zone;
+- full name and the name of the files folder (the user name);
+- country (confirmed), and with it the time zone, paper size and the way dates and
+  numbers look;
 - light or dark look;
 - privacy summary (read only).
 
-`ApplyPersonal` is refused until `phase ≥ grown`. Then the helper does the
+Accessibility choices made during setup (large text, screen reader) are **not** in
+this list: the engine has no field for them, so the new account starts without them
+(`decisions.md`, "For the integration task to check").
+
+`Finish` is refused until `phase ≥ grown`. Then the helper does the
 following, each step idempotent:
 
-1. **Account.** Create it, or update it if it already exists:
+1. **Account.** Create it. If an earlier, interrupted try already made it, that one is
+   removed and it is made again from scratch:
 
    ```
    useradd --create-home --shell /bin/bash --comment "<full name>" \
@@ -776,21 +727,14 @@ following, each step idempotent:
 3. **Look:** write `/var/lib/flint/first-login/<user>.conf` with `look=dark` or
    `light`. Flint's first-login script (`/usr/lib/flint/user-setup`) runs
    `flint-look` from it in the user's session.
-4. *(Removed in reconciliation: the recovery key is offered on the first
-   desktop, decisions C8, and there is no header copy on `/boot`, decisions C9.)*
+The recovery key isn't offered here but on the first desktop (decisions C8).
 
 Record `phase=configured`.
 
 ### 4.7 Phase F: finish (`configured → finalized`, then `done` on the next start)
 
-1. **Autologin.** Write `/etc/sddm.conf.d/20-flint-autologin.conf` (temp file
-   and rename):
-
-   ```
-   [Autologin]
-   User=<user>
-   Session=plasma
-   ```
+1. **Straight to the desktop.** Write `/etc/sddm.conf.d/20-flint-autologin.conf` (temp
+   file and rename), so the password typed at start-up is the only one asked for.
 2. Remove the two setup drop-ins (journald and coredump).
 3. **New machine ID.** The one generated on the first start was written under
    the public key: `systemd-id128 new > /etc/machine-id.new`, `chmod 0444`, then
@@ -798,9 +742,8 @@ Record `phase=configured`.
    `/var/lib/NetworkManager/secret_key` if it somehow exists; NetworkManager
    didn't run in setup mode. Don't use `uninitialized`: that would trigger
    systemd's first-boot preset handling.
-4. **Back to the normal start-up.** Delete `A` and
-   `/etc/default/grub.d/30-flint-setup.cfg`. Run `grub-editenv
-   /boot/grub/grubenv unset saved_entry next_entry`, then `update-grub`. The
+4. **Back to the normal start-up.** Delete `A`, clear `saved_entry` and `next_entry`
+   in `grubenv`, then run `update-grub`. The
    default is entry 0, the normal one.
 5. Record `phase=finalized`, then `systemctl reboot`.
 
@@ -823,8 +766,9 @@ harmless (audit I1).
 
 ### 4.8 Background cleaner (only for reused sticks, `tail_state=dirty`)
 
-`flint-grow.service` runs with `IOSchedulingClass=idle` and `Nice=19`. It starts
-on every boot until it finishes, and loops:
+`flint-grow.service` runs at the lowest priority on every start until it finishes. To
+keep a slow stick usable, it **rests after each write for as long as the write
+took**, and it waits while the PC runs on battery. It loops:
 
 1. Write zeros through `/dev/mapper/MAP` over the next 1 GiB beyond the current
    btrfs size `B` (`O_DIRECT`, 4 MiB blocks, `fdatasync`). Through dm-crypt the
@@ -837,15 +781,17 @@ on every boot until it finishes, and loops:
 When it reaches the end: `btrfs filesystem resize max /`, record
 `tail_state=clean`, and disable the service.
 
+- **What stays behind:** up to 1 MiB of the stick's old contents after the last
+  partition (the gap before the backup partition table), and, on a counterfeit stick,
+  everything beyond the image.
 - **Interruptions:** each GiB is redone at most once.
-- **What the user sees:** one notification at the start ("Flint is clearing
-  leftovers from this stick's earlier use. Free space grows as it goes.") and one
-  at the end.
+- **What the user sees:** one notification at the start and one at the end, or "This
+  stick holds less than it says" if what was written doesn't come back.
 - **Free space** is never below the build margin (256 MiB, plus the slack
   inside btrfs's allocated chunks: about 1 GB in all) plus what has been
   cleaned. KDE's own low-space notifier is off (`clock-power-health.md` §4),
-  and `flint-health` holds back its low-space notices while
-  `tail_state=dirty`; test HO-10 checks that none appears.
+  and `flint-health` holds back its low-space notices while the cleaner runs
+  (`/var/lib/flint/tail-state` says `dirty`); test HO-10 checks that none appears.
 
 This overwrites the logical blocks only. Copies the flash controller has
 remapped can't be reached by any software (section 9).
@@ -867,7 +813,7 @@ on it is the normal entry (password prompt). In both cases setup mode runs while
 | After `proof-pending` was recorded, before `boot-once` ran | the check isn't armed | setup entry (key used) | sees `proof-pending` and that the key was used, records `proof-failed`: "Flint didn't get to check your password. Restart to try again, or choose a different one." |
 | Proof boot, at the prompt (pulled, powered off, 3 wrong tries) | `next_entry` already used up by GRUB | setup entry | same as the row above |
 | Proof boot, unlocked, before `proof-ok` recorded | same | setup entry | same. The user types the password once more on the next attempt. Harmless |
-| P3 (after `proof-ok`, before `grub-set-default` finished) | factory slot still there | setup entry (key used) | `proof-ok` already holds: redo P3, then continue P4 with the passphrase from the wizard (the keyring doesn't have it because no password was typed) |
+| P3 (after `proof-ok`, before the default was changed) | factory slot still there | setup entry (key used) | `proof-ok` already holds: redo P3, then continue P4 with the passphrase from the wizard (the keyring doesn't have it because no password was typed) |
 | P4 (killing the factory slot) | the LUKS2 header write is atomic (two copies with seqid) | normal entry, password prompt | if `luksDump` shows the factory slot gone, record `factory-slot-removed`; otherwise redo P4. If someone picks the old setup entry, the wrong key file falls back to the password prompt (audit 1, systemd 257; test HO-6) |
 | S1/S2, before the re-encryption metadata was written | nothing changed, or a new keyslot not yet bound to any segment (S2's first 2–6 s) | normal entry, password | S3: segment `0`'s digest unchanged and no requirement: kill any unbound keyslot, then start S2 |
 | S2 mid-way (pull, power loss, battery, shutdown, restart) | header holds the reencrypt segment and hotzone metadata | normal entry, password; systemd-cryptsetup recovers the hotzone on activation (the journal restores a torn block) | `reencrypt --resume-only`, `interruptions++`, then a scrub in S4 |
@@ -899,22 +845,41 @@ Plain words, and honest times. The times are W0.3's measurements in QEMU,
 throttled to the speeds of real USB flash drives, scaled to the shipped root
 of about 6 GB. Real sticks are measured in W5.2.
 
-| # | Screen | Words (gist) | Time |
+There are 22 screens with one question or message each. The full texts are in
+`packages/flint-firstboot/ui/root/usr/share/flint/setup-ui/Texts.qml`, which is their
+source of truth. They follow only what the engine says, so after a crash, a restart
+or a power cut the right one comes up.
+
+| Step | Screens | What they say (gist) | Time |
 |---|---|---|---|
-| 0 | Start-up | Flint logo, spinner (no password on the very first start) | about 1 min (USB 3), 2–3 min (old PC on USB 2) |
-| 1 | Welcome: language | "Welcome to Flint. Choose your language." | user |
-| 2 | Country and keyboard | "Where are you? Choose your keyboard and try typing here." The country pre-selects formats, paper size and the time zone; the start-up keyboard (first Latin layout) is named on screen (languages research §7, password design §4). | user |
-| 3 | Password | Owned by the password design. Includes "you'll type this every time Flint starts". | user |
-| 4 | Check | "Let's make sure your password works. Flint will restart. When it starts again, type your password on the start-up screen. If it doesn't work after 3 tries, Flint restarts and brings you back here, and nothing is lost." Button: **Restart now**. Then "Getting ready…". **Only when the stick is in a USB 2 port** (`SlowPort`, §4.2), before the button: "This stick is plugged into a slow USB port. Securing it will take about an hour here. In a faster port (usually blue inside, or marked SS) it takes 5–30 minutes. To move it, shut down with the button below, plug the stick into another port, and start Flint again; or just continue here." Buttons: **Shut down to move it**, **Continue here**. Shutting down keeps the language and keyboard; the password is asked again after the move, because it was only in memory. | 1–4 min, then a restart |
-| — | Start-up | Password box (the real one) | about 1 min |
-| 5 | *(only if the check failed)* | "Your password didn't work on the start-up screen. This sometimes happens with accented letters or a different keyboard layout. Nothing is lost." Buttons: **Try again**, **Choose a different password**. | — |
-| 6 | Securing | A progress bar across the top: "Securing your stick: 43 %, about 12 minutes left." Body: "Keep the stick plugged in and your laptop charging. If the stick comes out or the power goes off, nothing is lost: Flint carries on where it stopped the next time it starts. Meanwhile, tell Flint about you:" then name, time zone, look (live preview drawn inside the wizard), and a one-page privacy summary. When the answers are done and securing isn't: "Almost there: about N minutes left." From 100 % until securing really ends: "Finishing securing…" (S2, Progress). The screens respond more slowly than usual while this runs, especially on a cheap stick. | see table below |
-| 6b | *(after an interruption)* | Start-up password box, then "Carrying on securing your stick: 61 %." If interrupted: "Checking the stick…" | +1–6 min for the check |
-| 7 | Finishing | "Setting things up…", then "All set. Flint will restart into your desktop. From now on, type your password when Flint starts." | under 1 min, then a restart |
-| — | Start-up | Password box, then the desktop. First-login tour, including "Connect to Wi-Fi: click the network icon at the bottom right", the optional recovery key (password design §10) and the Help page. | about 1 min |
-| 8 | *(only if `damaged`)* | "Flint's system files were damaged when the stick lost power during setup. Your password and personal files aren't affected, because none were saved yet. Please write Flint to the stick again." | — |
-| 9 | *(only if counterfeit)* | "This stick says it holds N GB but really holds less. Flint will work, but only with the space it already has (about 1 GB free). A genuine stick from a known brand is worth it." | — |
-| — | Desktop notifications *(reused sticks only)* | "Flint is clearing leftovers from this stick's earlier use. Free space grows as it goes." / "Done: all space is available." | background |
+| Start-up | – | Flint logo, spinner (no password on the very first start) | about 1 min (USB 3), 2–3 min (old PC on USB 2) |
+| 1 Language | Language | "Welcome to Flint. Choose your language. Your desktop and apps will use it. These setup screens are in English." | user |
+| 2 Country | Country | "Where are you?" It picks the keyboards offered, and later the clock, paper size and number formats | user |
+| 3 Keyboard | Which keyboard · Try your keyboard (after the screens restart) | "Type a few letters, numbers and signs. Do the right ones appear?" For Russian and the like: "You'll type your password on the English (US) keyboard. On the desktop, Windows + Space switches between the two." | user |
+| 4 Password | Choose a password | "You'll type it every time Flint starts. It locks the whole stick: if you forget it, nobody can get your files back, not even with help. (You can make a recovery key after setup.)" With a strength meter and "Suggest one" (four random words) | user |
+| 5 Check | Let's make sure your password works · Getting ready… | "Flint will restart. … If it doesn't work after 3 tries, Flint restarts and brings you back here. Nothing is lost." In a USB 2 port with a USB 3 stick: "Securing it will take about an hour here. In a faster port … it takes 5 to 30 minutes", with **Shut down to move it**. With a USB 2 stick: "about an hour, whichever USB port it's in" | 1–5 min, then a restart |
+| – | Start-up | The real password prompt | about 1 min |
+| – | *(only if it failed)* Your password didn't work | "This can happen with a typing mistake, with Caps Lock on, with accented letters, or on a different keyboard. Nothing is lost." **Try again** · **Choose a different password** | – |
+| 6 Securing, and About you | A line above every question: "Securing your stick", percentage, time left, and "If the stick comes out or the power goes off, nothing is lost". Below it: name · place and clock · dark or light · privacy · "Almost there" | The personal questions, asked while securing runs | table below |
+| – | *(only if needed)* Type your password once more · That didn't work | After an interruption, if the engine couldn't take the password over from the start-up prompt; or a failure, with **Try again** | – |
+| – | *(only on a fake stick)* This stick holds less than it says | "It says it holds N GB, but it really holds less. … about 1 GB is free for your files." | – |
+| 7 The end | All set | "Your stick is secured. Flint will restart into your desktop. From now on, type your password when Flint starts." Nothing happens until the user clicks **Restart into my desktop** | under 1 min, then a restart |
+| – | *(only if `damaged`)* Flint has to be put on the stick again | "None of your own files are affected, because there weren't any yet." | – |
+
+**If setup stops before the password was tested** (screens 1–5), the language and
+keyboard are kept and the password must be chosen again, because it was only in
+memory.
+
+**Accessibility during setup:** text size, high contrast, the screen reader (Ctrl +
+Windows + Enter on any screen) and an on-screen keyboard. Zoom and sticky keys are not
+offered during setup; the desktop has them.
+
+**The first desktop:** `flint-welcome` shows four cards: Wi-Fi, a recovery key (opens
+the Password app), a backup stick (only if Back up Flint is installed) and Help. It
+appears at each sign-in until it has been closed once, and stays in the Start menu. It
+never appears on a test image. On a reused stick, two notifications frame the
+background cleaning: "Flint is cleaning your stick" and "All space is available" (exact
+texts: `clock-power-health.md` §4.3).
 
 **Securing time** (journal mode, the shipped root of about 6 GB; W0.3 in QEMU
 throttled to measured stick speeds, scaled from its 7.25 GiB test root; the
@@ -931,11 +896,11 @@ bar reaches 100 % securing still needs 20 s (good stick) to about 2 min (cheap
 stick), and 3–4 min on USB 2, to finish (§4.4 S2). No setting tested brings a
 cheap stick in a USB 2 port under 30 minutes in journal mode: it writes every
 block twice, and 2 × 6 GB at 5 MB/s is 40 minutes of writes alone. That is
-why the Check screen offers to move the stick first (screen 4).
+why the Check screen offers to move the stick first.
 
-The background cleaner (reused sticks only) takes 1 GiB per 10 s to 3 min, so
-from a few minutes up to several hours on a large slow stick. No one waits for
-it.
+The background cleaner (reused sticks only) writes 1 GiB in 10 s to 3 min and rests
+as long again, so it takes from a few minutes up to a day or more of use on a large
+slow stick. No one waits for it.
 
 The wizard shows `eta_ms` from `--progress-json` once 2 % is done. Before that
 it shows "about 5–30 minutes" (USB 3) or "about an hour" (USB 2 port).
@@ -948,52 +913,26 @@ it shows "about 5–30 minutes" (USB 3) or "about an hour" (USB 2 port).
 
 | Process | Runs as | Started by | Can |
 |---|---|---|---|
-| `flint-setup-ui.service`: `kwin_wayland` kiosk plus the Flint Welcome wizard (Python, PySide6/QML) | `flint-setup` (no password, no `sudo`, `HOME=/run/flint-setup` on tmpfs) | `flint-setup.target` | draw the UI; call the helper over D-Bus; power off or restart through logind |
+| `flint-setup-ui.service`: the window manager `kwin_wayland` plus this one program (Python, PySide6/QML) | `flint-setup` (no password, no `sudo`, `HOME=/run/flint-setup` on tmpfs) | `flint-setup.target` | draw the UI; call the helper over D-Bus; power off or restart through logind |
 | `flint-setupd.service`, the handover engine and D-Bus API `org.flint.Setup1` | root | `flint-setup.target` at boot (D-Bus `Type=dbus`; it stays D-Bus-activatable), so it reads the keyring cache early (P2) | everything in section 4, using fixed binaries with argument lists and no shell |
 | `flint-handover-finish.service`, `flint-grow.service` | root | the normal boot, conditioned on the state | the housekeeping in 4.7 and the cleaner in 4.8 |
 
-**Kiosk unit** (sketch; the exact flags need test HO-11):
-
-```ini
-[Unit]
-After=systemd-user-sessions.service flint-setupd.service
-Conflicts=getty@tty1.service
-[Service]
-User=flint-setup
-PAMName=flint-setup           # /etc/pam.d/flint-setup: pam_permit account, pam_unix + pam_systemd session
-TTYPath=/dev/tty1
-StandardInput=tty-fail
-UtmpIdentifier=tty1
-RuntimeDirectory=flint-setup
-Environment=HOME=/run/flint-setup XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
-EnvironmentFile=-/run/flint-setup.env   # XKB_DEFAULT_LAYOUT/VARIANT, LANG: written by the helper after A1/A2
-ExecStartPre=+/usr/bin/plymouth quit --retain-splash
-ExecStartPre=+-/usr/bin/pkill -KILL -x plymouthd   # a frozen splash must not hold tty1 (W1.8, decision D9)
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/kwin_wayland --no-lockscreen \
-          --no-global-shortcuts --exit-with-session=/usr/lib/flint/flint-setup-ui
-Restart=always
-RestartSec=1
-LimitCORE=0
-```
+**The screens' unit** takes the first text console (tty1) from the start-up picture,
+signs `flint-setup` in through its own PAM file, and starts `flint-setup-session`,
+which runs KDE's window manager with nothing but the setup program in it. A frozen
+start-up picture is killed first, because it could hold tty1 (decision D9). Its session
+is of the class **`greeter`**, like a sign-in screen's, not `user`: with `user`, a quick
+restart of the screens can fail with "already occupied". It restarts after a crash, and
+comes back at the right screen. Language and keyboard come from `/run/flint-setup.env`,
+written by the engine.
 
 There is no plasmashell, KRunner or file dialog, and the wizard has no "Open
-with". The wizard reads the phase from the helper when it starts, so a crash or
-restart resumes at the right screen. The VTs have nobody to log in as: root is
-locked, and the setup user has no password.
+with". Text sign-in on the other consoles is switched off during setup, and nobody
+could sign in there anyway: root is locked, and the setup user has no password.
 
-**Engine unit:**
-
-```ini
-[Unit]
-ConditionPathExists=/var/lib/flint/handover/active
-[Service]
-Type=dbus
-BusName=org.flint.Setup1
-ExecStart=/usr/lib/flint/flint-setupd
-KeyringMode=shared
-LimitCORE=0
-Restart=on-failure
-```
+**The engine's unit** (`flint-setupd.service`) runs only while `A` exists, waits for
+`/boot`, needs `KeyringMode=shared` (P2), never writes a core dump, and restarts after a
+failure.
 
 The engine also calls `prctl(PR_SET_DUMPABLE, 0)`, keeps the passphrase in a
 `bytearray` that it overwrites after use, and never logs it.
@@ -1021,52 +960,64 @@ denied. The engine also checks every caller with `GetConnectionUnixUser`. It
 refuses everything when `phase=done` or `A` is missing. After housekeeping the
 setup user no longer exists and the services are masked.
 
-### 7.2 The helper's interface (`org.flint.Setup1`, object `/org/flint/Setup1`)
+### 7.2 The engine's interface (`org.flint.Setup1`, object `/org/flint/Setup1`)
 
-**Properties:**
+**Source of truth:** the file
+`packages/flint-firstboot/root/usr/share/dbus-1/interfaces/org.flint.Setup1.xml`. The
+engine loads it when it starts, and it describes every call, error and phase. In short:
+
+| Method | Allowed in phase | What it starts | Messages if that fails |
+|---|---|---|---|
+| `SetLocale(s)` | `factory`, `locale-set` | job `locale` | `locale` |
+| `SetKeyboard(s layouts, s variants)`, up to 4, separated by commas | same | job `keyboard`; the screens restart if it changed | `keyboard` |
+| `PrepareCheck(ay password)` | `locale-set`, `preparing`, `proof-failed` | job `check`: phase A, then a restart | `keys`, `start-files`, `start-entry` |
+| `RetryCheck()` | `proof-failed` | job `retry`, then a restart | `start-entry` |
+| `SupplyPassphrase(ay)` | only while `NeedsPassphrase` | job `passphrase` | `wrong` |
+| `SetPersonal(a{sv})` | `proof-ok` to `grown` | nothing; kept in memory | – |
+| `Finish()` | `grown`, `configured`, `finalized` | job `finish`: phases C and F, then a restart | `account`, `finish` |
+| `Retry()` | `proof-ok` to `reencrypted` | job `secure`, from where it stopped | `secure`, `grow`, `boot-partition`, `damaged` |
+| `PowerOff()`, `Restart()` | any | – | – |
+
+- `SetPersonal` needs `full_name`, `user_name`, `timezone` and `look`; `country`,
+  `formats` and `formats_time` are optional. Password strength is the screens' job.
+- Every method answers at once; the work goes on as a job, one at a time, and ends with
+  one `JobFinished(job, ok, message)`. Any job can also fail with `failed`.
+- Errors (`org.flint.Setup1.Error.…`): `NotAllowed`, `WrongPhase`, `Busy`, `BadValue`,
+  `NotReady`, `Failed`. Messages are fixed IDs; the screens hold the texts.
 
 | Property | Type | Meaning |
 |---|---|---|
-| `Phase` | `s` | the current phase |
-| `UnlockedBy` | `s` | `key` or `password`, from `/proc/cmdline` |
-| `Interruptions` | `u` | how often re-encryption was resumed |
-| `NeedsPassphrase` | `b` | the engine is waiting for `SupplyPassphrase` |
-| `SlowPort` | `b` | the stick's USB link runs at 480 Mbit/s (a USB 2 port), §4.2 |
-| `TailState` | `s` | `blank`, `dirty`, `clean` or `counterfeit` |
-| `Error` | `s` | the last error, empty if none |
+| `Phase` | `s` | the current phase (§4.0) |
+| `UnlockedBy` | `s` | `key` (the factory key) or `password` |
+| `Job`, `LastProgress` | `s`, `(sdx)` | the running job; its newest stage, fraction and seconds left |
+| `NeedsPassphrase` | `b` | the engine waits for `SupplyPassphrase` |
+| `PersonalGiven` | `b` | `SetPersonal` was accepted since the last start |
+| `Error` | `s` | why the engine's own work stopped: `secure`, `grow`, `boot-partition`, or empty |
+| `Interruptions` | `u` | how often securing was taken up again |
+| `TailState`, `DiskSize` | `s`, `t` | §4.0; the size the stick claims, in bytes |
+| `SlowPort`, `SlowStick` | `b` | USB 2 speed now; the stick knows nothing faster |
+| `Locale`, `Keyboard`, `BootKeyboard` | `s` | what was chosen, and the keyboard the start-up prompt will use |
 
-**Methods.** Each is refused outside the phases listed.
+**Signals:** `PhaseChanged(s)` (may skip quick phases), `Progress(s stage, d fraction,
+x eta_seconds)` with −1 for unknown, and `JobFinished(s job, b ok, s message)`.
 
-| Method | Allowed in phase | Validation and effect |
-|---|---|---|
-| `SetLocale(s locale)` | `factory`, `locale-set` | `locale` must be in `/usr/share/i18n/SUPPORTED` |
-| `SetKeyboard(s layout, s variant)` | same | must be in `/usr/share/X11/xkb/rules/evdev.lst`. Also writes `/run/flint-setup.env` and restarts the kiosk |
-| `PrepareCheck(ay passphrase)` | `locale-set`, `preparing`, `proof-failed` | 1–512 bytes, valid UTF-8, no NUL, CR or LF. Strength is the password design's job, already checked by its page. Runs A3 steps 1–5 asynchronously and signals `JobFinished`. The last step reboots |
-| `RetryCheck()` | `proof-failed` | re-arms with `boot-once flint-proof` and reboots (the slot is kept) |
-| `SupplyPassphrase(ay)` | when `NeedsPassphrase` | tested against the user slot. Wrong: `JobFinished(false, "wrong")` |
-| `SetPersonal(a{sv})` | any phase from `proof-ok` | keys: `full_name` (1–64 chars, no control characters, `:` or `,`); `user_name` (`^[a-z][a-z0-9-]{0,30}$`, not an existing account, not reserved); `timezone` (from `timedatectl list-timezones`); `look` (`light` or `dark`); `recovery_key` (`b`). Kept in RAM only |
-| `Finish()` | `grown`, `configured`, `finalized` | runs phases C and F with the stored answers, then reboots |
-
-**Signals:** `PhaseChanged(s)`, `Progress(s stage, d fraction, x eta_seconds)`,
-`JobFinished(s job, b ok, s message_id)`. The message IDs are translated by the
-wizard; the engine never sends display text.
-
-The engine starts S, G and C on its own as soon as the passphrase is available.
-The wizard only shows progress. A wizard crash therefore never stops the
-handover.
+**Order of calls:** `SetLocale` → `SetKeyboard` → check the password with
+`password_rules.py` for `BootKeyboard` → `PrepareCheck` → (restart, prompt) → the engine
+secures and grows by itself while the screens collect `SetPersonal` → `Finish` →
+(restart, desktop). On every connection the screens read all properties first. A crash
+of the screens never stops the engine, and the engine resets the count of failed starts
+(`updates-and-recovery.md` §7.3) as soon as the screens call it.
 
 ### 7.3 Removing the dev-only pieces
 
-- Move `hooks/50-dev-user.sh` to `dev/hooks/50-dev-user.sh` and
-  `overlay/etc/sddm.conf.d/zz-flint-dev-autologin.conf` to `dev/overlay/…`.
-  `build.sh` applies `dev/` only when `FLINT_DEV=1`.
+- Everything that belongs only to test images is listed by name in `build.sh`
+  (`DEV_ONLY_HOOKS`, `DEV_ONLY_OVERLAY`) and left out unless `FLINT_DEV=1`.
 - A dev build also:
   - keeps `rd.luks.key=` in `20-flint-root.cfg` (it auto-unlocks, as today);
   - writes `phase=done` and no `A` (so no setup mode);
   - adds a "DEV BUILD" watermark (Plymouth text) and the image name suffix
     `-dev`.
-- Move `passwd -l root` out of the dev hook into `hooks/10-system.sh`, so root is
-  locked in every build.
+- Root is locked in every build.
 - Release-build assertions are listed in section 8.1.
 
 ### 7.4 What this design needs from the password design
@@ -1074,12 +1025,10 @@ handover.
 | # | Interface | Used in |
 |---|---|---|
 | PW-1 | **A verified passphrase is supplied here:** the password page hands `PrepareCheck` a passphrase that is confirmed and meets the strength policy. The handover never judges strength. | A3 |
-| PW-2 | *(Reconciled: the file is `/usr/lib/flint/luks-params`, variable `FLINT_PBKDF_ARGS`, password design §6.)* **`$PBKDF`:** one place (for example `/usr/share/flint/luks-pbkdf` holding the argument list) with fixed argon2id memory, parallel and iteration values. The handover passes it to `luksAddKey` and `reencrypt` and checks it with `luksDump`. | A3, S2, S4 |
-| PW-3 | *(Reconciled: the command is `boot-keyboard set <layout> <variant>`, password design §4.2 and §12.2.)* **Boot keymap hook:** a root command `flint-boot-keymap apply <layout> <variant>` that writes everything the initramfs and kernel command line need so Plymouth (and the console fallback) use that layout. The handover calls it before rebuilding the initramfs and running `update-grub`, and checks the files it lists with `lsinitrd`. | A1/A2, A3 step 4 |
-| PW-4 | *(Moved to the first desktop, decisions C8.)* **Recovery key:** `flint-recovery-key enroll`, passphrase on stdin, key on stdout. It must only be called once `phase ≥ reencrypted` (I2). | C step 4 |
-| PW-5 | *(Withdrawn, decisions C9.)* **Header backup:** Change password must refresh `/boot/flint/luks-header.img` (decision 6) and, with it, any recovery-key slot story. | after setup |
-| PW-6 | **Failure guidance text** for screen 5 (layouts, accents). | P |
-| Shared | **Boot prompt behaviour:** this design puts `rd.shell=0 rd.emergency=reboot` on the permanent command line (3 wrong tries, then restart). The password design should confirm that's the behaviour it wants after setup too. | P, every boot |
+| PW-2 | **Key stretching:** `/usr/lib/flint/luks-params` (variable `FLINT_PBKDF_ARGS`, password design §6) holds the one set of fixed argon2id values. The handover passes it to `luksAddKey` and `reencrypt` and checks it with `luksDump`. | A3, S2, S4 |
+| PW-3 | **Start-up keyboard:** `boot-keyboard set <layout> <variant>` (password design §4.2, §12.2) writes everything the initramfs and the kernel command line need so the prompt uses that layout. | A1/A2, A3 step 4 |
+| PW-6 | **Failure guidance text** for "Your password didn't work" (layouts, accents). | P |
+| Shared | **Boot prompt behaviour:** this design puts `rd.shell=0 rd.emergency=reboot` on the permanent command line (3 wrong tries, then restart). The password design uses the same after setup. | P, every boot |
 
 ---
 
@@ -1089,8 +1038,10 @@ handover.
 
 **1. Shrink the root partition after copying the system in** (after GRUB is
 installed, before the final unmount). The man page warns that `reencrypt
---device-size` is destructive, so the partition itself must be small. Add the
-setting `ROOT_FREE=${ROOT_FREE:-256M}`.
+--device-size` is destructive, so the partition itself must be small. The setting is
+`ROOT_FREE`: 256 MiB in a release, 3 GiB in a test image (which is never grown, so it
+needs room to work in). `IMAGE_SIZE` is only the working size before shrinking (11 GiB,
+12 GiB for a test image).
 
 Why 256 MiB and not more: every megabyte of the shipped root is written twice
 during securing, on a flash drive at 5–15 MB/s. W0.3 projected 22–28 min on a
@@ -1105,23 +1056,11 @@ first desktop with about 1 GB free until the cleaner's first steps (§4.8),
 so `flint-health` holds back its low-space notices while
 `tail_state=dirty`.
 
-```sh
-btrfs filesystem sync "$MNT"
-ALLOC=$(btrfs filesystem usage -b "$MNT" | awk '/Device allocated:/{print $3}')
-TARGET=$(( (ALLOC + $(numfmt --from=iec "$ROOT_FREE") + 268435455) / 268435456 * 268435456 ))
-btrfs filesystem resize "$TARGET" "$MNT"     # relocates any chunks above TARGET
-# ... unmount everything, cryptsetup close (as now) ...
-P4_START=$(sgdisk -i 4 "$IMG" | awk '/First sector/{print $3}')
-P4_GUID=$(sgdisk -i 4 "$IMG" | awk '/Partition unique GUID/{print $4}')
-P4_END=$(( P4_START + (TARGET + 16*1024*1024) / 512 - 1 ))   # + LUKS2 header (16 MiB offset)
-sgdisk --delete=4 --new=4:"$P4_START":"$P4_END" --typecode=4:8309 \
-       --change-name=4:"Flint" --partition-guid=4:"$P4_GUID" "$IMG"
-truncate -s $(( (P4_END + 1) * 512 + 1024*1024 )) "$IMG"
-sgdisk --move-second-header "$IMG" && sgdisk --verify "$IMG"
-```
+`build.sh` shrinks btrfs to what is allocated plus `ROOT_FREE`, rounded up to 256 MiB,
+then ends partition 4 there, cuts the file off and writes the backup partition table at
+the new end.
 
-Check that `P4_END + 1` is a multiple of 8. Size, `IMAGE_SIZE` and the log
-message become "built at 11G, shipped at N". Partition 4 is named "Flint": the
+Check that `P4_END + 1` is a multiple of 8. Partition 4 is named "Flint": the
 start-up prompt shows systemd's sentence, and the partition name is how it
 names Flint (`password-and-unlock.md` §11.1).
 
@@ -1135,24 +1074,17 @@ GRUB_CMDLINE_LINUX="rd.luks.uuid=$LUKS_UUID rd.luks.options=$LUKS_UUID=discard,t
 **3. Setup state** (not in a package, so a package upgrade can never re-arm
 setup):
 
-```sh
-install -d -m 0700 "$ROOTFS/var/lib/flint/handover"
-printf 'phase=factory\nfactory_slot=0\ninterruptions=0\n' > "$ROOTFS/var/lib/flint/handover/state"
-: > "$ROOTFS/var/lib/flint/handover/active"
-printf 'GRUB_DEFAULT=saved\n' > "$ROOTFS/etc/default/grub.d/30-flint-setup.cfg"
-in_chroot "$ROOTFS" useradd --system --no-create-home --shell /usr/sbin/nologin flint-setup
-```
-
-Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
-`grub-editenv /boot/grub/grubenv set saved_entry=flint-setup`, and check that
-`grub.cfg` contains `--id flint-setup`.
+`phase=factory`, `factory_slot=0`, the marker `A`, the two setup drop-ins from section
+4.1, and the system user `flint-setup` (no password, not in `sudo`). After `update-grub`:
+`saved_entry=flint-setup`, and a check that `grub.cfg` contains that entry.
 
 **4. `FLINT_DEV=1`** (section 7.3).
 
 **5. Release assertions**, which fail the build unless `FLINT_DEV=1`:
 
 - no `flint` account and no `/home/*`;
-- no `zz-flint-dev-autologin.conf`;
+- none of the test-only files;
+- the setup screens (`flint-setup-ui.service`) are there;
 - root locked (`passwd -S root` shows `L`);
 - `flint-setup` exists, is not in `sudo` and has no password;
 - `S` says `phase=factory` and `A` exists;
@@ -1171,18 +1103,16 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
   ```sh
   if [ -e /etc/flint/factory.key ]; then install_items+=" /etc/flint/factory.key "; fi
   ```
-- `hooks/90-initramfs.sh` keeps its "key is present" check for release builds
+- `hooks/90-initramfs.sh` checks that the factory key is in a release image's initramfs
   (the setup entry needs it).
 - The keymap files come from the password design (PW-3). Its
-  `91-flint-unlock.conf` omits Debian's `console-setup` dracut module, and
-  `install_items+=" /etc/default/keyboard "` is removed from `10-flint.conf`
-  (task W2.6; W0.2).
+  `91-flint-unlock.conf` omits Debian's `console-setup` dracut module (W0.2).
 - `91flint-unlock` installs `systemd-cryptsetup@.service.d/flint-failure.conf`
   with `[Unit] FailureAction=reboot` in the initramfs, so a check start
   restarts within seconds of the third wrong password. Without it, dracut
   waits `rd.retry` (180 s) first (W0.2 Q2).
 - `95flint-luks-finish` (from `flint-firstboot`; removed with the factory key
-  by the housekeeping, §4.7): installs `python3` (or a small C helper),
+  by the housekeeping, §4.7): installs a small copy of `python3`,
   `/usr/lib/flint/luks-finish` and `flint-luks-finish.service`
   (`DefaultDependencies=no`; `After=` and `Requires=` the root partition's
   device unit; `Before=cryptsetup-pre.target`; `WantedBy=sysinit.target`).
@@ -1199,39 +1129,12 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
 
 ### 8.3 GRUB
 
-- **Reconciled:** the script is `/etc/grub.d/05_flint` in `flint-boot`
-  (`updates-and-recovery.md` §7.3 lists every Flint entry). It emits
-  "Flint – first-time setup" (`--id flint-setup`) and, while the phase is
-  `proof-pending`, "Check the password" (`--id flint-proof`: the normal command
-  line with `tries=0` replaced by `tries=4`, plus `flint.proof=handover`). The
-  setup entry is emitted only while the phase is one
-  of `factory`, `locale-set`, `preparing`, `proof-pending`, `proof-failed` or
-  `proof-ok`. Its command line is the normal one plus
-  `rd.luks.key=U=/etc/flint/factory.key flint.setup=factory`. Sketch (to be
-  checked against `10_linux`'s output in test HO-4):
-
-  ```sh
-  #!/bin/sh
-  set -e
-  STATE=/var/lib/flint/handover/state
-  [ -r "$STATE" ] || exit 0
-  case "$(sed -n 's/^phase=//p' "$STATE")" in
-    factory|locale-set|preparing|proof-pending|proof-failed|proof-ok) ;;
-    *) exit 0 ;;
-  esac
-  . "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
-  linux=$(version_find_latest /boot/vmlinuz-*); ver=${linux#/boot/vmlinuz-}
-  U=$(printf '%s\n' "$GRUB_CMDLINE_LINUX" | sed -n 's/.*rd\.luks\.uuid=\([^ ]*\).*/\1/p')
-  echo "menuentry 'Flint – first-time setup' --id flint-setup {"
-  echo "	load_video"; echo "	insmod gzio"; echo "	set gfxpayload=keep"
-  prepare_grub_to_access_device "$(grub-probe --target=device /boot)" | sed 's/^/	/'
-  echo "	linux /vmlinuz-$ver root=UUID=$(grub-probe --target=fs_uuid /) ro rootflags=subvol=@ $GRUB_CMDLINE_LINUX rd.luks.key=$U=/etc/flint/factory.key flint.setup=factory $GRUB_CMDLINE_LINUX_DEFAULT"
-  echo "	initrd /initrd.img-$ver"
-  echo "}"
-  ```
-- The normal `10_linux` entry is the final entry (the proof uses `flint-proof`). Its ID
-  `gnulinux-simple-<root fs UUID>` is used with `boot-once` and
-  `grub-set-default` (test HO-4 checks the exact ID). W0.2 confirmed that
+- The setup and proof entries come from `/etc/grub.d/05_flint` in `flint-boot`
+  (`updates-and-recovery.md` §7.3 lists every Flint entry): "Flint – first-time setup"
+  (`--id flint-setup`) while the phase is `factory` to `proof-ok`, and "Check the
+  password" (`--id flint-proof`) while it is `proof-pending`.
+- The normal `10_linux` entry is the final entry (the proof uses `flint-proof`). It is
+  the first entry, so it is the default once `saved_entry` is cleared. W0.2 confirmed that
   Debian's `00_header` spends the one-time entry (`set next_entry=; save_env`)
   before booting it, so a failed or power-cut proof can't repeat.
 - During setup the GRUB menu shows two entries. Picking the normal one early is
@@ -1241,33 +1144,15 @@ Plus the two setup drop-ins from section 4.1. After `update-grub` in step 4:
 
 ### 8.4 Packages
 
-- **New package `flint-firstboot`**, built from `packages/flint-firstboot/`.
-  It contains:
-  - `/usr/lib/flint/flint-setupd` and the wizard `/usr/lib/flint/flint-setup-ui`
-  - `/usr/lib/systemd/system/{flint-setup.target, flint-setupd.service, flint-setup-ui.service, flint-handover-finish.service, flint-grow.service}`
-  - `/usr/lib/systemd/system-generators/flint-setup-generator`
-  - `/usr/lib/flint/capacity-probe` and `/usr/lib/flint/luks-finish`
-  - `/usr/lib/dracut/modules.d/95flint-luks-finish/` (§8.2)
-  - `/etc/pam.d/flint-setup`
-  - `/usr/share/dbus-1/system.d/org.flint.Setup1.conf`
-  - `/usr/share/dbus-1/system-services/org.flint.Setup1.service`
-
-  It creates no state. Its maintainer scripts never touch `S` or `A`. The
-  setup GRUB entries come from `/etc/grub.d/05_flint` in `flint-boot` (§8.3).
-- **The wizard** (Python plus PySide6/QML) is part of the same package, in
-  `packages/flint-firstboot/ui/` (build plan W2.4). `flint-welcome` is the
-  first-desktop tour, a separate package.
-- **Add to `config/packages`:** `gdisk` (sgdisk at runtime), `keyutils` (keyctl),
-  `python3-dbus` (or `python3-gi`), and the PySide6 QML modules the wizard uses.
-  `cryptsetup`, `btrfs-progs`, `dosfstools`, `dracut` and `kwin-wayland` are
-  already listed. A build hook fails the build if `sgdisk` or `keyctl` is
-  missing from the image: the M2 image had neither, and G4 fails without
-  `sgdisk` (W0.3). (Alternatively drop `keyutils`: W0.3's
-  `guest/keyring.py` reads the cache with the raw `keyctl` system call.)
-- **`hooks/20-services.sh`:** enable `flint-setupd` so that
-  `flint-setup.target` starts it at boot (it stays D-Bus-activatable), guarded
-  by `A`. `graphical.target` stays the default; the generator overrides it
-  during setup.
+- **`flint-firstboot`** (`packages/flint-firstboot/`) holds the engine (`flint-setupd`,
+  `setup_steps.py`, `setup_state.py`), the screens (its `ui/` folder), the housekeeping
+  (`handover-finish`), the cleaner (`stick-grow`), `capacity-probe`, the header repair
+  (`luks-finish` with its dracut module), the generator, and the D-Bus files. It creates
+  no state, and its package scripts never touch `S` or `A`.
+- **`flint-welcome`** is the first-desktop tour, a separate package.
+- A build hook fails the build if a program the engine needs (`sgdisk`, `keyctl` and
+  others) is missing.
+- `graphical.target` stays the default; the generator overrides it during setup.
 
 ### 8.5 SDDM and the session
 
@@ -1376,6 +1261,11 @@ there's nothing personal to find under `VK0`, at any moment, in any copy.
 
 ## 10. Test plan (QEMU, nothing on host disks)
 
+Checks 11–19 in `tools/test/checks/` are written for these and have not run. Not
+written: HO-15 (planting forbidden things in a release build; `build.sh` refuses them,
+but nothing proves it), torn writes in the new checks (W0.3 covered them), and HO-1 on
+real sticks (W5.2).
+
 **Setup for all tests:**
 
 - `tools/run-vm.sh` with the stick as `-device usb-storage` on a throwaway copy
@@ -1397,10 +1287,10 @@ there's nothing personal to find under `VK0`, at any moment, in any copy.
 |---|---|---|---|
 | HO-0 | Nothing personal under the public key | From the pristine image, get `VK0` with `cryptsetup luksDump --dump-volume-key --key-file config/factory.key`. On the tested disk file, map the old root range with `dmsetup create` (crypt target, `aes-xts-plain64`, `VK0`, 4 KiB sectors, offset 16 MiB), then search it and the raw file for: the password, the user name, the full name, a canary file `CANARY-<random>` written on the desktop, and the time zone string. Also take a `qemu-img` snapshot at every phase boundary and search each one. | no hit anywhere, in any snapshot, except the language/keyboard strings before `reencrypted` |
 | HO-1 | Times | Run the whole setup at the 3 `flash-*` profiles in journal mode, then on 3 real flash drives (good USB 3, cheap USB 3, a cheap stick in a USB 2 port; W5.2). Record the times of re-encryption, the time after 100 %, initramfs preparation and each boot, and the `fsync` latency during S2. | numbers recorded and section 6 updated |
-| HO-2 | Interrupt everywhere | 25 runs. In each, power-cut or pull at a random moment, including at least once inside every row of section 5. Restart and finish setup. | setup always completes or ends in `damaged` with screen 8. Never a stick that neither unlocks nor reaches setup. `btrfs scrub` clean at the end except in `damaged` runs |
+| HO-2 | Interrupt everywhere | 25 runs. In each, power-cut or pull at a random moment, including at least once inside every row of section 5. Restart and finish setup. | setup always completes or ends in `damaged` with "Flint has to be put on the stick again". Never a stick that neither unlocks nor reaches setup. `btrfs scrub` clean at the end except in `damaged` runs |
 | HO-3 | Torn re-encryption | In journal mode: 10 power cuts during S2, each with a simulated torn write as W0.3 does (`t-syn.sh`: the first 4 KiB block of the cut write keeps half its new bytes); compare that block's plaintext after recovery, because scrub only sees blocks btrfs uses. Then 10 restarts (`systemctl reboot`) during S2: W0.3 saw one shutdown hang for over 5 minutes (checksum mode) in 3, followed by one refused correct password; its cause is unknown. Keep a console log of each restart. Then cuts on the 1st, 3rd and 6th header-area write after 100 % (the finisher, S3a). | every torn block restored; every restart reaches the firmware within 60 s and the next start unlocks with the password (at most one retype); every post-100 % cut finishes by itself after the password. Report any `damaged` |
-| HO-4 | GRUB one-time boot and IDs | After A3: `grub-editenv list` shows `next_entry`. The proof boot clears it (check from setup mode after a forced fail). The IDs `flint-setup` and `gnulinux-simple-…` match `grub.cfg`. `05_flint`'s setup entry matches `10_linux`'s lines apart from the command line. | in all 3 modes, including Secure Boot (signed GRUB writes `grubenv` on ext4) |
-| HO-5 | 3 wrong passwords | On the proof boot, type a wrong password 3 times. | the password box is still there after the 2nd wrong one; after the 3rd the PC restarts by itself within 15 s (`tries=4` + `FailureAction=reboot`), lands in setup, and shows screen 5. "Try again" with the right password proceeds. Prototype passed in W0.2 |
+| HO-4 | GRUB one-time boot and IDs | After A3: `grub-editenv list` shows `next_entry`. The proof boot clears it (check from setup mode after a forced fail). The IDs `flint-setup` and `flint-proof` match `grub.cfg`. `05_flint`'s setup entry matches `10_linux`'s lines apart from the command line. | in all 3 modes, including Secure Boot (signed GRUB writes `grubenv` on ext4) |
+| HO-5 | 3 wrong passwords | On the proof boot, type a wrong password 3 times. | the password box is still there after the 2nd wrong one; after the 3rd the PC restarts by itself within 15 s (`tries=4` + `FailureAction=reboot`), lands in setup, and shows "Your password didn't work". "Try again" with the right password proceeds. Prototype passed in W0.2 |
 | HO-6 | Key file no longer matches a slot | After P4, choose the old setup entry by hand (if a test build keeps it). | the Plymouth prompt appears (systemd-cryptsetup falls back) and the password works |
 | HO-7 | Keyring cache | On the proof boot, check `keyctl show @u` as root from the engine (debug build) and time the gap from unlock to `flint-setupd` start. Repeat with the first try wrong and the second right. | the cache is read with `KeyringMode=shared`; the wrong entry is skipped; the fallback prompt appears when the cache is gone (simulate by waiting out the 150 s expiry, not with `keyctl clear`). W0.2 measured the read with `shared`, 2.5 min lifetime, newest entry last |
 | HO-18 | Missing proof entry | Arm `boot-once flint-proof` with `05_flint`'s output removed from `grub.cfg`. | `boot-once` regenerates `grub.cfg` and the proof entry boots; with `05_flint` broken so it never emits the id, `boot-once` refuses and setup shows an error instead of restarting (W0.2 Q7.2) |
@@ -1409,8 +1299,8 @@ there's nothing personal to find under `VK0`, at any moment, in any copy.
 | HO-10 | Reused stick | Prefill a 32 GiB raw file with a text pattern, `dd` the image over its start, and run setup. Check KDE's low-space notifier threshold. | `tail_state=dirty`; the cleaner finishes; `grep -c PATTERN` on the raw file returns 0; free space grows; no low-space warning. A zero-filled file gives `blank` and an immediate full grow |
 | HO-11 | Kiosk | Boot the setup. Try Alt+Tab, Alt+F2, Meta, Ctrl+Alt+T, Ctrl+Alt+F2 to F6 (login with any name), and killing the wizard (it must restart and resume). | no shell, no other app, no login; the wizard resumes at the right screen |
 | HO-12 | Setup-mode generator | With `A` present, boot the normal entry. | whatever `systemctl get-default` says, the running target is `flint-setup.target`, and `NetworkManager` and `sddm` are inactive. Without `A`, `graphical.target` |
-| HO-13 | Counterfeit stick | Give QEMU a `dmsetup` device that wraps (a 16 GiB loop file mapped 4 times as a 64 GiB linear table), one that wraps at a modulus that is not a multiple of 256 MiB (12 GiB + 100 MiB shown as 64 GiB), then one whose tail drops writes (a dm `zero` target for the upper part), and a genuine 64 GiB control. | G2 detects both wrapping fakes; G7 detects the third; the size isn't grown and screen 9 is shown; the image region is unharmed (HO-0 and scrub pass); the control grows |
-| HO-14 | Keyboard at the proof | With the password design's PW-K1 matrix (fr, de, ru, tr layouts, accented and Cyrillic passwords), run proof boots. | the proof passes when the password design says it should, and fails safely (screen 5, nothing lost) otherwise |
+| HO-13 | Counterfeit stick | Give QEMU a `dmsetup` device that wraps (a 16 GiB loop file mapped 4 times as a 64 GiB linear table), one that wraps at a modulus that is not a multiple of 256 MiB (12 GiB + 100 MiB shown as 64 GiB), then one whose tail drops writes (a dm `zero` target for the upper part), and a genuine 64 GiB control. | G2 detects both wrapping fakes; G7 detects the third; the size isn't grown and "This stick holds less than it says" is shown; the image region is unharmed (HO-0 and scrub pass); the control grows |
+| HO-14 | Keyboard at the proof | With the password design's PW-K1 matrix (fr, de, ru, tr layouts, accented and Cyrillic passwords), run proof boots. | the proof passes when the password design says it should, and fails safely ("Your password didn't work", nothing lost) otherwise |
 | HO-15 | Release assertions | Build with and without `FLINT_DEV=1`. Then plant each forbidden item (dev user, autologin conf, random seed) and rebuild. | the release build fails on each planted item; the dev build boots to the desktop as today |
 | HO-16 | Final state | After setup: run `luksDump`, `lsinitrd` on all images, `grubenv`, check that `flint-setup` and `A` are gone, `cat /etc/machine-id`, `ls /var/lib/systemd/coredump`, `journalctl --list-boots`. | one keyslot with the pinned argon2id parameters; no factory key in any initramfs; no setup entry; a new machine ID different from the setup-time one; no core dumps; no persistent journal from before `reencrypted` |
 | HO-17 | Two sticks from one image (added in reconciliation, decisions B10) | Make two finished sticks from the same image (handover done on both, different passwords). Attach both, start from the first: the prompt must unlock the first stick with its password, and `/`, `/boot` and the ESP must all be the first stick's (`findmnt`, `own-disk`). Repeat with the order swapped in the firmware. Then two *fresh* sticks: run setup on one with the other attached. Also cut power inside A3 step 3a, between each of its writes, and run the BIOS path. | the first stick's password unlocks it, and `/`, `/boot` and the ESP are all the first stick's, in both firmware orders and in BIOS mode; with two fresh sticks `/`, `/boot` and the ESP are one stick's; every cut inside step 3a either finishes on the next start or leaves a stick that a rewrite fixes, with nothing personal on it |
@@ -1482,99 +1372,30 @@ written when) is made there too, in the same commit.
 | Counterfeit-stick detection | HO-13 |
 | The keyboard layout at Plymouth (password design T2) | HO-14 |
 
-## 13. Proposal: encrypt at first setup instead of re-encrypting
+## 13. A later candidate: encrypt at first setup instead of re-encrypting
 
-**Status:** a desk study (2026-12-11, about 20 minutes), not part of the
-design. Nothing here was tried. Sources: the `cryptsetup-reencrypt(8)` man page
-of cryptsetup 2.7.5 as installed in Debian 13 (`2:2.7.5-2`), and the upstream
-release notes for 2.2.0 and 2.5.0
-(`cdn.kernel.org/pub/linux/utils/cryptsetup/v2.2/v2.2.0-ReleaseNotes`,
-`…/v2.5/v2.5.0-ReleaseNotes`).
+**Not part of this version** (decisions B12). Today the image ships encrypted with a
+public key and setup encrypts everything again under a secret one, writing every block
+twice. The alternative ships the system **unencrypted** and encrypts it once, in place,
+at the first start (`cryptsetup reencrypt --encrypt --reduce-device-size 32M`; each
+block moves 32 MiB to make room for the header, hence the name *datashift*).
 
-**The idea.** The factory image ships the root unencrypted. At the first start
-Flint encrypts it in place with
-`cryptsetup reencrypt --encrypt --reduce-device-size 32M`. The data moves by
-32 MiB to make room for the LUKS2 header (the "data shift", or *datashift*),
-and each block is read as plain text and written once as ciphertext. Today's
-design writes every block twice, because journal mode copies each piece to a
-journal first (§4.4 S2).
+**What experiment W0.8 showed** (`tools/exp/datashift/RESULTS.md`, virtual machine,
+2026-12-11; it was stopped early, with four of its five questions answered):
 
-**What the documents say, point by point.**
+| Question | Answer |
+|---|---|
+| Does it work on the real image, at the first start? | Yes |
+| Is it safe when the power goes? | Yes, **with two repair steps of our own**. 284 simulated cut points (141 of them with a half-written block) all came back identical. Half-written blocks are as safe as in today's mode |
+| What are the two steps? | (1) The header is written before its keyslot is complete, for about 30–75 ms; a saved copy written first fixes it. (2) After the last block there is a window of 0.3–3 s in which cryptsetup can never resume; a small program that needs no key finishes the job. The second is like today's S3a |
+| What else is gained? | No public key exists at any time, and the stick's encryption ID is its own from the start |
+| How long does it take? | **Not measured.** One write per block instead of two, so about half of today's securing time and wear is expected |
 
-- **Online on a mounted root? Not entirely.** The 2.2.0 notes: "the
-  encryption or decryption process cannot be run entirely online - there must
-  be at least short offline window where operation adds/removes device-mapper
-  crypt (LUKS2) layer." The man page's example does this in two steps:
-  `reencrypt --encrypt --init-only --reduce-device-size 32m <device> <name>`
-  writes the header and opens the device as `<name>` before any data is
-  encrypted; then `reencrypt --resume-only` (or `--active-name <name>`) does
-  the data while the filesystem is mounted on `<name>`. The man page also
-  warns that `--reduce-device-size` is "a destructive operation and cannot be
-  reverted" and that the last 32 MiB must hold no data. So the first step
-  can't run on a root that is already mounted. It would have to run in the
-  initramfs at the very first start, before the root is mounted, and the
-  running system would then mount the root through the new LUKS device and
-  resume online, as now.
-- **Safe against power cuts and torn writes? Not established.** The man page
-  says an interrupted operation is recovered "automatically on next
-  activation", and that the resilience mode can't be changed when datashift is
-  used: neither `checksum` nor `journal` can be chosen. Neither the man page
-  nor the release notes explain how datashift survives a cut in the middle of
-  a block, or whether it depends on whole-sector writes, the weakness W0.3
-  measured in checksum mode (8 of 8 torn blocks lost). The 2.5.0 notes add
-  combined "datashift + checksum/journal" modes, but only for decryption.
-  This is the deciding unknown, and only an experiment can settle it: W0.3's
-  HO-3 with injected torn writes.
-- **Gains.**
-  - **Securing takes about half as long** (estimate): one write per block
-    instead of two, so on a cheap USB 3 flash drive roughly 11–14 minutes
-    instead of 22–28, and about half the wear.
-  - **A smaller download.** A plain root compresses; ciphertext doesn't. The
-    public image might shrink from about 5 GB to perhaps 2.5–3 GB (estimate),
-    two parts instead of three (decision N9).
-  - **No shared volume key.** The volume key is made on the stick at the
-    first start, so there is no public factory volume key at all. The
-    exposure before securing finishes is the same as today (the man page:
-    "the whole device must be treated as unencrypted"), but nothing written
-    after securing ever depended on a public key.
-  - **Simpler IDs.** The LUKS UUID is new from the start, so A3 step 3a's
-    `luksUUID` write would go.
-- **What it changes in the start-up chain.**
-  - The factory GRUB entry starts a plain btrfs root (by PARTUUID, no
-    `rd.luks`); every later start uses `rd.luks.uuid` as now. Two command
-    lines, switched by `update-grub` once the header exists.
-  - A new initramfs step at the first start: `--init-only` before the root is
-    mounted, a key for the new keyslot (a random key kept in the kernel
-    keyring until the user's password is added, replacing the factory key),
-    then mount through the new device. It must survive a cut at every point
-    of its own, and it runs before the user sees anything.
-  - A start during encryption opens a LUKS2 device that is part-way through a
-    datashift encryption, in the initramfs. W0.3 proved this only for
-    ordinary re-encryption.
-  - Phase S, S1–S4, the segment-0 digest rule, the key-less finisher (S3a)
-    and the HO-3 test matrix would all be redesigned.
-- **What it changes in the factory image.** The root partition is the plain
-  btrfs plus 32 MiB unused at the end; no factory LUKS header; the factory
-  key file and `90-flint-factory-key.conf` go. HO §9's security argument is
-  rewritten.
-- **What it costs elsewhere.**
-  - The datashift mode is fixed at the start; the hotzone can't be changed on
-    resume (man page).
-  - The 2.2.0 notes warn that re-encryption "triggers too many udev scans on
-    metadata updates", causing extra I/O; whether that still holds in 2.7.5
-    wasn't established.
-  - A third boot path (plain, mid-encryption, encrypted) to test in all three
-    firmware modes.
-  - Roughly a week of redesign and rebuild of phases A and S (estimate) if adopted after
-    W2.3 is built; much less if decided before.
+**What it would cost:** 5 to 7 days of a builder's work and medium risk. Phases A and S,
+the factory image and the start-up entries change, and a third kind of start (plain,
+half encrypted, encrypted) must be tested in all three firmware modes. The first key on
+the stick must then be the user's own password, so the encryption starts when the
+password check does. The download gets only 14–16 % smaller (about 4.2–4.3 GB).
 
-**Recommendation.** Don't change the design now. The gain is large (about half
-the securing time and wear on the sticks Flint targets, plus a smaller
-download), but the deciding question, how datashift survives a power cut and
-a torn write, is not answered by cryptsetup's documentation. Run one
-experiment of about two hours before W2.3 starts, using W0.3's harness and
-fault injection: `--init-only` in a test initramfs, an online resume, 10 cuts
-during the data pass, torn writes, and starts in between. If it is at least as
-safe as journal mode, switch the design before W2.3 builds phase S; if not,
-keep journal mode and close this proposal.
-
+**When to look at it again:** after this version works, if W5.2 shows that securing
+takes too long on the sticks people really buy.

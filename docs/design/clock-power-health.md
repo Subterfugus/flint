@@ -515,9 +515,19 @@ each; U-9a is a question, not a notice, and is there)
 | U-19 | Part of an update wasn't installed, nothing is broken | **Updates couldn't be installed this time** — Nothing is broken, and Flint works as before. They will be tried again the next time you choose "Install Updates and Restart". | OK |
 | U-20 | This PC got basic graphics | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. Everything works, but it may be slower. | OK · Try normal graphics next time |
 
-**Not shown by `flint-health`:** the Windows-disk notices ("This Windows disk is
-read-only", "This Windows drive is read-only"). `flint-hostguard` shows them at the
-moment the disk is opened, and waiting for the next turn would make them useless.
+**Shown directly by other parts, not by `flint-health`:**
+
+| From | When | Title and text |
+|---|---|---|
+| `flint-hostguard` | A Windows disk is opened that Windows didn't fully shut down | **This Windows disk is read-only** — This Windows disk is read-only here, because Windows wasn't fully shut down. You can open and copy files from it. To change files on it, start Windows, hold Shift while you click Shut down, then plug the disk in again. |
+| `flint-hostguard` | A Windows drive is opened that was unplugged without *Eject* | **This Windows drive is read-only** — This drive is read-only here, because Windows hasn't finished with it. You can open and copy files from it. To change files on it, plug it into the Windows computer, right-click the drive in File Explorer and choose Eject, then plug it in here again. |
+| `flint-firstboot` (cleaner, reused sticks only) | First sign-in after setup | **Flint is cleaning your stick** — It is clearing leftovers from this stick's earlier use. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
+| the same | Cleaning is finished | **All space is available** — Flint has finished cleaning your stick. |
+| the same | What was written doesn't come back | **This stick holds less than it says** — Part of it doesn't keep what is written there, so Flint won't use more of it. Your files are safe in the part that works. Consider moving to a stick from a known brand. |
+
+The first two must appear the moment the disk is opened. Whether the cleaner's three
+should go through `flint-health` instead is in `decisions.md`, "For the integration task
+to check".
 
 The baseline for the error counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of
