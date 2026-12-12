@@ -17,8 +17,10 @@
   Undo, Back up Flint and the rescue from a spare, sleep, stick health, languages,
   and the tools that make and sign a release. All ordinary checks pass in all
   three start modes, and the long ones have passed too.
-- **Being tested again:** the fixes from the code review and the security review
-  of 2026-12-12. They touch backups, Repair, first setup, updates and locks.
+  The fixes from the code review and the security review of 2026-12-12 are part of
+  that: on the image with them, the ordinary checks pass in all three modes, and
+  the long ones for first setup, updates, backups and the spare passed again, each
+  in one or two modes.
 - **Not yet a stick for real use:** nothing has run on a real PC or a real flash
   drive. Until that has happened (milestone 7), no real passwords or files go on
   a Flint stick (decision Q4).
@@ -168,7 +170,7 @@ design before the code was written.
 | First setup (handover), the factory image, the setup screens, the welcome window | **Built** (W2.6, W2.3, W2.4, W2.5), tested in VM with power cuts in every part | `packages/flint-firstboot`, `packages/flint-welcome`, `build.sh`; `docs/design/first-boot-handover.md` |
 | Password, start-up keyboard, Change password, recovery key | **Built** (W2.2), tested in VM at the real prompt | `packages/flint-unlock`; `docs/design/password-and-unlock.md` |
 | Start-up code (`flint-boot`): safe replacement, fallbacks, basic graphics, start-up file check; updates at restart, repair, Undo | **Built** (W2.1, W3.1, W3.2), tested in VM, Secure Boot variants included; a real shim or GRUB update and a power cut in the middle of a real update not tried | `packages/flint-boot`, `packages/flint-updates`; `docs/design/updates-and-recovery.md` |
-| Back up Flint, rescue from the spare | **Built** (W4.1, W4.4), tested in VM with power cuts; being tested again after the review fixes | `packages/flint-backup`; `docs/design/backup.md` |
+| Back up Flint, rescue from the spare | **Built** (W4.1, W4.4), tested in VM with power cuts, again after the review fixes | `packages/flint-backup`; `docs/design/backup.md` |
 | Clock, stick health, single notifier, fewer writes | **Built** (W1.2), smoke-tested in all three modes; sleep, a real scrub and long pull runs untested | `packages/flint-system`; `docs/design/clock-power-health.md` |
 | Pull triggers B and C, the after-sleep stick check | **Built** (W1.7), tested in VM (sleep, a swapped stick, a dead stick) | `packages/flint-unplugd` |
 | Read-only Windows disks after hibernation or Fast Startup | **Built** (W1.10), tested in VM; real Windows disks in W5.1 | `packages/flint-hostguard` |
@@ -1340,7 +1342,7 @@ Each milestone lists the **risky assumptions to test first**. Then comes a
 checklist whose boxes must all be ticked. Task numbers (W…) refer to
 `docs/build-plan.md`. A box is ticked only when its checks have passed, in
 milestones 3–6 in virtual PCs. (Ticked on 2026-12-12 after the first full test
-rounds; milestone 6 waits for the round after the review fixes.) Since the owner's
+rounds, milestone 6 after the round that followed the review fixes.) Since the owner's
 build-first instruction, the risky assumptions are no longer tested as separate
 experiments first; those not tested are marked.
 
@@ -1460,15 +1462,14 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 
 ### 6. Back up Flint
 **Test first:**
-- [ ] **R13.** btrfs `send/receive` into a staging area, plus the switch to the
-      new copy, cut off anywhere, on trixie's kernel (BK-14). *Check 47 does this
-      and passed; the switch was changed after the code review, and the check is
-      being repeated.*
+- [x] **R13.** btrfs `send/receive` into a staging area, plus the switch to the
+      new copy, cut off anywhere, on trixie's kernel (BK-14). *Check 47 does this;
+      it passed again with the switch as it is since the code review.*
 
 **Checklist:**
-- [ ] `flint-backup`, with the header copy and repair, and the spare's
+- [x] `flint-backup`, with the header copy and repair, and the spare's
       "proven" status (W4.1).
-- [ ] Rescue from the spare (W4.4).
+- [x] Rescue from the spare (W4.4).
 - [ ] Tests BK-1 to BK-28 pass, including restore from a spare and starting
       from the spare.
 
@@ -1525,20 +1526,21 @@ These are decided, but rest on a claim nobody has tested yet. Each has a named
 test or task. (Settled on 2026-12-11: the integrated image, W0.1; the start-up
 keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.
 Settled in virtual PCs on 2026-12-12: the soft restart after updates and Undo, a
-dead stick, listening sockets while apps run, read-only Windows disks.)
+dead stick, listening sockets while apps run, read-only Windows disks, the backup's
+switch to the new copy with power cuts, R13.)
 - Securing times on real flash drives, whether real sticks tear writes, and
   why one restart during securing hung for over 5 minutes in W0.3 (HO-1,
   HO-3; W2.3, W5.2).
 - **Anything on real hardware:** nothing has run there yet (milestone 7).
 - A power cut in the middle of a real update, with its faster writing (R12), and a
   real shim or GRUB upgrade (R1).
-- The backup's switch to the new copy after the review fixes (R13; being tested).
 - After sleep: the restart of a PC that ignores the power-off. A write already
   waiting can still reach a swapped-in stick before the check, and a swap can go
   unnoticed if both blocks it reads were waiting (decisions G11).
 - Basic graphics on a real old PC (the virtual one offers only 640×480).
 - `plymouth-start.service` fails in some starts in a VM; the cause isn't known yet
-  (`tools/test/INTEGRATION-LOG-fixes.md`).
+  (`tools/test/INTEGRATION-LOG-final.md`). It is harmless for Flint: a start
+  counts as good by its desktop or sign-in screen, not by this unit.
 - Three points at the end of `decisions.md`: how many notices per sign-in (5), the
   cleaner's own notices (6), and the day Debian ships a 2023-only shim (8).
 - How long an update and the background cleaner take on a cheap stick, and

@@ -5,7 +5,7 @@
 > rescue from the spare. Power cuts through a backup (check 47), a real backup
 > (48) and starting from the spare, repairing with it and updating it again (49)
 > passed. The code and security reviews then changed the switch (§8.7), the
-> password rules (§8.10) and Repair; those checks are being repeated. The
+> password rules (§8.10) and Repair; those checks passed again after that. The
 > experiment W0.6 never ran; check 47 does its job. Real flash drives: W5.2.
 > §8.10 lists where the code settles points this text left open.
 > Scope: the "Back up Flint" app, its privileged helper, the on-stick

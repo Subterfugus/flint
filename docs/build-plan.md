@@ -11,8 +11,10 @@ brought up to date on 2026-12-12).
 passes every ordinary check in all three start modes (`uefi-sb`, `uefi`, `bios`).
 The long checks passed too: first setup with power cuts, two sticks from one image,
 an update with Undo, a backup with power cuts, and starting from the spare. The code
-review (W4.10) and a security review followed. Their fixes are in, and the checks
-they touch are being repeated now (`tools/test/INTEGRATION-LOG-fixes.md`).
+review (W4.10) and a security review followed. Their fixes are in. With them, every
+ordinary check passes in all three modes on one image, and the long checks they
+touch passed again (`tools/test/INTEGRATION-LOG-fixes.md` and
+`INTEGRATION-LOG-final.md`).
 
 **Waits for the owner:**
 
@@ -30,8 +32,7 @@ only warns about that and refuses a release when a key has less than 45 days lef
 | State | Tasks |
 |---|---|
 | ✅ Built, proven in virtual PCs | W0.1, W0.2, W0.3, W0.7 (experiments); W1.2–W1.8, W1.10, W1.11; W2.1–W2.6; W3.1, W3.2; W4.1, W4.2, W4.4 |
-| ✅ Done | the one integration task (§4); W4.10 (the review) |
-| 🔧 Running | one more build and test round for the fixes from the two reviews |
+| ✅ Done | the one integration task (§4); W4.10 (the review); the build and test round for the fixes from the two reviews |
 | ◐ Stopped part-way | W0.5 (sleep done; its kernel part not), W0.8 (not adopted for this version) |
 | ⏸ Not run, or deferred | W0.4 and W0.6 (checks 55–58 and 47–49 answer most of their questions); W3.3's kernel part (backports kernel, GPU drivers out of the start-up files, Plymouth count); W4.3 (needs the owner's key) |
 | Later | wave 5 (with the owner) |
@@ -769,11 +770,11 @@ Wave 4:       W4.1 ✅ W4.4 ✅ W4.2 ✅      (W4.3 waits for the owner's key)
                      │
         ONE integration task: build, every check in three modes, fix until green ✅
                      │
-        W4.10 Astra review ✅ ─ fixes 🔧 (their test round is running)
+        W4.10 Astra review ✅ ─ fixes ✅ (built, and tested in three modes)
                      │
         W5.1 W5.2 W5.3 W5.4 (with the owner) ─ release
 ```
 
-✅ done, run in virtual PCs · 🔧 running · ◐ stopped part-way · ⏸ not run
+✅ done, run in virtual PCs · ◐ stopped part-way · ⏸ not run
 
 

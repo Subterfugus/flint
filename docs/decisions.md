@@ -1073,8 +1073,8 @@ is decided. If you disagree with one, say which, by number.
       subvolumes gave way to one change of the spare's menu (F1).
     - Replacing a used spare needs the password, not only an answer (F3).
     - Power cuts at every step (check 47), a real backup (48) and starting from
-      the spare (49) passed in virtual PCs. They are being repeated since the
-      review fixes. On a real flash drive: W5.2.
+      the spare (49) passed in virtual PCs, and again after the review fixes.
+      On a real flash drive: W5.2.
   - **You'll notice:** Back up Flint as in BK §9.
 
 ## G. Clock, sleep and stick health

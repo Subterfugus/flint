@@ -3,8 +3,8 @@
 > **Status (2026-12-12): built, and run in virtual PCs.** Package `flint-unlock`
 > (task W2.2) implements this document: the start-up keyboard, the password rules,
 > Change password, the recovery key and the Password app. Its checks (21–29) pass in
-> virtual PCs; what the security review changed since (the recovery key's last group,
-> the locks) is in the test round under way. Real keyboards and slow PCs: W5.1.
+> virtual PCs, also with what the security review changed (the recovery key's last
+> group, the locks: checks 23, 26, 27 and 36-locks). Real keyboards and slow PCs: W5.1.
 > `unlock-proof` (§12) was not built: the setup engine
 > (`flint-firstboot`) does that job, as the reconciliation note below says.
 > **Resolves:** audit 4 C2 (critical), H3, M2; audit 1 M4, L5; security review D4 and L3 (wallet).
