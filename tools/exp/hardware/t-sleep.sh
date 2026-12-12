@@ -103,7 +103,7 @@ act() {   # what happens to the stick while the PC sleeps
         "$HW/svm.sh" "$N-b" --stick "$o" --mode "$MODE" 2>>"$OUT"; $S wait-agent 300 >/dev/null || say "FAIL other PC did not start"
         say "the other PC runs from the stick"; sleep 15
         grun "echo made-elsewhere > /home/flint/elsewhere.txt; head -c 30M /dev/urandom > /home/flint/elsewhere.bin; sync; cat /sys/fs/btrfs/*-*/generation"
-        $S powerdown >/dev/null; $S gone 90 >/dev/null || { say "other PC did not power down"; $S quit; }; sleep 1
+        timeout 15 $S run --timeout 10 "systemctl poweroff" >/dev/null 2>&1; $S gone 90 >/dev/null || { say "other PC did not power down"; $S quit; }; sleep 1
         S=$S1; $S attach "$o"; $S plug W05STICK1 2; say "stick back in the first, sleeping PC"
     fi
     case $SCEN in
@@ -171,7 +171,7 @@ findmnt -no OPTIONS /; btrfs device stats / | grep -v ' 0\$' || echo 'btrfs: no 
 btrfs scrub start -B / 2>&1 | grep -iE 'error|status|summary' | head -5
 dmesg | grep -i 'btrfs.*\(error\|warn\|corrupt\|replay\)' | head
 journalctl -b -1 --no-pager -n 3 2>&1 | tail -3" 240
-        $S powerdown >/dev/null; $S gone 60 >/dev/null || $S quit
+        timeout 15 $S run --timeout 10 "systemctl poweroff" >/dev/null 2>&1; $S gone 60 >/dev/null || $S quit
     else say "FAIL second boot of $1: no agent"; $S screenshot "$SHOTS/$TAG-3-noboot.png"; $S quit; fi
 }
 if [ $GONE = 1 ] || [ $WATCH = 1 ] || [ $SCEN = swap ] || [ $SCEN = elsewhere ]; then second "the same stick" "$o"; fi

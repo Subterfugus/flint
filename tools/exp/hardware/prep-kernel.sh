@@ -51,5 +51,5 @@ time dracut --force --regenerate-all 2>&1 | tail -5' 900
     grun "$INFO"
 fi
 grun 'sync'
-$S powerdown >/dev/null; $S gone 120 || log "did not power down"
+timeout 15 $S run --timeout 10 "systemctl poweroff" >/dev/null 2>&1; $S gone 120 || log "did not power down"
 qemu-img info "$o" | grep 'disk size' | tee -a "$OUT"
