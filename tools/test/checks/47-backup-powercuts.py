@@ -267,7 +267,7 @@ def look(path=SPARE, password=PASSWORD):
         if subprocess.run(["cryptsetup", "open", "--key-file", f"{run}/pw2", f"/dev/{loop}p4", mapping],
                           capture_output=True).returncode:
             return None
-        sh("mount", "-o", "subvolid=5", f"/dev/mapper/{mapping}", where)
+        sh("mount", "-o", "subvolid=5,noatime", f"/dev/mapper/{mapping}", where)   # reading is not using
         if not os.path.isdir(where + "/@"):
             return None
         sh("mount", f"/dev/{loop}p3", boot)
