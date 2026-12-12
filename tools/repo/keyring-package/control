@@ -7,7 +7,7 @@ Version: 1.0
 Architecture: all
 Section: misc
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Description: Flint's apt repository: its signing key, address and limits
  Lets this computer receive updates to Flint's own packages (flint-*) through
  the normal Update button. It installs:

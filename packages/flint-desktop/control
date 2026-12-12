@@ -7,7 +7,7 @@ Version: 1.0
 Architecture: all
 Section: x11
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs, python3, python3-dbus, kdialog, udisks2, exfatprogs, dosfstools, util-linux, kde-cli-tools
 Recommends: fcitx5, orca, dolphin, plasma-discover, systemsettings, plasma-systemmonitor
 Description: Flint's desktop layout and behaviour, easy for Windows users

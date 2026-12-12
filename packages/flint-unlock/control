@@ -18,7 +18,7 @@ Architecture: all
 Section: admin
 Priority: important
 Protected: yes
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: flint-boot, cryptsetup, dracut, plymouth, kbd, console-setup, systemd, util-linux, passwd, libcrypt1, python3, python3-dbus, python3-gi, python3-xkbcommon, xkb-data, python3-python-zxcvbn-rs-py, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, python3-pyside6.qtprintsupport, polkitd, dbus, libnotify-bin, init-system-helpers
 Description: one password for Flint: start-up, lock screen and approvals
  The password typed at start-up unlocks the stick and is the same one

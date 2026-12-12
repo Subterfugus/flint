@@ -16,7 +16,7 @@ Version: 1.0
 Architecture: all
 Section: admin
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: flint-boot, python3, packagekit, btrfs-progs, coreutils (>= 9.5), util-linux, util-linux-extra, mount, dpkg, apt, systemd, plymouth, dracut, gpg, distro-info-data, network-manager, kdialog, polkitd | policykit-1, pkexec, init-system-helpers
 Description: Flint's updates: installed at start-up, repaired, and undone
  Updates are installed while Flint starts, before any program is open.

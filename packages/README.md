@@ -259,6 +259,6 @@ anything themselves.
 
 - **Licence** (decided, O7). GPL-3.0-or-later; every package says so in
   `usr/share/doc/NAME/copyright`.
-- **Maintainer address.** `flint@localhost` works, but lintian reports it. A
-  real address (for example a GitHub "noreply" address) can go in each
-  `control` file.
+- **Maintainer address** (decided, O7). `Flint <maintainer@flint.invalid>`, a
+  placeholder that can never be a real address, until the owner picks one. The
+  owner's own address never goes into any file.

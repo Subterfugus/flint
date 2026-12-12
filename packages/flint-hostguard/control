@@ -10,7 +10,7 @@ Architecture: all
 Section: admin
 Priority: important
 Protected: yes
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: systemd, udev, polkitd, util-linux, mount, udisks2, ntfs-3g, libnotify-bin
 Description: Keeps Flint's hands off the host PC's disks and firmware
  Flint runs from a USB stick on other people's computers. This package makes

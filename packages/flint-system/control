@@ -6,7 +6,7 @@ Version: 1.0
 Architecture: all
 Section: admin
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: systemd, systemd-timesyncd, systemd-zram-generator, systemd-oomd, btrfs-progs, util-linux, python3, libnotify-bin, polkitd, xdg-user-dirs
 Recommends: kde-cli-tools, systemsettings, pciutils, usbutils
 Description: Flint's clock, sleep, memory and stick-health settings

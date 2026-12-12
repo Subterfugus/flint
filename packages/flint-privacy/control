@@ -8,7 +8,7 @@ Version: 1.0
 Architecture: all
 Section: net
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: network-manager, network-manager-config-connectivity-debian, systemd-resolved, firewalld, systemd-timesyncd
 Description: Flint's invisible network and privacy defaults
  Settings that make the stick hard to recognise or track on the networks it

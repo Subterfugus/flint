@@ -37,7 +37,9 @@ born() {
     date -d "${_t:-$(copy_time "$1")}" +%s 2>/dev/null || echo "$now"
 }
 age_days() { echo $(( (now - $(born "$1")) / DAY )); }
+# (Without /boot there is no telling; then a copy isn't deleted for that.)
 kernel_is_there() {
+    boot_is_there || return 0
     _k=$(value "$1" kernel)
     [ -n "$_k" ] && [ -e "/boot/vmlinuz-$_k" ] && [ -e "/boot/initrd.img-$_k" ]
 }
@@ -136,7 +138,7 @@ tidy)
         if [ "$n" = "$keep" ]; then count=$((count + 1)); continue; fi
         if [ ! -s "$COPIES/$n.info" ] || [ -e "$COPIES/$n.used" ] || [ "$(age_days "$n")" -gt 30 ]; then
             delete "$n"
-        elif boot_is_there && ! kernel_is_there "$n"; then
+        elif ! kernel_is_there "$n"; then
             delete "$n"                 # nothing left that could start it
         elif [ "$count" -ge 2 ]; then
             delete "$n"

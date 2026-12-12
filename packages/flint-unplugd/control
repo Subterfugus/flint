@@ -9,7 +9,7 @@ Version: 1.0
 Architecture: amd64
 Section: admin
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: systemd
 Description: Power the PC off the moment the Flint stick is pulled out
  A tiny daemon, locked into RAM, that finds the USB device holding Flint's

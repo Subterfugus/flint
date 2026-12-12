@@ -8,7 +8,7 @@ Version: 1.0
 Architecture: all
 Section: x11
 Priority: optional
-Maintainer: Flint <flint@localhost>
+Maintainer: Flint <maintainer@flint.invalid>
 Depends: plymouth, plymouth-themes, sddm, qml6-module-qtquick, plasma-workspace, libkf6config-bin, breeze, breeze-icon-theme, fonts-noto-core, fontconfig
 Description: Flint's look: colours, wallpapers, boot splash and sign-in screen
  Flint's visual identity: warm charcoal neutrals with an ember accent.
