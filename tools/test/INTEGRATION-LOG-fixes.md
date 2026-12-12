@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 2, smoke runs 7.
+Counts: builds 3 (one running), smoke runs 7, other VM starts 1 (3 boots).
 
 ## Steps
 
@@ -173,11 +173,39 @@ wiped) worked with the password; its files saved.
 ### 12. Run 7: bios, stage 2, 49 (build 2)
 Question: the same for 49 on a BIOS PC. Stop: run ends. Budget: 25 min.
 
+Result (07:49 to 07:58): **49 FAIL in bios**, only for this: after the repair,
+the main stick's start had `plymouth-start.service` failed. Everything else
+passed: the spare started with `flint.gen=` and its initramfs step, both
+repairs and the file copy worked with the password, the repaired main stick
+started with the password typed at the prompt (screenshot
+`run7-49-bios-main-prompt.png`: the prompt is Plymouth's, so Plymouth ran).
+Third sighting of the open plymouth fault (see "Open").
+
+Forcing it (08:00 to 08:08, one bios VM, build 2): first start, then
+`dracut --force` (Flint's wrapper) and a restart, then a plain restart: no
+failure in any of the three starts; plymouth-start started at about 1.2 s and
+plymouth-quit ended it, as it should. So a rebuilt initramfs alone is not the
+cause. `fa27128` CHECK (diagnostics only): 49 and 14 now also print the
+journal of a failed unit (and coredumps), as 56 does.
+
+### 13. Build 3 (final image)
+From `fa27128`: since build 2 only `build.sh` (the coordinator's vendor-key
+gate `c548b9c`: KEY_MIN_DAYS=45, a warning below KEY_WARN_DAYS=120) and
+documents changed; `packages/`, `hooks/`, `config/` are the same, so 47 and 49
+from build 2 stand for it. Question: does the build print the warning for
+Proton VPN's and Element's keys and go on? Stop: build ends. Budget: 10 min.
+
 ## Now / Next
-Now: run 7 (section 12): 49 in bios, build 2.
-Next: the list in section 9, in this order: 48, 12, the final uefi-sb full run, the six by-hand looks.
+Now: build 3 (section 13).
+Next: on build 3: 48 and 12 (stage 2, uefi-sb, spare disk), the final
+uefi-sb full run (stage 1, test disks), the six by-hand looks.
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
   the end of run 3's 14); not in run 4. Cause unknown yet: no journal of such a
   start was kept. 56 now prints it if it happens again.
+  Third time: 49 in bios, the repaired main stick's start (section 12). Not
+  reproduced by rebuilding the initramfs and restarting. 14, 49 and 56 now
+  print the journal of a failed unit. In the earlier rounds (8ac0c4d) 49 checked
+  failed units too and passed in both modes, so this is probably new since,
+  or newly visible: since the security fixes that start asks for the password.
