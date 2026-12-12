@@ -39,12 +39,15 @@ def note(text):
 
 
 def free_port():
-    """A USB port nothing is plugged into (port 4 on a fresh VM; earlier checks of
-    a whole run may have left a stick in it). Both sticks go into this one."""
+    """A USB port nothing is plugged into: port 4 on a fresh VM. When a check
+    before this one (52) plugged a stick into the last free port, QEMU put a
+    hub there by itself, which stays: then a port of that hub (4.1 ...).
+    Both sticks go into this one."""
     listing = vm.qmp("human-monitor-command", {"command-line": "info usb"})
     print(listing.strip(), flush=True)
     used = set(re.findall(r"Port ([0-9.]+),", listing))
-    for port in ("4", "3", "5", "6", "7", "8"):
+    hubs = re.findall(r"Port ([0-9.]+), [^\n]*Product QEMU USB Hub", listing)
+    for port in ("4", "3", *(f"{hub}.{n}" for hub in hubs for n in range(1, 9))):
         if port not in used:
             return port
     raise VMError("no free USB port")
