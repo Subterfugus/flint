@@ -1,0 +1,145 @@
+#!/usr/bin/python3
+# =============================================================================
+#  capacity-probe: does a stick really hold as much as it says?
+#  (docs/design/first-boot-handover.md §4.5, G2 and G7; tested on fake sticks
+#  in tools/exp/handover, item 6)
+#
+#    capacity-probe stride DISK
+#        Only reads. DISK holds a Flint (partition 4 = the encrypted system).
+#        A counterfeit stick often "wraps around": what lies behind its real end
+#        is the beginning again. So this remembers every 512-byte block of
+#        three 16 MiB areas (the start of the disk, the encryption header, the
+#        first encrypted data), then reads 4 KiB every 16 MiB behind partition 4
+#        and looks for a block it knows. Because the step is as long as the
+#        areas, no size of the wrap can slip through.
+#    capacity-probe sentinel MAPPER USED
+#        WRITES a random 4 KiB block at every whole GiB of the unlocked device
+#        MAPPER behind its first USED bytes (all that btrfs uses), then reads
+#        them back. Finds sticks that quietly forget what is written there. Only
+#        after "stride" was fine.
+#
+#  Prints one line: verdict=ok or verdict=counterfeit, then details. "stride"
+#  adds tail=blank (a new stick: only zeros or ones behind partition 4, or
+#  nothing) or tail=dirty. Exit status: 0 ok, 1 counterfeit, 2 trouble.
+# =============================================================================
+import hashlib
+import mmap
+import os
+import stat
+import subprocess
+import sys
+
+MiB, GiB = 1 << 20, 1 << 30
+BLOCK, STEP, SECTOR = 4096, 16 * MiB, 512
+# Reading past the page cache (O_DIRECT) needs a buffer at a page boundary.
+BUFFER = mmap.mmap(-1, STEP)
+
+
+def read(fd, offset, size=BLOCK):
+    """The bytes there, or None: a place that can't be read doesn't hold data."""
+    try:
+        got = os.preadv(fd, [memoryview(BUFFER)[:size]], offset)
+    except OSError:
+        return None
+    return bytes(BUFFER[:got]) if got == size else None
+
+
+def empty(block):
+    return block.count(0) == len(block) or block.count(255) == len(block)
+
+
+def digest(block):
+    return hashlib.blake2b(block, digest_size=16).digest()
+
+
+def number(path):
+    with open(path, encoding="ascii") as f:
+        return int(f.read())
+
+
+def layout(disk):
+    """(start of partition 4, its end, size of the disk) in bytes."""
+    name = os.path.basename(os.path.realpath(disk))
+    folder = f"/sys/class/block/{name}"
+    for part in (f"{folder}/{name}4", f"{folder}/{name}p4"):
+        if os.path.exists(part):
+            start = number(part + "/start") * 512
+            return start, start + number(part + "/size") * 512, number(folder + "/size") * 512
+    raise ValueError(f"{disk} has no partition 4")
+
+
+def stride(disk):
+    start, end, size = layout(disk)
+    fd = os.open(disk, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+    known = {}
+    for area in (0, start, start + STEP):
+        data = read(fd, area, STEP)
+        if data is None:
+            # Not behind the end, but in Flint itself: not a question of size.
+            raise ValueError(f"can't read the stick at {area}")
+        for i in range(0, STEP, SECTOR):
+            block = data[i:i + SECTOR]
+            if not empty(block):
+                known.setdefault(digest(block), area + i)
+    blank, reads = True, 0
+    offset = (end + BLOCK - 1) // BLOCK * BLOCK
+    while offset + BLOCK <= size:
+        data = read(fd, offset)
+        reads += 1
+        if data is None:
+            return f"verdict=counterfeit why=unreadable at={offset} reads={reads}"
+        for i in range(0, BLOCK, SECTOR):
+            block = data[i:i + SECTOR]
+            if empty(block):
+                continue
+            blank = False
+            same = known.get(digest(block))
+            if same is not None:
+                return f"verdict=counterfeit why=repeats at={offset + i} same-as={same} reads={reads}"
+        offset += STEP
+    return f"verdict=ok tail={'blank' if blank else 'dirty'} reads={reads}"
+
+
+def sentinel(mapper, used):
+    size = int(subprocess.run(["blockdev", "--getsize64", mapper], check=True,
+                              capture_output=True, text=True).stdout)
+    if used <= 0:
+        raise ValueError("USED must be more than 0")
+    fd = os.open(mapper, os.O_RDWR | os.O_DIRECT | os.O_CLOEXEC)
+    written = {}
+    try:
+        for offset in range((used + GiB - 1) // GiB * GiB, size - BLOCK + 1, GiB):
+            written[offset] = os.urandom(BLOCK)
+            BUFFER[:BLOCK] = written[offset]
+            if os.pwritev(fd, [memoryview(BUFFER)[:BLOCK]], offset) != BLOCK:
+                return f"verdict=counterfeit why=unwritable at={offset}"
+            os.fdatasync(fd)
+    except OSError:
+        return f"verdict=counterfeit why=unwritable at={offset}"
+    wrong = [o for o, data in written.items() if read(fd, o) != data]
+    if wrong:
+        return f"verdict=counterfeit why=forgets count={len(wrong)} first={wrong[0]} written={len(written)}"
+    return f"verdict=ok written={len(written)}"
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "stride":
+        check = lambda: stride(argv[1])
+    elif len(argv) == 3 and argv[0] == "sentinel" and argv[2].isdigit():
+        check = lambda: sentinel(argv[1], int(argv[2]))
+    else:
+        print("usage: capacity-probe stride DISK | sentinel MAPPER USED", file=sys.stderr)
+        return 2
+    try:
+        if not stat.S_ISBLK(os.stat(argv[1]).st_mode):
+            raise ValueError(f"{argv[1]} is not a disk")
+        answer = check()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"capacity-probe: {e}", file=sys.stderr)
+        return 2
+    print(answer)
+    return 0 if answer.startswith("verdict=ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

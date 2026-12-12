@@ -1,0 +1,34 @@
+# flint-firstboot: first setup, from a freshly written stick to the desktop.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends the date and commit.)
+#
+# The engine (flint-setupd) is here; the setup screens are in ui/ and are copied
+# in by prepare.sh. "Protected: yes": removing it in the middle of setup would
+# leave a stick that starts nothing.
+#
+#   flint-boot, flint-unlock     start-up entries, the bootloader; keyslots, the
+#                                start-up keyboard, the password rules
+#   gdisk, util-linux            sgdisk, partx, lsblk: growing to the whole stick
+#   e2fsprogs, dosfstools        the stick's own IDs; repairing /boot
+#   python3-gi, gir1.2-glib-2.0  the D-Bus interface
+#   locales, perl-base           the chosen language
+Package: flint-firstboot
+Version: 1.0
+Architecture: all
+Section: admin
+Priority: important
+Protected: yes
+Maintainer: Flint <flint@localhost>
+Depends: flint-boot, flint-unlock, flint-desktop, flint-theme, flint-unplugd, cryptsetup, btrfs-progs, gdisk, util-linux, mount, e2fsprogs, dosfstools, grub2-common, dracut, systemd, udev, dbus, passwd, perl-base, locales, tzdata, libnotify-bin, python3, python3-gi, gir1.2-glib-2.0
+Description: first setup of a Flint stick
+ A fresh stick is locked with a public key that everyone has. Before anything
+ personal is written to it, first setup replaces that key:
+ .
+  * language, keyboard and password, then a restart that proves the password at
+    the real start-up prompt
+  * the public key is removed, and the whole stick is encrypted again with a new
+    secret key (it carries on after a power cut or a pulled stick)
+  * Flint grows to fill the stick; counterfeit sticks are noticed
+  * name, time zone and look, then the desktop
+ .
+ Every step can be interrupted at any moment; the next start carries on.

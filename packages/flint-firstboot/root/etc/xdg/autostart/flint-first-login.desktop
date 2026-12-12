@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flint: first login
+Comment=Applies the look chosen in setup, once
+Exec=/usr/lib/flint/first-login
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=1

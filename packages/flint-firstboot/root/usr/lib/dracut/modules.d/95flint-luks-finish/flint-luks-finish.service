@@ -1,0 +1,16 @@
+# Flint, in the initramfs and only during first setup: repairs an encryption
+# header whose last update was cut off, before anything asks for the password.
+[Unit]
+Description=Flint: finish an interrupted re-encryption
+DefaultDependencies=no
+Wants=cryptsetup-pre.target
+Before=cryptsetup-pre.target
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S /usr/lib/flint/luks-finish boot
+# 1: nothing to do, as at almost every start. 2: trouble, said in the log; the
+# password prompt comes all the same.
+SuccessExitStatus=1 2
+TimeoutStartSec=180

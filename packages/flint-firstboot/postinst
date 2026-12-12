@@ -1,0 +1,17 @@
+#!/bin/sh
+# flint-firstboot: runs after install/upgrade (also in the image build's chroot).
+#
+# It switches nothing on: while setup isn't finished, the generator
+# /usr/lib/systemd/system-generators/flint-setup-generator starts it, and whether
+# setup is finished is written down outside of any package
+# (/var/lib/flint/handover, made by build.sh). So updating this package can never
+# start setup again.
+set -e
+case "$1" in
+    configure)
+        if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot; then
+            systemctl daemon-reload || true
+        fi
+        ;;
+esac
+exit 0

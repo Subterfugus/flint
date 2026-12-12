@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  org.flint.Setup1: what the setup screens can ask the setup engine to do.
+
+  THIS FILE IS THE INTERFACE. /usr/lib/flint/flint-setupd loads it when it
+  starts; the system refuses every call that doesn't fit it. Change it here
+  first, then the engine and the screens.
+
+  System bus, name org.flint.Setup1, object /org/flint/Setup1.
+  Only root and the user flint-setup may call it, and only while setup isn't
+  finished. Design: docs/design/first-boot-handover.md §4 to §7.
+
+  ==== How calls work ====
+
+  Every method answers at once: either with an error (below; nothing was
+  changed), or with nothing, which means "accepted". Except for SetPersonal,
+  PowerOff and Restart, the work then goes on in the background as a "job".
+  When the job ends, the signal JobFinished(job, ok, message) comes, exactly
+  once. Only one job runs at a time (property Job); another call meanwhile gets
+  the error Busy. The engine and the screens can both restart at any moment: on
+  (re)connecting, read all properties, and don't wait for a signal that may
+  have come before.
+
+  Errors: org.flint.Setup1.Error.NAME, with a fixed message ID, never text to
+  show:
+    NotAllowed   the caller isn't root or flint-setup        "caller"
+    WrongPhase   not possible in this phase                  the phase
+    Busy         a job is running                            its name
+    BadValue     an argument isn't acceptable                which one:
+                   "locale"; "keyboard" (unknown), "keyboard-latin" (none of
+                   the layouts can type the letters a to z); "password" (empty,
+                   too long, or with a line break); "full_name", "user_name",
+                   "user_name_taken", "timezone", "look", "country", "formats",
+                   "formats_time", "unknown_field"
+    NotReady     something must come first                   "passphrase"
+                   (SupplyPassphrase), "personal" (SetPersonal), or
+                   "passphrase-not-needed"
+    Failed       a fault in the engine itself                "failed"
+
+  ==== Phases (property Phase), in order ====
+
+    factory              nothing has been chosen
+    locale-set           language or keyboard chosen; they can be changed
+    preparing            PrepareCheck is at work, or was cut short
+    proof-pending        about to restart for the password check (or just
+                         restarted; the engine leaves this phase by itself)
+    proof-failed         the check didn't succeed: try again or choose another
+    proof-ok             the password was typed at start-up and works
+    factory-slot-removed the public key no longer opens the stick
+    reencrypting         the stick is being secured
+    reencrypted          secured and checked
+    grown                Flint fills the stick; waiting for Finish
+    configured           the account exists; the engine does the rest by itself
+    finalized            about to restart into the desktop
+    done                 (never seen here: setup is over)
+    damaged              setup can't go on; Flint must be written to the stick
+                         again
+
+  ==== Which screen when ====
+
+    factory                     1 Language
+    locale-set, preparing       1 to 4 (Language, Country and keyboard,
+                                Password, Check). The password is never stored:
+                                after a restart it has to be chosen again.
+    proof-pending               "Getting ready..." / "Restarting..."
+    proof-failed                5 "Your password didn't work"
+    proof-ok ... reencrypted    6 Securing, and About you
+    grown                       About you if PersonalGiven is false, else 7
+    configured, finalized       7 "Flint will restart into your desktop"
+    damaged                     8
+    TailState = counterfeit     9, once, before 7
+  On top of any of these, when true: NeedsPassphrase: "Type your password once
+  more to continue". Error not empty: "That didn't work", with Try again
+  (Retry) and Restart.
+
+  ==== The order of calls ====
+
+    1. SetLocale("de_DE.UTF-8")            wait for JobFinished("locale", ...)
+    2. SetKeyboard("de", "")               wait for JobFinished("keyboard", ...)
+       The screens are restarted right after it if the keyboard changed, so
+       that the new one works in them.
+    3. read BootKeyboard; check the password with password_rules.py for it
+       PrepareCheck(password)              progress keys, start-files, restart;
+                                           then the PC restarts. JobFinished
+                                           ("check", ...) means it did NOT.
+    (restart; the password is typed at the real prompt)
+       Came back through the factory key: phase proof-failed.
+         RetryCheck()                      restarts for another try, or
+         PrepareCheck(other password)
+    4. Nothing to call: the engine secures and grows the stick by itself (job
+       "secure"). Meanwhile SetPersonal({...}), as often as wanted.
+    5. When Phase is "grown" and PersonalGiven is true:
+       Finish()                            progress account, finishing, restart;
+                                           then the PC restarts into the
+                                           desktop. JobFinished("finish", ...)
+                                           means it did NOT.
+-->
+<node name="/org/flint/Setup1">
+  <interface name="org.flint.Setup1">
+
+    <!-- One of the names in /usr/share/i18n/SUPPORTED whose character set is
+         UTF-8, for example "de_DE.UTF-8". Phases: factory, locale-set.
+         Job "locale" (up to 20 s on a slow PC). Messages: "locale". -->
+    <method name="SetLocale">
+      <arg name="locale" type="s" direction="in"/>
+    </method>
+
+    <!-- XKB layouts and variants, separated by commas, at most 4 and equally
+         many of each: ("de", ""), ("us", "intl"), ("us,ru", ","). The first is
+         the one to start with. The start-up prompt uses the first that can type
+         the letters a to z (property BootKeyboard); without one the error is
+         BadValue "keyboard-latin": add "us" in front, as Windows does.
+         Phases: factory, locale-set. Job "keyboard". Messages: "keyboard". -->
+    <method name="SetKeyboard">
+      <arg name="layouts" type="s" direction="in"/>
+      <arg name="variants" type="s" direction="in"/>
+    </method>
+
+    <!-- The chosen password as UTF-8 bytes, 1 to 512, without a line break.
+         Whether it's a good one is the screens' job (password_rules.py).
+         Phases: locale-set, preparing, proof-failed. Job "check", 1 to 5
+         minutes, ends with a restart. Messages when it doesn't: "keys"
+         (the password couldn't be added), "start-files" (the start-up files
+         couldn't be made), "start-entry" (the check start couldn't be
+         prepared). Calling it again repeats what is missing. -->
+    <method name="PrepareCheck">
+      <arg name="password" type="ay" direction="in"/>
+    </method>
+
+    <!-- Restart to the password prompt again, with the same password.
+         Phase: proof-failed. Job "retry". Messages: "start-entry". -->
+    <method name="RetryCheck"/>
+
+    <!-- Only while NeedsPassphrase is true: the password again (the engine
+         couldn't take it over from the start-up prompt). Job "passphrase", a
+         few seconds. Messages: "wrong". Afterwards the engine goes on. -->
+    <method name="SupplyPassphrase">
+      <arg name="password" type="ay" direction="in"/>
+    </method>
+
+    <!-- The answers of "About you". Kept in memory only, until Finish.
+         Phases: proof-ok to grown, until Finish. Replaces earlier answers.
+           full_name     s  1 to 64 characters, no control characters, ":" "," "="
+           user_name     s  a-z, then a-z 0-9 "-", at most 31, not taken
+           timezone      s  for example "Europe/Berlin"
+           look          s  "light" or "dark"
+         Optional:
+           country       s  two letters, for example "DE": the paper size
+           formats       s  a locale as in SetLocale: numbers, money, dates
+                            (if it differs from the language's)
+           formats_time  s  a locale: the names of days and months, if those
+                            differ from `formats` (English with German numbers)
+    -->
+    <method name="SetPersonal">
+      <arg name="answers" type="a{sv}" direction="in"/>
+    </method>
+
+    <!-- Make the account and finish. Phases: grown (needs SetPersonal and the
+         password: error NotReady), configured, finalized. Job "finish", under
+         a minute, ends with a restart into the desktop. Messages when it
+         doesn't: "account", "finish". Can be called again. -->
+    <method name="Finish"/>
+
+    <!-- Go on after a failure (Error isn't empty), from where it stopped.
+         Phases: proof-ok to reencrypted. Job "secure". -->
+    <method name="Retry"/>
+
+    <!-- Both are safe in every phase: the next start carries on. -->
+    <method name="PowerOff"/>
+    <method name="Restart"/>
+
+    <property name="Phase" type="s" access="read"/>
+    <!-- How this start was unlocked: "key" (the public factory key) or
+         "password" (typed at the prompt). -->
+    <property name="UnlockedBy" type="s" access="read"/>
+    <!-- The running job: "locale", "keyboard", "check", "retry", "passphrase",
+         "secure", "finish", or "" if none. -->
+    <property name="Job" type="s" access="read"/>
+    <!-- The newest Progress signal: (stage, fraction, eta_seconds);
+         ("", -1, -1) if there was none. -->
+    <property name="LastProgress" type="(sdx)" access="read"/>
+    <!-- The engine can't go on until SupplyPassphrase. -->
+    <property name="NeedsPassphrase" type="b" access="read"/>
+    <!-- SetPersonal was accepted since the last start. -->
+    <property name="PersonalGiven" type="b" access="read"/>
+    <!-- Why the engine's own work stopped: "" (it didn't), "secure" (securing
+         failed), "grow" (growing failed), "boot-partition" (the start-up
+         partition can't be used). Cleared by Retry and by every restart. -->
+    <property name="Error" type="s" access="read"/>
+    <!-- How often securing was interrupted and taken up again. More than 0:
+         "Carrying on securing your stick". -->
+    <property name="Interruptions" type="u" access="read"/>
+    <!-- "" (not looked yet), "blank" (a new stick), "dirty" (used before: the
+         rest is cleaned in the background later), "clean", "counterfeit" (it
+         holds less than it says; Flint keeps its present size), "fixed" (not
+         a USB stick or SD card; Flint keeps its present size). -->
+    <property name="TailState" type="s" access="read"/>
+    <!-- The size the stick says it has, in bytes (screen 9). -->
+    <property name="DiskSize" type="t" access="read"/>
+    <!-- The stick is connected at USB 2 speed: securing takes about an hour. -->
+    <property name="SlowPort" type="b" access="read"/>
+    <!-- The stick itself only knows USB 2, so another port won't help: don't
+         offer to move it. -->
+    <property name="SlowStick" type="b" access="read"/>
+    <!-- What SetLocale and SetKeyboard chose: "" before, and "LAYOUTS:VARIANTS". -->
+    <property name="Locale" type="s" access="read"/>
+    <property name="Keyboard" type="s" access="read"/>
+    <!-- The keyboard of the start-up prompt, "LAYOUT:VARIANT": the password
+         must be typable on it (password_rules.check). -->
+    <property name="BootKeyboard" type="s" access="read"/>
+
+    <!-- Also in PropertiesChanged, as for every property. Quick phases can be
+         skipped: go by the newest one, not by the order. -->
+    <signal name="PhaseChanged">
+      <arg name="phase" type="s"/>
+    </signal>
+
+    <!-- At most about once a second. fraction: 0 to 1, or -1 if unknown.
+         eta_seconds: -1 if unknown. Stages, by job:
+           check, retry   "keys"             adding the password
+                          "start-files"      making the start-up files
+                          "restart"          restarting now
+           secure         "removing-key"     removing the public key
+                          "securing"         with fraction, and an ETA from 2 %
+                                             on
+                          "securing-end"     100 % is reached but it isn't done:
+                                             "Finishing securing..."
+                          "checking"         after an interruption: checking the
+                                             system files
+                          "testing-stick"    is it genuine?
+                          "growing"          using the whole stick
+           finish         "account"          making the account
+                          "finishing"        the last settings
+                          "restart"          restarting now -->
+    <signal name="Progress">
+      <arg name="stage" type="s"/>
+      <arg name="fraction" type="d"/>
+      <arg name="eta_seconds" type="x"/>
+    </signal>
+
+    <!-- message: "" if ok; otherwise one of the method's messages, "secure" /
+         "grow" / "damaged" for job "secure", or "failed" (unexpected; the
+         journal says more). -->
+    <signal name="JobFinished">
+      <arg name="job" type="s"/>
+      <arg name="ok" type="b"/>
+      <arg name="message" type="s"/>
+    </signal>
+  </interface>
+</node>

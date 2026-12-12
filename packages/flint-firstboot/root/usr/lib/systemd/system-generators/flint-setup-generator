@@ -1,0 +1,9 @@
+#!/bin/sh
+# Until first setup is finished, every start shows the setup screens instead of
+# the desktop. systemd runs this very early, before it decides what to start;
+# what is written into its second folder wins over /etc/systemd/system.
+# (docs/design/first-boot-handover.md §7.1)
+set -eu
+[ -e /var/lib/flint/handover/active ] || exit 0
+# In the initramfs the stick isn't unlocked yet, so this does nothing there.
+ln -sf /usr/lib/systemd/system/flint-setup.target "${2:?}/default.target"

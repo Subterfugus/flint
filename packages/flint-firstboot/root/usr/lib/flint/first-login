@@ -1,0 +1,18 @@
+#!/bin/sh
+# first-login: applies what was chosen in setup and only the desktop itself can
+# apply (light or dark). Started at every login by
+# /etc/xdg/autostart/flint-first-login.desktop, but does its work once; later
+# changes in Settings are never touched.
+# Setup leaves the choice in /var/lib/flint/first-login/USER.conf ("look=light").
+set -eu
+
+chosen=/var/lib/flint/first-login/$(id -un).conf
+done=${XDG_STATE_HOME:-$HOME/.local/state}/flint/first-login
+[ -r "$chosen" ] && [ ! -e "$done" ] || exit 0
+
+case "$(sed -n 's/^look=//p' "$chosen" | tail -n 1)" in
+    # Flint Dark is what a new account starts with, so there is nothing to do.
+    light) /usr/bin/flint-look light ;;
+esac
+mkdir -p "${done%/*}"
+: > "$done"

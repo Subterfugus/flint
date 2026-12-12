@@ -1,0 +1,40 @@
+#!/usr/bin/python3
+# =============================================================================
+#  handover-finish: tidying up after first setup, once, in the background of the
+#  first ordinary start (flint-handover-finish.service).
+#  (docs/design/first-boot-handover.md §4.7)
+#
+#  Removes setup's account and services, and the public factory key from the
+#  start-up files (it opens nothing any more). If it's cut short, the next start
+#  does it again; every step can be repeated.
+# =============================================================================
+import os
+import sys
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_luks as fl
+import setup_state
+import setup_steps as steps
+
+
+def main():
+    if setup_state.active():
+        sys.exit("handover-finish: setup isn't over")
+    state = setup_state.State()
+    if state.phase == "done":
+        return
+    if not state.at_least("configured"):
+        # Can't happen: "active" is removed after "configured". Touch nothing.
+        sys.exit(f"handover-finish: unexpected phase {state.phase}")
+    with steps.failing_as("finish"):
+        steps.housekeeping(state)
+    fl.log("handover-finish: first setup is completely finished")
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        sys.exit("handover-finish: only the system runs this")
+    try:
+        main()
+    except steps.StepError as e:
+        sys.exit(f"handover-finish: {e}; the next start tries again")

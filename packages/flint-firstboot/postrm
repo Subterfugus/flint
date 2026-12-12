@@ -1,0 +1,12 @@
+#!/bin/sh
+# flint-firstboot: after removal. Where setup stands (/var/lib/flint/handover)
+# stays: other packages and a later reinstall go by it.
+set -e
+case "$1" in
+    remove|purge)
+        rm -f /etc/systemd/system/multi-user.target.wants/flint-handover-finish.service \
+              /etc/systemd/system/multi-user.target.wants/flint-grow.service
+        if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+        ;;
+esac
+exit 0

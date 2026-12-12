@@ -1,0 +1,26 @@
+# The engine of first setup (/usr/lib/flint/flint-setupd). Started by
+# flint-setup.target; runs only while setup isn't finished.
+[Unit]
+Description=Flint: first setup, the engine
+Documentation=file:/usr/share/dbus-1/interfaces/org.flint.Setup1.xml
+ConditionPathExists=/var/lib/flint/handover/active
+# (/boot is "nofail", so it isn't part of local-fs.target's promise.)
+After=boot.mount dbus.service
+# It must not give up for good: without it, setup stands still.
+StartLimitIntervalSec=0
+
+[Service]
+Type=dbus
+BusName=org.flint.Setup1
+ExecStart=/usr/lib/flint/flint-setupd
+# Needed to read the password that was typed at the start-up prompt.
+KeyringMode=shared
+LimitCORE=0
+Restart=on-failure
+RestartSec=3
+# The password check at its start can take a while on an old PC.
+TimeoutStartSec=180
+# Re-encryption stops cleanly within seconds; if not, it carries on from its
+# journal just as well.
+TimeoutStopSec=60
+OOMScoreAdjust=-900

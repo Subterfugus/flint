@@ -1,0 +1,14 @@
+# First setup instead of the desktop: the setup engine, its screens, and the
+# guard that switches off when the stick is pulled. No sign-in screen, no
+# network, no printing, no Bluetooth. Chosen by
+# /usr/lib/systemd/system-generators/flint-setup-generator.
+[Unit]
+Description=Flint: first setup
+Documentation=file:/usr/share/dbus-1/interfaces/org.flint.Setup1.xml
+Requires=basic.target
+Conflicts=rescue.service rescue.target
+After=basic.target rescue.service rescue.target
+Wants=flint-setupd.service flint-setup-ui.service flint-unplugd.service
+# So that the screens' account can have a session (restart, power off).
+Wants=systemd-logind.service systemd-user-sessions.service
+AllowIsolate=yes

@@ -1,0 +1,17 @@
+# Tidies up once after first setup (/usr/lib/flint/handover-finish). Setup
+# switches this on at its end; it switches itself off when it's done.
+[Unit]
+Description=Flint: tidy up after first setup
+ConditionPathExists=!/var/lib/flint/handover/active
+ConditionPathExists=/var/lib/flint/handover/state
+# After unlock-sync: both look at the start-up files.
+After=boot.mount flint-unlock-sync.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/flint/handover-finish
+Nice=19
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

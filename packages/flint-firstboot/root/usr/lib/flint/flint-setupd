@@ -1,0 +1,436 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint-setupd: the engine of first setup. Runs as root while setup is under
+#  way; the setup screens (user flint-setup) talk to it over D-Bus.
+#  (docs/design/first-boot-handover.md §4, §7)
+#
+#  The interface, with every method, signal, value and the order of calls:
+#      /usr/share/dbus-1/interfaces/org.flint.Setup1.xml
+#  It is loaded from that file, so the file can't be out of date.
+#
+#  The steps themselves are in setup_steps.py. This program decides which one is
+#  next (from the state file and from how this start was unlocked), runs one job
+#  at a time in a second thread, and keeps the password and the answers of
+#  "About you", in memory only.
+#
+#  If the screens crash, nothing stops. If this program crashes, systemd starts
+#  it again and it carries on from the state file. The password is then taken
+#  from the kernel's keyring once more, or the screens ask for it
+#  (NeedsPassphrase).
+# =============================================================================
+import ctypes
+import pwd
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_luks as fl  # noqa: E402
+import setup_state  # noqa: E402
+import setup_steps as steps  # noqa: E402
+from flint_luks import log  # noqa: E402
+
+NAME, PATH = "org.flint.Setup1", "/org/flint/Setup1"
+INTERFACE = "/usr/share/dbus-1/interfaces/org.flint.Setup1.xml"
+SETUP_USER = "flint-setup"
+PR_SET_DUMPABLE, MCL_CURRENT, MCL_FUTURE = 4, 1, 2
+
+# In which phases each method is possible.
+CHOOSING = ("factory", "locale-set")
+PHASES_FOR = {
+    "SetLocale": CHOOSING,
+    "SetKeyboard": CHOOSING,
+    "PrepareCheck": ("locale-set", "preparing", "proof-failed"),
+    "RetryCheck": ("proof-failed",),
+    "SetPersonal": ("proof-ok", "factory-slot-removed", "reencrypting", "reencrypted", "grown"),
+    "Finish": ("grown", "configured", "finalized"),
+    "Retry": ("proof-ok", "factory-slot-removed", "reencrypting", "reencrypted"),
+}
+
+
+class Problem(Exception):
+    """An error for the caller: org.flint.Setup1.Error.NAME with a message ID."""
+
+    def __init__(self, name, message):
+        super().__init__(message)
+        self.name = f"{NAME}.Error.{name}"
+
+
+def protect_memory():
+    """Nothing of this program's memory, where the password is, may reach the
+    stick: no core dump, no swap. (There's no disk swap anyway.)"""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        log("flint-setupd: can't switch off core dumps")
+    if libc.mlockall(MCL_CURRENT | MCL_FUTURE) != 0:
+        log("flint-setupd: can't lock the memory")
+
+
+class Engine:
+    def __init__(self, connection, loop):
+        self.bus, self.loop = connection, loop
+        self.state = setup_state.State()
+        self.by_key = fl.started_with_key_file()
+        self.password = None        # a bytearray, emptied after use
+        self.answers = None         # of "About you"
+        self.job = ""
+        self.error = ""
+        self.needs_password = False
+        self.progress_now = ("", -1.0, -1)
+        self.speed, self.usb3, self.disk_size = 0, False, 0
+        self.shown = {}             # property values last announced
+        self.screens_seen = False   # the setup screens have called
+
+    # --- At the start ---------------------------------------------------------------------
+
+    def look_around(self):
+        """Before anyone is answered."""
+        try:
+            self.speed, self.usb3 = steps.usb_info()
+            self.disk_size = steps.disk_size()
+        except (fl.LuksError, OSError, ValueError) as e:
+            log(f"flint-setupd: {e}")
+        steps.write_kiosk_env(self.state)
+        # Read the password typed at the prompt now: the kernel forgets it after
+        # two and a half minutes. (It isn't removed from there: decision C13.)
+        typed = fl.typed_password()
+        try:
+            if typed and steps.password_opens(typed):
+                self.password = bytearray(typed)
+        except fl.LuksError as e:
+            log(f"flint-setupd: {e}")       # then the screens ask for it
+        # Did the password prove itself? Only the password, not the public key,
+        # can have opened a stick that was started without the key file.
+        if self.state.phase == "proof-pending":
+            self.state.set(phase="proof-failed" if self.by_key else "proof-ok")
+        log(f"flint-setupd: phase {self.state.phase}, unlocked with the "
+            f"{'public key' if self.by_key else 'password'}, "
+            f"password {'known' if self.password else 'not known'}")
+
+    def go_on(self):
+        """Start what the engine does by itself, if anything. (Main thread.)"""
+        phase = self.state.phase
+        if self.job or self.error:
+            return
+        if phase in ("configured", "finalized"):
+            # Cut short with the account made: the rest needs no answers.
+            self.start("finish", self.do_finish)
+        elif phase in PHASES_FOR["Retry"] or phase == "grown":
+            if not self.password:
+                self.needs_password = True
+                self.announce()
+            elif phase != "grown":
+                self.start("secure", self.do_secure)
+
+    # --- Jobs (second thread) ----------------------------------------------------------------
+
+    def start(self, job, work):
+        self.job = job
+        self.progress_now = ("", -1.0, -1)
+        self.announce()
+        threading.Thread(target=self.run, args=(job, work), name=job, daemon=True).start()
+
+    def run(self, job, work):
+        message, after = "", None
+        try:
+            with steps.stay_awake():
+                after = work()
+        except steps.Damaged:
+            message = "damaged"
+        except steps.StepError as e:
+            log(f"flint-setupd: {job}: {e}")
+            message = e.code
+        except Exception as e:      # whatever it is, the screens must get an answer
+            log(f"flint-setupd: {job}: unexpected {type(e).__name__}: {e}")
+            message = "failed"
+        GLib.idle_add(self.ended, job, message, after)
+
+    def ended(self, job, message, after):
+        """Back in the main thread."""
+        if not message and after == "restart":
+            # The job isn't over: it ends with the restart.
+            self.report_progress("restart")
+            if self.power("reboot"):
+                return False
+            message = "failed"
+        self.job = ""
+        if message and job == "secure" and message != "damaged":
+            self.error = message if message in ("secure", "grow", "boot-partition") else "secure"
+        self.announce()
+        self.emit("JobFinished", "(sbs)", (job, not message, message))
+        if not message:
+            if after == "new-keyboard":
+                # A moment later, so that the screens still get the signal.
+                GLib.timeout_add(300, self.restart_screens)
+            self.go_on()
+        return False
+
+    def restart_screens(self):
+        subprocess.Popen(["systemctl", "restart", "--no-block", "flint-setup-ui.service"],
+                         stdin=subprocess.DEVNULL, env=fl.clean_env())
+        return False
+
+    def progress(self, stage, fraction=-1.0, eta=-1):
+        """Called by the steps, in the second thread."""
+        GLib.idle_add(self.report_progress, stage, float(fraction), int(eta))
+
+    def report_progress(self, stage, fraction=-1.0, eta=-1):
+        self.progress_now = (stage, fraction, eta)
+        self.emit("Progress", "(sdx)", self.progress_now)
+        self.announce()
+        return False
+
+    def do_check(self, password):
+        try:
+            steps.prepare_check(self.state, bytes(password), self.progress)
+        finally:
+            wipe(password)
+        return "restart"
+
+    def do_retry(self):
+        self.progress("start-files")
+        steps.arm_check(self.state)
+        return "restart"
+
+    def do_passphrase(self, password):
+        with steps.failing_as("failed"):
+            if not steps.password_opens(bytes(password)):
+                wipe(password)
+                raise steps.StepError("wrong")
+        self.password = password
+        self.needs_password = False
+
+    def do_secure(self):
+        """From the password that works to a secured stick that uses all its space."""
+        password = bytes(self.password)
+        if self.state.phase == "proof-ok":
+            steps.remove_factory_key(self.state, password, self.progress)
+        if self.state.phase in ("factory-slot-removed", "reencrypting"):
+            steps.secure(self.state, password, self.progress)
+        if self.state.phase == "reencrypted":
+            steps.grow(self.state, password, self.progress)
+
+    def do_finish(self):
+        if self.state.phase == "grown":
+            steps.make_account(self.state, self.answers, bytes(self.password), self.progress)
+        steps.finish(self.state, self.progress)
+        if self.password:
+            wipe(self.password)
+        return "restart"
+
+    def power(self, what):
+        """Restart or switch off, the orderly way."""
+        done = subprocess.run(["systemctl", what], stdin=subprocess.DEVNULL, capture_output=True,
+                              env=fl.clean_env(), timeout=60, check=False)
+        if done.returncode != 0:
+            log(f"flint-setupd: systemctl {what}: {done.stderr.decode('utf-8', 'replace').strip()}")
+        return done.returncode == 0
+
+    # --- Calls from the screens (main thread) ---------------------------------------------------
+
+    def called(self, _bus, sender, _path, _interface, method, parameters, invocation):
+        try:
+            self.check_caller(sender)
+            self.call(method, parameters.unpack())
+        except Problem as e:
+            log(f"flint-setupd: {method}: {e.name} {e}")
+            invocation.return_dbus_error(e.name, str(e))
+        except Exception as e:
+            log(f"flint-setupd: {method}: unexpected {type(e).__name__}: {e}")
+            invocation.return_dbus_error(f"{NAME}.Error.Failed", "failed")
+        else:
+            invocation.return_value(None)
+
+    def check_caller(self, sender):
+        uid = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                 "GetConnectionUnixUser", GLib.Variant("(s)", (sender,)),
+                                 GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        try:
+            screens = pwd.getpwnam(SETUP_USER).pw_uid
+        except KeyError:
+            screens = 0
+        if uid not in (0, screens):
+            raise Problem("NotAllowed", "caller")
+        if uid == screens and not self.screens_seen:
+            # There's a picture on this PC, so this start worked.
+            self.screens_seen = True
+            threading.Thread(target=steps.start_worked, daemon=True).start()
+
+    def call(self, method, args):
+        if method in ("PowerOff", "Restart"):
+            # At any moment, also in the middle of a job: that's what every step
+            # is made for. systemd stops this program, and cryptsetup with it.
+            if not self.power("poweroff" if method == "PowerOff" else "reboot"):
+                raise Problem("Failed", "failed")
+            return
+        if method == "SupplyPassphrase":
+            if not self.needs_password:
+                raise Problem("NotReady", "passphrase-not-needed")
+        elif self.state.phase not in PHASES_FOR[method]:
+            raise Problem("WrongPhase", self.state.phase)
+        if method == "SetPersonal":         # only remembered, so also during a job
+            self.set_personal(args[0])
+            return
+        if self.job:
+            raise Problem("Busy", self.job)
+
+        if method == "SetLocale":
+            locale = args[0]
+            if locale not in steps.known_locales():
+                raise Problem("BadValue", "locale")
+            self.start("locale", lambda: steps.set_locale(self.state, locale))
+        elif method == "SetKeyboard":
+            pairs = self.check_keyboard(*args)
+            self.start("keyboard",
+                       lambda: "new-keyboard" if steps.set_keyboard(self.state, pairs) else None)
+        elif method == "PrepareCheck":
+            password = check_password(args[0])
+            self.start("check", lambda: self.do_check(password))
+        elif method == "RetryCheck":
+            self.start("retry", self.do_retry)
+        elif method == "SupplyPassphrase":
+            password = check_password(args[0])
+            self.start("passphrase", lambda: self.do_passphrase(password))
+        elif method == "Retry":
+            self.error = ""
+            self.go_on()
+        elif method == "Finish":
+            if self.state.phase == "grown":
+                if not self.password:
+                    raise Problem("NotReady", "passphrase")
+                if not self.answers:
+                    raise Problem("NotReady", "personal")
+            self.start("finish", self.do_finish)
+
+    def check_keyboard(self, layouts, variants):
+        try:
+            pairs = steps.split_keyboard(layouts, variants)
+            boot = steps.boot_keyboard_of(pairs)
+        except ValueError as e:
+            log(f"flint-setupd: {e}")
+            raise Problem("BadValue", "keyboard") from None
+        if boot is None:
+            raise Problem("BadValue", "keyboard-latin")
+        return pairs
+
+    def set_personal(self, answers):
+        wrong = steps.check_personal(answers)
+        if wrong:
+            raise Problem("BadValue", wrong)
+        if self.job == "finish":
+            raise Problem("WrongPhase", self.state.phase)
+        self.answers = dict(answers)
+        self.announce()
+
+    # --- Properties and signals --------------------------------------------------------------------
+
+    def properties(self):
+        """Every property of the interface, as (D-Bus type, value)."""
+        s = self.state
+        chosen = s.get("kbd_layout")
+        return {
+            "Phase": ("s", s.phase),
+            "UnlockedBy": ("s", "key" if self.by_key else "password"),
+            "Job": ("s", self.job),
+            "LastProgress": ("(sdx)", self.progress_now),
+            "NeedsPassphrase": ("b", self.needs_password),
+            "PersonalGiven": ("b", self.answers is not None),
+            "Error": ("s", self.error),
+            "Interruptions": ("u", s.number("interruptions")),
+            "TailState": ("s", s.get("tail_state")),
+            "DiskSize": ("t", self.disk_size),
+            "SlowPort": ("b", 0 < self.speed <= 480),
+            "SlowStick": ("b", not self.usb3 and self.speed > 0),
+            "Locale": ("s", s.get("locale")),
+            "Keyboard": ("s", f"{chosen}:{s.get('kbd_variant')}" if chosen else ""),
+            "BootKeyboard": ("s", s.get("kbd_boot") or "us:"),
+        }
+
+    def get_property(self, _bus, sender, _path, _interface, name):
+        if not self.screens_seen:
+            try:
+                self.check_caller(sender)
+            except (Problem, GLib.Error) as e:
+                log(f"flint-setupd: {name}: {e}")
+        kind, value = self.properties()[name]
+        return GLib.Variant(kind, value)
+
+    def announce(self):
+        """Tell the screens which properties changed."""
+        now = self.properties()
+        changed = {k: GLib.Variant(*v) for k, v in now.items() if self.shown.get(k) != v}
+        if not changed:
+            return
+        phase_changed = "Phase" in changed and self.shown
+        self.shown = now
+        self.bus.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                             GLib.Variant("(sa{sv}as)", (NAME, changed, [])))
+        if phase_changed:
+            self.emit("PhaseChanged", "(s)", (self.state.phase,))
+
+    def emit(self, signal, kind, values):
+        try:
+            self.bus.emit_signal(None, PATH, NAME, signal, GLib.Variant(kind, values))
+        except GLib.Error as e:
+            log(f"flint-setupd: {signal}: {e.message}")
+
+
+def check_password(data):
+    """Whether it can be a password at all; whether it's good is the screens' job."""
+    password = bytearray(data)
+    try:
+        bytes(password).decode("utf-8")
+    except UnicodeDecodeError:
+        raise Problem("BadValue", "password") from None
+    if not 1 <= len(password) <= 512 or any(c in password for c in b"\0\r\n"):
+        raise Problem("BadValue", "password")
+    return password
+
+
+def wipe(secret):
+    """Overwrite it. (Python and D-Bus may have made copies; memory that isn't
+    used any more is never written to the stick.)"""
+    for i in range(len(secret)):
+        secret[i] = 0
+    del secret[:]
+
+
+def main():
+    if not setup_state.active():
+        log("flint-setupd: setup is over")
+        return 0
+    protect_memory()
+    loop = GLib.MainLoop()
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    with open(INTERFACE, encoding="utf-8") as f:
+        interface = Gio.DBusNodeInfo.new_for_xml(f.read()).interfaces[0]
+    engine = Engine(bus, loop)
+    if set(engine.properties()) != {p.name for p in interface.properties} \
+            or {*PHASES_FOR, "SupplyPassphrase", "PowerOff", "Restart"} != {m.name for m in interface.methods}:
+        log("flint-setupd: this program and its interface file don't fit together")
+        return 1
+    engine.look_around()
+    bus.register_object(PATH, interface, engine.called, engine.get_property, None)
+
+    status = []
+
+    def name_lost(_bus, _name):
+        log(f"flint-setupd: can't have the name {NAME}")
+        status.append(1)
+        loop.quit()
+
+    # The name comes last: whoever waits for it (systemd starts the screens
+    # then) finds everything ready.
+    Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                                   lambda _bus, _name: engine.go_on(), name_lost)
+    loop.run()
+    return status[0] if status else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
