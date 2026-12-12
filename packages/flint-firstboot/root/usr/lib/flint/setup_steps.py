@@ -1169,8 +1169,13 @@ def housekeeping(state):
     for path in glob.glob("/boot/*.bak") + glob.glob("/boot/*.old"):
         if os.path.isfile(path):
             fl.remove_file(path)
-    if state.get("tail_state") == "dirty":
+    # The cleaner starts only after "done" is written; if that is cut off, it
+    # starts at the next start, because it's switched on already.
+    cleaner = state.get("tail_state") == "dirty"
+    if cleaner:
         begin("clean the rest of the stick in the background")
-        fl.run(["systemctl", "enable", "--now", "--no-block", "flint-grow.service"], timeout=120)
+        fl.run(["systemctl", "enable", "flint-grow.service"], timeout=120)
     state.set(phase="done")
+    if cleaner:
+        fl.run(["systemctl", "start", "--no-block", "flint-grow.service"], timeout=120, ok=ANY)
     fl.run(["systemctl", "disable", "flint-handover-finish.service"], timeout=120, ok=ANY)

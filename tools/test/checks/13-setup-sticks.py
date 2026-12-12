@@ -8,6 +8,8 @@ first-boot-handover.md §4.4 S3a, §4.5, §4.8; tests HO-3 (end), HO-10, HO-13):
     accuse a genuine one
   - a used stick: stick-grow overwrites the old contents, also when it's cut
     short, then the file system gets the space
+  - the cleaner starts while the tidying-up after setup still runs: neither
+    undoes what the other wrote into the state file
   - a re-encryption that was cut in its very last moment: luks-finish repairs it,
     and touches nothing else
 
@@ -164,6 +166,8 @@ def used_stick():
     if not count_leftovers(start, end):
         note("the check is blind: no leftovers found before cleaning")
 
+    stick.state().set(phase="done")         # as the tidying-up leaves it
+
     cleaner = program("stick-grow")
     cleaner.GiB = 128 * MiB                 # smaller rounds for a smaller stick
     cleaner.on_battery = lambda: False
@@ -209,6 +213,42 @@ def used_stick():
         if a.read() != b.read():
             note("a file changed")
     stick.power_off()
+
+
+# --- The cleaner and the tidying-up at the same time ----------------------------------------------------
+
+def housekeeping():
+    """setup_steps.housekeeping with stand-ins for all it would do to the VM."""
+    stick.make(160, 300 * MiB, file_system=False)
+    stick.state().set(phase="finalized", tail_state="dirty")
+    cleaners = []
+
+    def pretend(args, **_):
+        args = [str(a) for a in args]
+        if args[0] == "systemctl" and "flint-grow.service" in args:
+            print(" ".join(args), flush=True)
+            if args[1] == "start" or "--now" in args:
+                cleaners.append(stick.state())
+                if cleaners[-1].phase != "done":
+                    note(f"the cleaner is started while the phase is {cleaners[-1].phase}")
+            else:
+                # The worst case: one that has read the file before "done" is there.
+                cleaners.append(stick.state())
+        return subprocess.CompletedProcess(args, 0, "", "")
+    kept = fl.run, fl.remove_file, steps.tool, steps.mount_own_boot
+    fl.run, fl.remove_file = pretend, lambda path: None
+    steps.tool, steps.mount_own_boot = lambda args, timeout=0: None, lambda: None
+    try:
+        steps.housekeeping(stick.state())
+    finally:
+        fl.run, fl.remove_file, steps.tool, steps.mount_own_boot = kept
+    if len(cleaners) != 2:
+        note(f"the cleaner is switched on and started in {len(cleaners)} steps, not 2")
+    for number, cleaner in enumerate(cleaners, 1):
+        cleaner.set(**{f"clean_to_{number}": number})
+    after = stick.state()
+    if after.phase != "done" or after.get("clean_to_1") != "1":
+        note(f"after tidying up and cleaning at the same time the phase is {after.phase}")
 
 
 # --- Cut in the last moment of re-encryption ----------------------------------------------------------
@@ -295,7 +335,7 @@ def finisher():
 
 
 try:
-    for part in (finisher, fakes, used_stick):
+    for part in (finisher, housekeeping, fakes, used_stick):
         ss.open_scratch()
         try:
             part()

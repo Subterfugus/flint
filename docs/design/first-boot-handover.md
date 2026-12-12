@@ -758,8 +758,12 @@ Plasma desktop. The tour and the Wi-Fi hint run as first-login autostarts.
    atomically (as in step 4 of phase A). Check that `lsinitrd` lists no
    `etc/flint/factory.key` in any `/boot/initrd.img-*`. Delete stray
    `/boot/*.bak` and `*.old` (audit 1, I2).
-3. If `tail_state=dirty`, enable `flint-grow.service`.
+3. If `tail_state=dirty`, enable `flint-grow.service` (it is started in step 5).
 4. Record `phase=done`.
+5. If step 3 enabled the cleaner, start it. Only now: the cleaner writes to the
+   same state file. (`State.set` also locks the file and changes only the given
+   fields, so neither can undo what the other wrote. A cleaner that finds
+   another phase than `done` ends at once.)
 
 This is housekeeping, not security. Once the slot is gone, the key file is
 harmless (audit I1).

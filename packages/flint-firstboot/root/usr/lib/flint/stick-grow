@@ -94,6 +94,11 @@ def clean(fd, start, end):
 
 def main():
     state = setup_state.State()
+    if state.phase != "done" and not setup_state.active():
+        # Tidying up after setup was cut short and is being done again right
+        # now; it starts this program when it's through.
+        log("stick-grow: first setup isn't completely finished yet")
+        return
     if setup_state.active() or state.get("tail_state") != "dirty":
         subprocess.run(["systemctl", "disable", "flint-grow.service"], check=False)
         return
