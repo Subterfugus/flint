@@ -107,8 +107,19 @@ questions:**
   pragmatic to have it auto-download on first setup?" No image contains
   Brave Origin, Signal, Element or Proton's apps; each stick installs them
   from their makers at first online start. A code-only agent (Claude 2,
-  Opus 5.5) started on it at 17:55 on branch `m2-integration`; brief
-  `out/briefs/o8-first-online-apps.md`. NOT built, NOT tested yet: it gets
+  Opus 5.5) wrote it 17:55-18:22 on branch `m2-integration` (12 commits,
+  `603cd14`..`6368e36`, 54 files); brief
+  `out/briefs/o8-first-online-apps.md`, report
+  `out/wave-reports/flint-o8-makers-apps-install-at-first-online-start-code-only.md`
+  (it lists what the build-and-test run must do and what the agent is
+  least sure of: which launcher KDE picks for web pages, the sign-in page
+  check, the cut check). How it works: a root job installs the six apps at
+  the first unmetered connection (setup itself has no network, B4, so that
+  is the first desktop at the earliest); stand-in launchers until then;
+  `flint-web`, a plain page window on Qt's web engine, shows Help, links
+  and hotel sign-in pages before Brave exists; metered connection: one
+  "Install now" button; the build installs the apps once to prove they
+  install, then removes them. NOT built, NOT tested yet: it gets
   ONE build-and-test pass together with whatever the real-PC trial turns
   up. Watch points in the brief: a hotel network's sign-in page must work
   before Brave exists; metered connections; interrupted installs.
