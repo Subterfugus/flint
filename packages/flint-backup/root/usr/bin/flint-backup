@@ -32,7 +32,7 @@ SIGNATURES = {"Inspect": "sayb", "Start": "ssay", "Forget": "s", "Dismiss": "i",
               **dict.fromkeys(("CheckStick", "RepairStick", "RepairLock", "RepairLockOlder", "CopyFiles", "OpenFiles"),
                               "say")}
 # Flint asks for the password first (a window of its own), and waits for it.
-WITH_PASSWORD = ("RepairStick", "RepairLock", "RepairLockOlder")
+WITH_PASSWORD = ("RepairStick", "RepairLock", "RepairLockOlder", "Forget")
 KEYPAD = "Use the number keys above the letters, as when Flint starts."
 APART = "Keep your spare somewhere else than your main stick, not in the same bag."
 STICK_ICON = "drive-removable-media-usb"
@@ -584,8 +584,8 @@ class SparesPage(Page):
         ask.setText(f"Forget the spare stick {spare['name']}?")
         ask.setInformativeText(
             "Flint stops asking about it, and frees the space it keeps for its next backup. Nothing on the spare itself "
-            "changes.\n\nA lost spare is protected by the password it had at its last backup. If someone might know that "
-            "password, make a new spare, and erase the lost one if you find it.")
+            "changes. Flint asks for your password first.\n\nA lost spare is protected by the password it had at its "
+            "last backup. If someone might know that password, make a new spare, and erase the lost one if you find it.")
         yes = ask.addButton("Forget it", QMessageBox.ButtonRole.AcceptRole)
         ask.setDefaultButton(ask.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
         ask.exec()

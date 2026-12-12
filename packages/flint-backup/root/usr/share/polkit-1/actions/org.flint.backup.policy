@@ -3,8 +3,12 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Flint</vendor>
-  <!-- No extra password window: erasing a stick needs the Flint password anyway,
-       and updating your own spare can't harm anything (docs/design/backup.md §12). -->
+  <!-- No password window here. Erasing a stick, or replacing a spare that was used
+       on its own, needs the Flint password in Back up Flint itself. An ordinary
+       update of your own spare asks nothing, so that backups stay easy. Its price:
+       any program you run can start one while the spare is plugged in, and so
+       replace the copy there by this stick's files as they are now, damaged ones
+       included (docs/design/backup.md §12). -->
   <action id="org.flint.backup.run">
     <description>Back up Flint to a spare stick</description>
     <message>Writing to a spare stick needs permission</message>
@@ -20,6 +24,16 @@
   <action id="org.flint.backup.repair">
     <description>Repair another Flint stick</description>
     <message>Type your Flint password to repair the other stick</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <!-- Deletes this stick's key for a spare, and what it keeps for its next backup. -->
+  <action id="org.flint.backup.forget">
+    <description>Forget a spare stick</description>
+    <message>Type your Flint password to forget this spare stick</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

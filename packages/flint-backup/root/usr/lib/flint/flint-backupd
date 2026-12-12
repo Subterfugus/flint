@@ -20,7 +20,9 @@
 #        files    where another stick's files are open to look at, or ""
 #    Inspect(s id, ay password, b erase) -> i
 #        What is this stick? Result: see flint_backup.inspect(), and "token".
-#        erase: treat it as a stick to be erased, whatever it is
+#        If it says "password", the token is empty until the right password was
+#        given: for a stick that would be erased, or a spare that was used on its
+#        own. erase: treat it as a stick to be erased, whatever it is
 #    Start(s id, s token, ay password) -> i     the backup. `token` is from
 #        Inspect: it proves that the window asked the question that belongs to
 #        exactly this stick in this state
@@ -36,7 +38,8 @@
 #    CloseFiles()
 #    Cancel() -> b        false: it's finishing, which takes only a moment
 #    Dismiss(i number)    the result of that job has been seen
-#    Forget(s spare)      a spare was lost: stop asking about it
+#    Forget(s spare) -> i     a spare was lost: stop asking about it, and delete
+#        this stick's key for it. Asks for the password first, like a repair
 #
 #  The window never names a device: `id` is the number the kernel gave a stick
 #  when it was plugged in, and everything about it is checked again here.
@@ -68,7 +71,7 @@ from flint_luks import log
 from flint_sticks import Cancelled
 
 NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
-ACTION, REPAIR = "org.flint.backup.run", "org.flint.backup.repair"
+ACTION, REPAIR, FORGET = "org.flint.backup.run", "org.flint.backup.repair", "org.flint.backup.forget"
 ANSWER_SECONDS = 600            # to type a password into polkit's question
 IDLE_SECONDS, TOKEN_SECONDS = 300, 600
 
@@ -379,7 +382,10 @@ class Service(dbus.service.Object):
             if facts["plan"] == "format" and disk.size < fb.space_needed():
                 raise fs.Problem("too-small", f"Your Flint needs a stick of at least {fs.nice_size(fb.space_needed())}; "
                                  f"this one holds {fs.nice_size(disk.size)}.")
-            facts["token"] = self.seal(disk, facts["plan"], erase, int(time.monotonic()) + TOKEN_SECONDS)
+            # No token without the password where one is needed: an answer that any
+            # program can get must not be enough to lose what is on a stick.
+            facts["token"] = "" if facts["password"] and password is None else self.seal(
+                disk, facts["plan"], erase, int(time.monotonic()) + TOKEN_SECONDS)
             return facts
         return self.begin(sender, "inspect", work)
 
@@ -466,8 +472,9 @@ class Service(dbus.service.Object):
         if self.about and self.about["number"] == int(number) and not self.running():
             self.about = None
 
-    @dbus.service.method(NAME, in_signature="s", out_signature="i", sender_keyword="sender")
-    def Forget(self, spare, sender):
+    @dbus.service.method(NAME, in_signature="s", out_signature="i", sender_keyword="sender",
+                         async_callbacks=("reply", "error"))
+    def Forget(self, spare, sender, reply, error):
         spare = str(spare)
 
         def work(job):
@@ -477,7 +484,7 @@ class Service(dbus.service.Object):
                     pair.forget(job)
                 fb.write_status()
             return {}
-        return self.begin(sender, "forget", work)
+        self.with_password(sender, FORGET, reply, error, lambda: self.begin(sender, "forget", work))
 
 
 def main():

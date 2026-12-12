@@ -1008,21 +1008,31 @@ D-Bus methods (all arguments are structured; no shell is ever used):
   class. It is valid for 10 minutes.
 - `Start(id, confirm_token, password_fd or -1) → run_id`. The helper re-derives
   the identity, re-classifies, and refuses unless the token matches the same
-  identity and class. A class A run needs no token; classes B and D need one,
-  and the app gets it only by showing the matching dialog.
+  identity and class. The token alone proves no question: any program can call
+  `Inspect`. So where something could be lost, `Inspect` gives it only together with
+  the right password: for a stick that would be erased, and for a spare that was used
+  on its own (plan `replace`).
 - `Cancel()`, `OpenOtherStick(id, password_fd) → path` (read-only mount of that
   stick's `@home` under `/run/flint/other-stick/`), `Forget(spare_uuid)`.
 - Signals `Progress(stage, done, total, eta)`, `Finished(code)`.
 
 Polkit: `org.flint.backup.run`, `allow_active=yes`,
-`allow_inactive=no`, `allow_any=no`, for everything except repairing another stick:
-`RepairStick`, `RepairLock` and `RepairLockOlder` have their own action,
-`org.flint.backup.repair`, which asks for the person's password. Destructive work is additionally gated by
+`allow_inactive=no`, `allow_any=no`, except for two things that ask for the person's
+password in polkit's own window: repairing another stick (`RepairStick`, `RepairLock`,
+`RepairLockOlder`: `org.flint.backup.repair`) and `Forget`, which deletes this stick's
+key for a spare (`org.flint.backup.forget`). Destructive work is additionally gated by
 the helper verifying the **disk password** against the running stick's own LUKS
 (§8.1), which is a stronger check than a polkit prompt and needs only one
 prompt. Updating an existing, unchanged backup stick (class A) needs no
 password: it can only write to a stick that this stick itself made and that
 nobody has used since.
+
+**What that doesn't protect.** A harmful program in the session can start such an
+update while the spare is plugged in. If it has damaged the person's files before, the
+damaged ones replace the good copy, and the copy before that is deleted at the end of
+the run. Flint accepts this, because a password for every backup would mean fewer
+backups. What helps: unplug the spare when the backup is done. (Security review,
+finding 5.)
 
 The password never appears in argv, environment, logs or files. The helper
 reads it from the fd into a `bytearray`, passes it to `cryptsetup` as

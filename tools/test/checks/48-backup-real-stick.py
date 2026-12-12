@@ -132,6 +132,10 @@ def choosing(spare, kinds):
     facts = client.job("Inspect", spare.seq, b"", False)
     if facts["plan"] != "format" or not facts["contents"]:
         note(f"a stick with files on it: {facts}")
+    if facts["token"]:
+        note("a token to erase a stick, without the password")
+    expect("changed", "erasing without a token", "Start", spare.seq, "", PASSWORD)
+    facts = client.job("Inspect", spare.seq, PASSWORD, False)
     expect("changed", "a made-up answer", "Start", spare.seq, "format:0:99999999:" + "0" * 64, PASSWORD)
     expect("changed", "an answer to another question", "Start", spare.seq,
            facts["token"].replace("format:", "update:", 1), PASSWORD)

@@ -339,7 +339,7 @@ def inspect(job, disk, password=None):
 
     Returns a dictionary: "plan" is what run() would do with it:
       update    our spare, nobody used it since: no question needed
-      replace   our spare, but it was used on its own: ask
+      replace   our spare, but it was used on its own: ask, and the password
       resume    our spare, the first copy never got finished: no question needed
       format    anything else: everything on it would be erased: ask"""
     ident = locked_part(disk)
@@ -366,7 +366,8 @@ def inspect(job, disk, password=None):
                     facts["proven"] = proven_on(top) or pair["proven"] or ""
                     if used_since(pair, top):
                         facts["used"] = boots(top + "/@")[-5:]
-                        return dict(facts, plan="replace", kind="used")
+                        # What was done on it would be gone: the password, always.
+                        return dict(facts, plan="replace", kind="used", password=True)
                     return dict(facts, plan="update", kind="spare")
                 except (fl.LuksError, Problem) as e:
                     log(f"backup: {pair.name} can't be read: {e}")
@@ -766,7 +767,7 @@ class Backup:
         # The answer the user gave was about this plan. Anything else: ask again.
         if facts["plan"] != self.plan and not (self.plan == "format"):
             raise Problem("changed", "Something about the stick changed in the meantime. Please choose it again.")
-        if self.password is None and (self.plan == "format" or facts["password"]):
+        if self.password is None and (self.plan in ("format", "replace") or facts["password"]):
             raise Problem("need-password", "Type your Flint password.")
         first = self.plan in ("format", "resume")
         make_store()

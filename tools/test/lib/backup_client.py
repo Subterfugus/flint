@@ -62,4 +62,8 @@ def back_up(stick, password):
     facts = job("Inspect", stick, b"", False)
     print(f"plan: {facts['plan']}, kind: {facts['kind']}", flush=True)
     key = password if facts["password"] or facts["plan"] == "format" else b""
+    if key:
+        if facts["token"]:
+            raise Failed("token", f"a token for '{facts['plan']}' without the password")
+        facts = job("Inspect", stick, key, False)
     return facts, job("Start", stick, facts["token"], key, seconds=7200)

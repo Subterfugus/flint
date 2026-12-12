@@ -576,6 +576,10 @@ def used_on_its_own():
         if facts["plan"] != "replace" or facts.get("proven") != "2026-12-10T18:22:00Z" or len(facts["used"]) != 1:
             note(f"a used spare isn't recognised: {facts}")
         expect("changed", lambda: fb.Backup(fs.Job(), disk, "update", None).run(), "a used spare, without asking")
+        if not facts["password"]:
+            note("a used spare can be replaced without the password")
+        expect("need-password", lambda: fb.Backup(fs.Job(), disk, "replace", None).run(),
+               "replacing a used spare without the password")
     back_up(plan="replace")
     settled()
     if fb.Pair.all()[0]["proven"] != "2026-12-10T18:22:00Z":

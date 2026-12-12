@@ -396,9 +396,10 @@ def homes():
 
 def asks_first():
     """Repairing and forgetting ask for the person's password."""
-    said = sh("pkaction", "--verbose", "--action-id", "org.flint.backup.repair")
-    if not any(line.split() == ["implicit", "active:", "auth_admin"] for line in said.splitlines()):
-        note(f"a repair needs no password: {said}")
+    for what in ("repair", "forget"):
+        said = sh("pkaction", "--verbose", "--action-id", f"org.flint.backup.{what}")
+        if not any(line.split() == ["implicit", "active:", "auth_admin"] for line in said.splitlines()):
+            note(f"'{what}' needs no password: {said}")
 
 
 os.makedirs(TRAP, exist_ok=True)

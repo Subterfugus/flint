@@ -92,7 +92,7 @@ def first_backup(spare):
     usb.plug(spare, device=OTHER, bootindex=None)
     stage = client("""
 stick = only()
-facts = c.job('Inspect', stick, b'', False)
+facts = c.job('Inspect', stick, PASSWORD, False)
 import dbus
 c.service().Start(stick, facts['token'], dbus.ByteArray(PASSWORD), signature='ssay')
 for _ in range(1800):
