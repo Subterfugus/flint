@@ -191,11 +191,11 @@ print(json.dumps(answer))
 FLINT_EOF"""
 
 
-def ask(method, signature="", *args, wait=0, user="flint-setup"):
+def ask(method, signature="", *args, wait=0, user="flint-setup", patience=90):
     """Call the engine as the setup screens do. Returns "" or what went wrong:
     "ErrorName: message", or with `wait` (seconds) how the job ended."""
     status, out, err = vmctl.agent_run(MODE, CALL.format(
-        user=user, method=method, signature=signature, wait=wait, args=json.dumps(args)), timeout=wait + 90)
+        user=user, method=method, signature=signature, wait=wait, args=json.dumps(args)), timeout=wait + patience)
     if status != 0:
         raise VMError(f"{method}: {err.decode('utf-8', 'replace').strip()[-300:]}")
     ok, message = json.loads(out.decode().splitlines()[-1])

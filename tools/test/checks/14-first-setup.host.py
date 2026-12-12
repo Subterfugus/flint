@@ -278,7 +278,7 @@ def interrupted():
             boot, starts, begun = sv.boot_id(), sv.firmware_starts(), time.monotonic()
             print(f"-- restart: {stage} {now['LastProgress'][1]:.2f}", flush=True)
             try:
-                problem = ask("Restart")
+                problem = ask("Restart", patience=15)
             except VMError:
                 problem = ""        # it restarted before the answer came back
             if problem:
@@ -332,9 +332,13 @@ def finish():
         time.sleep(random.uniform(0, 4))
         sv.type_password("cut-while-finishing", cut("while making the account", boot), keys)
         boot = sv.boot_id()
-        if guest("systemctl is-active flint-setup.target || true") != "active":
+        # (The test agent answers before this start has reached its target.)
+        if guest("readlink /run/systemd/generator.early/default.target || true", timeout=20) == "":
             return None             # setup was already over: this is the desktop
-        now = look()
+        try:
+            now = sv.wait_engine("after a cut while finishing", seconds=60)
+        except VMError:
+            now = None              # it has finished by itself and is restarting
         # (With the account made, the engine does the rest by itself.)
         if now and now["Phase"] == "grown":
             personal()
