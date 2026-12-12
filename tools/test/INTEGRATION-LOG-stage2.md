@@ -79,8 +79,25 @@ fixed files by hand; they are in no image yet):
 Seen, not changed: the prompt says systemd's "Please enter passphrase for disk
 Flint (luks-...):" (known); CUPS starts during setup (QEMU's printer port).
 
+### 6. D in `uefi` done: the result is right (01:10)
+- Old factory key refused; own LUKS, boot, disk and partition IDs; root fills
+  the 32 GB stick; account with admin rights; setup's account and files gone;
+  no failed units (system and robin's). Lock screen opens with the password.
+  Password app: changed the password, restarted, typed the new one.
+- **CODE, serious, found by the Password app:** west of Greenwich a password
+  change never finished and the old password kept opening the stick. The PC's
+  clock shows local time, the clock jumps by the time zone when the stick's
+  system takes over, and the kernel lets the typed password run out by that
+  clock. Dev images are in UTC, so no check saw it. Now corrected in the
+  initramfs (`51e6a91`, `clock-at-start`); tried in the VM, works. Check 27
+  now runs in Los Angeles time, check 24 looks for the service.
+- `f6e695f` CHECK: the count of starts in the log was always wrong
+  (journalctl has no `--no-legend`).
+- My helper scripts are in `%TEMP%\claude\...\scratchpad`; nothing depends on
+  them.
+
 ## Next
-- D, checks of the result on the running VM `uefi` (password `lazy yodel 58
-  zebra`, user `robin`): old key, IDs, lock screen, Password app.
-- Then rebuild the release image with the fixes; rerun check 12 (dev image,
-  `bios`), then E.
+- Release image with the fixes, in `~/flint-final2`: `git merge --ff-only`,
+  then `sudo FLINT_DEV=0 ALLOW_EXPIRING_KEYS=1 SKIP_COMPRESS=1 ./build.sh`;
+  set it up once more without pushing any file.
+- Rerun check 12 (dev image built from `51e6a91` or later, `bios`), then E.
