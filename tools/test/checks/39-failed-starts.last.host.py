@@ -37,7 +37,14 @@ def options():
 
 
 def grub_value(name):
-    return vm.guest(f"grub-editenv /boot/grub/grubenv list | sed -n 's/^{name}=//p'")
+    """Debian's grub-common.service writes this file anew a few seconds into each
+    start, and it's empty for a moment then ("invalid environment block"): a read
+    that fails says nothing, so read again. No good read at all is an error."""
+    return vm.guest(f"""for i in 1 2 3 4 5; do
+    list=$(grub-editenv /boot/grub/grubenv list) && {{ sed -n 's/^{name}=//p' <<< "$list"; exit 0; }}
+    sleep 1
+done
+echo "grubenv can't be read"; exit 1""")
 
 
 try:
