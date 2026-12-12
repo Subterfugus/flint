@@ -191,6 +191,19 @@ Everything that can run passed, 38-secure-boot-variants, 28 and 29 included, but
   fence; kwin and logind behind it). The check now lets the desktop finish
   loading before each sleep. Real PCs don't have this card.
 
+- uefi on the image of 03:53: **OVERALL: PASSED** (05:22).
+
 ## Next
-The whole smoke test in uefi on the same image (started 04:47,
-`out/test/last-uefi.out`), then the report. Stage 1 is done when it's green.
+**Stage 1 is done**: one dev image, no failures in uefi-sb, uefi and bios. Nothing
+under `packages/`, `hooks/` or `config/` that goes into an image changed after it.
+
+Left for others:
+- Stage 2's checks (they SKIP without `--stage 2`): 12, 14, 15, 19, 47, 48, 49, 56.
+- Documents: decisions K7 and `docs/research/hardware-compatibility.md` 1.4/1.5
+  (no simpledrm in Debian's kernel, so basic graphics uses Plasma on X11, and
+  `kwin-x11` is installed); flint-unplugd checks two header copies after sleep.
+- `docs/decisions.md`, "For the integration task to check", items 4, 5, 6 and 8:
+  not started, as agreed.
+- Real PCs: basic graphics on an old BIOS PC (only 640x480 in QEMU), and sleep.
+- The vendor keys of Proton VPN (2027-03-03) and Element (2027-03-15) stop a
+  release build; there is no top-level LICENSE file yet (O7).
