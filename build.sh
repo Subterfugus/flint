@@ -101,11 +101,13 @@ BTRFS_OPTS=noatime,compress=zstd:1,commit=10
 # Dev-only pieces: used only in dev builds (FLINT_DEV=1). A non-dev build
 # skips them, and fails if any of them still ends up in the system.
 # DEV_ONLY_FILES: paths in the finished system. The autologin file comes
-# from overlay/; the test agent's three files are made by 50-dev-user.sh.
+# from overlay/; the test agent's files are made by 50-dev-user.sh.
 DEV_ONLY_HOOKS=(50-dev-user.sh)                              # in hooks/
 DEV_ONLY_FILES=(etc/sddm.conf.d/zz-flint-dev-autologin.conf
                 usr/local/libexec/flint-test-agent
                 etc/systemd/system/flint-test-agent.service
+                etc/systemd/system/flint-test-agent-again.service
+                etc/systemd/system/multi-user.target.wants/flint-test-agent-again.service
                 etc/udev/rules.d/90-flint-test-agent.rules)
 # Vendor signing keys must stay valid at least this long after the build
 # (check_vendor_keys): a warning in dev builds, a failure otherwise.
