@@ -550,8 +550,10 @@ def password_opens(password):
 
 
 def normal_entry():
-    """The ID of the ordinary start-up entry in the menu."""
-    found = re.search(r"menuentry_id_option '(gnulinux-simple-[0-9A-Za-z-]+)'", read_menu())
+    """The ID of the ordinary start-up entry in the menu. (It ends in the file
+    system's ID, or in the device's name if the menu was made between the stick's
+    new IDs and the restart: grub-probe doesn't know the new ones yet.)"""
+    found = re.search(r"menuentry_id_option '(gnulinux-simple-[^'\s]+)'", read_menu())
     if not found:
         raise fl.LuksError("the menu has no ordinary entry")
     return found[1]
