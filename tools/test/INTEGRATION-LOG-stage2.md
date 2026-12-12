@@ -164,11 +164,16 @@ old key refused. Screenshots `f-bios-*`.
   typed password to be gone 200 s after the start, but it lives 150 s from when
   it was typed (`2c0b14a` CHECK).
 
+- **14 PASS in `bios`** (second run, 256 GB stick, 18 min): cut between the two IDs
+  (back by itself after 247 s), engine crash, nothing left over, desktop.
+- 14 in `uefi`, third run: the PC was gone before it had answered "Restart"
+  (`77ec6e5` CHECK).
+
 ## Next
 - Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
   flint_sticks.py fix).
-- Running since 03:42: 14 in `bios` (`~/f2dev/e14-bios.out`) and in `uefi`
-  (`~/f2dev/e14-uefi.out`).
-- Then 14 in `uefi-sb`; 15 in `uefi`; 49 in `uefi-sb` and `bios`:
+- Running since 04:02: 14 in `uefi-sb` (`~/f2dev/e14-uefi-sb.out`); since 03:53 in
+  `uefi` (`~/f2dev/e14-uefi.out`).
+- Then 15 in `uefi`; 49 in `uefi-sb` and `bios`:
   e.g. `tools/test/smoke.py --modes uefi --stage 2 --only 15- --image IMAGE`
   with `FLINT_IMAGE` set to the same image. Then tidy up and report.
