@@ -30,7 +30,7 @@
 #       whole stick afterwards.
 #    5. The image is compressed with zstd.
 #
-#  Dev builds (FLINT_DEV=1, the default until milestone 4's setup wizard):
+#  Dev builds (FLINT_DEV=1, the default; first setup is only in the others):
 #    they include a test user "flint" (password "flint", with admin rights)
 #    and log into it automatically. Anyone holding such a stick gets
 #    everything on it, so a dev image must never become someone's real stick.

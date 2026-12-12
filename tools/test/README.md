@@ -11,13 +11,11 @@ tools/test/smoke.py --only zram --only packages   # just some checks
 tools/test/smoke.py --help                # all options
 ```
 
-It takes about 12 minutes for all three modes (about 4 minutes each: 1.5 min
-until the desktop has settled, so apps that start by themselves after login
-are running when the checks look, then about 45 s for `apt-get update` in
-`76-vendor-pins` and a minute for starting the five apps in `97-apps-start`),
-plus about 15 minutes for the checks that rebuild the start-up files or start
-VMs of their own (35 to 39), and one to two hours per mode for first setup (12,
-14 and 15). None of these are measured yet. To run only some checks, use `--only`.
+It takes 40 to 50 minutes per mode, with the test disks attached (measured
+2026-12-12 on the owner's PC, WSL with 12 threads). The longest are 27 (7 minutes),
+28 (6), 38 (4, `uefi-sb` only), and 29, 39, 41 and 52 (2 to 3 each). The long
+checks of stage 2 took, per mode: 12, 47 and 56 about 5 minutes, 48 about 4, 49
+about 10, 14 between 12 and 20, 15 about 19. To run only some checks, use `--only`.
 The full run, with the test disks attached (`sudo tools/test/make-test-disks.sh`
 makes them):
 
