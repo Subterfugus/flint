@@ -827,7 +827,8 @@ Decisions G1–G9.
     (`/etc/adjtime` LOCAL), and never writes it: the kernel's 11-minute sync is
     off.
   - Time comes from Debian's NTP pool through `systemd-timesyncd`.
-  - When the network suggests another time zone, a notice offers to switch.
+  - When the PC's own clock shows another time zone on two different days, a
+    notice offers to switch Flint's (nothing is asked online).
 - **Sleep.**
   - Lid close and the sleep button suspend the laptop. Waking asks for the
     screen password.
@@ -847,12 +848,18 @@ Decisions G1–G9.
   - A 1 GiB space reserve is kept.
   - If the stick's USB connection keeps resetting (more than 5 times in 10
     minutes, on two days within a week), a notice suggests another USB port.
-- **One notifier, `flint-health`.** It shows every Flint notice, for:
+- **One notifier, `flint-health`.** It shows every recurring Flint notice, for:
   - stick errors, low space and a stale backup;
-  - interrupted or postponed updates and expired keys;
-  - low memory, a slow port, a time-zone hint, and the support end date.
+  - the spare stick (running from it, old password, plugged in, errors);
+  - interrupted or postponed updates, expired keys and quiet app makers;
+  - start-up problems (previous kernel, basic graphics, changed start-up files);
+  - low memory, a slow port, the time zone, and the support end date.
 
-  KDE's own low-space warner is off.
+  Urgent ones show at once; of the others, one per sign-in. KDE's own low-space
+  warner is off. Every notice's exact text and buttons are in one table:
+  `docs/design/clock-power-health.md` §4.3. A few one-time messages come
+  straight from the program concerned (a read-only Windows disk, the password
+  after a change, setup's cleaner); they are in the same table.
 - **Fewer writes.**
   - Brave's cache is in RAM.
   - File search indexes names only.

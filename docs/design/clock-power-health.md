@@ -524,10 +524,21 @@ each; U-9a is a question, not a notice, and is there)
 | `flint-firstboot` (cleaner, reused sticks only) | First sign-in after setup | **Flint is cleaning your stick** — It is clearing leftovers from this stick's earlier use. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
 | the same | Cleaning is finished | **All space is available** — Flint has finished cleaning your stick. |
 | the same | What was written doesn't come back | **This stick holds less than it says** — Part of it doesn't keep what is written there, so Flint won't use more of it. Your files are safe in the part that works. Consider moving to a stick from a known brand. |
+| `password-notice` (`flint-unlock`, once per sign-in; app name "Password") | The password change was finished at start-up | **Your new password is set** — Your backup sticks still open with your old password until you next back up to them. *(If the old start-up keyboard was kept:* Your startup keyboard is still {keyboard}: that's the one you typed it on. …*)* |
+| the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — Your old password still works until then. |
+| the same | The change was undone at start-up | **Your password change didn't finish** — Nothing changed. Your password is still your old one. |
+| the same | A recovery key was made but never confirmed | **Your recovery key isn't finished** — You made a recovery key, but didn't confirm that you wrote it down. Open Password to make a new one. |
+| the same | The stick's keyslots don't match Flint's record (urgent, stays) | **Flint needs attention** — Flint found something unexpected about how your stick is locked. Your files are fine. Don't change your password until this is looked at. |
+| the same | Started with the recovery key, or with the old password during a change | Opens the Password app with its own question (`password-and-unlock.md` §9.5, §10.4) |
+| `dev-notice` (`flint-desktop`) | Each sign-in on a development image | **Development build** (never on a release image) |
+| `hw-report` (`flint-system`) | A hardware report was saved | **Hardware report saved** — It is in Documents, named "{file}". Nothing was sent anywhere. |
+| Back up Flint (`flint-backup`) | A job ended while its window was hidden | The same headline and text as the window's result page (`backup.md` §9.5) |
 
-The first two must appear the moment the disk is opened. Whether the cleaner's three
-should go through `flint-health` instead is in `decisions.md`, "For the integration task
-to check".
+The Windows-disk notices must appear the moment the disk is opened, and the others
+belong to the moment their program acts, so they don't go through `flint-health`'s
+one-per-sign-in queue. Whether the cleaner's three should go through `flint-health`
+instead, and a wording problem in "Flint needs attention", are in `decisions.md`, "For
+the integration task to check".
 
 The baseline for the error counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of

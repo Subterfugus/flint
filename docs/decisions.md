@@ -1043,11 +1043,14 @@ is decided. If you disagree with one, say which, by number.
     - One notifier, `flint-health`, shows plain notices for:
       - stick errors
       - low space
-      - an old backup
-      - an interrupted update
-      - expired keys
+      - an old backup, and the spare stick
+      - an interrupted or postponed update
+      - expired keys and quiet app makers
+      - start-up problems
       - low memory
       - a slow USB port
+
+      Every text is in one table, CK §4.3.
     - KDE's own low-space warner is off.
     - A 1 GiB emergency space reserve is kept, so updates and backup can always
       run. (CK decisions 5, 7, §4)
@@ -1927,4 +1930,36 @@ these are extra.
 11. **A dead link.** `docs/how-to-start-flint.md` links to
     `docs/hardware-tested.md`, which W5.1 writes. *Suggest:* a one-line page
     now ("No PCs tested yet").
+
+**Notice wording** (the one table is CK §4.3; texts as committed in
+`flint-health` and `password-notice`). Words a Windows user would stumble on, with
+a suggested rewording:
+
+12. **T-2** says "This computer's clock is set for UTC+01:00". UTC offsets mean
+    nothing to most people. *Suggest:* "This computer's clock shows 14:05, but
+    Flint shows 13:05. Is Flint set to the wrong time zone?", keeping the city
+    in the button's page.
+13. **U-15** "Flint started with the previous version of its **system core**".
+    *Suggest:* "Flint is using its previous version on this computer — The
+    newest version didn't start properly here. Everything works as before.
+    Flint will try the newest one again after the next update."
+14. **U-17** "Flint's **start-up files** changed outside Flint". *Suggest:*
+    "Something outside Flint changed how this stick starts", same text below.
+15. **U-18** "Flint's **start-up code** was updated … Windows or **firmware**
+    updates". *Suggest:* "Flint's start-up part was updated — Some older PCs
+    that haven't had Windows Update or a BIOS update for a while may now refuse
+    to start Flint. …" (Windows users meet "BIOS update", rarely "firmware".)
+16. **U-11** "Its **security key** expires then." Easily read as a hardware
+    key like a YubiKey. *Suggest:* "The maker's signature that keeps its updates
+    safe expires then."
+17. **U-14 and U-16** say "Restart Flint" and "Restart your PC" for the same
+    action, and U-14 has no text. *Suggest:* "Restart Flint" in both, and for
+    U-14: "The update takes effect when Flint starts again."
+18. **"Flint needs attention"** (M41) ends "Don't change your password until
+    this is **looked at**". The owner has nobody to look at it. *Suggest:* "Back
+    up Flint now, and don't change your password until this message goes
+    away."
+19. **U-10 and H-8** name menu items ("Install Updates and Restart", "Start →
+    Power → Shut down"). *Check* that they match Flint's Start menu word for
+    word once an image runs.
 

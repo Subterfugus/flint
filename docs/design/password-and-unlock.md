@@ -869,6 +869,10 @@ Design:
 
 ## 16. Every user-visible message
 
+M21, M22, M26, M41 and "Your recovery key isn't finished" appear as desktop notices
+(`password-notice`); `clock-power-health.md` §4.3 lists them with every other notice,
+with the texts as built.
+
 | # | Where | Text |
 |---|---|---|
 | M1 | Setup, keyboard step | "**Startup keyboard.** Flint asks for your password every time it starts, before anything else. Choose the keyboard you'll type it on." |
