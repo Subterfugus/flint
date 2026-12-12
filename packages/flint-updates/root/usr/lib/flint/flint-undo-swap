@@ -1,0 +1,96 @@
+#!/bin/sh
+# flint-undo-swap TOP NAME: puts the undo copy NAME in place of Flint's system
+# (docs/design/updates-and-recovery.md §7.2, decisions E4).
+#
+# TOP is where the stick's whole btrfs file system is mounted, with Flint's
+# system in TOP/@ and the copies in TOP/@snapshots/updates. Runs in the
+# initramfs (dracut module 91flint-undo), before the system is mounted.
+#
+# Only one step changes what starts: "exch" swaps two names at once. If the
+# power goes before it, nothing has happened; after it, the Undo is done, and
+# flint-after-undo tidies up.
+#
+# Exit status: 0 = done, 3 = nothing to do (no such copy, or already used),
+# anything else = it didn't work and the system is as before.
+set -eu
+umask 022
+T=$1 name=$2
+copies=$T/@snapshots/updates
+old=$T/@
+new=$T/@.undo
+
+say() { echo "flint-undo-swap: $*" >&2; }
+test_point() { [ ! -x "$old/usr/lib/flint/test-point" ] || "$old/usr/lib/flint/test-point" "$1" || :; }
+
+case $name in
+    *[!a-z0-9-]*) exit 3 ;;
+    update-[0-9]*-[0-9]*) ;;
+    *) exit 3 ;;
+esac
+if [ ! -d "$copies/$name" ] || [ ! -s "$copies/$name.info" ]; then say "no copy $name"; exit 3; fi
+if [ -e "$copies/$name.used" ]; then say "$name was already used"; exit 3; fi
+
+: > "$copies/undo-started"          # (undo-copies cleans up if this stops half-way)
+swapped=no
+give_up() {
+    [ "$swapped" = no ] || return 0
+    say "it did not work; everything stays as it was"
+    btrfs subvolume delete "$new" >/dev/null 2>&1 && rm -f "${copies:?}/undo-started"
+}
+trap 'give_up' EXIT
+
+[ ! -d "$new" ] || btrfs subvolume delete "$new" >/dev/null
+btrfs subvolume snapshot "$copies/$name" "$new" >/dev/null      # (one that can be written)
+
+# What belongs to the person or the stick, not to the update, moves along:
+# carry PATH    replaces it by the current one
+carry() {
+    rm -rf "${new:?}/${1:?}"
+    if [ -e "$old/$1" ] || [ -L "$old/$1" ]; then
+        mkdir -p "$new/${1%/*}"
+        cp -a --reflink=auto "$old/$1" "$new/$1"
+    fi
+}
+# Accounts and passwords.
+for f in passwd group shadow gshadow subuid subgid; do carry "etc/$f"; done
+# Wi-Fi networks and paired Bluetooth devices (else the mouse would be gone).
+carry etc/NetworkManager/system-connections
+carry var/lib/bluetooth
+# The keyboard layout: the disk password is typed with it at the next start,
+# so it must not go back to an older one.
+carry etc/default/keyboard
+carry etc/vconsole.conf
+# The time zone.
+carry etc/localtime
+carry etc/timezone
+carry etc/adjtime
+# Everything Flint itself keeps: setup, password, backups, stick health.
+carry etc/flint
+carry var/lib/flint
+
+# The copy was made while the update was about to be installed. Without this,
+# it would be installed again at once.
+rm -f "${new:?}/system-update" \
+      "${new:?}/var/lib/PackageKit/prepared-update" \
+      "${new:?}/var/lib/PackageKit/offline-update-action" \
+      "${new:?}/var/lib/PackageKit/offline-update-competed" \
+      "${new:?}/etc/apt/apt.conf.d/95flint-fast"
+for f in prepared-update after rearm dpkg-running fast repair-online need-start; do
+    rm -f "${new:?}/var/lib/flint/updates/${f:?}"
+done
+mkdir -p "$new/var/lib/flint/updates"
+printf '%s\n' "$name" > "$new/var/lib/flint/updates/undone"
+btrfs filesystem sync "$T" >/dev/null
+test_point undo-pre-exch
+
+exch "$new" "$old"
+swapped=yes
+btrfs filesystem sync "$T" >/dev/null || :
+test_point undo-post-exch
+
+# The rest only tidies up; flint-after-undo does whatever is missing.
+mv "$new" "$copies/undone-$(date -u +%Y%m%d-%H%M%S)" || :
+: > "$copies/$name.used" || :
+rm -f "${copies:?}/undo-started" || :
+btrfs filesystem sync "$T" >/dev/null || :
+exit 0

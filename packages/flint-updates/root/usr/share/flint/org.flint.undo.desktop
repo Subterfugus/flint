@@ -1,0 +1,11 @@
+[Desktop Entry]
+# Copied to /usr/local/share/applications while there is an update that can be
+# undone (/usr/lib/flint/undo-copies).
+Type=Application
+Name=Undo the last update
+Comment=Go back to how Flint was before the last update
+Icon=edit-undo
+Exec=pkexec /usr/lib/flint/undo-request
+Terminal=false
+Categories=System;
+Keywords=Undo;Update;Restore;System Restore;Roll back;Go back;

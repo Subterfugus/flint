@@ -1,0 +1,19 @@
+# The repair at start-up needed something that was no longer on the stick:
+# tries again as soon as there is internet (package flint-updates; §6.3).
+# flint-updates-daily starts it again if it gave up.
+[Unit]
+Description=Flint: finish an interrupted update (with the internet)
+After=network.target flint-update-repair.service
+ConditionPathExists=/var/lib/flint/updates/repair-online
+
+[Service]
+# "exec": the rest of the start-up doesn't wait for it.
+Type=exec
+ExecStart=/usr/lib/flint/update-repair --online
+TimeoutStopSec=15min
+KillMode=mixed
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

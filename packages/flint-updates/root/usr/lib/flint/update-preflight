@@ -1,0 +1,192 @@
+#!/bin/sh
+# update-preflight: the checks before updates are installed at start-up
+# (docs/design/updates-and-recovery.md §3.5, §8.2, §8.3). Runs as root before
+# PackageKit's installer, through
+# packagekit-offline-update.service.d/flint.conf.
+#
+# Exit status: 0 = install them now. 75 = not now: the updates stay
+# downloaded, a notice says why, and they're offered at the next restart.
+# Either way update-finish runs afterwards and leaves this special start-up.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+STATE=$RUN/update-state         # for update-finish: started, postponed, ready
+mkdir -p "$UPD" "$NOTICES" "$RUN"
+rm -f "${RUN:?}/no-undo-copy"
+echo started > "$STATE"
+
+# ---- 1. What should happen afterwards: restart or switch off ------------------------
+# Saved first. Then PackageKit's own note goes, so that its installer doesn't
+# restart the PC by itself: update-finish does that.
+after=$(cat "$ACTION" 2>/dev/null)
+case $after in reboot|power-off) ;; *) after=$(cat "$AFTER" 2>/dev/null) ;; esac
+case $after in reboot|power-off) ;; *) after=reboot ;; esac
+write_file "$AFTER" "$after" && rm -f "${ACTION:?}"
+test_point preflight-saved
+
+# The list of updates. Flint keeps its own copy, because PackageKit deletes
+# the original as soon as anything about the installed programs changes.
+if [ -s "$PREPARED" ]; then
+    write_file "$COPY" "$(cat "$PREPARED")"
+elif [ -s "$COPY" ]; then
+    install -m 0644 "$COPY" "$PREPARED"
+else
+    say "there is no list of updates to install"
+    rm -f "${TRIGGER:?}"
+    echo nothing > "$STATE"
+    exit 75
+fi
+
+# postpone TEXT [NOTICE [NAME VALUE]...]
+postpone() {
+    say "postponed: ${1:-first setup is not finished}"
+    rm -f "${TRIGGER:?}"
+    : > "$REARM"
+    _text=$1
+    shift
+    [ $# -eq 0 ] || notice "$@"
+    sync "$REARM"
+    echo postponed > "$STATE"
+    if [ -n "$_text" ]; then
+        splash "$_text"
+        sleep 8
+    fi
+    exit 75
+}
+
+# ---- 2. First setup comes first -----------------------------------------------------------
+[ ! -e /var/lib/flint/handover/active ] || postpone ""
+
+# ---- 3. Which stick is this? ----------------------------------------------------------------
+/usr/lib/flint/own-disk >/dev/null || postpone \
+    "Updates will wait: Flint couldn't be sure which stick it is running from. Unplug other USB sticks and restart." U-7
+
+# ---- 4. Battery ----------------------------------------------------------------------------------
+battery_low() {
+    if [ -r /etc/flint/test-battery ]; then         # test images: "20 discharging"
+        read -r charge how < /etc/flint/test-battery
+        [ "${charge:-100}" -lt 30 ] && [ "${how:-}" != charging ]
+        return
+    fi
+    low=1
+    for s in /sys/class/power_supply/*; do
+        [ -r "$s/type" ] || continue
+        # A wireless mouse or headset has a battery of its own.
+        [ "$(cat "$s/scope" 2>/dev/null)" != Device ] || continue
+        case $(cat "$s/type") in
+            Battery)
+                charge=$(cat "$s/capacity" 2>/dev/null)
+                case $charge in ''|*[!0-9]*) ;; *) [ "$charge" -ge 30 ] || low=0 ;; esac ;;
+            Mains|USB*)
+                [ "$(cat "$s/online" 2>/dev/null)" != 1 ] || return 1 ;;
+        esac
+    done
+    return "$low"
+}
+! battery_low || postpone \
+    "Updates will wait: the battery is low. Plug in the charger and restart to install them." U-4
+
+# ---- 5. Is the last installation complete? ---------------------------------------------------------
+# flint-update-repair.service ran just before this. If it couldn't, adding
+# more updates would only make it worse.
+broken() {
+    set -- U-3
+    if copy=$(/usr/lib/flint/undo-copies newest); then
+        set -- "$@" date "$(nice_date "${copy##* }")"
+    fi
+    postpone "Updates will wait until Flint has finished the last one." "$@"
+}
+dpkg_clean || broken
+
+# ---- 6. Old kernels -------------------------------------------------------------------------------------
+# Nothing else removes them, and /boot would fill up. Kept: the one running
+# now, the last one that started properly, the newest, and the newest of
+# Debian's own version next to the newer ones for new PCs (decisions M1).
+# dpkg is called directly: apt would tell PackageKit, which would then forget
+# the prepared updates.
+boot_is_there || postpone \
+    "Updates will wait because of a fault in Flint's start-up area. Flint will explain after you sign in." U-6
+installed=$(kernels)
+keep=$(
+    uname -r
+    kernel_ok
+    newest_kernel
+    printf '%s\n' "$installed" | cut -d' ' -f1 | sort -V | tail -n 1
+    printf '%s\n' "$installed" | awk '$2 !~ /~bpo/ {print $1}' | sort -V | tail -n 1
+)
+remove=""
+for release in $(printf '%s\n' "$installed" | cut -d' ' -f1); do
+    printf '%s\n' "$keep" | grep -qxF -- "$release" && continue
+    # (Newer kernels come in several packages that end in the same release.)
+    remove="$remove $(dpkg-query -W -f '${db:Status-Abbrev}|${Package}\n' "linux-*-$release" 2>/dev/null |
+        awk -F'|' '$1 !~ /^.n/ {print $2}' | tr '\n' ' ')"
+done
+if [ -n "$remove" ]; then
+    say "removing old kernels:$remove"
+    : > "$MARKER"; sync "$MARKER"
+    # shellcheck disable=SC2086
+    if DEBIAN_FRONTEND=noninteractive dpkg --purge $remove; then
+        rm -f "${MARKER:?}"
+    else
+        # Not worth stopping the updates for, unless something is half done now.
+        dpkg_clean || /usr/lib/flint/update-repair --inline
+        dpkg_clean || broken
+        rm -f "${MARKER:?}"
+    fi
+fi
+test_point pruned
+
+# ---- 7. Room in the start-up area -----------------------------------------------------------------------------
+new_kernels=$(prepared_ids "$PREPARED" | awk '$1 ~ /^linux-(image|binary)-[0-9]/ {
+        sub(/^linux-(image|binary)-/, "", $1); print $1 }' | sort -u |
+    while read -r release; do [ -e "/boot/vmlinuz-$release" ] || echo "$release"; done | wc -l)
+boot_free=$(df -B1 --output=avail /boot | tail -n 1 | tr -d ' ')
+if [ "$boot_free" -lt $(( (new_kernels * 180 + 200) * MiB )) ]; then
+    say "/boot has $boot_free bytes free, with $new_kernels new kernels to come"
+    postpone "Updates will wait because of a fault in Flint's start-up area. Flint will explain after you sign in." U-6
+fi
+
+# ---- 8. Space on the stick, and the copy for "Undo the last update" ---------------------------------------------------
+# S = the installed size of everything that comes (the downloads are already here).
+size=$(prepared_ids "$PREPARED" | while read -r name version arch; do
+        echo "$name$(arch_suffix "$arch")=$version"
+    done | xargs -r apt-cache show 2>/dev/null | awk '/^Installed-Size:/ {t += $2} END {printf "%.0f\n", t * 1024}')
+if [ "${size:-0}" -le 0 ]; then
+    # No sizes known: about four times the downloads.
+    size=$(du -sb /var/cache/apt/archives 2>/dev/null | awk '{printf "%.0f\n", $1 * 4}')
+fi
+size=${size:-$GiB}
+with_copy=$((size + 3 * GiB))
+without_copy=$((size / 2 + 3 * GiB / 2))
+
+free=$(free_bytes)
+if [ "$free" -lt "$with_copy" ]; then
+    /usr/lib/flint/undo-copies tidy "$with_copy" || :
+    free=$(free_bytes)
+fi
+say "free: $free bytes; the updates are $size bytes"
+undo_copy=""
+if [ "$free" -ge "$with_copy" ]; then
+    undo_copy=$(/usr/lib/flint/undo-copies create) || undo_copy=""
+elif [ "$free" -lt "$without_copy" ]; then
+    n=$(awk -v b=$((with_copy - free)) 'BEGIN {n = b / 1e9; r = int(n * 10); if (r < n * 10) r++; printf "%.1f\n", r / 10}')
+    postpone "Updates will wait: your Flint stick is too full. Flint will tell you how much space to free." U-5 n "$n"
+fi
+[ -n "$undo_copy" ] || : > "$RUN/no-undo-copy"
+
+# ---- 9. Ready ---------------------------------------------------------------------------------------------------------------
+# dpkg normally waits until every single file has really reached the disk. On
+# a flash drive that is most of the time an update takes. With an undo copy
+# to fall back on, and a repair that checks every new file if the power goes
+# (update-repair), it's enough to wait once, at the end (update-finish).
+if [ -n "$undo_copy" ]; then
+    : > "$FAST" && sync "$FAST" \
+        && write_file "$FAST_CONF" '// Only while updates are installed at start-up (flint-updates, update-preflight).
+DPkg::Options { "--force-unsafe-io"; };'
+fi
+boot_fingerprint > "$RUN/boot-before"
+running_kernel_version > "$RUN/kernel-before"
+sync
+echo ready > "$STATE"
+exit 0

@@ -1,0 +1,80 @@
+#!/bin/sh
+# after-undo: the first start after "Undo the last update", before the sign-in
+# screen (flint-after-undo.service; docs/design/updates-and-recovery.md §7.6).
+# The system went back, but /boot and the start-up files are outside of it:
+# this makes them fit again. Every step can run any number of times, and the
+# note that starts it goes last.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+[ -e "$UNDONE" ] || exit 0
+name=$(cat "$UNDONE")
+splash_mode firmware-upgrade
+splash "Undoing the last update. Please don't unplug Flint or turn off the computer."
+export SYSTEMD_OFFLINE=1        # (package scripts must not start services yet)
+
+# ---- 1. If the power went right after the swap: put the system from before away ------------
+top=$RUN/top
+mkdir -p "$top"
+if [ -e "$COPIES/undo-started" ] && mount -o subvolid=5 "$(findmnt -no SOURCE / | sed 's/\[.*//')" "$top"; then
+    if [ ! -d "$top/@.undo" ] \
+        || mv "$top/@.undo" "$top/@snapshots/updates/undone-$(date -u +%Y%m%d-%H%M%S)"; then
+        rm -f "${COPIES:?}/undo-started"
+    fi
+    umount "$top"
+fi
+case $name in update-*) [ ! -d "$COPIES/$name" ] || : > "$COPIES/$name.used" ;; esac
+
+# ---- 2. The downloads have a subvolume of their own, which copies don't include ---------------
+archives=/var/cache/apt/archives
+if [ "$(stat -c %i "$archives" 2>/dev/null)" != 256 ]; then
+    [ ! -e "$archives" ] || rm -rf "${archives:?}"
+    btrfs subvolume create "$archives" >/dev/null || mkdir -p "$archives"
+fi
+install -d -m 0755 "$archives"
+install -d -m 0700 -o _apt -g root "$archives/partial"
+
+# ---- 3. Kernels: /boot and the list of packages must agree --------------------------------------
+if boot_is_there && [ -n "$(kernels)" ]; then
+    for f in /boot/vmlinuz-*; do
+        release=${f#/boot/vmlinuz-}
+        [ -e "$f" ] && [ "$release" != "$(uname -r)" ] || continue
+        kernels | cut -d' ' -f1 | grep -qxF -- "$release" && continue
+        say "removing kernel $release, which came with the undone update"
+        for part in vmlinuz initrd.img System.map config; do
+            rm -f "/boot/${part:?}-${release:?}"
+        done
+    done
+    for release in $(kernels | cut -d' ' -f1); do
+        [ ! -e "/boot/vmlinuz-$release" ] || continue
+        # The update had removed this old one from /boot.
+        [ "$release" != "$(uname -r)" ] || continue
+        say "kernel $release is no longer in /boot"
+        dpkg-query -W -f '${db:Status-Abbrev}|${Package}\n' "linux-*-$release" 2>/dev/null |
+            awk -F'|' '$1 !~ /^.n/ {print $2}' |
+            DEBIAN_FRONTEND=noninteractive xargs -r dpkg --purge || say "it could not be removed"
+    done
+    for release in $(kernels | cut -d' ' -f1); do
+        [ -e "/boot/vmlinuz-$release" ] && [ ! -s "/boot/initrd.img-$release" ] || continue
+        dracut --force --quiet --kver "$release" "/boot/initrd.img-$release" \
+            || say "no initramfs for $release"
+    done
+fi
+
+# ---- 4. Old notes, the copies, the menus ------------------------------------------------------------
+rm -f "${TRIGGER:?}" "${PREPARED:?}" "${ACTION:?}" "${RESULTS:?}" "${COPY:?}" "${REARM:?}" \
+      "${MARKER:?}" "${FAST:?}" "${FAST_CONF:?}" "${ONLINE:?}" "${NEED_START:?}"
+notice_clear U-1 U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-15 U-16 U-19
+/usr/lib/flint/undo-copies tidy || :
+! boot_is_there || update-grub >/dev/null || say "the start-up menu could not be updated"
+# (Never goes back to older start-up files: PCs may refuse those.)
+/usr/lib/flint/install-bootloader --self --check --quiet || say "the start-up files are not complete"
+
+# ---- 5. Tell the user -----------------------------------------------------------------------------------
+day=$(nice_date "$(copy_time "$name")")
+notice U-9 date "${day:-before the last update}"
+sync
+rm -f "${UNDONE:?}"
+splash_mode boot-up
+splash ""

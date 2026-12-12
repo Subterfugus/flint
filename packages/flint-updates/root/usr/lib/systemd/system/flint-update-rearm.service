@@ -1,0 +1,15 @@
+# Updates that had to wait (battery, space...) are offered again at the next
+# restart (package flint-updates; §3.5). Before the sign-in screen, so that the
+# App Store sees them as ready and doesn't look for them again.
+[Unit]
+Description=Flint: offer the waiting updates again
+After=flint-update-repair.service flint-after-undo.service
+Before=display-manager.service
+ConditionPathExists=/var/lib/flint/updates/rearm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/update-rearm
+
+[Install]
+WantedBy=multi-user.target

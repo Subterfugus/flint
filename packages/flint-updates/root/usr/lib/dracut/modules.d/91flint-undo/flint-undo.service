@@ -1,0 +1,17 @@
+# In the initramfs only (dracut module 91flint-undo): goes back to the undo
+# copy after the stick was unlocked and before its system is mounted
+# (docs/design/updates-and-recovery.md §7.2).
+[Unit]
+Description=Flint: undo the last update
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+ConditionKernelCommandLine=flint.undo
+After=cryptsetup.target plymouth-start.service
+Before=sysroot.mount initrd-root-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/flint-undo-start
+TimeoutStartSec=infinity

@@ -1,0 +1,177 @@
+#!/bin/sh
+# undo-copies: the copies of Flint's system kept for "Undo the last update"
+# (docs/design/updates-and-recovery.md §7.1, §8.1, §16.2; decisions E4, E9).
+#
+#   undo-copies create         make one; prints its name
+#   undo-copies newest         "NAME KERNEL CREATED" of the copy Undo would use
+#                              (nothing and exit status 1 if there is none)
+#   undo-copies tidy [BYTES]   delete what is too old. If less than BYTES are
+#                              free afterwards (normally 3 GiB), more goes,
+#                              the oldest first.
+#                              Exit status 4: still too full, but the last copy
+#                              must wait for a full restart.
+#
+# A copy is a btrfs snapshot /.snapshots/updates/update-DATE-TIME with a file
+# update-DATE-TIME.info next to it, written last: without it the copy was
+# never finished. NAME.used = Undo already went back to it. undone-DATE-TIME is
+# the system as it was before an Undo. Nothing else in /.snapshots is touched
+# (Back up Flint's folder and the emergency space are there too).
+set -u
+. /usr/lib/flint/updates-lib.sh
+
+MENU_ENTRY=/usr/share/flint/org.flint.undo.desktop
+LAUNCHER=/usr/local/share/applications/org.flint.undo.desktop
+DAY=86400
+now=$(date +%s)
+
+names() {       # names PREFIX: newest first
+    for d in "$COPIES/$1"-*/; do
+        d=${d%/} d=${d##*/}
+        [ -z "$(copy_time "$d")" ] || echo "$d"
+    done | sort -r
+}
+value() { sed -n "s/^$2=//p" "$COPIES/$1.info" 2>/dev/null | head -n 1; }
+# Seconds since 1970. From the .info file, else from the name.
+born() {
+    _t=$(value "$1" created)
+    date -d "${_t:-$(copy_time "$1")}" +%s 2>/dev/null || echo "$now"
+}
+age_days() { echo $(( (now - $(born "$1")) / DAY )); }
+kernel_is_there() {
+    _k=$(value "$1" kernel)
+    [ -n "$_k" ] && [ -e "/boot/vmlinuz-$_k" ] && [ -e "/boot/initrd.img-$_k" ]
+}
+
+newest() {
+    for n in $(names update); do
+        [ -s "$COPIES/$n.info" ] && [ ! -e "$COPIES/$n.used" ] || continue
+        [ "$(age_days "$n")" -le 30 ] && kernel_is_there "$n" || continue
+        echo "$n $(value "$n" kernel) $(value "$n" created)"
+        return 0
+    done
+    return 1
+}
+
+delete() {
+    for n in "$@"; do
+        if [ -d "$COPIES/$n" ]; then
+            btrfs subvolume delete --commit-after "$COPIES/$n" >/dev/null || { say "could not delete $n"; continue; }
+        fi
+        rm -f "${COPIES:?}/${n:?}.info" "${COPIES:?}/${n:?}.info.new" "${COPIES:?}/${n:?}.used"
+        say "deleted $n"
+        deleted=1
+    done
+}
+
+# Space comes back only once btrfs has cleaned up behind a deleted copy.
+room() {
+    [ "$deleted" = 0 ] || timeout 900 btrfs subvolume sync /.snapshots >/dev/null 2>&1 || :
+    free_bytes
+}
+
+# The start-up menu's and the Start menu's "Undo the last update" follow the copies.
+# (/usr/local/share is searched for Start menu entries like /usr/share, and a
+# file that comes or goes there is noticed right away.)
+follow() {
+    if newest >/dev/null; then
+        if ! cmp -s "$MENU_ENTRY" "$LAUNCHER"; then
+            mkdir -p "${LAUNCHER%/*}" && install -m 0644 "$MENU_ENTRY" "$LAUNCHER"
+        fi
+    else
+        rm -f "${LAUNCHER:?}"
+    fi
+    [ "$before" = "$(newest)" ] || update-grub >/dev/null || say "the start-up menu could not be updated"
+}
+
+mountpoint -q /.snapshots || { say "/.snapshots is not mounted"; exit 1; }
+deleted=0
+
+case "${1:-}" in
+newest)
+    newest || exit 1
+    ;;
+
+create)
+    before=$(newest)
+    mkdir -p "$COPIES" || exit 1
+    name=update-$(date -u +%Y%m%d-%H%M%S)
+    btrfs subvolume snapshot -r / "$COPIES/$name" >/dev/null || { say "no undo copy could be made"; exit 1; }
+    test_point snapshot
+    if ! write_file "$COPIES/$name.info" "kernel=$(uname -r)
+created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
+        delete "$name"
+        exit 1
+    fi
+    btrfs filesystem sync / >/dev/null || sync
+    follow
+    echo "$name"
+    ;;
+
+tidy)
+    want=${2:-$((3 * GiB))}
+    case $want in *[!0-9]*) say "usage: undo-copies tidy [BYTES]"; exit 1 ;; esac
+    before=$(newest)
+    mkdir -p "$COPIES" || exit 1
+
+    # An Undo that was cut short left its half-made system behind (it noted
+    # so here first).
+    if [ -e "$COPIES/undo-started" ] && [ ! -e "$UNDONE" ]; then
+        top=$RUN/top
+        mkdir -p "$top"
+        if mount -o subvolid=5 "$(findmnt -no SOURCE / | sed 's/\[.*//')" "$top"; then
+            if [ ! -d "$top/@.undo" ] || btrfs subvolume delete --commit-after "$top/@.undo" >/dev/null; then
+                rm -f "${COPIES:?}/undo-started"
+            fi
+            umount "$top" && rmdir "$top"
+        fi
+    fi
+
+    # The newest copy, until the updates after it have had one good, full
+    # start (decisions E9). Whatever else happens, this one stays.
+    keep=""
+    if [ -n "$before" ] && start_pending; then keep=${before%% *}; fi
+
+    count=0
+    for n in $(names update); do
+        if [ "$n" = "$keep" ]; then count=$((count + 1)); continue; fi
+        if [ ! -s "$COPIES/$n.info" ] || [ -e "$COPIES/$n.used" ] || [ "$(age_days "$n")" -gt 30 ]; then
+            delete "$n"
+        elif boot_is_there && ! kernel_is_there "$n"; then
+            delete "$n"                 # nothing left that could start it
+        elif [ "$count" -ge 2 ]; then
+            delete "$n"
+        else
+            count=$((count + 1))
+        fi
+    done
+    for n in $(names undone); do
+        [ "$(age_days "$n")" -le 7 ] || delete "$n"
+    done
+    # Notes whose copy is gone.
+    for f in "$COPIES"/update-*.info "$COPIES"/update-*.used "$COPIES"/update-*.info.new; do
+        [ ! -e "$f" ] || [ -d "${f%%.info*}" ] || [ -d "${f%.used}" ] || rm -f "${f:?}"
+    done
+
+    status=0
+    if [ "$(room)" -lt "$want" ]; then
+        # shellcheck disable=SC2046
+        delete $(names undone) $(names update | tail -n +2)
+        # The last one goes too if it is that tight (§8.1: 1.5 GiB), or if this
+        # makes room for a new copy.
+        if [ "$want" -gt $((3 * GiB)) ]; then least=$want; else least=$((3 * GiB / 2)); fi
+        if [ "$(room)" -lt "$least" ]; then
+            for n in $(names update); do
+                if [ "$n" = "$keep" ]; then status=4; else delete "$n"; fi
+            done
+        fi
+        [ "$(room)" -ge "$least" ] || say "still only $(free_bytes) bytes free"
+    fi
+    follow
+    exit "$status"
+    ;;
+
+*)
+    sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 1
+    ;;
+esac

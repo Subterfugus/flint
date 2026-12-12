@@ -1,0 +1,220 @@
+#!/bin/sh
+# update-repair: finishes an installation that was cut off: the stick pulled
+# out, the power gone, the battery empty (docs/design/updates-and-recovery.md
+# §6, decisions E3). It can itself be cut off and run again any number of times.
+#
+#   --boot     at start-up, before the sign-in screen, without the internet
+#              (flint-update-repair.service). Does nothing if there is
+#              nothing to repair.
+#   --inline   right after an installation at start-up failed (update-finish)
+#   --online   later, with the internet (flint-update-repair-online.service)
+#
+# Exit status: 0 = everything installed is complete. 1 = not yet; notice U-2
+# or U-3 was posted.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+mode=${1:-}
+case $mode in --boot|--inline|--online) ;; *) sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;; esac
+mkdir -p "$UPD" "$NOTICES" "$RUN"
+
+exec 7>"$RUN/update-repair.lock"
+flock -w 3600 7 || { say "another repair is still running"; exit 1; }
+
+# What marks an interruption (§6.1). "dpkg --audit" reads the whole list of
+# packages, so it isn't part of every start: whatever it would find was left
+# by a run of dpkg that also left the marker. (flint-updates-daily runs it.)
+cut_off=no
+if [ -e "$MARKER" ] || [ -e "$FAST" ] || dpkg_cut_off; then cut_off=yes; fi
+if [ "$mode" = --boot ]; then
+    # It already failed without the internet: no use trying that at every start.
+    [ ! -e "$ONLINE" ] || exit 0
+    [ "$cut_off" = yes ] || results_bad || exit 0
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+export DEBCONF_NONINTERACTIVE_SEEN=true
+export APT_LISTCHANGES_FRONTEND=none
+DPKG_OPTIONS="--force-confdef --force-confold"
+apt_get() {
+    set -- -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+        -o APT::Get::AutomaticRemove=false -o DPkg::Lock::Timeout=900 "$@"
+    [ "$mode" = --online ] || set -- --no-download "$@"
+    apt-get "$@"
+}
+if [ "$mode" != --online ]; then
+    # Packages restart their services when they're installed. At this point of
+    # the start-up that would wait for services which wait for this program.
+    # With this set, systemctl skips start, stop and reload; everything starts
+    # normally afterwards.
+    export SYSTEMD_OFFLINE=1
+fi
+[ "$mode" != --inline ] || fast_off     # (the power didn't go: nothing is missing)
+rm -f "${FAST_CONF:?}"
+
+failed() {
+    say "not repaired: $*"
+    sync
+    : > "$ONLINE"
+    if [ "$mode" = --online ]; then
+        notice_clear U-2
+        if copy=$(/usr/lib/flint/undo-copies newest); then
+            notice U-3 date "$(nice_date "${copy##* }")"
+        else
+            notice U-3
+        fi
+    else
+        notice U-2
+        if [ "$mode" = --boot ]; then splash_mode boot-up; splash ""; fi
+    fi
+    exit 1
+}
+
+if [ "$mode" != --online ]; then
+    splash_mode system-upgrade
+    splash "Finishing an update. Please don't unplug Flint or turn off the computer."
+fi
+if [ "$mode" = --online ]; then
+    # Back on the internet? The user may join a Wi-Fi network much later.
+    nm-online -q -t 1800 || { say "no internet; trying again later"; exit 1; }
+    [ ! -e "$UNDONE" ] || exit 0
+    apt-get update -q || say "not every source could be checked"
+fi
+
+before=$(boot_fingerprint)
+
+# ---- dpkg, then apt, then whatever is still half done --------------------------------------
+: > "$MARKER"; sync "$MARKER"
+
+# dpkg gives up at once when another program is using it (only possible online).
+run_dpkg() {
+    tries=0
+    while :; do
+        # shellcheck disable=SC2086
+        output=$(dpkg $DPKG_OPTIONS "$@" 2>&1) && { printf '%s\n' "$output" >&2; return 0; }
+        printf '%s\n' "$output" >&2
+        tries=$((tries + 1))
+        case $output in *"locked by another process"*) ;; *) return 1 ;; esac
+        [ "$mode" = --online ] && [ "$tries" -lt 30 ] || return 1
+        sleep 30
+    done
+}
+
+# Packages by their state, first letter = wanted (r, p = removal), second = is.
+in_state() { dpkg-query -W -f '${db:Status-Abbrev}|${binary:Package}\n' 2>/dev/null | awk -F'|' "$1 {print \$2}"; }
+
+if ! dpkg_clean || [ "$cut_off" = yes ]; then
+    run_dpkg --configure -a || say "dpkg --configure -a had problems"
+
+    # Removals that stopped half-way.
+    half=$(in_state '$1 ~ /^r[^nci]/')
+    # shellcheck disable=SC2086
+    [ -z "$half" ] || run_dpkg --force-remove-reinstreq --remove $half || say "could not finish removing: $half"
+    half=$(in_state '$1 ~ /^p[^ni]/')
+    # shellcheck disable=SC2086
+    [ -z "$half" ] || run_dpkg --force-remove-reinstreq --purge $half || say "could not finish removing: $half"
+
+    apt_get -f install || say "apt-get -f install had problems"
+
+    # Half installed (H), unpacked (U), half configured (F), or "must be
+    # installed again" (third letter R).
+    half=$(in_state '$1 ~ /^i[HUF]/ || $1 ~ /^..R/')
+    if [ -n "$half" ]; then
+        # shellcheck disable=SC2086
+        apt_get --reinstall install $half || say "could not install again: $half"
+    fi
+    run_dpkg --configure -a || say "dpkg --configure -a still has problems"
+fi
+
+# ---- After a power cut in the fast way of writing: is every new file complete? -------------------
+# (update-preflight, step 9.) dpkg may then list a package as installed whose
+# files never reached the stick. Reading them all back is quick; only packages
+# with a damaged file are installed again.
+if [ -e "$FAST" ]; then
+    damaged="" absent="" empty_conf=""
+    list=$RUN/repair-list
+    prepared_ids "$COPY" > "$list"
+    while read -r name version arch; do
+        package=$name$(arch_suffix "$arch")
+        case $(dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "$package" 2>/dev/null) in
+            ?i*"|$version") ;;
+            *) continue ;;
+        esac
+        info=$DPKG_INFO/$name
+        [ -e "$info.list" ] || info=$DPKG_INFO/$name:$arch
+        bad=no
+        # dpkg's own lists about the package; without them it can't check.
+        [ -s "$info.list" ] && [ -s "$info.md5sums" ] || bad=yes
+        found=$(dpkg --verify "$package" 2>/dev/null)
+        if printf '%s\n' "$found" | grep -v '^.\{9\} c ' | grep -q .; then bad=yes; fi
+        # A settings file that is empty now, and isn't in the package: not the
+        # user's change. It has to go, or it would be kept.
+        for conf in $(printf '%s\n' "$found" | sed -n 's/^.\{9\} c //p'); do
+            [ -f "$conf" ] && [ ! -s "$conf" ] || continue
+            empty_conf="$empty_conf $conf"
+            bad=yes
+        done
+        [ "$bad" = yes ] || continue
+        if [ "$mode" = --online ] || [ -s "$(cached_deb "$name" "$version" "$arch")" ]; then
+            damaged="$damaged $package=$version"
+        else
+            absent="$absent $package"
+        fi
+    done < "$list"
+    rm -f "${list:?}"
+    if [ -n "$damaged" ]; then
+        say "incomplete after the power cut, installing again:$damaged"
+        for conf in $empty_conf; do rm -f "${conf:?}"; done
+        # shellcheck disable=SC2086
+        apt_get -o Dpkg::Options::=--force-confmiss --reinstall --allow-downgrades install $damaged \
+            || failed "could not install again:$damaged"
+    fi
+    [ -z "$absent" ] || failed "incomplete, and no longer downloaded:$absent"
+    ldconfig || :
+fi
+
+dpkg_clean || failed "$(dpkg --audit 2>&1 | head -n 5)"
+
+# ---- The start-up files ------------------------------------------------------------------------------
+if boot_is_there; then
+    # A kernel whose initramfs was never built.
+    for release in $(kernels | cut -d' ' -f1); do
+        [ -e "/boot/vmlinuz-$release" ] && [ ! -s "/boot/initrd.img-$release" ] || continue
+        dracut --force --quiet --kver "$release" "/boot/initrd.img-$release" \
+            || failed "no initramfs for $release"
+    done
+    update-grub || failed "the start-up menu could not be made"
+fi
+/usr/lib/flint/install-bootloader --self --check --quiet || failed "the start-up files are not complete"
+
+# ---- Done --------------------------------------------------------------------------------------------------
+sync
+had_failed=no
+if [ -e "$ONLINE" ]; then had_failed=yes; fi
+rm -f "${MARKER:?}" "${FAST:?}" "${ONLINE:?}" "${RESULTS:?}"
+notice_clear U-2 U-3
+if [ "$(boot_fingerprint)" != "$before" ]; then
+    write_file "$NEED_START" "$(cat /proc/sys/kernel/random/boot_id)"
+fi
+[ "$mode" != --inline ] || exit 0       # (update-finish does the rest)
+
+[ -s "$COPY" ] || { [ ! -s "$PREPARED" ] || write_file "$COPY" "$(cat "$PREPARED")"; }
+if [ -s "$COPY" ] && [ -n "$(prepared_missing "$COPY")" ]; then
+    # Some or all updates are still to be installed: offer them at the next
+    # restart (flint-update-rearm.service).
+    : > "$REARM"
+    if [ "$mode" = --online ]; then /usr/lib/flint/update-rearm || :; fi
+else
+    rm -f "${COPY:?}" "${PREPARED:?}"
+    apt-get clean || :
+    if [ "$cut_off" = yes ] || [ "$had_failed" = yes ]; then notice U-1; fi
+fi
+if [ "$mode" = --boot ]; then
+    # New versions of services are already in place: let systemd see them.
+    unset SYSTEMD_OFFLINE
+    systemctl daemon-reload || :
+    splash_mode boot-up
+    splash ""
+fi
+exit 0

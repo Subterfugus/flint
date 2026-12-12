@@ -1,0 +1,13 @@
+// Flint (package flint-updates): every installation, from the App Store too,
+// leaves a marker while dpkg is at work. If the stick is pulled out or the
+// power goes, it's still there at the next start, and
+// /usr/lib/flint/update-repair finishes the job before the sign-in screen
+// (docs/design/updates-and-recovery.md §6.1). apt doesn't run Post-Invoke when
+// dpkg failed, so then it stays too.
+DPkg::Pre-Invoke { "mkdir -p /var/lib/flint/updates && touch /var/lib/flint/updates/dpkg-running && sync /var/lib/flint/updates/dpkg-running || true"; };
+DPkg::Post-Invoke { "sync -f /var/lib/dpkg || true; rm -f /var/lib/flint/updates/dpkg-running"; };
+
+// Where the packages' own scripts look for programs: Flint's answer to
+// "does this PC's Secure Boot accept the new start-up code?" comes first
+// (/usr/lib/flint/dpkg-path/mokutil says why).
+DPkg::Path "/usr/lib/flint/dpkg-path:/usr/sbin:/usr/bin:/sbin:/bin";

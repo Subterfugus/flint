@@ -1,0 +1,19 @@
+# The first start after "Undo the last update" (package flint-updates; §7.6).
+[Unit]
+Description=Flint: finish undoing the last update
+DefaultDependencies=no
+Requires=sysinit.target local-fs.target
+After=sysinit.target local-fs.target systemd-tmpfiles-setup.service
+WantsMountsFor=/boot /.snapshots
+Before=flint-update-repair.service display-manager.service systemd-user-sessions.service packagekit.service packagekit-offline-update.service plymouth-quit.service
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionPathExists=/var/lib/flint/updates/undone
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/after-undo
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target system-update.target

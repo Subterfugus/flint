@@ -1,0 +1,91 @@
+#!/bin/sh
+# update-finish: runs after updates were installed at start-up, or weren't
+# (ExecStopPost of packagekit-offline-update.service; docs/design/
+# updates-and-recovery.md §3.6). The one place that leaves that special
+# start-up: whatever goes wrong here, it ends with Flint starting, or the PC
+# switching off.
+#
+# "Starting Flint" is a soft restart: everything except the kernel starts
+# again. The stick stays unlocked, so the password isn't asked twice.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+after=$(cat "$AFTER" 2>/dev/null)
+state=$(cat "$RUN/update-state" 2>/dev/null)
+rm -f "${TRIGGER:?}" "${ACTION:?}" "${AFTER:?}" "${RUN:?}/update-state"
+done_file=$RUN/update-done
+rm -f "${done_file:?}"
+
+wrap_up() {
+    case $state in
+        ready) ;;
+        postponed|nothing) return ;;
+        *)  # The checks themselves stopped half-way: try again next time.
+            say "the checks before the update did not finish"
+            : > "$REARM"
+            return ;;
+    esac
+
+    if [ "${SERVICE_RESULT:-}" = success ] && ! results_bad && dpkg_clean; then
+        sync
+    else
+        say "the update did not finish properly (${SERVICE_RESULT:-unknown}); repairing"
+        /usr/lib/flint/update-repair --inline || return
+        if [ -n "$(prepared_missing "$COPY")" ]; then
+            # Nothing is broken, but the updates (or some) are still not in.
+            rm -f "${RESULTS:?}"
+            : > "$REARM"
+            notice U-19
+            return
+        fi
+    fi
+    test_point finish
+
+    # Everything is in. (If the power goes from here on, the marker makes the
+    # repair look at the start-up files again.)
+    : > "$MARKER"
+    fast_off
+    /usr/lib/flint/install-bootloader --self --quiet || say "the start-up files could not all be updated"
+    rm -f "${PREPARED:?}" "${COPY:?}" "${REARM:?}" "${ONLINE:?}"
+    # apt's own "don't keep downloads" doesn't work for PackageKit.
+    apt-get clean || :
+    notice_clear U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-16 U-19
+    [ ! -e "$RUN/no-undo-copy" ] || notice U-8
+    if [ "$(boot_fingerprint)" != "$(cat "$RUN/boot-before" 2>/dev/null)" ]; then
+        write_file "$NEED_START" "$(cat /proc/sys/kernel/random/boot_id)"
+    fi
+    sync
+    rm -f "${MARKER:?}"
+    : > "$done_file"
+}
+# In a process of its own, so that nothing in there can keep the PC here.
+( wrap_up )
+rm -f "${RUN:?}/no-undo-copy" "${RUN:?}/boot-before"
+sync
+
+# systemctl must really act now (the repair tells it not to).
+unset SYSTEMD_OFFLINE
+go() {
+    systemctl --no-block --job-mode=replace-irreversibly start "$1" && return
+    say "could not start $1"
+    systemctl --no-block reboot || systemctl --force reboot
+}
+
+if [ "$after" = power-off ]; then
+    [ ! -e "$done_file" ] || splash "Updates installed. Switching off…"
+    go poweroff.target
+elif [ -e "$done_file" ] && [ "$(running_kernel_version)" != "$(cat "$RUN/kernel-before" 2>/dev/null)" ]; then
+    # The running kernel itself was replaced, so its parts on the stick no
+    # longer fit it: this one time a full restart, with the password.
+    splash "Updates installed. Starting Flint…"
+    go reboot.target
+else
+    [ ! -e "$done_file" ] || splash "Updates installed. Starting Flint…"
+    sleep 1
+    # The start-up screen of the next start needs the place of this one; the
+    # picture stays.
+    timeout 5 plymouth quit --retain-splash 2>/dev/null || :
+    go soft-reboot.target
+fi
+exit 0

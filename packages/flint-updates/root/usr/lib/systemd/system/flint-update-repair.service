@@ -1,0 +1,30 @@
+# Finishes an installation that was cut off by a pulled stick or a power cut,
+# before anything uses the programs (package flint-updates;
+# docs/design/updates-and-recovery.md §6). On a normal start none of these
+# files exists, and this costs nothing.
+[Unit]
+Description=Flint: finish an interrupted update
+DefaultDependencies=no
+Requires=sysinit.target local-fs.target
+After=sysinit.target local-fs.target systemd-tmpfiles-setup.service dbus.socket flint-after-undo.service
+Wants=dbus.socket
+WantsMountsFor=/boot /.snapshots
+Before=display-manager.service systemd-user-sessions.service packagekit-offline-update.service packagekit.service plymouth-quit.service
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionPathExists=!/etc/initrd-release
+ConditionPathExists=|/var/lib/flint/updates/dpkg-running
+ConditionPathExists=|/var/lib/flint/updates/fast
+ConditionPathExists=|/var/lib/PackageKit/offline-update-competed
+ConditionPathExistsGlob=|/var/lib/dpkg/updates/[0-9]*
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/update-repair --boot
+TimeoutStartSec=infinity
+# Never in the middle of dpkg, if it can be helped.
+TimeoutStopSec=15min
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target system-update.target

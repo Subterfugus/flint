@@ -1,0 +1,45 @@
+#!/bin/sh
+# undo-request: "Undo the last update" from the Start menu or from a notice
+# (docs/design/updates-and-recovery.md §7.5). Started with pkexec, so the
+# user's own password was asked already (org.flint.undo.policy). Asks once
+# more, then restarts into the start-up menu's Undo entry, just this once.
+set -u
+. /usr/lib/flint/updates-lib.sh
+
+[ "$(id -u)" = 0 ] || { echo "undo-request: start it with pkexec" >&2; exit 1; }
+uid=${PKEXEC_UID:-}
+case $uid in ''|*[!0-9]*) echo "undo-request: start it with pkexec" >&2; exit 1 ;; esac
+user=$(id -nu "$uid") || exit 1
+
+# As the user, in their desktop session: root has no access to their screen.
+ask() {
+    systemd-run --user --machine="$user@.host" --quiet --collect --wait \
+        kdialog --title "Undo the last update" --icon edit-undo "$@"
+}
+
+copy=$(/usr/lib/flint/undo-copies newest) || {
+    ask --sorry "There is no update to undo."
+    exit 1
+}
+name=${copy%% *}
+day=$(nice_date "${copy##* }")
+ask --warningcontinuecancel "Undo the last update?
+
+Flint will restart and go back to how its programs and settings were on $day. Your files, passwords and Wi-Fi networks are kept. Apps installed since then will be removed.
+
+Apps that were updated since then may have changed their own data. Usually they still open it; if one doesn't, install the updates again." \
+    --continue-label "Undo and restart" --cancel-label "Cancel" || exit 0
+
+if ! /usr/lib/flint/boot-once flint-undo; then
+    ask --sorry "Flint couldn't prepare the undo. Nothing was changed."
+    exit 1
+fi
+say "undoing $name at the next start"
+
+# Waiting updates must not be installed by this restart.
+rm -f "${TRIGGER:?}" "${ACTION:?}"
+
+# Through the desktop first, so that open programs can ask about unsaved work.
+# If the user stops it there, the next start is a normal one again.
+busctl --user --machine="$user@.host" call org.kde.Shutdown /Shutdown \
+    org.kde.Shutdown logoutAndReboot >/dev/null 2>&1 || exec systemctl reboot

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Found before the real mokutil while packages are being installed
+# (/etc/apt/apt.conf.d/80flint-updates, updates-lib.sh).
+#
+# Debian's shim-signed asks it whether this PC's Secure Boot accepts the new
+# shim, and refuses to install if not. That makes sense on a computer that
+# owns its disk. Flint's stick goes from PC to PC: one old PC must not stop
+# every update, and the files on the stick are written by
+# /usr/lib/flint/install-bootloader, which has its own rules (it never
+# replaces a shim that the newest PCs accept with one they don't).
+# So the answer to that one question is "this PC has no Secure Boot".
+case "${1:-}" in
+    --sb-state) echo "This system doesn't support Secure Boot"; exit 0 ;;
+esac
+[ -x /usr/bin/mokutil ] || exit 127
+exec /usr/bin/mokutil "$@"

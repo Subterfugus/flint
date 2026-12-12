@@ -1,0 +1,51 @@
+#!/bin/sh
+# update-rearm: after updates had to wait, offers them again at the next
+# restart (flint-update-rearm.service; docs/design/updates-and-recovery.md
+# §3.5). Plasma's restart screen then shows "Install Updates and Restart".
+#
+# It sets the same files as "pkcon offline-trigger" does. Not through pkcon:
+# PackageKit often has forgotten the list by now; Flint kept a copy.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+[ -e "$REARM" ] || exit 0
+forget() {
+    # Not a loss: the App Store finds the same updates again by itself.
+    say "$*"
+    rm -f "${REARM:?}" "${COPY:?}"
+    exit 0
+}
+[ -s "$COPY" ] || { [ ! -s "$PREPARED" ] || write_file "$COPY" "$(cat "$PREPARED")"; }
+[ -s "$COPY" ] || forget "there is no list of updates to offer"
+
+missing=$(prepared_missing "$COPY")
+[ -n "$missing" ] || forget "the updates are already installed"
+
+# Still downloaded, and still the versions apt knows? (If the App Store has
+# found newer ones since, PackageKit couldn't install these any more.)
+printf '%s\n' "$missing" | {
+    set --
+    while read -r name version arch; do
+        [ -s "$(cached_deb "$name" "$version" "$arch")" ] || exit 1
+        set -- "$@" "$name$(arch_suffix "$arch")=$version"
+    done
+    apt-cache show "$@" >/dev/null 2>&1
+} || forget "the waiting updates are out of date"
+
+# Only what is still missing: PackageKit stops at a package that already is
+# installed in that version.
+ids=$(printf '%s\n' "$missing" | while read -r name version arch; do
+    sed -n 's/^prepared_ids=//p' "$COPY" | tr ',' '\n' | grep -F -- "$name;$version;$arch;" | head -n 1
+done | paste -sd, -)
+[ -n "$ids" ] || forget "the list of updates can't be read"
+mkdir -p "${PREPARED%/*}"
+write_file "$PREPARED" "[update]
+prepared_ids=$ids" || exit 1
+write_file "$COPY" "$(cat "$PREPARED")"
+rm -f "${RESULTS:?}"
+printf 'reboot' > "$ACTION" && chmod 0644 "$ACTION" || exit 1
+ln -sfn "$PREPARED" "$TRIGGER" || exit 1
+sync "$ACTION"
+rm -f "${REARM:?}"
+say "the waiting updates are offered at the next restart"

@@ -1,0 +1,35 @@
+#!/bin/sh
+# flint-updates: runs after install/upgrade (also in the image build's chroot).
+set -e
+
+UNITS="flint-update-repair.service flint-update-repair-online.service
+       flint-update-rearm.service flint-after-undo.service flint-updates-daily.timer"
+
+case "$1" in
+    configure)
+        install -d -m 0755 /var/lib/flint /var/lib/flint/updates /var/lib/flint/updates/notices
+        # "Undo the last update" appears here while there is something to undo.
+        install -d -m 0755 /usr/local/share/applications
+        for unit in $UNITS; do
+            # Enabled on a first install; an upgrade keeps the stick's choice.
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
+
+        # While the image is being built, its last step makes the initramfs.
+        if ! systemd-detect-virt --quiet --chroot; then
+            # The Undo step is part of the initramfs: build that again, once,
+            # at the end of this installation.
+            dpkg-trigger --no-await update-initramfs || true
+            if [ -d /run/systemd/system ]; then
+                systemctl daemon-reload || true
+                systemctl start flint-updates-daily.timer || true
+            fi
+        fi
+        ;;
+esac
+
+exit 0
