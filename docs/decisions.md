@@ -1436,6 +1436,11 @@ is decided. If you disagree with one, say which, by number.
       udisks for a plain Format. udisks' own `tear-down` and `mkfs-args`
       options need the "modify system configuration" permission, which the
       host guard refuses to everyone by design.
+    - **Only the drive that was shown:** the drive is remembered by the number
+      the kernel gave it when it was plugged in (never used twice), with its
+      size, model and serial number. Unplugging or swapping it closes the
+      question and says so; everything is compared again right before each
+      step that changes the drive. After the PC slept, it must be started again.
 - **K6. Q:** Is there help written for Flint?
   - **Decided:** yes. A **Help** entry in the Start menu opens a short "Getting
     started with Flint" page. It is opened from the welcome tour too, and

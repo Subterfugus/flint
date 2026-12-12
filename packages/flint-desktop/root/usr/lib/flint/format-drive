@@ -19,6 +19,15 @@
 #  the PC's own disks are refused here, and also by flint-hostguard's polkit
 #  rules, whatever this script does.
 #
+#  It only ever erases the very drive its questions were about. Every time a
+#  drive is plugged in (or a card put in its slot), the kernel gives it a new
+#  number, its "diskseq", and never uses that number again, while a name like
+#  /dev/sdb goes to whatever comes next. So the drive is remembered by that
+#  number, together with its size, model and serial number (Chosen). If it is
+#  unplugged or swapped while a question is open, the question closes and a
+#  message says why; and all of it is checked again right before each step that
+#  changes anything (UDisks.still).
+#
 #  For tests:  format-drive --list         the drives it would offer
 #              format-drive --check PATH   which drive PATH is on, and
 #                                          whether it may be formatted
@@ -28,8 +37,10 @@
 #                  and it fails rather than ask for a password)
 # =============================================================================
 import os
+import re
 import subprocess
 import sys
+import time
 
 import dbus
 
@@ -61,11 +72,67 @@ def human_size(n):
     return f"{n} bytes"
 
 
-def kdialog(*args):
-    """Run kdialog; returns (ok, output). ok is False on Cancel/No."""
-    r = subprocess.run(["kdialog", "--title", TITLE, "--icon", ICON, *args],
-                       capture_output=True, text=True)
-    return r.returncode == 0, r.stdout.strip()
+class Swapped(Exception):
+    """The chosen drive isn't there any more, or another one is in its place."""
+
+
+def slept():
+    """Seconds this computer has spent asleep since it was started."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
+def sysfs(kname, what):
+    try:
+        with open(f"/sys/class/block/{kname}/{what}") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class Chosen:
+    """What identifies a drive from the moment it's shown to the owner."""
+
+    def __init__(self, kname, seq, *details):
+        self.kname, self.seq, self.details = kname, seq, details
+        self.sectors = sysfs(kname, "size")
+        self.slept = slept()
+
+    def there(self):
+        """Is it still plugged in, under the number it had? (Only reads what
+        the kernel knows, so it can be asked often.) The kernel can't see a
+        swap for a drive of the same model while the computer sleeps, so after
+        sleep the answer is no."""
+        return (bool(self.seq) and sysfs(self.kname, "diskseq") == self.seq
+                and sysfs(self.kname, "size") == self.sectors and slept() - self.slept < 1)
+
+    def same(self, other):
+        return (self.kname, self.seq, self.sectors, self.details) == (
+            other.kname, other.seq, other.sectors, other.details)
+
+
+def kdialog(*args, drive=None):
+    """Run kdialog; returns (ok, output). ok is False on Cancel/No.
+
+    With drive (a Chosen): a question about that drive. It closes by itself,
+    and Swapped is raised, when the drive is unplugged or swapped."""
+    p = subprocess.Popen(["kdialog", "--title", TITLE, "--icon", ICON, *args],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    while True:
+        try:
+            out, _ = p.communicate(timeout=0.5 if drive else None)
+            break
+        except subprocess.TimeoutExpired:
+            if not drive.there():
+                p.terminate()
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+                raise Swapped from None
+    if drive and not drive.there():
+        raise Swapped
+    return p.returncode == 0, out.strip()
 
 
 def tell(message, error=False):
@@ -92,9 +159,13 @@ def own_disks():
 class UDisks:
     def __init__(self):
         self.bus = dbus.SystemBus()
+        self.refresh()
+        self.quiet = False  # True: fail rather than ask for a password
+
+    def refresh(self):
+        """Ask udisks again for everything that is plugged in and mounted."""
         manager = self.bus.get_object(UD, UD_PATH)
         self.objects = dbus.Interface(manager, "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
-        self.quiet = False  # True: fail rather than ask for a password
 
     def opts(self, **more):
         """udisks call options (with quiet, polkit may not show a prompt)."""
@@ -147,6 +218,12 @@ class UDisks:
                 "model": " ".join(x for x in (str(d["Vendor"]).strip(), str(d["Model"]).strip()) if x),
                 "label": self.label(str(path)), "ok": True, "why": "",
             }
+            # The kernel's number for it, as udisks knew it when it gave us the
+            # model and label above (from the link udev made), not as it is now.
+            links = [re.fullmatch(r"/dev/disk/by-diskseq/(\d+)", text(x)) for x in b["Symlinks"]]
+            seq = next((m.group(1) for m in links if m), "") or sysfs(kname, "diskseq")
+            info["chosen"] = Chosen(kname, seq, str(path), disk, info["size"], str(d["Serial"]),
+                                    str(d["WWN"]), info["model"], bus)
             if kname in own:
                 info.update(ok=False, why="Flint runs from this drive")
             elif bool(b["HintIgnore"]) or bool(b["HintSystem"]) and not removable:
@@ -155,6 +232,8 @@ class UDisks:
                 info.update(ok=False, why="it isn't a USB drive or SD card")
             elif info["size"] == 0:
                 info.update(ok=False, why="there is no card in it")
+            elif not seq:
+                info.update(ok=False, why="it was just unplugged")
             out.append(info)
         return out
 
@@ -186,28 +265,57 @@ class UDisks:
         return {"ok": False, "why": "Flint runs from this drive", "model": "", "label": "",
                 "size": 0, "device": where}
 
+    def still(self, info):
+        """Called right before every step that changes the drive: ask udisks
+        afresh, and go on only if the drive is certainly the chosen one and may
+        still be formatted. Raises Swapped otherwise.
+
+        (udisks finds a drive by its name, not by the kernel's number, so what
+        is left is the moment until it starts on the step: a fraction of a
+        second, less than a newly plugged-in drive needs to appear.)"""
+        chosen = info["chosen"]
+        for _ in range(10):     # (udisks may be taking in an event just now)
+            if not chosen.there():
+                break
+            self.refresh()
+            for now in self.drives():
+                if now["ok"] and chosen.same(now["chosen"]) and chosen.there():
+                    return
+            time.sleep(0.3)
+        raise Swapped
+
     def close_all(self, info):
         """Unmount everything on the drive (and lock an unlocked encrypted
         part), the way "Safely remove" does. udisks' own "tear-down" option
         would do it too, but it also asks for permission to edit the system's
         disk configuration, which flint-hostguard refuses to everyone."""
+        self.still(info)        # (also: what is mounted now, not when the window opened)
         drive = info["drive"]
-        mine = [p for p, i in self.objects.items()
+        objects = self.objects
+        mine = [p for p, i in objects.items()
                 if BLOCK in i and str(i[BLOCK]["Drive"]) == drive]
         # Unlocked encrypted parts: their contents first.
         for path in mine:
-            clear = str(self.objects[path].get(UD + ".Encrypted", {}).get("CleartextDevice", "/"))
-            if clear != "/" and clear in self.objects:
-                if FS in self.objects[clear] and self.objects[clear][FS]["MountPoints"]:
+            clear = str(objects[path].get(UD + ".Encrypted", {}).get("CleartextDevice", "/"))
+            if clear != "/" and clear in objects:
+                if FS in objects[clear] and objects[clear][FS]["MountPoints"]:
+                    self.still(info)
                     self.iface(clear, FS).Unmount(self.opts(), timeout=60)
+                self.still(info)
                 self.iface(path, UD + ".Encrypted").Lock(self.opts(), timeout=60)
         for path in mine:
-            if FS in self.objects[path] and self.objects[path][FS]["MountPoints"]:
+            if FS in objects[path] and objects[path][FS]["MountPoints"]:
+                self.still(info)
                 self.iface(path, FS).Unmount(self.opts(), timeout=60)
 
     def format(self, info, fstype, label):
+        """Erase and format the drive. info["erased"] says afterwards, also
+        after an error, whether erasing had begun."""
         disk = info["disk"]
+        info["erased"] = False
         self.close_all(info)
+        self.still(info)
+        info["erased"] = True
         # A new, empty partition table (the kind every PC, Mac, camera and TV
         # reads).
         self.iface(disk, BLOCK).Format("dos", self.opts(), timeout=LONG)
@@ -215,6 +323,7 @@ class UDisks:
         # (every USB drive and SD card sold today); asking for it with udisks'
         # "mkfs-args" option would need a permission flint-hostguard refuses.
         ptype = "0x07" if fstype == "exfat" else "0x0c"
+        self.still(info)
         part = self.iface(disk, TABLE).CreatePartitionAndFormat(
             dbus.UInt64(1024 * 1024), dbus.UInt64(0), ptype, "", self.opts(), fstype,
             self.opts(label=label), timeout=LONG)
@@ -254,6 +363,19 @@ def describe(info):
     name = f"“{info['label']}”" if info["label"] else (info["model"] or "this drive")
     kind = "SD card" if info["bus"] == "sdio" else "USB drive"
     return name, f"{name} ({human_size(info['size'])} {kind})"
+
+
+def swapped_text(info):
+    """Why Flint stopped, when the chosen drive went away."""
+    name = describe(info)[0]
+    if slept() - info["chosen"].slept >= 1 and not info.get("erased"):
+        return ("The computer went to sleep while this window was open, so Flint can't be sure the same drive "
+                "is still plugged in. Nothing was erased.\n\nTo format it, open Format drive again.")
+    if info.get("erased"):
+        return (f"{name} was unplugged or swapped while Flint was formatting it, so Flint stopped. "
+                "It can't be used like this.\n\nPlug it in again and format it once more.")
+    return (f"{name} was unplugged or swapped for another drive, so Flint stopped. Nothing was erased.\n\n"
+            "To format a drive, plug it in and open Format drive again.")
 
 
 def plain_error(e):
@@ -296,6 +418,9 @@ def main(argv):
         ud.quiet = True
         try:
             where = ud.format(d, argv[2], argv[3])
+        except Swapped:
+            print(f"format-drive: {swapped_text(d)}", file=sys.stderr)
+            return 1
         except dbus.DBusException as e:
             print(f"format-drive: {e.get_dbus_name()}: {e.get_dbus_message()}", file=sys.stderr)
             return 1
@@ -332,6 +457,17 @@ def main(argv):
                 return 0
             info = offered[int(pick)]
 
+    try:
+        return ask_and_format(ud, info)
+    except Swapped:
+        print(f"format-drive: stopped, {info['device']} isn't the chosen drive any more", file=sys.stderr)
+        tell(swapped_text(info), True)
+        return 1
+
+
+def ask_and_format(ud, info):
+    """The questions, then the work. Raises Swapped when the drive goes away."""
+    drive = info["chosen"]
     name, long_name = describe(info)
 
     ok, fstype = kdialog(
@@ -342,7 +478,7 @@ def main(argv):
         "It can't hold files larger than 4 GB.\n\n"
         "Choose a format:",
         "exfat", "exFAT (recommended)", "on",
-        "vfat", "FAT32", "off")
+        "vfat", "FAT32", "off", drive=drive)
     if not ok or fstype not in ("exfat", "vfat"):
         return 0
 
@@ -351,7 +487,7 @@ def main(argv):
     limit = 11
     default = (info["label"] or "USB DRIVE")[:limit]
     while True:
-        ok, label = kdialog("--inputbox", f"Give the drive a name (up to {limit} letters):", default)
+        ok, label = kdialog("--inputbox", f"Give the drive a name (up to {limit} letters):", default, drive=drive)
         if not ok:
             return 0
         label = " ".join(label.split())
@@ -359,11 +495,11 @@ def main(argv):
             label = label.upper()
             bad = set('"*/:<>?\\|+,.;=[]')
             if any(c in bad for c in label) or not label.isascii():
-                kdialog("--sorry", "FAT32 names can only use plain letters, numbers, spaces and - _ ! # $ % & ' ( ) @ ^ ` { } ~")
+                kdialog("--sorry", "FAT32 names can only use plain letters, numbers, spaces and - _ ! # $ % & ' ( ) @ ^ ` { } ~", drive=drive)
                 default = label[:limit]
                 continue
         if len(label) > limit:
-            kdialog("--sorry", f"That name is too long. Use at most {limit} letters.")
+            kdialog("--sorry", f"That name is too long. Use at most {limit} letters.", drive=drive)
             default = label[:limit]
             continue
         break
@@ -371,7 +507,7 @@ def main(argv):
     ok, _ = kdialog(
         "--warningcontinuecancel",
         f"Everything on {long_name} will be erased.\n\nThis can't be undone.",
-        "--continue-label", "Erase and format")
+        "--continue-label", "Erase and format", drive=drive)
     if not ok:
         return 0
 
@@ -379,8 +515,13 @@ def main(argv):
     wait = Notice(f"Formatting {name}…", "Don't unplug it until Flint says it's done.")
     try:
         ud.format(info, fstype, label)
+    except Swapped:
+        wait.close()
+        raise
     except dbus.DBusException as e:
         wait.close()
+        if not drive.there():   # pulled out in the middle of a step
+            raise Swapped from None
         message = plain_error(e)
         print(f"format-drive: {e.get_dbus_name()}: {e.get_dbus_message()}", file=sys.stderr)
         if message:

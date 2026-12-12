@@ -587,7 +587,8 @@ first login.
   pop-up for a plugged-in drive, and Files' right-click menu. Choose exFAT
   (the default) or FAT32, then a name. Only USB drives and SD cards are
   offered; never Flint's own stick or the PC's disks. It unmounts and locks
-  the drive itself, then calls udisks' plain `Format` (decision K5).
+  the drive itself, then calls udisks' plain `Format` (decision K5). If the
+  drive is unplugged or swapped meanwhile, it stops and erases nothing.
 - **Windows programs.** Opening a `.exe` or `.msi` shows: "“SpotifySetup.exe”
   is a Windows program. Windows programs don't run on Flint, but most popular
   apps have a Flint version in the App Store. Search the App Store for

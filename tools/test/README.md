@@ -125,6 +125,7 @@ Each check is one small file in `checks/`, run in name order:
 | `76-vendor-pins.sh` | after `apt-get update`: each maker's repo supplies only its own apps (Proton's `python3-dbus-fast` at -1), vendor apps at 500, no `brave-browser` candidate, the local Proton repo's pin works (tested with a throwaway repo of the same origin), `full-upgrade` holds nothing back. Needs the VM's network |
 | `77-app-sandbox.sh` | every vendor app's `chrome-sandbox` is 0755 (not setuid); nothing world-writable in `/usr`, `/opt`, `/etc` |
 | `80-pinned-apps.sh` | every pinned app's `.desktop` file exists |
+| `83-format-drive-swap.last.host.py` | Format drive's real windows, with the chosen USB stick swapped for an identical-looking one while they are open: the other stick is never changed; without a swap the chosen one is formatted. Look at `format-*.png` |
 | `85-host-disks-untouched.sh` | extra disks (`--disk`) are not mounted or assembled (skipped without `--disk`) |
 | `86-host-disks-guarded.sh` | extra disks are classed `host`, hidden from Files, read-only in the kernel, root's raw writes fail; polkit refuses the desktop user outright (no password prompt); no RAID/LVM assembled (skipped without `--disk`) |
 | `87-languages.sh` | KDE, LibreOffice and spelling for the 34 pre-installed languages; a locale can be made offline; Letter or A4 for the right countries |
