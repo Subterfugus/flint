@@ -87,3 +87,5 @@ e2scrub_all.timer
 fstrim.timer
 logrotate.timer
 man-db.timer
+# The test agent, back after the soft restart of an update (hooks/50-dev-user.sh).
+flint-test-agent-again.service dev
