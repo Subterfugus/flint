@@ -103,6 +103,14 @@ questions:**
   SHA-256. Raspberry Pi Imager was NOT used, so that path is still untried
   on real hardware. The owner now starts a PC from it and reports what
   happens. This image still HAS the makers' apps built in.
+  **The trial PC is the owner's own Windows PC** (checked 18:35): Acer
+  Predator PO5-655 desktop, i7-14700F (no built-in graphics), NVIDIA RTX
+  4070 Ti SUPER (so nouveau with GSP is what gets tried), Intel AX211
+  Wi-Fi, Killer E3100G Ethernet, UEFI with Secure Boot ON, fast startup on.
+  BitLocker on C: is "encrypted, protection off, no key protectors", so
+  Windows cannot ask for a recovery key after the trial. The coordinator
+  can restart the PC into the "Use a device" screen with
+  `shutdown /r /o /t 10` when the owner says so (this ends the session).
 - **O8 is answered: (b), for every image.** Owner: "wouldn't it be more
   pragmatic to have it auto-download on first setup?" No image contains
   Brave Origin, Signal, Element or Proton's apps; each stick installs them
