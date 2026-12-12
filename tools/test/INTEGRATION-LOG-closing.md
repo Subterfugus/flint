@@ -75,8 +75,16 @@ counter is exercised in uefi-sb (39) and in bios by 49's starts below.
 Question: does 48 pass on an image that contains the in-use fix `7c66fd7`? Disks: a new
 sparse 40 GB `spare.img:usb`, `host-ext4.img:nvme`. Stop: run ends. Budget: 15 min.
 
+Result (14:20 to 14:23): **48 PASS** ("only the USB stick is offered; made-up answers are
+refused; this system's first backup and an update are right"). `spare.img` deleted after.
+
+### 5. Run B49: stage 2 check 49 (starts from a finished spare), bios, build 1
+Question: does 49 pass in bios on an image with `7c66fd7` (its last step, two jobs in a
+row, is where the in-use fault showed)? Stop: run ends. Budget: 20 min (it took about 10
+before).
+
 ## Now / Next
-Now: run B48 (stage 2, 48, uefi-sb).
-Next: 49 in bios; the App Store by hand (network up, then unplugged; script
+Now: run B49 (stage 2, 49, bios).
+Next: the App Store by hand (network up, then unplugged; script
 `appstore-look.sh`, copied into this log when used); then step 3, the release image from
 `14e3451` (the WSL clone is there).
