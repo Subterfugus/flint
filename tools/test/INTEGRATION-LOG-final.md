@@ -165,7 +165,10 @@ copied in (below), not in a built image.
 
 Run `fix49` (uefi-sb, stage 2; that patched stick; from 13:08): question: do
 47-backup-window, 48 and 49 pass with the fixed file? Stop: run ends. Budget: 20 min.
-@@FIX49@@
+
+Result (13:07 to 13:19): **47-backup-window, 48 and 49 PASS**. In two of 49's starts
+plymouthd crashed by itself (signal 11): noted, not counted, and the desktop came. So
+the crash still happens in starts after a repair, as seen before.
 
 ### 12. Release tools (13:06 to 13:08)
 - `tools/release/test-tools.sh`: "Everything as it should be."
@@ -178,9 +181,18 @@ Run `fix49` (uefi-sb, stage 2; that patched stick; from 13:08): question: do
   expected place to stop**: the key is the owner's. Nothing was signed or published.
   It also reminds of decision O8 before a public page.
 
+### 13. Counts and what is kept
+Image builds: 2 of 3 (dev, release). Smoke runs: 7 (three whole modes; uefi-39, prove,
+prove2, fix49). Other VMs: 6 (run A, the release image by hand, four for section 11).
+09:48 to 13:25. Kept in `~/flint-final/out`: the dev image (build 1), the release image
+(build 2) and `release/flint-20261212-121716/` (unsigned). Deleted: all test disks of
+this round, and the older tests-only release image `flint-20261212-053248.img`.
+
 ## Now / Next
-Now: run `fix49` (section 11).
-Next: clean up, report.
+Now: nothing runs. The round is closed for builds 1 and 2.
+Next, for whoever builds the next image: it must be built from head, because build 2
+lacks the in-use fix (`7c66fd7`). Consider the first two points of "Open" for the same
+build, then one whole mode, 48, 49 and first setup on it.
 
 ## Open
 - App Store's first page on a new stick (section 9). Idea: fetch the lists right
