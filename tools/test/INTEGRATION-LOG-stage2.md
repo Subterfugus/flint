@@ -175,11 +175,19 @@ old key refused. Screenshots `f-bios-*`.
   keyboard, desktop, nothing readable with the old key), but it searched the stick
   for "wrong number", which many programs contain: CHECK, now "plonk vortex".
 
+- **14 PASS in `uefi`** (fifth run; eight cuts and a restart, setup 10 min).
+- **49 PASS in `bios`** (10 min): a spare made with one interruption starts, repairs
+  the main stick twice, saves its files, gets a new backup.
+- 14 in `uefi-sb`, second run, next to 49: all right up to the last restart. Twice
+  the PC needed minutes to switch off (04:42 to 04:48), and the check typed into
+  the shutdown picture. Both times 49 was writing or deleting many GB on the same
+  disk. Reading the whole stick and restarting, by hand: 49 s. Probably the
+  build PC's disk; the next run goes alone.
+
 ## Next
 - Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
   flint_sticks.py fix).
-- Running: 14 in `uefi` since 04:15 (`~/f2dev/e14-uefi.out`) and in `uefi-sb`
-  since 04:23 (`~/f2dev/e14-uefi-sb.out`).
-- Then 15 in `uefi`; 49 in `uefi-sb` and `bios`:
+- Running since 04:54: 14 in `uefi-sb` alone (`~/f2dev/e14-uefi-sb.out`).
+- Then 15 in `uefi`; 49 in `uefi-sb`:
   e.g. `tools/test/smoke.py --modes uefi --stage 2 --only 15- --image IMAGE`
   with `FLINT_IMAGE` set to the same image. Then tidy up and report.
