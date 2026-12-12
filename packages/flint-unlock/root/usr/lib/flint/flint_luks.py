@@ -171,7 +171,8 @@ def run(args, timeout=None, ok=(0,)):
         for r in fds:
             os.close(r)
     if done.returncode not in ok:
-        why = (done.stderr or done.stdout).strip().splitlines()
+        why = [line for line in (done.stderr or done.stdout).strip().splitlines()
+               if "dmesg(1)" not in line]       # (mount's last line, after the real reason)
         raise LuksError(f"{os.path.basename(argv[0])} {argv[1] if len(argv) > 1 else ''} failed "
                         f"(status {done.returncode}): {why[-1] if why else 'no reason given'}")
     return done

@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import threading
+import traceback
 
 sys.path.insert(0, os.path.join(os.environ["FLINT_REPO"], "tools", "test", "lib"))
 import scratch_stick as ss
@@ -75,6 +76,7 @@ def prepare(password=PASSWORD):
 
 
 def look_prepared(where, action):
+    steps.unmount_boot()        # (after a run that wasn't cut, setup still has it open)
     if not opens(FACTORY):
         note(f"{where}: the public key doesn't open the stick any more, and nobody knows a password")
     why = stick.start_fails()
@@ -232,6 +234,7 @@ try:
     stick.power_off()
     cut_in_the_first_seconds()
 except (fl.LuksError, steps.StepError, steps.Damaged, OSError, ValueError) as e:
+    traceback.print_exc()
     note(f"stopped: {type(e).__name__}: {e}")
 finally:
     ss.close_scratch()
