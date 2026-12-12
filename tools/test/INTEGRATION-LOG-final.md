@@ -1,0 +1,37 @@
+# Integration log (final pass: three wording fixes, three-mode run, release image)
+
+Brief: `C:\Users\Owner\flint\out\briefs\final-pass.md`. Started 2026-12-12 09:48.
+Budget: 4 hours (until 13:48), 3 image builds. WSL clone `~/flint-final`;
+WSL has 12 threads and 14 GB since this morning. Whoever takes over: read this,
+then go on at "Now / Next" at the end.
+
+## Steps
+
+### 1. Wording fixes (09:50 to 10:05), code only
+- Left-out folders: "Projects", not "flint/Projects" (the window takes the
+  person's own name off; another account's folder keeps its name).
+- Cancel in the password window: back to the page they were on, nothing said.
+  The service looked for `polkit.dismissed`, which was not in the answer the
+  previous agent saw.
+- Rescue list: "Too small ..." is its own field (`too_small`), shown only in the
+  lists of sticks to back up to.
+- No check looked at the window, so a small new one, `47-backup-window`: the
+  real window off screen with made-up answers, one assertion for each.
+
+### 2. The boot-splash fault: the evidence so far (10:00)
+- Flint's "this start was good" logic (`boot-ok`) looks only at the sign-in
+  screen or the session being up for 2 minutes; nothing in `packages/` reads
+  failed units except the hardware report. So a failed splash unit never counts
+  as a failed start. Only checks look at it: 20, 49, 56 (14 prints it).
+- None of the three failing starts left a journal (the runs since have none
+  with a failure), so whether it is the crash of `session-flake` is not shown.
+  Left open here; if one of the runs of step 4 has it, its journal is printed.
+
+### 3. Run A: one VM (uefi-sb, dev image 080152 with the two new files)
+Question: what does polkit really answer after Cancel, after three wrong
+passwords, and with no password window at all; and does 47-backup-window pass?
+Stop: all four answers seen. Budget: 12 min.
+
+## Now / Next
+Now: one VM on the current dev image with the new files, see run A.
+Next: step 3 of the brief (build), then 4, 5, 6.
