@@ -98,7 +98,39 @@ environment, as the Start menu would; screenshots 20 s and 45 s after, into
 Question: does the first page show applications, A1 with the network, A2 without? Stop:
 both screenshots taken. Budget: 10 min each.
 
+Result (14:36 to 14:45), screenshots in `out\screenshots\closing-pass\`:
+- **A1, network up** (`a1-online-*.png`, started from the agent with `runuser`; then
+  `a1-online-click-*.png`, opened by a click on the taskbar icon, 11 s after the desktop):
+  **the first page shows applications**: "Most Popular" (VLC, GIMP, Video Downloader, Wine,
+  Chromium) and "Editor's Choice". `flint-app-lists.service` had fetched both lists 3 to 8 s
+  after sign-in (Debian's via `pkcon`, Flathub's 11.7 MB) and written its mark; so in A1 the
+  store opened on fresh lists.
+- **A2, network unplugged before Flint started** (`a2-offline-click-*.png`, by a click, 11 s
+  after the desktop; `nmcli` says "none"): **the first page shows applications from the
+  lists in the image**: "Highest-Rated Games" (3D Chess, Abe's Amazing Adventure, ...) and
+  "Highest-Rated Developer Tools". Two things from Discover itself, offline, remain on top of
+  it: an "Update Issue" box ("There was an issue during the update ...", its log: "Cannot
+  refresh cache whilst offline") and, faint behind it, the "Unable to load applications"
+  text of the two sections that only come from the internet ("Most Popular" and "Editor's
+  Choice"). The store works: closing the box leaves the apps. `flint-app-lists` waits
+  (nothing in its journal, no mark), as meant.
+- In the first A2 try (`a2-offline-20s.png`, started with `runuser` from the agent, so
+  outside the person's session) **Discover crashed** (SIGSEGV, at about 15 s, after KIO
+  errors; it also failed to get PackageKit's authentication, because of how it was
+  started). Not seen again in 4 more opens offline (3 with `runuser` in that VM,
+  `a2b-*.png`, and the click). Written down, not chased: no core dump is kept, and one
+  crash in 5 can't say whether the lists play a part.
+- Seen, not this pass: "Most Popular" offers **Chromium**, which Flint's pins block
+  (`config/apt/*.pref`, -1); installing it from there should fail. For the open list.
+
+### 7. Build 2: the final release image, same commit
+`sudo FLINT_DEV=0 nice -n 10 ./build.sh` in `~/flint-final` at `14e3451` (the commit of
+build 1), with compression (export needs the `.img.zst`). Question: does it build, with the
+key warning and no ALLOW_EXPIRING_KEYS, and how big is the compressed image now? Stop:
+build ends. Budget: 20 min. Before: deleted the old release image
+`flint-20261212-121716.img` (+ `.zst`) and its unsigned export `out/release/flint-20261212-121716/`.
+
 ## Now / Next
-Now: run A1 (App Store by hand, network up).
-Next: A2 (network unplugged); then step 3, the release image from
-`14e3451` (the WSL clone is there).
+Now: build 2 (release) in WSL, output `~/flint-closing-build2.out`.
+Next: on it, uefi: first setup from "Choose your language" to the desktop, the App Store
+in the first minute (screenshot), restart, sign in; then the export dry run up to signing.
