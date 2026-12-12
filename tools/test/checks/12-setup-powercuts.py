@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import traceback
 
 sys.path.insert(0, os.path.join(os.environ["FLINT_REPO"], "tools", "test", "lib"))
@@ -158,12 +159,24 @@ def stopped_in_the_middle():
     stops = 0
     for delay in (0.03, 0.06, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6):
         stick.plug_in()
-        timer = threading.Timer(0, lambda: None)
+        over = threading.Event()
+        timer = threading.Thread()
+
+        def stop(wait, over=over):
+            """`wait` seconds after cryptsetup has really started. Again and again:
+            a signal in its first moments is forgotten."""
+            what = f"^cryptsetup reencrypt .*{stick.part(4)}$"
+            while not over.is_set():
+                if subprocess.run(["pgrep", "-f", what], capture_output=True, check=False).returncode == 0:
+                    over.wait(wait)
+                    while not over.is_set():
+                        subprocess.run(["pkill", "-TERM", "-f", what], check=False)
+                        time.sleep(0.005)
+                time.sleep(0.005)
 
         def reencrypt(*args, wait=delay):
             nonlocal timer
-            timer = threading.Timer(wait, lambda: subprocess.run(
-                ["pkill", "-TERM", "-f", f"cryptsetup reencrypt .*{stick.part(4)}$"], check=False))
+            timer = threading.Thread(target=stop, args=(wait,))
             timer.start()
             ss.real_reencrypt(*args)
         steps.reencrypt = reencrypt
@@ -177,14 +190,17 @@ def stopped_in_the_middle():
                 note(f"stopped after {delay} s of re-encryption: LOCKED OUT")
                 return
         finally:
-            timer.cancel()
-            timer.join()
+            over.set()
+            if timer.ident:
+                timer.join()
             steps.reencrypt = stick.reencrypt
         stick.power_off()
     else:
         stick.plug_in()
         secure_and_grow()
     print(f"re-encryption was stopped {stops} times")
+    if not stops:
+        note("re-encryption was never stopped, so this wasn't tested")
     look_grown("re-encryption stopped in the middle", "")
     if stops and stick.state().number("interruptions") < 1:
         note("the interruptions weren't counted, so the files weren't checked")
@@ -202,9 +218,9 @@ def cut_in_the_first_seconds():
     with open(ss.TOP + "/volume-key", "wb") as f:
         f.write(os.urandom(64))
     ss.real_run(["cryptsetup", "luksAddKey", "--batch-mode", "--unbound", "--key-size", "512",
-                 "--volume-key-file", ss.TOP + "/volume-key", *ss.CHEAP.split(), "--new-key-slot", "7",
+                 "--volume-key-file", ss.TOP + "/volume-key", *ss.CHEAP.split(),
                  stick.part(4), fl.Secret(PASSWORD)], timeout=600)
-    if steps.unused_slots(fl.header(stick.part(4))) != [7]:
+    if len(steps.unused_slots(fl.header(stick.part(4)))) != 1:
         note("the keyslot without data isn't recognised")
     stick.power_off()
     stick.plug_in()
