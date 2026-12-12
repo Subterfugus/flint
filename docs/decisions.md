@@ -8,8 +8,8 @@ review and the security review: such changes are marked "Changed 2026-12-12" in
 their entry. The code has now run in virtual PCs in all three start modes; on real
 PCs and flash drives, not yet. Where an entry says "not run" or "never ran", its
 dated note says what has happened since.
-**Status:** decided. The owner answered O1–O7 on 2026-12-11; one owner-only
-item, O8, is open. This file merges
+**Status:** decided. The owner answered O1–O7 on 2026-12-11 and O8 on
+2026-12-12; nothing owner-only is open. This file merges
 the open questions from the six design documents, two research notes, the
 consolidated audit (`docs/audit-2026-12.md`), the ease-of-use audit, the
 December wave reports and `docs/research/portable-os-gap-analysis.md`. `SPEC.md` describes the
@@ -40,9 +40,10 @@ result. The design documents hold the exact mechanisms.
 
 ---
 
-## The owner's answers (2026-12-11)
+## The owner's answers (2026-12-11; O8 2026-12-12)
 
-The owner answered O1–O7 in a questionnaire on 2026-12-11. The answers are
+The owner answered O1–O7 in a questionnaire on 2026-12-11, and O8 on
+2026-12-12. The answers are
 carried through `SPEC.md` and the design documents. Agents never push or
 publish anything: the owner makes repositories public and pushes.
 
@@ -51,20 +52,20 @@ publish anything: the owner makes repositories public and pushes.
 | **O1** | Publish a Flint update source (apt repository)? | **Yes, on GitHub, public** ("this repo will be public soon"). The owner makes the Flint repository public. The update source is a second public repository under the same account, `flint-apt`, served by GitHub Pages; it holds only signed `flint-*` packages. A separate repository keeps the package history (a few MB per publish, restartable) out of the source history. Nothing personal is in either. | AR §3, §8; SPEC "Publishing"; P4; W4.3 |
 | **O2** | Where is the repository signing key kept? | **On the owner's Windows PC** (in GnuPG inside WSL), passphrase in **Proton Pass**. **No USB stick and no paper copy.** If the owner's Proton Pass plan holds file attachments, the passphrase-protected key file and its revocation certificate go there too; otherwise the PC holds the only copy, and losing it means a new key and a one-time fix on every stick (AR §5, "Lost key"). | AR §1; UP §9 |
 | **O3** | Where is the release-signing key for images kept? | **The same way as O2:** on the owner's PC (WSL home folder), passphrase in Proton Pass, the key file optionally as a Proton Pass attachment; no USB or paper copy. It stays a separate key from O2. | UC §3 |
-| **O4** | Where do finished images live? | **On GitHub, as release downloads** ("this should be a github repo. is it not?"). GitHub takes at most 2 GiB per release file and an image is about 5 GB compressed (estimate; the encrypted root doesn't compress), so each image is published as **parts of at most 1.9 GiB**. The signed manifest lists every part; `Check Flint image.cmd` checks each part, joins them on the PC and checks the whole file before Raspberry Pi Imager writes it (decision N9). **Not before O8 is settled:** until then images stay on the build PC. | UC §2–§4; N3, N9; SPEC "Making a Flint stick" |
+| **O4** | Where do finished images live? | **On GitHub, as release downloads** ("this should be a github repo. is it not?"). GitHub takes at most 2 GiB per release file and an image is about 5 GB compressed (estimate; the encrypted root doesn't compress), so each image is published as **parts of at most 1.9 GiB**. The signed manifest lists every part; `Check Flint image.cmd` checks each part, joins them on the PC and checks the whole file before Raspberry Pi Imager writes it (decision N9). O8 is answered (2026-12-12): no image contains the makers' apps, so they don't stand in the way. | UC §2–§4; N3, N9; SPEC "Making a Flint stick" |
 | **O5** | Which sticks to buy? | **Ordinary USB flash drives are the target** ("the whole point of this is that it's an os that works from a flash drive"). Buy **one** branded USB 3.2 flash drive of 64–128 GB first (first candidate: Samsung BAR Plus 128 GB), plus one cheap common stick (SanDisk Ultra or Kingston Exodia class) as the slow case Flint must still handle. Buy from the maker's shop or an authorised seller, never a marketplace. Task W5.2 qualifies them (full capacity, sustained and small writes, heat, 50 pulls, flush honoured); then buy the rest of the qualified model: one main stick and one or two spares. 32 GB is the minimum. Portable SSDs work but are not needed. | UC §5; W5.2 |
 | **O6** | Which languages do Flint's own screens get? | **English only** for v1. Texts stay written so they can be translated later. The rest of the desktop and the apps still come in about 95 languages. | L8; SPEC "Languages" |
-| **O7** | Licence and maintainer address? | **GPL-3.0-or-later** for Flint's own code. **Maintainer:** a placeholder, `Flint <maintainer@flint.invalid>` (`.invalid` can never be a real address), until the owner picks one. The owner's own address never goes into any file. A public repository also needs a `LICENSE` file at the top and a `copyright` file in each package (task W1.9). The bundled apps' licences are the open item O8. | AR §8; `packages/README.md` (via W1.9) |
+| **O7** | Licence and maintainer address? | **GPL-3.0-or-later** for Flint's own code. **Maintainer:** a placeholder, `Flint <maintainer@flint.invalid>` (`.invalid` can never be a real address), until the owner picks one. The owner's own address never goes into any file. A public repository also needs a `LICENSE` file at the top and a `copyright` file in each package (task W1.9). No image contains the makers' apps (O8), so their licences aren't Flint's to pass on. | AR §8; `packages/README.md` (via W1.9) |
+| **O8** | A public image would hand out copies of Brave Origin, Signal, Element and Proton's apps (Mail, Pass, VPN): check each maker's terms and ship them, or install them from their makers when the stick is first online? | **Install them from their makers, for every image** ("wouldn't it be more pragmatic to have it auto-download on first setup?", 2026-12-12). No image contains them, not even the owner's own sticks. Their keys, sources, pins, Brave's policy and Flint's fixes are in the image and apply when they arrive. Setup itself has no network (B4), so they come at the first desktop start that is online (with a network cable plugged in, as the first desktop appears); on a metered connection (a phone's hotspot) a notice asks first, with one button, "Install now". Until then their Start-menu entries and taskbar pins say "Connect to the internet to install", and a web page opens in a plain page window (I9). The build still installs them once, to prove they can be installed that day, then removes them. Details: "O8, answered" below. | `packages/flint-apps` (`first-apps`); `hooks/bootstrap/vendor-apps.sh`; SPEC "Apps"; J1, J2, I9, N8 |
 | **Host disks** | What happens to a Windows disk in a USB case? (a question the W1.6 report raised) | **Read-only when Windows was hibernated or fast-started** ("this should be a fully portable os. nothing should be saved on the host pc anyway"). Decisions H5 and H6 check the whole host guard against that sentence. | H5, H6; SPEC "Host PC" |
 
-## Still open for the owner
+## O8, answered (2026-12-12)
 
-| # | Question | Blocks |
-|---|---|---|
-| **O8** | A public image would hand out copies of Brave Origin, Signal, Element and Proton's apps (Mail, Pass, VPN). Do we (a) check each maker's terms and ship them in the image, or (b) publish an image without them that installs them from their makers when the stick is first online? | Publishing any image (O4). Sticks the owner makes and hands to people they know are not blocked. |
+Nothing is open for the owner. O8 was the last question; the owner chose (b)
+for every image. What follows is what was weighed, then how (b) works.
 
-**O8 in full.** Recommendation: **(b)**, for every image, so there is only one
-kind of image to build and test.
+**O8 in full.** Recommended, and chosen: **(b)**, for every image, so there is
+only one kind of image to build and test.
 
 - **(a) Check each maker's terms, ship the apps in the image.**
   - *For the user:* nothing changes. The apps are there from the first
@@ -105,12 +106,54 @@ kind of image to build and test.
 | **Proton Mail desktop** | GPL-3.0 on Proton's [Snap Store listing](https://snapcraft.io/proton-mail). | None found. | Where the matching source code is published; no repository for the desktop app was found. |
 | **Proton Pass desktop** | GPL-3.0 on Proton's [Snap Store listing](https://snapcraft.io/proton-pass); Proton says all Pass apps are open source ([Proton Pass for Linux](https://proton.me/pass/download/linux)). | None found. | Where the desktop app's source is; a packager's comment points to Proton's `WebClients` repository, unconfirmed. |
 
-The private hand-out case is unchanged: a stick the owner writes and gives to
-someone they know installs each maker's own unchanged package from the maker's
-own repository (R12).
+The private hand-out case is the same as every other: a stick the owner writes
+and gives to someone they know installs each maker's own unchanged package from
+the maker's own repository (R12).
 
-You don't need to decide anything else besides O8. Every other question below
-is decided. If you disagree with one, say which, by number.
+**How (b) works** (built 2026-12-12; tested in VMs only once the next
+build-and-test run has happened):
+- **When.** A root job, `flint-first-apps`, runs at every start, every 30
+  minutes, and when NetworkManager reports a working connection, until every
+  app has arrived once; then it never starts again. First setup has no network
+  (B4), so the earliest is the first desktop start that is online; the job
+  never runs while setup is unfinished.
+- **What waits.** A sign-in page not yet answered, a metered connection
+  (unless "Install now" was pressed), an update armed for the next restart
+  (installing would drop it), a backup running, too little room while a new
+  stick is still growing to its full size: the job waits, and goes on when
+  it can.
+- **How.** Each app is downloaded on its own, so one maker's server being
+  down doesn't stop the others (the missing one is tried again quietly every
+  30 minutes). Then they are installed the way updates are: apt's lock,
+  the "dpkg-running" note, so a pulled stick or a power cut is finished by
+  `flint-update-repair` at the next start, then the next round goes on.
+  Nothing is ever removed.
+- **Undo.** Installing the apps makes no undo copy, like installing from the
+  App Store (UP §3.7), so "Undo the last update" never takes them away; a
+  later update's undo copy already holds them. An Undo back to a copy made
+  before they arrived also brings back the job's own notes, and the job
+  installs them again the next time the stick is online.
+- **What the user sees.** A notice "Installing your apps (Brave, Signal,
+  Element, Proton)…" when it starts, "Your apps are ready" when they are.
+  Before that, their Start-menu entries and taskbar pins are stand-ins with
+  the same names: clicked, a small window says "Connect to the internet to
+  install it", or "Still installing…" with how far it got, or (on a phone's
+  hotspot) offers "Install now". An app the user removes later is never put
+  back.
+- **Without Brave.** Help, links in notices, the Wi-Fi sign-in page and the
+  network's own sign-in notice open the default browser; until Brave arrives,
+  Brave's stand-in hands the address to a plain page window (`flint-web`,
+  Qt's web view, already in the image for KDE's own use: no address bar,
+  nothing kept, no downloads, not in the Start menu). Once Brave is there,
+  everything opens in Brave again.
+- **The build** installs the apps from their makers once, to prove they can be
+  installed that day (a release whose first-online job couldn't work doesn't
+  build), then removes them and checks that none is left. The smoke test's VMs
+  get them from the build's own copies (`tools/test/smoke.py --apps cache`), a
+  source only a test image takes.
+
+Every question below is decided. If you disagree with one, say which, by
+number.
 
 ---
 
@@ -1380,6 +1423,8 @@ is decided. If you disagree with one, say which, by number.
   - **Decided:** the Start menu gets **Wi-Fi sign-in page**, which opens
     Debian's plain-HTTP check address in Brave Origin, so the hotel's page
     appears. Help mentions it. (gap analysis 4.6, task W1.4)
+  - **Changed 2026-12-12** (O8): before Brave has arrived, the address opens
+    in Flint's plain page window (`flint-web`) instead, the same way.
 
 ## J. Apps and defaults
 
@@ -1391,6 +1436,8 @@ is decided. If you disagree with one, say which, by number.
     - First-start screens are answered in advance.
     - Regular Brave is blocked so it can't appear as a second browser. (A5 report)
   - **Reverses old SPEC** ("Brave, privacy-tuned via policy").
+  - **Changed 2026-12-12** (O8): Brave, like the other makers' apps, is not in
+    the image; each stick installs it from Brave the first time it is online.
 - **J2. Q:** How do Proton Mail and Proton Pass update?
   - **Decided:** through the normal Update button, as already built:
     - A root timer reads Proton's release list.
@@ -1400,6 +1447,8 @@ is decided. If you disagree with one, say which, by number.
       only those two apps.
     - The packages are not re-served from the Flint repository. (A4 report,
       H-04, AR §8.6)
+  - **Changed 2026-12-12** (O8): the first download is the stick's own too,
+    the first time it is online, through the same checks.
   - **Reverses old SPEC** ("the Update button doesn't cover these two").
 - **J3. Q:** Are app makers' repositories trusted for everything?
   - **Decided:** No. Each maker's repository may supply only that maker's own
@@ -1710,8 +1759,8 @@ is decided. If you disagree with one, say which, by number.
     for the downloaded checker; More info, then Run anyway.
 - **N3. Q:** Are images private or public?
   - **Decided by the owner (O4):** public, as downloads on the GitHub
-    repository's release page, once O8 is settled. Until then they stay on the
-    build PC. Dev images (`flint-DEV-…`) are never published.
+    repository's release page. O8 (answered 2026-12-12) put the makers' apps
+    out of every image. Dev images (`flint-DEV-…`) are never published.
   - **Why it's safe:** the factory key is already treated as public; the
     design assumes anyone may have the image (HO §9). An image holds nothing
     personal.
@@ -1761,6 +1810,9 @@ is decided. If you disagree with one, say which, by number.
     manifest: every package, its version, where it came from and its licence
     field. It is published with the image and is the basis of the source offer
     (O8). (UC, task W4.2)
+  - **Changed 2026-12-12** (O8): it also lists what a stick fetches by itself
+    the first time it is online, from which maker and address, marked as not
+    in the image.
 
 - **N10. Q:** What did building the release tools settle? (W4.2, 2026-12-11)
   - **Decided:**
@@ -1770,7 +1822,9 @@ is decided. If you disagree with one, say which, by number.
     - The bill of materials (`bom.py`) lists every package and Flathub app with
       its version, source and licence, third-party programs first; it assumes
       neither answer to O8, and the export reminds the owner that O8 must be
-      settled before anything goes public.
+      settled before anything goes public. **Changed 2026-12-12** (O8
+      answered): the export now warns only if the image holds a program not
+      from Debian or Flint.
     - `sign-release.sh` refuses to run as root; without a key it explains what
       to do, and `--new-key` makes one. No key was made (W4.3, the owner's).
     - The Windows checker uses only PowerShell 5.1, `certutil` and `copy /b`;
@@ -1872,7 +1926,7 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 | R9 | Show which apps stopped getting updates | **Adopt** | Abandoned sources fail silently | E10; UP §16.5; W3.2 |
 | R10 | Catch-up tests for a stick left in a drawer across key changes and revocations | **Adopt** | Exactly the case that strands a user | UP-27; W3.2 |
 | R11 | Replace "boots almost anywhere" with tested models and distinct symptoms | **Adopt** | A list of what was tested is honest; a broad claim isn't | M6, M7; W4.2, W5.1 |
-| R12 | Redistribution rights and a bill of materials | **Adopt the list; the review is now needed** | The owner wants public images (O4). Brave Origin and Proton publish no redistribution permission, so the owner chooses between checking each maker's terms and installing those apps at first online start (O8) | N8, O8; W4.2 |
+| R12 | Redistribution rights and a bill of materials | **Adopt the list; settled by O8** | The owner wants public images (O4). Brave Origin and Proton publish no redistribution permission, so the owner chose to install those apps at first online start (O8, 2026-12-12): no image holds them | N8, O8; W4.2 |
 | R13 | Support end date and the move to Debian 14 | **Adopt** | Verified dates: full support to 9 Aug 2028, LTS to 30 Jun 2030 | A4; daily check (W3.2) |
 | R14 | Tor features in the browser and VPN | **Decided: keep Proton VPN unchanged** | The rule is only that Flint never forces traffic through Tor; Tor offered inside an app (Proton VPN's Tor servers) is fine | I8 |
 | R15 | Trust, tampering and loss instructions off the stick; app recovery codes | **Adopt** | They're needed exactly when the stick isn't usable | K8, N7; W1.4, W4.2 |
@@ -1935,7 +1989,7 @@ What the builders did:
 
 ## Count
 
-- **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 open.
+- **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 on 2026-12-12.
 - **Decided:** 149 entries (L8 and N3 record owner answers), plus the 35
   gap-analysis verdicts in section R, as follows.
 
