@@ -94,9 +94,25 @@ The clocks written above run about 5 minutes ahead; from here on `date` is used.
 - 00:30: dev build queued in `~/flint-final` behind stage 2's release build
   (log `~/flint-final-build.out`).
 
+- `uefi1` never finished: its smoke.py died with the first session during
+  39-failed-starts (until there the check went well: the third start used the
+  previous kernel). Results in `out/test/uefi1.out`. Both leftover VMs stopped.
+- `bios-fix1` (00:31, old image, repo's fixed checks, bios): 11, 13, 23, 36-start-file,
+  37-start-entries, 41, 46, 55, 57, 89, 94 now PASS (so 51's unmounted /boot was
+  the cause for 55 and 57). Still failing there, fixed in `a833954`:
+  - 51: flint-unplugd takes a second per announced removal; the check asked too soon.
+  - 58: `undo-copies tidy` updated the start-up menu only if it had changed the
+    newest copy itself; it now compares with the menu (CODE).
+  - /boot/efi never closed again (CODE): kded's `freespacenotifier` looks at every
+    mounted disk each minute, also with its warning off. Not loaded any more
+    (`/etc/xdg/kded6rc`); measured: closes after 69 s. Check 66 asserts it.
+- plymouthd crashes now and then at start (known, Debian's, about 1 in 6 in VMs,
+  harmless: info.md); it makes `is-system-running` say "degraded" and can fail check 20.
+
 ## Not started on purpose (nobody's yet)
 `docs/decisions.md`, "For the integration task to check", items 4, 5, 6, 8.
 
 ## Next
-Let `uefi1` finish (it was at 39-failed-starts at 00:30); start the new image in
-`uefi`, rerun the failed checks first, then all.
+The dev build running since 00:38 has everything up to `52eb5ec`, NOT `a833954`
+(expect 58 and 66 to fail on it). Run all of `uefi` on it, fix, rebuild, then all
+three modes.
