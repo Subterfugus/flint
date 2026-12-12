@@ -6,6 +6,8 @@ Created in [T3 Code](https://t3.codes).
 
 A whole computer on an encrypted USB stick. See [SPEC.md](SPEC.md) for the design.
 
+Licence: Flint's own code is GPL-3.0-or-later (see [LICENSE](LICENSE)); the programs in an image keep their own licences.
+
 ## Is my download genuine?
 
 Every release comes with a checker: "Check Flint image" for Windows,
@@ -74,8 +76,7 @@ Options go after `sudo`, for example `sudo SKIP_COMPRESS=1 ./build.sh`:
 
 ### Dev builds
 
-Until milestone 4's setup wizard exists, every build is a **dev build** by
-default (`FLINT_DEV=1`). It has a test user `flint` with the password `flint`
+Every build is a **dev build** by default (`FLINT_DEV=1`). It has a test user `flint` with the password `flint`
 and admin rights, which logs in by itself. Anyone holding such a stick gets
 everything on it, so **never use a dev image as your real, everyday stick.**
 Its file name says `DEV`, and `/etc/flint/build-info` inside it says
@@ -83,8 +84,11 @@ Its file name says `DEV`, and `/etc/flint/build-info` inside it says
 
 `sudo FLINT_DEV=0 ./build.sh` builds without the dev-only pieces (listed
 near the top of `build.sh`) and fails if anything dev-like, such as a user
-account or a user-owned system file, is still in the system. Until milestone
-4, such an image has no user account at all, so nobody can log in to it yet.
+account or a user-owned system file, is still in the system. Such an image has
+no user account: it starts with first setup, which asks for a password, encrypts
+the stick and makes the account. It also fails while an app maker's signing key
+in it expires within 120 days (`ALLOW_EXPIRING_KEYS=1` is for tests only; such an
+image can't be released).
 
 ### If a build was stopped
 
@@ -180,5 +184,5 @@ Add `--headless` to run without a window and use `tools/vm-ctl.py` to take
 screenshots or stop it.
 
 > **Dev build:** it logs straight into a test account `flint`
-> (password `flint`). The setup wizard replaces this in milestone 4
+> (password `flint`). First setup comes only with `FLINT_DEV=0`
 > (see "Dev builds" above).
