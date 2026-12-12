@@ -14,7 +14,7 @@ Section: admin
 Priority: important
 Protected: yes
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: bash, systemd, udev, util-linux, mount, coreutils, dpkg, debconf, dracut, grub-common, grub2-common, grub-efi-amd64-bin, grub-efi-amd64-signed, grub-pc-bin, shim-signed, shim-helpers-amd64-signed, sbsigntool, dosfstools, kwin-x11, xserver-xorg, polkitd | policykit-1, init-system-helpers
+Depends: bash, systemd, udev, util-linux, mount, coreutils, dpkg, debconf, dracut, grub-common, grub2-common, grub-efi-amd64-bin, grub-efi-amd64-signed, grub-pc-bin, shim-signed, shim-helpers-amd64-signed, sbsigntool, dosfstools, kwin-x11, xserver-xorg, python3, polkitd | policykit-1, init-system-helpers
 Description: Flint's start-up files, updated so that the stick always starts
  Debian's own tools overwrite the start-up files in place. On a USB stick that
  can be pulled out at any moment, that can leave a half-written file and a

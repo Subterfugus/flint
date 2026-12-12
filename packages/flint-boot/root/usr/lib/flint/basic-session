@@ -4,6 +4,7 @@
 #
 #   basic-session needs-x11   exit status 0 if only an X11 desktop can work
 #   basic-session sddm        tell the sign-in screen (before it starts)
+#   basic-session console     free the first console for it (right before it starts)
 #
 # Flint's desktop is Plasma on Wayland, and that needs a graphics driver
 # (/dev/dri/card*). With basic graphics ("nomodeset") there is none: Debian's
@@ -47,8 +48,17 @@ CONF
         rm -f "$out"
     fi
     ;;
+console)
+    # Without a graphics driver, the start-up picture (Plymouth) ends but leaves
+    # the first console in graphics mode. The kernel then silently refuses to
+    # switch to another console, and the X server waits for that switch for ever:
+    # a black screen. (KDSETMODE, KD_TEXT)
+    needs_x11 || exit 0
+    exec python3 -c 'import fcntl, os
+fcntl.ioctl(os.open("/dev/tty1", os.O_RDWR | os.O_NOCTTY), 0x4B3A, 0)'
+    ;;
 *)
-    sed -n '5,6p' "$0" | sed 's/^# *//' >&2
+    sed -n '5,7p' "$0" | sed 's/^# *//' >&2
     exit 2
     ;;
 esac

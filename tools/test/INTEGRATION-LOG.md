@@ -138,14 +138,30 @@ Runs: `uefi2` (uefi, all but 28 and 29, which passed in `uefi1`) and `bios2`
   decisions K7 and research 1.4/1.5 need this.
 - Seen there: on `bios` VMs basic graphics is 640x480, because GRUB finds no EDID
   in QEMU. Check on a real BIOS PC (hardware tests).
-- 52 in uefi: QEMU took over 10 s to let go of the stick while a build wrote to the
-  disk; 53 and 99 then failed for that reason. `QMP_TIMEOUT` is now 60 s.
-  52 in bios failed because 39 had left that VM in basic graphics.
-
 ## Not started on purpose (nobody's yet)
 `docs/decisions.md`, "For the integration task to check", items 4, 5, 6, 8.
 
+## 8. First whole smoke test: uefi-sb and bios (01:26 to 02:14, image 01:19)
+
+Everything that can run passed, 38-secure-boot-variants, 28 and 29 included, but:
+
+- 36-bootloader, 66: kded6 reads `kded5rc`, not `kded6rc`. Fixed `ff290ad`.
+- **39-failed-starts CODE:** basic graphics stayed black in every mode. Without a
+  graphics driver Plymouth ends but leaves tty1 in KD_GRAPHICS; the kernel then
+  ignores console switches and Xorg hangs in VT_WAITACTIVE. (Missed by hand in
+  section 7 because SDDM was started a second time there.) `basic-session console`
+  now runs right before SDDM. Tried with a real start in uefi: desktop appears.
+- 52 CHECK, three faults, none in flint-unplugd: (1) `QMP.close()` in vm-ctl.py left
+  the connection open after an error, and the next command waited in vain ("QEMU
+  did not answer"; NOT a busy disk as first thought); (2) unplug() returned before
+  QEMU had let go of the stick (now waits for DEVICE_DELETED, closes the image);
+  (3) a bios VM can sleep only once per start (QEMU), so it's restarted between.
+  The swapped stick now really goes into the same port with the same serial
+  number: flint-unplugd still catches it (0.7 s in uefi, 10.7 s in bios).
+  53 and 99 in uefi-sb had failed only because 52 left the stick out.
+  52 passes in uefi and bios, 53 in uefi, with the fixed checks.
+
 ## Next
-Third image building since 01:19 (from `4b4a2e8`, log `~/flint-final-build.out`).
-Then the whole smoke test in all three modes with the test disks (two modes at
-a time at most), and fix what is left.
+Fourth image building (log `~/flint-final-build.out`). Then the whole smoke test
+in all three modes with the test disks, at most two modes at a time
+(`--out out/test/final-MODE`).
