@@ -113,3 +113,15 @@ tzdata
 python3-gi
 gir1.2-glib-2.0
 libnotify-bin
+
+# flint-backup (packages/flint-backup): makes a spare stick (rsync for /boot,
+# dosfstools, gdisk and e2fsprogs to prepare it) and switches it off when it's
+# done (udisks2); sysctl (procps) while repairing another stick; xdg-open to
+# show files. The rest is in 20-boot.list and above.
+rsync
+gdisk
+dosfstools
+e2fsprogs
+udisks2
+procps
+xdg-utils
