@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 3, smoke runs 8, other VM starts 1 (3 boots).
+Counts: builds 3, smoke runs 10, other VM starts 2.
 
 ## Steps
 
@@ -206,9 +206,28 @@ Question: does a backup as the window makes it work with the security fixes
 (48), and does 12 still pass? Disks: `out/test-disks/spare.img` (40 GB,
 sparse):usb, `host-ext4.img`:nvme. Stop: run ends. Budget: 30 min.
 
+Result (08:07 to 08:15): **12 PASS** (5 min). **48 FAIL**: its first real
+backup stopped at once with "in-use: In use by another program" (the
+service's exclusive open of the stick failed), right after the check's
+refusal tests (made-up token, wrong password, no password).
+Rerun of 48 alone (run 9, 08:15 to 08:19): **48 PASS** (first backup, then an
+update of 772 MB plan "update"; everything on the spare right).
+Forcing a cause (08:20, one VM): writing to the USB disk and closing it, then
+trying the exclusive open every 5 ms for 3 s, never failed (5 writes, 2 reads).
+So it was not udev rereading the partitions after a write. Cause not found;
+it is in "Open". No code changed for it.
+
+### 15. Run 10: the final full run, uefi-sb (build 3), stage 1
+Question: is everything that was green before still green, and do the
+security agent's checks pass (23, 26, 27, 35, 36-bootloader,
+36-start-file-check, 36-locks, 47-hostile-stick, 55, 57,
+83-help-and-explainer)? Disks as in stage 1: host-ext4:nvme, host-ntfs:sata,
+host-lvm:nvme, host-md-a:sata, host-md-b:sata, usb-stick:usb.
+Stop: run ends; a check that fails is read at once. Budget: 75 min.
+
 ## Now / Next
-Now: run 8 (section 14): 48 and 12 in uefi-sb, build 3.
-Next: on build 3: the final uefi-sb full run (stage 1, test disks), the six by-hand looks.
+Now: run 10 (section 15): the full uefi-sb run on build 3.
+Next: the six by-hand looks on build 3 (section 9, item 3).
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
@@ -219,3 +238,8 @@ Next: on build 3: the final uefi-sb full run (stage 1, test disks), the six by-h
   print the journal of a failed unit. In the earlier rounds (8ac0c4d) 49 checked
   failed units too and passed in both modes, so this is probably new since,
   or newly visible: since the security fixes that start asks for the password.
+- 48 once said "In use by another program" for the empty spare, at its first
+  backup after the refusal tests (run 8, after 12 in the same VM); alone it
+  passed (run 9). Not caused by udev rereading partitions (forced, section 14).
+  If a user ever sees it, trying again works; worth a look by whoever next
+  touches `flint_sticks.refused()`.
