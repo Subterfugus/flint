@@ -15,5 +15,32 @@ origin/m2-integration`). Screenshots: `C:\Users\Owner\flint\out\screenshots\inte
 ### 1. Start (2026-12-12 00:25)
 Branch head at start: `751d4e3`. Stage 1 log says first dev build running.
 
+### 2. A: release tooling (00:30-00:50)
+- WSL clone `~/flint-final2` made.
+- `tools/release/test-tools.sh`: all 43 cases ok first time (20 s), Windows
+  checker included (it runs `Check Flint image.cmd` through cmd.exe in
+  `%TEMP%` in a folder named `My Flint & co (1) 100% it's`, also in
+  PowerShell's constrained language mode, also by "double click").
+- `--big` failed: its work folder was in WSL's `/tmp`, a tmpfs of 8.8 GB.
+  Fix `0556525` (with `--big` the work folder is under `$HOME`). Rerun: see 3.
+- By hand on Windows (pretend release made with a throw-away key in
+  `~/flint2-pretend`, copied to `%TEMP%\Flint stage2 test\case ... (1) & co`,
+  run with `cmd.exe /d /c call '.\Check Flint image.cmd'` from PowerShell;
+  note the harness sets `NoDefaultCurrentDirectoryInExePath=1`, so `.\`
+  is needed): good release (joins, asks to delete parts), tampered part,
+  missing part, no `.sig`, changed list, test build: every message right
+  and clear. One wording fix, `8cce0b9`: the last screen now says Imager's
+  "which Raspberry Pi" question doesn't matter (Imager 2.x asks it first).
+- Release guard: stage 1's dev build warns that Proton VPN's key
+  (2027-03-03) and Element's signing subkey (2027-03-15) expire within
+  KEY_MIN_DAYS=120, so `FLINT_DEV=0` dies today (and until the makers
+  publish renewed keys; vendor-keys-refresh found none). No override
+  existed. Added `ALLOW_EXPIRING_KEYS=1` (`f46a6e2`): tests only, marks
+  build-info `FLINT_TEST_ONLY`, `read-image.sh` refuses to release it.
+  DESIGN NOTE for the report: with a 120-day margin the owner cannot build
+  a real release until the makers renew (usually weeks before expiry).
+
 ## Next
-A: run `tools/release/test-tools.sh` in WSL.
+- Check `--big` result (`~/flint-final2-ttbig.out` in WSL).
+- C: `sudo FLINT_DEV=0 ALLOW_EXPIRING_KEYS=1 SKIP_COMPRESS=1 ./build.sh` in
+  `~/flint-final2` (apt cache hard-linked from `~/flint-final/out/cache`).
