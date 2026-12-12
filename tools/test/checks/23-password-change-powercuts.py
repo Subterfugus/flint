@@ -116,10 +116,12 @@ P.state_dir = P.run_dir = top
 P.keyslots = f"{top}/keyslots.json"
 P.lock, P.backup_lock, P.hooks = f"{top}/lock", f"{top}/backup.lock", f"{top}/hooks"
 pc.JOURNAL, pc.RECOVERY_FILE = f"{top}/password-change.json", f"{top}/recovery-key"
+pc.RECOVERY_TRIES = f"{top}/recovery-tries"
 with open(P.params, "w", encoding="utf-8") as f:
     f.write(f'FLINT_PBKDF_ARGS="{CHEAP}"\nFLINT_RANDOM_KEY_PBKDF_ARGS="{CHEAP}"\n')
 
-KEEP = ("stick", "keyslots.json", "password-change.json", "recovery-key", "recovery-key.new")
+KEEP = ("stick", "keyslots.json", "password-change.json", "recovery-key", "recovery-key.new",
+        "recovery-tries")
 
 
 def fresh():
@@ -212,6 +214,15 @@ def every_cut(name, prepare, action, after):
         if cut > 60:
             problems.append(f"{name}: never finishes")
             return
+
+
+def refused(work, code, what):
+    try:
+        work()
+        problems.append(f"{what}: accepted")
+    except pc.Refused as e:
+        if e.code != code:
+            problems.append(f"{what}: refused with {e.code}, not {code}")
 
 
 def pending(keyboard=("de", "")):
@@ -333,7 +344,11 @@ try:
         problems.append(f"the recovery key looks wrong: {len(first)} characters")
     if not fl.opens(P.device, ks["recovery"], first) or ks["recovery_confirmed"]:
         problems.append("the recovery key doesn't open its keyslot, or counts as confirmed too early")
-    pc.confirm_recovery_key()
+    for typed, code in ((b"", "WrongRecoveryKey"), (b"zzzz", "WrongRecoveryKey")):
+        refused(lambda t=typed: pc.confirm_recovery_key(t), code, f"confirming the recovery key with {typed!r}")
+    if fl.read_keyslots()["recovery_confirmed"]:
+        problems.append("the recovery key counts as written down though its last group was never typed")
+    pc.confirm_recovery_key(groups[-1].upper() + b" ")
     if not fl.read_keyslots()["recovery_confirmed"]:
         problems.append("confirming the recovery key isn't remembered")
     with_key = save()
@@ -342,7 +357,27 @@ try:
     start(first)
     if not fl.has_flag("recovery-boot") or World.account != OLD:
         problems.append("a start with the recovery key must be noted and leave the account alone")
-    pc.change("someone", b"", NEW, "us", "", recovery_start=True)
+    # ... but only by someone who has that key: an unlocked screen isn't enough.
+    def new_password(proof):
+        pc.change("someone", b"", NEW, "us", "", recovery_start=True, proof=proof)
+    recovery_start = save()
+    refused(lambda: new_password(b""), "WrongRecoveryKey", "a new password after a recovery start, with no proof")
+    refused(lambda: new_password(b"zzzz"), "WrongRecoveryKey", "a wrong last group")
+    refused(lambda: new_password(groups[0]), "WrongRecoveryKey", "the first group instead of the last")
+    refused(lambda: new_password(b"zzzz"), "WholeKeyNeeded", "the third wrong last group")
+    refused(lambda: new_password(groups[-1]), "WholeKeyNeeded", "the right last group after three wrong ones")
+    refused(lambda: new_password(first[:-1] + b"z"), "WrongRecoveryKey", "a whole key that is wrong")
+    if not pc.whole_key_needed(fl.read_keyslots()):
+        problems.append("the window isn't told to ask for the whole recovery key")
+    if working() != {"old"} or pc.read_journal():
+        problems.append("a refused proof changed something")
+    new_password(first.upper().replace(b" ", b"  "))        # (as someone may type it)
+    start(NEW)
+    settled("new password after the whole recovery key", NEW)
+    if pc.wrong_tries():
+        problems.append("the wrong tries are still counted after the right key")
+    load(recovery_start)
+    new_password(groups[-1])
     start(NEW)
     settled("new password after the recovery key", NEW)
     if not fl.opens(P.device, fl.read_keyslots()["recovery"], first):
@@ -351,7 +386,7 @@ try:
     load(with_key)
     pc.change("someone", OLD, WRONG, "us", "")
     start(first)
-    pc.change("someone", b"", NEW, "us", "", recovery_start=True)
+    new_password(groups[-1])
     start(NEW)
     settled("recovery key during a waiting change", NEW)
 

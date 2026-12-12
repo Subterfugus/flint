@@ -16,7 +16,9 @@ States in the journal:
 Used by unlock-sync (at start-up) and unlock-helper (for the Password app).
 """
 import contextlib
+import hmac
 import os
+import re
 import secrets
 import subprocess
 
@@ -26,6 +28,8 @@ from flint_luks import LuksError, log
 
 JOURNAL = "/var/lib/flint/password-change.json"
 RECOVERY_FILE = "/var/lib/flint/recovery-key"
+RECOVERY_TRIES = "/var/lib/flint/recovery-tries"    # how often its last group was typed wrong
+TRIES = 3
 BOOT_KEYBOARD = "/usr/lib/flint/boot-keyboard"
 BOOT_ONCE = "/usr/lib/flint/boot-once"
 
@@ -95,9 +99,11 @@ def disarm():
 
 # --- The change itself (Password app) ---------------------------------------------------
 
-def change(user, current, new, layout, variant, recovery_start=False, progress=lambda stage: None):
+def change(user, current, new, layout, variant, recovery_start=False, progress=lambda stage: None, proof=b""):
     """Prepare a password change. Afterwards both passwords open the stick.
 
+    Without the current password only after a start with the recovery key, and
+    then `proof` must show that whoever asks has that key: see prove_recovery_key().
     The caller holds the LUKS lock. Raises Refused (nothing changed) or
     LuksError (undone again, or finished undoing at the next start)."""
     dev = fl.device()
@@ -110,8 +116,8 @@ def change(user, current, new, layout, variant, recovery_start=False, progress=l
     if recovery_start and not current:
         # Started with the recovery key. The typed one leaves the keyring after
         # a moment, so the copy Flint keeps is what opens the header.
-        key, key_slot = recovery_key(ks), ks["recovery"]
-        if key is None or not fl.opens(dev, key_slot, key):
+        key, key_slot = prove_recovery_key(dev, ks, proof), ks["recovery"]
+        if not fl.opens(dev, key_slot, key):
             raise Refused("WrongPassword", "The recovery key can't be used for this.")
         if unfinished:
             # Neither the old nor the waiting new password was remembered:
@@ -287,6 +293,7 @@ def settle(user, typed):
         return
     if opened == ks["recovery"]:
         log("unlock-sync: started with the recovery key; the password stays as it is")
+        fl.remove_file(RECOVERY_TRIES)      # (all of it was typed, so it's there)
         fl.set_flag("recovery-boot")
     elif j is None:
         if not fl.account_has_password(user, typed):
@@ -357,6 +364,55 @@ def recovery_key(ks):
         return None
 
 
+def wrong_tries():
+    """How often the last group was typed wrong, over all starts."""
+    try:
+        with open(RECOVERY_TRIES, encoding="ascii") as f:
+            return int(f.read())
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return TRIES
+
+
+def whole_key_needed(ks):
+    """Isn't the last group enough to show that someone has the recovery key?"""
+    return ks is not None and ks["recovery"] is not None and (wrong_tries() >= TRIES or recovery_key(ks) is None)
+
+
+def prove_recovery_key(dev, ks, typed):
+    """Does whoever asks have the recovery key in front of them? Returns the key.
+
+    An unlocked screen must not be enough to set a new password, or to say that
+    the key was written down. Its last group is enough (4 letters, compared with
+    the copy Flint keeps), but only for three wrong tries, counted before each
+    look and across restarts. Then it takes the whole key, and its own keyslot
+    says whether it's right."""
+    if ks["recovery"] is None:
+        raise Refused("NoRecoveryKey", "There is no recovery key.")
+    letters = re.sub(rb"[\s-]", b"", typed).lower()
+    if len(letters) > 4:
+        key = b" ".join(letters[i:i + 4] for i in range(0, len(letters), 4))
+        if len(letters) != 24 or not fl.opens(dev, ks["recovery"], key):
+            raise Refused("WrongRecoveryKey", "That isn't your recovery key. It has 24 letters, in 6 groups of 4.")
+        fl.remove_file(RECOVERY_TRIES)
+        return key
+    if not letters:
+        raise Refused("WrongRecoveryKey", "Type the last group of your recovery key.")
+    saved, tries = recovery_key(ks), wrong_tries()
+    if saved is None or tries >= TRIES:
+        raise Refused("WholeKeyNeeded", "Please type your whole recovery key, all 6 groups.")
+    fl.write_file(RECOVERY_TRIES, f"{tries + 1}\n", 0o600)
+    if not hmac.compare_digest(saved.split(b" ")[-1], letters):
+        if tries + 1 >= TRIES:
+            raise Refused("WholeKeyNeeded", "That isn't the last group of your recovery key. To be sure that it's you, "
+                          "Flint now needs the whole key, all 6 groups.")
+        raise Refused("WrongRecoveryKey", "That isn't the last group of your recovery key. Look at the paper you "
+                      "wrote it on: it's the last 4 letters.")
+    fl.remove_file(RECOVERY_TRIES)
+    return saved
+
+
 def checked_keyslots(dev):
     """keyslots.json and the header, if they agree; else Refused."""
     ks = fl.read_keyslots()
@@ -405,17 +461,19 @@ def create_recovery_key(current):
         ks["discard"].append(older)
     fl.write_keyslots(ks)
     fl.rename_file(RECOVERY_FILE + ".new", RECOVERY_FILE)
+    fl.remove_file(RECOVERY_TRIES)
     empty_discard(dev, ks, current)
     refresh_hints()
     fl.run_hooks("recovery-key")
     return key
 
 
-def confirm_recovery_key():
+def confirm_recovery_key(typed):
     """The user typed the last group: they have the key on paper."""
     ks = fl.read_keyslots()
     if ks is None or ks["recovery"] is None:
         raise Refused("NoRecoveryKey", "There is no recovery key.")
+    prove_recovery_key(fl.device(), ks, typed)
     ks["recovery_confirmed"] = True
     fl.write_keyslots(ks)
 
@@ -430,6 +488,7 @@ def remove_recovery_key(current):
     ks["recovery"], ks["recovery_confirmed"] = None, True
     fl.write_keyslots(ks)
     fl.remove_file(RECOVERY_FILE)
+    fl.remove_file(RECOVERY_TRIES)
     empty_discard(dev, ks, current)
     refresh_hints()
     fl.run_hooks("recovery-key")

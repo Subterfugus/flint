@@ -542,10 +542,13 @@ A D-Bus system service `org.flint.Unlock1` (`/usr/lib/flint/unlock-helper`, root
 | Method | Does |
 |---|---|
 | `Status() → a{sv}` | pending change?, recovery key exists?, startup keyboard, recovery boot?, generation |
-| `ChangePassword(ay current, ay new, s layout, s variant) → s` | §9.3. `current` may be empty only when `/run/flint/recovery-boot` exists |
+| `ChangePassword(ay current, ay new, s layout, s variant, b suggested, ay recovery) → s` | §9.3. `current` may be empty only when `/run/flint/recovery-boot` exists, and then `recovery` must prove that the person has the recovery key (below) |
 | `KeepOldPassword(ay old)` | cancels a pending change (§9.5) |
 | `CreateRecoveryKey(ay current) → s` | §10.2 |
+| `ConfirmRecoveryKey(ay last)` | §10.3; the same proof |
 | `RemoveRecoveryKey(ay current)` | §10.5 |
+
+**Proof of the recovery key** (security review, findings 4 and 8). After a start with the recovery key, an unlocked screen alone must not be enough to set a new password, nor a call without anything typed to mark a key as written down. The person types the key's **last group** (4 letters), not the whole key again. The helper compares it in constant time with the copy in `/var/lib/flint/recovery-key`. Wrong tries are counted in `/var/lib/flint/recovery-tries` before each look, and the count survives restarts. After three, the helper asks for the whole key and tries it on its own keyslot. The right key, a new key, or a start with the key sets the count back.
 
 Every keyslot operation in Flint (handover, this helper, Back up Flint, header backup) takes the same lock, `flock /run/lock/flint-luks.lock`.
 
@@ -556,7 +559,7 @@ Every keyslot operation in Flint (handover, this helper, Back up Flint, header b
 | Step | Action | Journal state after |
 |---|---|---|
 | 0 | Take the lock. Refuse if the handover isn't finished, a change is already pending, or a backup is running | — |
-| 1 | Check `current` against slot P (`--test-passphrase --key-slot P`), or accept a recovery boot | — |
+| 1 | Check `current` against slot P (`--test-passphrase --key-slot P`), or after a recovery boot the proof of §9.2 | — |
 | 2 | Check `new` with §5 and §7 for the chosen layout, and that it differs from `current` | — |
 | 3 | Write the journal `{state: "adding", old: P, new: N, layout, variant}` | adding |
 | 4 | `cryptsetup luksAddKey $FLINT_PBKDF_ARGS --key-slot P --new-key-slot N --key-file /proc/self/fd/3 --new-keyfile /proc/self/fd/4 <dev>` | adding |
@@ -664,7 +667,7 @@ A full screen with the key in large monospace, and:
 > To check you have it, type the **last group** here: [____]
 > [Print] [Done]
 
-"Done" is enabled only after the last group is typed correctly. Only then does `keyslots.json` record `recovery_confirmed`; until then the Password app shows the key as not yet written down. "Print" uses the normal print dialog; nothing is saved to a file by Flint.
+"Done" is enabled only after the last group is typed correctly. Only then does `keyslots.json` record `recovery_confirmed` (the helper checks the group too, §9.2); until then the Password app shows the key as not yet written down. "Print" uses the normal print dialog; nothing is saved to a file by Flint.
 
 ### 10.4 Using it
 
@@ -673,7 +676,7 @@ At the startup prompt, the user types it exactly as written, small letters with 
 > **You used your recovery key.** Choose a new password now, so you don't need the key next time.
 > [Choose a new password]
 
-That runs the §9 change without asking for the old password. The recovery key stays valid. The app offers "Make a new recovery key" afterwards, but doesn't push it.
+That runs the §9 change without asking for the old password. Instead it asks for the last group of the recovery key (§9.2). The recovery key stays valid. The app offers "Make a new recovery key" afterwards, but doesn't push it.
 
 ### 10.5 Removing it
 

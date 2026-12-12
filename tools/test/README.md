@@ -83,7 +83,7 @@ Each check is one small file in `checks/`, run in name order:
 | `20-failed-units.sh` | no system or user services failed |
 | `21-startup-keyboard.sh` | the start-up keyboard, the hints and "restart after a failed check start" are in the initramfs; Debian's `console-setup` is not; the menu names the keyboard |
 | `22-password-rules.py` | which keyboards can be the start-up keyboard, which characters and passwords are refused, "Suggest one" is strong |
-| `23-password-change-powercuts.py` | on a scratch disk: a power cut before every single step of changing the password, finishing, going back, and making, replacing or removing a recovery key; a password always works and the next start settles everything (a few minutes) |
+| `23-password-change-powercuts.py` | on a scratch disk: a power cut before every single step of changing the password, finishing, going back, and making, replacing or removing a recovery key; a password always works and the next start settles everything; after a recovery start, a new password needs the key's last group, and the whole key after three wrong tries (a few minutes) |
 | `24-unlock-sync.sh` | `unlock-sync` ran before sign-in, the wallet key exists and KDE Wallet opened with it, nothing in Flint removes the typed password from the keyring |
 | `25-password-other-ways.sh` | KDE's Users page, AccountsService and polkit don't change the password; Password is in Settings; the screen locks after 5 minutes and on waking |
 | `26-password-app.sh` | the Password app opens; its helper answers the person at the PC and refuses others and test images |

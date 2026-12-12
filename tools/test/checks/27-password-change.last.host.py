@@ -61,7 +61,7 @@ def expect(what, yes=(), no=(), account=None, pending=False, layout=None):
 
 
 def change(current, new, layout):
-    answer, error = helper("ChangePassword", "ayayssb", current, new, layout, "", False)
+    answer, error = helper("ChangePassword", "ayayssbay", current, new, layout, "", False, "")
     if error or answer != "restart-needed":
         note(f"ChangePassword: {answer} {error}")
 
@@ -84,7 +84,7 @@ try:
                        ((FIRST, "Elchgrüße 77 Schnee", "us", "", False), "BadPassword"),
                        ((FIRST, SECOND, "ru", "", False), "BadPassword"),
                        ((FIRST, FIRST, "us", "", False), "SamePassword")):
-        _, error = helper("ChangePassword", "ayayssb", *args)
+        _, error = helper("ChangePassword", "ayayssbay", *args, "")
         if not error.startswith(code):
             note(f"ChangePassword {args[1]!r} on {args[2]}: {error or 'accepted'}, not {code}")
     expect("after the refusals", yes=[FIRST], no=[SECOND], account=FIRST)
@@ -123,7 +123,12 @@ try:
     key, error = helper("CreateRecoveryKey", "ay", SECOND)
     if error:
         raise VMError(f"CreateRecoveryKey: {error}")
-    helper("ConfirmRecoveryKey")
+    _, error = helper("ConfirmRecoveryKey", "ay", "zzzz")
+    if not error.startswith("WrongRecoveryKey"):
+        note(f"a wrong last group confirms the recovery key: {error or 'accepted'}")
+    _, error = helper("ConfirmRecoveryKey", "ay", key.split(" ")[-1])
+    if error:
+        note(f"ConfirmRecoveryKey: {error}")
     change(SECOND, THIRD, "de")
     # Two wrong tries before, to see the hints (look at the screenshots).
     if not vm.prompt_start("recovery-key", [vm.us_keys("nope nope"), vm.us_keys("nope again"),
@@ -133,7 +138,12 @@ try:
     status = expect("after the recovery key", yes=[key], account=THIRD, pending=True)
     if not status.get("recovery_start"):
         note("a start with the recovery key isn't noticed")
-    answer, error = helper("ChangePassword", "ayayssb", "", FIRST, "us", "", False)
+    # An unlocked screen isn't enough: it takes the last group of the key.
+    for proof in ("", "zzzz"):
+        _, error = helper("ChangePassword", "ayayssbay", "", FIRST, "us", "", False, proof)
+        if not error.startswith("WrongRecoveryKey"):
+            note(f"a new password after a recovery start, with '{proof}' as the last group: {error or 'accepted'}")
+    _, error = helper("ChangePassword", "ayayssbay", "", FIRST, "us", "", False, key.split(" ")[-1])
     if error:
         note(f"a new password after the recovery key: {error}")
     if not vm.prompt_start("after-recovery", [vm.us_keys(FIRST)]):

@@ -15,20 +15,24 @@
 #                             change was waiting
 #        recovery_key b, recovery_confirmed b    there is one; it was written down
 #        recovery_start b     this start used the recovery key
+#        whole_key b          its last group isn't enough (three wrong tries)
 #        mismatch b           something about the keyslots is unexpected
 #        generation i, busy b
-#    ChangePassword(ay current, ay new, s layout, s variant, b suggested) -> s
-#        "restart-needed". `current` may be empty only after a recovery start.
+#    ChangePassword(ay current, ay new, s layout, s variant, b suggested,
+#                   ay recovery) -> s
+#        "restart-needed". `current` may be empty only after a recovery start, and
+#        then `recovery` is the last group of the recovery key (or all of it)
 #    UseNewPassword()         ask for the new password at the next start
 #    KeepOldPassword(ay old)  cancel a waiting change
 #    CreateRecoveryKey(ay current) -> s      the key, to show once
-#    ConfirmRecoveryKey()     the user typed its last group
+#    ConfirmRecoveryKey(ay last)     the last group, as the user typed it
 #    RemoveRecoveryKey(ay current)
 #    signal Progress(s stage) "checking", "adding", "keyboard", "finishing"
 #
 #  Errors: org.flint.Unlock1.Error.X, with a message that can be shown:
 #    NotAllowed, NotReady, Busy, WrongPassword, SamePassword, BadPassword,
-#    AlreadyPending, NotPending, NoRecoveryKey, Unexpected, Failed
+#    AlreadyPending, NotPending, NoRecoveryKey, WrongRecoveryKey,
+#    WholeKeyNeeded, Unexpected, Failed
 #
 #  Passwords arrive as bytes, go to cryptsetup through pipes, and never appear
 #  in a command line, a log or an error.
@@ -168,15 +172,16 @@ class Helper(dbus.service.Object):
             "recovery_key": ks is not None and ks["recovery"] is not None,
             "recovery_confirmed": ks is not None and bool(ks["recovery_confirmed"]),
             "recovery_start": fl.has_flag("recovery-boot"),
+            "whole_key": pc.whole_key_needed(ks),
             "mismatch": fl.has_flag("keyslots-mismatch"),
             "generation": dbus.Int32(ks["generation"] if ks else 0),
             "busy": self.working,
         }, signature="sv")
 
-    @dbus.service.method(NAME, in_signature="ayayssb", out_signature="s",
+    @dbus.service.method(NAME, in_signature="ayayssbay", out_signature="s",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
-    def ChangePassword(self, current, new, layout, variant, suggested, sender, reply, error):
-        current, new = bytes(current), bytes(new)
+    def ChangePassword(self, current, new, layout, variant, suggested, proof, sender, reply, error):
+        current, new, proof = bytes(current), bytes(new), bytes(proof)
         layout, variant, suggested = str(layout), str(variant), bool(suggested)
 
         def work():
@@ -195,7 +200,7 @@ class Helper(dbus.service.Object):
             if not current and not recovery:
                 raise Problem("WrongPassword", "That isn't your current password.")
             pc.change(user, current, new, layout, variant, recovery,
-                      lambda stage: GLib.idle_add(self.progress, stage))
+                      lambda stage: GLib.idle_add(self.progress, stage), proof=proof)
             fl.clear_flag("recovery-boot")
             fl.clear_flag("change-unused")
             return "restart-needed"
@@ -238,10 +243,11 @@ class Helper(dbus.service.Object):
             return pc.create_recovery_key(current)
         self.in_background(sender, reply, error, work)
 
-    @dbus.service.method(NAME, in_signature="", out_signature="",
+    @dbus.service.method(NAME, in_signature="ay", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
-    def ConfirmRecoveryKey(self, sender, reply, error):
-        self.in_background(sender, reply, error, pc.confirm_recovery_key)
+    def ConfirmRecoveryKey(self, last, sender, reply, error):
+        last = bytes(last)
+        self.in_background(sender, reply, error, lambda: pc.confirm_recovery_key(last))
 
     @dbus.service.method(NAME, in_signature="ay", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
