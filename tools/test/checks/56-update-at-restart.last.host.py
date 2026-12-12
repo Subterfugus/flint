@@ -21,6 +21,8 @@ MODE = os.environ["FLINT_MODE"]
 RESULTS = os.environ["FLINT_RESULTS"]
 with open(os.path.join(FLINT_DIR, "tools", "test", "lib", "test-update.sh"), encoding="utf-8") as fh:
     LIB = fh.read()
+with open(os.path.join(FLINT_DIR, "tools", "test", "lib", "failed-units.sh"), encoding="utf-8") as fh:
+    LIB += fh.read()
 
 spec = importlib.util.spec_from_file_location("vmctl", os.path.join(FLINT_DIR, "tools", "vm-ctl.py"))
 vmctl = importlib.util.module_from_spec(spec)
@@ -92,7 +94,7 @@ echo "cache=$(ls /var/cache/apt/archives/*.deb 2>/dev/null | wc -l)"
 # The update's own messages carry this start's kernel boot ID only if no
 # second full start came after it.
 echo "same_boot=$(journalctl -q -b -u packagekit-offline-update.service -o cat | grep -c .)"
-echo "failed=$(systemctl --failed --plain --no-legend | awk '{print $1}' | tr '\\n' ' ')"
+echo "failed=$(failed_units | tr '\\n' ' ')"
 echo "copy=$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)"
 journalctl -q -b -u packagekit-offline-update.service -u flint-update-repair.service -o cat --no-pager | tail -n 25 >&2
 """)
@@ -132,7 +134,7 @@ echo "notice=$(cat /var/lib/flint/updates/notices/U-9.json 2>/dev/null | tr -d '
 echo "left=$(ls -d /var/lib/flint/updates/undone /.snapshots/updates/undo-started /.snapshots/updates/{got['copy']} 2>/dev/null | wc -l)"
 echo "kept=$(ls -d /.snapshots/updates/undone-* 2>/dev/null | wc -l)"
 echo "archives=$(stat -c %i /var/cache/apt/archives)"
-echo "failed=$(systemctl --failed --plain --no-legend | awk '{{print $1}}' | tr '\\n' ' ')"
+echo "failed=$(failed_units | tr '\\n' ' ')"
 for k in /boot/vmlinuz-*; do dpkg-query -S "$k" > /dev/null || echo "orphan=$k"; done
 journalctl -q -b -u flint-after-undo.service -o cat --no-pager | tail -n 25 >&2
 for u in $(systemctl --failed --plain --no-legend | awk '{{print $1}}'); do

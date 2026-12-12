@@ -51,6 +51,10 @@ def guest(script, timeout=60, ok=True):
     return out.decode("utf-8", "replace").strip()
 
 
+with open(os.path.join(FLINT_DIR, "tools", "test", "lib", "failed-units.sh"), encoding="utf-8") as _f:
+    FAILED_UNITS = _f.read()    # the shell function failed_units, to go before a script
+
+
 def python(code, timeout=120, ok=True):
     """Run Python in the VM, as a service that may read the typed password."""
     return guest("systemd-run --quiet --wait --pipe --collect -p KeyringMode=shared "

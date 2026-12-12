@@ -1,9 +1,11 @@
 #!/bin/bash
 # Nothing failed while starting up: no failed system services, and no failed
-# services in the logged-in user's own session either.
+# services in the logged-in user's own session either. (But for one known crash of
+# Debian's start-up picture, see lib/failed-units.sh.)
 . "$FLINT_REPO/tools/test/lib/common.sh"
+. "$FLINT_REPO/tools/test/lib/failed-units.sh"
 
-system=$(systemctl --failed --no-legend --plain | awk '{print $1}')
+system=$(failed_units)
 # "-M user@" looks at that user's own services (their session manager).
 user=$(systemctl --user -M "$FLINT_USER@" --failed --no-legend --plain | awk '{print $1}')
 

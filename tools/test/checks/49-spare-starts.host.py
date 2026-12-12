@@ -58,9 +58,9 @@ def started(name):
     """The desktop is up, from one stick, and nothing failed."""
     vm.wait_desktop()
     sv.mine()
-    failed = guest("systemctl --failed --no-legend --plain")
+    failed = guest(vm.FAILED_UNITS + "failed_units")
     if failed:
-        note(f"{name}: {failed.splitlines()[0]}")
+        note(f"{name}: {failed.splitlines()[0]} failed")
         print(guest(WHY_FAILED), flush=True)
     send_client()
     if guest("id -un 1000") != "flint" or not guest(f"cat '{MARK}'"):
