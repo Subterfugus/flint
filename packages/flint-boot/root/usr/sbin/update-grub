@@ -13,6 +13,9 @@
 # "Undo the last update" those are the undone update's. So the new menu can be in
 # place before anything is deleted.
 #
+# The new menu must not read another menu file (check-grub-cfg): Debian's 40_custom
+# and 41_custom, which make it do that, are moved aside by this package.
+#
 # FLINT_STRICT=1 update-grub     exit status 4 if the old menu was kept
 # FLINT_WITHOUT="X Y" update-grub     leaves these kernels out as well
 # FLINT_SWAP_IDS="OURS THEIRS"        the names of the entries end in THEIRS, not in
@@ -77,9 +80,19 @@ s|Advanced options for Flint GNU/Linux|More ways to start Flint|
 s|Flint GNU/Linux|Flint|
 }" "$NEW"
 
-if ! /usr/lib/flint/check-grub-cfg "$NEW"; then
+# GRUB's notes (grubenv) are in the unencrypted /boot, so anyone can write into
+# them: only the values that the menu needs are taken from there, never one that
+# says where GRUB finds its own files.
+sed -i -E 's/^([[:space:]]*)load_env[[:space:]]*$/\1load_env saved_entry next_entry prev_saved_entry flint_tries flint_id_try/' "$NEW"
+
+status=0
+/usr/lib/flint/check-grub-cfg "$NEW" || status=$?
+if [ $status != 0 ]; then
     [ -e "$CFG" ] || { echo "flint-boot: no usable start-up menu could be made" >&2; exit 1; }
-    echo "flint-boot: kept the previous start-up menu; a kernel is not ready yet" >&2
+    case $status in
+        3) echo "flint-boot: kept the previous start-up menu; the new one would read a menu file that isn't Flint's" >&2 ;;
+        *) echo "flint-boot: kept the previous start-up menu; a kernel is not ready yet" >&2 ;;
+    esac
     [ -z "${FLINT_STRICT:-}" ] || exit 4
     exit 0
 fi

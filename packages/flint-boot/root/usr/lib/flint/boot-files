@@ -18,12 +18,18 @@
 #                                right. PART: shim, grub, config or bios (none =
 #                                all). Only what was really written, so that a
 #                                change made by someone else doesn't slip in
-#   boot-files names [WHERE]     every start-up file there is, by name
-#   boot-files compare [WHERE]   compares. Prints "changed NAME", "missing
-#                                NAME" (on the list, not there) and "new NAME"
-#                                (there, not on the list).
-#                                Exit status 1 if something changed, 2 if there
-#                                is no list
+#                                PART theme: the menu's look (only if named)
+#   boot-files names [WHERE]     every file that Flint or an installed package puts
+#                                there, by name
+#   boot-files strangers [WHERE]   the other files: not on the list (or, without
+#                                one, not among "names"), and not a copy of an
+#                                installed package's file either
+#   boot-files compare [WHERE]   compares. Prints "changed NAME", "missing NAME"
+#                                (on the list, not there), "new NAME" (a stranger)
+#                                and "came NAME" (new or changed, but it's an exact
+#                                copy of an installed package's file: all right).
+#                                Exit status 1 if something changed or is new, 2 if
+#                                there is no list
 #
 #   WHERE   --esp DIR    where the stick's EFI partition is mounted; without
 #                        it, the EFI partition is left out
@@ -34,6 +40,9 @@
 #
 # NAMES: boot/... (in /boot), esp/... (on the EFI partition), disk/mbr (GRUB's
 # code in the first sector) and disk/bios-boot (partition 1).
+#
+# Every file in /boot and on the EFI partition counts, whatever its name is,
+# except the few kinds in exceptions() below.
 #
 # Until the first check after setup has made the list, there is nothing to keep
 # up to date: expect, settle, record and busy then do nothing. So nothing
@@ -46,7 +55,7 @@ BOOT=/boot
 ESP=""
 DISK=""
 
-usage() { sed -n '10,38p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '10,48p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -gt 0 ] || usage
 command=$1
 shift
@@ -86,7 +95,7 @@ sums() {
                 continue ;;
             *) continue ;;
         esac
-        [ -f "$path" ] || continue
+        [ -f "$path" ] && [ ! -L "$path" ] || continue
         printf '%s\n' "$name" >> "$tmp/names"
         printf '%s\0' "$path" >> "$tmp/paths"
     done
@@ -104,22 +113,87 @@ partition_1() {
     esac
 }
 
-# The part install-bootloader writes.
-bootloader_names() {
-    (cd "$BOOT" && find grub/i386-pc grub/x86_64-efi grub/fonts/unicode.pf2 -type f ! -name '*.new' -printf 'boot/%p\n' 2>/dev/null) || true
-    if [ -n "$ESP" ]; then
-        (cd "$ESP" && find EFI/BOOT -type f ! -name '*.new' -printf 'esp/%p\n' 2>/dev/null) || true
-    fi
+# ---- Which files are there, and whose are they? ------------------------------------------
+# Never listed, because others than Flint write them. Nothing that starts a PC
+# loads a program from them by itself:
+#   grubenv, flint-graphics   GRUB's own notes, and file names that choose basic
+#                             graphics. The menu reads only a few named values from
+#                             them (update-grub)
+#   .flint-staging-N, .new... files of a change that is going on
+#   lost+found                put there by a repair of the file system
+#   on the EFI partition      what Windows and macOS leave on every drive
+exceptions() {
+    grep -v -E -e '^boot/(efi|lost\+found)/' -e '^boot/grub/(grubenv$|flint-graphics/)' -e '^boot/\.flint-staging-' \
+        -e '\.(flint-new|flint-switch|new|dpkg-new|dpkg-tmp)$' \
+        -e '^esp/(System Volume Information|\$RECYCLE\.BIN|\.(fseventsd|Spotlight-V100|Trashes|TemporaryItems))/' \
+        -e '^esp/(.*/)?(\._[^/]*|\.DS_Store)$' || true
+}
+# Everything that isn't a folder. (A line break in a name becomes "?": such a name
+# is on no list.)
+all_names() {
+    {
+        { cd "$BOOT" && find . -xdev ! -type d -printf 'boot/%P\0'; } || true
+        if [ -n "$ESP" ]; then { cd "$ESP" && find . -xdev ! -type d -printf 'esp/%P\0'; } || true; fi
+    } | tr '\n\0' '?\n' | exceptions
     if [ -n "$DISK" ]; then printf 'disk/mbr\ndisk/bios-boot\n'; fi
 }
-all_names() {
-    local f
-    for f in "$BOOT"/vmlinuz-* "$BOOT"/initrd.img-*; do
-        case "$f" in *.flint-new) continue ;; esac
-        [ ! -f "$f" ] || echo "boot/${f##*/}"
-    done
-    [ ! -f "$BOOT/grub/grub.cfg" ] || echo boot/grub/grub.cfg
-    bootloader_names
+# The file of an installed package that NAME is a copy of.
+package_file() {
+    local name=$1 language
+    case "$name" in
+        boot/grub/i386-pc/*|boot/grub/x86_64-efi/*) echo "/usr/lib/grub/${name#boot/grub/}" ;;
+        boot/grub/unicode.pf2|boot/grub/fonts/unicode.pf2) echo /usr/share/grub/unicode.pf2 ;;
+        boot/grub/locale/*.mo)
+            language=${name##*/}
+            echo "/usr/share/locale/${language%.mo}/LC_MESSAGES/grub.mo" ;;
+        boot/grub/themes/flint/*) echo "/usr/share/grub/themes/flint/${name#boot/grub/themes/flint/}" ;;
+        esp/EFI/BOOT/BOOTX64.EFI) echo /usr/lib/shim/shimx64.efi.signed ;;
+        esp/EFI/BOOT/mmx64.efi) echo /usr/lib/shim/mmx64.efi.signed ;;
+        esp/EFI/BOOT/grubx64.efi) echo /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed ;;
+    esac
+}
+# A kernel's own files: their (MD5) checksum in the list of its package.
+package_sum() {
+    case "$1" in
+        boot/vmlinuz-*|boot/System.map-*|boot/config-*)
+            cat /var/lib/dpkg/info/linux-image-*.md5sums 2>/dev/null \
+                | awk -v name="$1" 'substr($0, 35) == name && sum == "" {sum = substr($0, 1, 32)} END {print sum}' ;;
+    esac
+}
+# Is NAME, as it is now, exactly what an installed package has?
+from_package() {
+    local path source sum
+    case "$1" in
+        boot/*) path=$BOOT/${1#boot/} ;;
+        esp/*) path=$ESP/${1#esp/} ;;
+        *) return 1 ;;
+    esac
+    [ -f "$path" ] && [ ! -L "$path" ] || return 1
+    source=$(package_file "$1")
+    if [ -n "$source" ]; then cmp -s "$source" "$path"; return; fi
+    sum=$(package_sum "$1")
+    [ -n "$sum" ] && [ "$(md5sum < "$path" | cut -c1-32)" = "$sum" ]
+}
+# Is NAME one that Flint or an installed package puts there (whatever is in it)?
+ours() {
+    local source version
+    case "$1" in
+        disk/*|boot/grub/grub.cfg|boot/grub/flint-bios.version|boot/grub/i386-pc/core.img) return 0 ;;
+        # (made by update-boot-menu)
+        boot/grub/themes/flint/noto-sans-14.pf2|boot/grub/themes/flint/noto-sans-20.pf2) return 0 ;;
+        boot/grub/themes/flint/noto-sans-mono-16.pf2) return 0 ;;
+        esp/EFI/BOOT/grub.cfg|esp/EFI/BOOT/flint-bootloader.txt) return 0 ;;
+        boot/initrd.img-*) version=${1#boot/initrd.img-}; set -- "boot/vmlinuz-$version" ;;
+    esac
+    source=$(package_file "$1")
+    if [ -n "$source" ]; then [ -f "$source" ]; return; fi
+    [ -n "$(package_sum "$1")" ]
+}
+our_names() { all_names | while IFS= read -r name; do if ours "$name"; then printf '%s\n' "$name"; fi; done; }
+
+# What install-bootloader writes, and the menu's look.
+bootloader_names() {
+    our_names | grep -E '^(esp/EFI/BOOT/|disk/|boot/grub/(i386-pc|x86_64-efi|fonts|locale|themes)/|boot/grub/flint-bios\.version$)' || true
 }
 
 # ---- Changing the list ------------------------------------------------------------------------
@@ -173,7 +247,8 @@ bootloader)
             shim)   echo '^esp/EFI/BOOT/(BOOTX64\.EFI|mmx64\.efi)$' ;;
             grub)   echo '^(esp/EFI/BOOT/grubx64\.efi|boot/grub/x86_64-efi/.*|boot/grub/fonts/unicode\.pf2)$' ;;
             config) echo '^esp/EFI/BOOT/(grub\.cfg|flint-bootloader\.txt)$' ;;
-            bios)   echo '^(boot/grub/i386-pc/.*|boot/grub/fonts/unicode\.pf2|disk/.*)$' ;;
+            bios)   echo '^(boot/grub/(i386-pc|locale)/.*|boot/grub/fonts/unicode\.pf2|boot/grub/flint-bios\.version|disk/.*)$' ;;
+            theme)  echo '^boot/grub/themes/.*$' ;;
             *) usage ;;
         esac
     done > "$tmp/parts"
@@ -184,17 +259,23 @@ bootloader)
     cut -c67- "$LIST" | { grep -E -f "$tmp/parts" || true; } > "$tmp/gone"
     cat "$tmp/there" "$tmp/gone" > "$tmp/drop"
     { without "$tmp/drop"; cat "$tmp/new"; } | save
-    rm -f "$BUSY"
+    [ "${rest[*]}" = theme ] || rm -f "$BUSY"
     ;;
 start)
-    # (Only flint-boot-verify: makes the first list.)
-    all_names | sums > "$tmp/new"
+    # (Only flint-boot-verify: makes the first list. A stranger isn't on it, so the
+    # first real check finds it.)
+    our_names | sums > "$tmp/new"
     lock
     [ -e "$LIST" ] || save < "$tmp/new"
     rm -f "$BUSY"
     ;;
 names)
-    all_names
+    our_names
+    ;;
+strangers)
+    if [ -s "$LIST" ]; then cut -c67- "$LIST"; else our_names; fi | sort -u > "$tmp/listed"
+    all_names | sort -u | comm -13 "$tmp/listed" - \
+        | while IFS= read -r name; do from_package "$name" || printf '%s\n' "$name"; done
     ;;
 compare)
     [ -s "$LIST" ] || { echo "boot-files: there is no list" >&2; exit 2; }
@@ -202,7 +283,7 @@ compare)
     cut -c67- "$tmp/list" | sort -u > "$tmp/listed"
     all_names | sort -u > "$tmp/there"
     sums < "$tmp/listed" > "$tmp/now"
-    awk 'FILENAME == ARGV[1] {right[$0] = 1; next} !($0 in right) {print "changed " substr($0, 67)}' "$tmp/list" "$tmp/now" > "$tmp/changed"
+    awk 'FILENAME == ARGV[1] {right[$0] = 1; next} !($0 in right) {print "changed " substr($0, 67)}' "$tmp/list" "$tmp/now" > "$tmp/other"
     cut -c67- "$tmp/now" | sort -u | comm -23 "$tmp/listed" - | while read -r name; do
         # What wasn't looked at isn't missing.
         case "$name" in
@@ -211,9 +292,12 @@ compare)
         esac
         echo "missing $name"
     done
-    comm -13 "$tmp/listed" "$tmp/there" | sed 's/^/new /'
-    cat "$tmp/changed"
-    [ ! -s "$tmp/changed" ] || exit 1
+    comm -13 "$tmp/listed" "$tmp/there" | sed 's/^/new /' >> "$tmp/other"
+    wrong=0
+    while IFS= read -r line; do
+        if from_package "${line#* }"; then echo "came ${line#* }"; else printf '%s\n' "$line"; wrong=1; fi
+    done < "$tmp/other"
+    exit $wrong
     ;;
 *) usage ;;
 esac

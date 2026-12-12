@@ -1,6 +1,6 @@
 #!/bin/sh
 # flint-boot: runs after the package is removed (or its first install failed).
-# Gives dracut and update-grub their names back.
+# Gives dracut and update-grub their names back, and Debian's menu scripts their place.
 set -e
 
 case "$1" in
@@ -9,6 +9,11 @@ case "$1" in
             --divert /usr/bin/dracut.distrib /usr/bin/dracut
         dpkg-divert --package flint-boot --remove --rename \
             --divert /usr/sbin/update-grub.distrib /usr/sbin/update-grub
+        for name in 40_custom 41_custom; do
+            dpkg-divert --package flint-boot --remove --rename \
+                --divert /usr/share/flint-boot/unused/$name /etc/grub.d/$name
+        done
+        rmdir --ignore-fail-on-non-empty /usr/share/flint-boot/unused /usr/share/flint-boot 2>/dev/null || true
         ;;
 esac
 

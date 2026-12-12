@@ -1281,6 +1281,11 @@ class Backup:
             os.makedirs(target, mode=0o755, exist_ok=True)
         rules = [f"--exclude=/{n}" for n in BOOT_OWN] + [f"--exclude=/{STAGING}*", "--exclude=*.flint-new",
                                                         "--exclude=*.new", "--exclude=*.flint-switch"]
+        # A file that neither Flint nor a package put there isn't copied: the spare
+        # must not get what someone left on this stick's unencrypted part.
+        for name in fl.run(["/usr/lib/flint/boot-files", "strangers"], timeout=600).stdout.splitlines():
+            log(f"backup: not copied to the spare: {name}")
+            rules.append("--exclude=/" + re.sub(r"([*?\[\\])", r"\\\1", name.removeprefix("boot/")))
         try:
             job.run(["rsync", "-aHx", "--delete", "--numeric-ids", *rules, f"--link-dest={self.stick.boot}/",
                      f"{Places.boot}/", f"{target}/"], timeout=3600)
@@ -1347,6 +1352,7 @@ class Backup:
             # start-up code anew each time would be one more moment to go wrong.
             job.run(["/usr/lib/flint/install-bootloader", "--disk", disk.path, "--boot", stick.boot,
                      "--esp", stick.esp, "--check" if self.pair.last_ok else "--force", "--quiet"], timeout=1800)
+            self.clear_strangers()
             self.list_boot_files(new)
             job.run(["sync", "--file-system", stick.esp], timeout=600)
         finally:
@@ -1438,7 +1444,7 @@ class Backup:
             "usr/local/share/applications/org.flint.undo.desktop",
             # about this stick and how it was started
             *(f"var/lib/flint/{n}" for n in (
-                "password-change.json", "boot-files.sha256", "boot-files.busy", "backup-status.json",
+                "password-change.json", "recovery-tries", "boot-files.sha256", "boot-files.busy", "boot-files.found", "backup-status.json",
                 "backup/last-success", "backup/origin.previous.json", "boots.log", "spare-proven",
                 "session-running", "last-unclean", "health/scrub.json", "health/usb-resets.json",
                 "health/reserve-released")),
@@ -1549,14 +1555,28 @@ class Backup:
                 "generation": (keyslots or {}).get("generation", 0), "keyslots": keyslots,
                 "keyboard": keyboard, "made": now_text()})
 
+    def clear_strangers(self):
+        """Of the folders that aren't copied (GRUB's own, and the EFI partition): what
+        isn't Flint's goes, so that it doesn't get onto the spare's list."""
+        stick = self.stick
+        names = fl.run(["/usr/lib/flint/boot-files", "strangers", "--list", "/dev/null", "--boot", stick.boot,
+                        "--esp", stick.esp], timeout=600).stdout.splitlines()
+        for name in names:
+            place, _, rest = name.partition("/")
+            path = inside(stick.boot if place == "boot" else stick.esp, rest)
+            if re.match(r"boot/grub/(i386-pc|x86_64-efi|fonts)/|esp/", name) and path and os.path.isfile(path):
+                log(f"backup: on the spare, not put there by Flint: {name}; removed")
+                with self.job.step():
+                    os.unlink(path)
+
     def list_boot_files(self, new):
         """The spare's own list of right start-up files (boot-files compare)."""
         stick, disk = self.stick, self.disk
         names = fl.run(["/usr/lib/flint/boot-files", "names", "--boot", stick.boot, "--esp", stick.esp,
                         "--disk", disk.path], timeout=120).stdout.split("\n")
-        names = {n for n in names if re.match(r"boot/grub/(i386-pc|x86_64-efi|fonts)/|esp/|disk/", n)}
-        staged = [n for n in tree(self.staging())[1] if re.match(r"(vmlinuz|initrd\.img)-[^/]+$", n)]
-        lines = [f"{digest(os.path.join(self.staging(), n))}  boot/{n}" for n in [*staged, "grub/grub.cfg"]
+        names = {n for n in names if re.match(r"boot/grub/(i386-pc|x86_64-efi|fonts)/|boot/grub/flint-bios\.version$|esp/|disk/", n)}
+        staged = [n for n in tree(self.staging())[1] if not n.startswith("grub/flint-graphics/")]
+        lines = [f"{digest(os.path.join(self.staging(), n))}  boot/{n}" for n in staged
                  if not os.path.islink(os.path.join(self.staging(), n))]
         for name in sorted(names):
             if name == "disk/mbr":

@@ -1525,10 +1525,24 @@ unified kernel image is not achievable for a stick that must start on any PC
 without enrolling keys (decisions D8). v1 therefore detects, rather than
 prevents:
 - `boot-files` keeps SHA-256 sums (checksums that change if one byte changes) of
-  everything in `/boot`, the ESP, the BIOS start-up code and its partition in
+  every file in `/boot` and the ESP, whatever its name, the BIOS start-up code and
+  its partition in
   `/var/lib/flint/boot-files.sha256`, inside the encryption. Every Flint writer
   updates the list in the same step; a `.busy` file beside it marks a write that was
   cut off.
+- Not listed, because others write them (`exceptions()` in `boot-files`): `grubenv`
+  and `flint-graphics/` (the menu takes only named choices from them), the files of a
+  change that is going on, `lost+found`, and what Windows and macOS leave on an ESP.
+- **A new file that nobody explains counts as changed**, in the check after a start
+  and in the one from the spare. Explained is a file that a Flint writer put on the
+  list, or an exact copy of an installed package's file. The others raise U-17 and are
+  moved to `/var/lib/flint/boot-files.found`, inside the encryption.
+- **The menu reads no other menu file.** Debian's `40_custom` and `41_custom` (which
+  runs `/boot/grub/custom.cfg`, a file anyone with the stick could add) are diverted
+  out of `/etc/grub.d`, and `update-grub` refuses a menu with a `source`,
+  `configfile` or similar line (`check-grub-cfg`, exit status 3). `load_env` gets a
+  list of allowed names, so that `grubenv` can't redirect GRUB (security review,
+  finding 3).
 - `flint-boot-verify` runs 4 minutes after the desktop, at idle priority, not during
   setup or a repair. Its first run after setup makes the list. On a mismatch it
   posts U-17 and **puts Flint's own start-up files back** from the installed
@@ -1542,8 +1556,8 @@ prevents:
   silently.
 - Honest limit, said in Help: a skilled attacker who changes the initramfs can
   also fake this check, because the check runs after that initramfs. It
-  catches damage and careless tampering. A trustworthy check runs from the
-  spare (§16.4).
+  catches damage and careless tampering. The check from the spare (§16.4) doesn't
+  have that gap.
 - Test UP-24.
 
 ### 16.4 Rescue from the spare (decisions N6, changed)
@@ -1553,8 +1567,12 @@ independent rescue medium the gap analysis asks for. From the spare, Back up
 Flint offers **"Check or repair another Flint stick"**:
 1. **Check:** open the other stick (pairing key or password) and compare its ESP,
    `/boot` and BIOS code with the list stored inside its own encryption
-   (`boot-files compare`). This check is trustworthy because it runs on the spare's
-   start-up chain.
+   (`boot-files compare`). It runs on the spare's start-up chain, so changed start-up
+   files can't hide from it. Its limit: the list is in the other stick's encrypted
+   part, so whoever got in there can have changed it too. The check can be relied on
+   only if the password hasn't been typed into that stick since it was out of the
+   owner's hands. The result page says "Its start-up files match Flint's list", and
+   this limit with it.
 2. **Repair start-up files.** Asks for the password of the person at the PC first
    (polkit action `org.flint.backup.repair`). Only for a stick that provably belongs
    with this one: the pairing key opens it, the copy of its lock kept here is for the
@@ -1597,7 +1615,7 @@ Test UP-25.
 | ID | Test | Pass |
 |---|---|---|
 | UP-23 | Secure Boot variants (a) to (g) of §16.1 (check 38; scripts `tools/exp/secureboot/`; needs `python3-virt-firmware`, `sbsigntool` and `qemu-utils` with `nbd` on the test host) | Starts in (a)–(d); refused in (e) with the firmware's message, in (f) with "Security Policy Violation" then power-off, in (g) with "Verification failed: (0x1A) Security Violation"; single-signed shim copies refused where their certificate is missing and started where it is present; firmware variables: shim's `SbatLevel` written only when missing or older, PK/KEK/db/dbx/MokList unchanged, no Flint boot entry (the firmware's own `Boot####`/`ConOut`/… bookkeeping is ignored). **Passed once as an experiment** (W0.7); the permanent check hasn't run |
-| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image; delete an initramfs, a kernel, GRUB's core and the menu | U-17 appears after the next start and Flint's own files are back; a deleted kernel is out of the menu and stays on the list; a kernel that was really removed goes off it without a notice; nothing appears after a normal kernel update |
+| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image; add `/boot/grub/custom.cfg`, an image with an odd name and another loader on the ESP; delete an initramfs, a kernel, GRUB's core and the menu | U-17 appears after the next start and Flint's own files are back; a deleted kernel is out of the menu and stays on the list; a kernel that was really removed goes off it without a notice; nothing appears after a normal kernel update |
 | UP-25 | Stale sources (§16.5): serve a vendor repo whose `InRelease` `Date:` is 150 days old; put a Flatpak on an EOL runtime | U-12b names the app; About → Software updates lists it |
 | UP-26 | `boot-once` (§7.7): arm an id missing from `grub.cfg`; arm an id `05_flint` never emits; grep Flint packages for direct `grub-reboot` calls | Regenerates and boots the first; refuses the second without restarting; no direct calls |
 | UP-27 | Dormant stick catch-up: start an image built 6 months earlier, with an expired vendor key and an older shim, under OVMF with a newer `SbatLevel` with Secure Boot off; update; then Secure Boot on | Catches up in one Update; starts under Secure Boot afterwards; the stale-key notice appears and clears |

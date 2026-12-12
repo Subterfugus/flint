@@ -35,6 +35,11 @@ rm -rf "$DST"
 mkdir -p "$(dirname "$DST")"
 cp -a "$tmp" "$DST"
 chmod -R u=rwX,go=rX "$DST"
+sync -f "$DST"
+# (The list of right start-up files, see there.)
+if [ -x /usr/lib/flint/boot-files ]; then
+    /usr/lib/flint/boot-files bootloader theme || echo "update-boot-menu: could not note the new checksums" >&2
+fi
 
 # While the image is being built (in a chroot), build.sh runs update-grub
 # itself once the disk is set up.

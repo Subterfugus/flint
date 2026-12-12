@@ -7,7 +7,9 @@
 # could change or delete them, and a failing stick can damage them. That is told
 # to the user (notice U-17), and then Flint puts its own files back. A file that
 # should be there and isn't counts the same as a changed one; it stays on the list
-# until it's back. Only a kernel that was really removed goes off the list.
+# until it's back. Only a kernel that was really removed goes off the list. A file
+# that is new, and that no installed package explains, counts as a change too, and
+# is moved away to STRANGERS, into the encrypted part.
 #
 # What this can't do: someone skilled who changes the start-up files can make
 # them hide that from this check, which runs on top of them. Only the check from
@@ -22,6 +24,7 @@ LIB=/usr/lib/flint
 LIST=/var/lib/flint/boot-files.sha256
 BUSY=/var/lib/flint/boot-files.busy
 NOTICE=/var/lib/flint/updates/notices/U-17.json
+STRANGERS=/var/lib/flint/boot-files.found
 ESP=/run/flint/esp-check
 . $LIB/boot-lib.sh
 
@@ -57,6 +60,8 @@ expected() {
     case "$1" in
         boot/vmlinuz-*) kernel=${1#boot/vmlinuz-} ;;
         boot/initrd.img-*) kernel=${1#boot/initrd.img-} ;;
+        # (Nothing starts from these two.)
+        boot/System.map-*|boot/config-*) return 1 ;;
         # The menu, GRUB and the EFI partition: whatever of Flint removes one of
         # them takes it off the list itself.
         *) return 0 ;;
@@ -72,6 +77,33 @@ lost() {
     while read -r name; do
         if expected "$name"; then echo "$name"; fi
     done < <(sed -n 's/^missing //p' <<< "$result")
+}
+# Is apt or dpkg at work? (It puts a new kernel there before it says whose it is.)
+packages_change() {
+    ! python3 -c 'import fcntl
+fcntl.lockf(open("/var/lib/dpkg/lock", "r+b"), fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null
+}
+# Move files that aren't Flint's away from where the PC starts (names: stdin).
+take_away() {
+    local name path kept=yes
+    install -d -m 0700 $STRANGERS
+    mkdir -p $ESP
+    mount -t vfat -o rw,noatime,umask=0077 "$ESP_DEV" $ESP || say "the EFI partition doesn't open for writing"
+    while IFS= read -r name; do
+        case "$name" in
+            boot/?*) path=/boot/${name#boot/} ;;
+            esp/?*) path=$ESP/${name#esp/} ;;
+            *) continue ;;
+        esac
+        [ -e "$path" ] || [ -L "$path" ] || { say "$name can't be moved away"; continue; }
+        # (A link is never followed, and nothing keeps the right to run.)
+        if [ -f "$path" ] && [ ! -L "$path" ]; then
+            install -D -m 0600 "$path" "$STRANGERS/$name" || { rm -f "${STRANGERS:?}/${name:?}"; kept=no; }
+        fi
+        rm -f "${path:?}"
+    done
+    sync -f /boot; sync -f $ESP; umount $ESP
+    if [ $kept = yes ]; then say "moved to $STRANGERS"; else say "removed; not all could be kept in $STRANGERS"; fi
 }
 bootloader() { $LIB/install-bootloader --self --quiet "$@" || say "the start-up files could not be refreshed"; }
 
@@ -100,22 +132,26 @@ if [ $status = 1 ] || { [ $status = 0 ] && [ -n "$(lost)" ]; }; then
     # nothing else can.
     exec 9>/run/flint/initramfs.lock
     flock -w 3600 9 || { say "a start-up file is being built; not checked this time"; exit 0; }
+    ! packages_change || { say "software is being installed; not checked this time"; exit 0; }
     result=$(
         take_boot_lock || exit 4
         files compare
     ); status=$?
+    ! packages_change || { say "software is being installed; not checked this time"; exit 0; }
     exec 9>&-
 fi
 [ $status -le 1 ] || { say "could not compare the start-up files"; bootloader; exit 0; }
 
 changed=$(sed -n 's/^changed //p' <<< "$result")
+strange=$(sed -n 's/^new //p' <<< "$result")
 gone=$(lost)
-# Files that came or went without changing a known one: kernels, GRUB modules.
-mapfile -t moved < <(sed -n -e 's/^missing //p' -e 's/^new //p' <<< "$result" | grep '^boot/')
+# Files that came from an installed package, and those of removed kernels.
+mapfile -t moved < <({ sed -n -e 's/^missing //p' -e 's/^came //p' <<< "$result"; echo "$gone"; echo "$gone"; } | sort | uniq -u)
 
-if [ -n "$changed$gone" ]; then
+if [ -n "$changed$gone$strange" ]; then
     if [ -n "$changed" ]; then say "changed since Flint wrote them:"; printf '%s\n' "$changed" >&2; fi
     if [ -n "$gone" ]; then say "missing, although they should be there:"; printf '%s\n' "$gone" >&2; fi
+    if [ -n "$strange" ]; then say "not put there by Flint:"; printf '%s\n' "$strange" >&2; fi
     mkdir -p "${NOTICE%/*}"
     # A new date makes flint-health show it again: one notice per start.
     printf '{"id": "U-17", "created": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > $NOTICE.new
@@ -125,8 +161,15 @@ if [ -n "$changed$gone" ]; then
     # Put Flint's own back. (A kernel can't be: it stays on the list as changed or
     # missing until an update replaces it. Secure Boot checks the kernel by itself.)
     menu=no without=""
-    case "$changed
-$gone" in *esp/*|*disk/*|*boot/grub/*/*) bootloader --check --force ;; esac
+    [ -z "$strange" ] || take_away <<< "$strange"
+    if grep -q -E '^(esp/|disk/|boot/grub/[^/]+/)' <<< "$changed
+$gone"; then
+        bootloader --check --force
+    fi
+    if grep -q '^boot/grub/themes/' <<< "$changed
+$gone" && [ -x $LIB/update-boot-menu ]; then
+        $LIB/update-boot-menu > /dev/null || say "could not put back the look of the start-up menu"
+    fi
     while read -r name; do
         case "$name" in
             boot/initrd.img-*)
@@ -143,6 +186,8 @@ $gone" in *esp/*|*disk/*|*boot/grub/*/*) bootloader --check --force ;; esac
             boot/vmlinuz-*)
                 [ -s "/boot/${name#boot/}" ] || { without="$without ${name#boot/vmlinuz-}"; menu=yes; } ;;
             boot/grub/grub.cfg) menu=yes ;;
+            boot/grub/unicode.pf2) cp /usr/share/grub/unicode.pf2 /boot/grub/ && $LIB/boot-files record "$name" ;;
+            boot/System.map-*|boot/config-*) take_away <<< "$name"; $LIB/boot-files record "$name" ;;
         esac
     done <<< "$changed
 $gone"
@@ -157,7 +202,7 @@ else
     say "the start-up files are as Flint wrote them"
     # Everything is right again: after a week, stop saying so.
     if [ -e $NOTICE ] && [ -n "$(find $NOTICE -mtime +6)" ]; then rm -f $NOTICE; fi
-    [ ${#moved[@]} = 0 ] || $LIB/boot-files record "${moved[@]}" || say "could not update the list"
+    [ ${#moved[@]} = 0 ] || files record "${moved[@]}" || say "could not update the list"
     bootloader
 fi
 exit 0

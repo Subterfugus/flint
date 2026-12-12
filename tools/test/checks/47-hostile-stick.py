@@ -2,7 +2,7 @@
 # smoke-timeout: 1800
 """A Flint stick that someone else prepared (package flint-backup,
 flint_rescue.py; docs/design/updates-and-recovery.md §16.4; security review,
-findings 1 and 2). Builds the startup files once, so it takes some minutes.
+findings 1, 2 and 3). Builds the startup files once, so it takes some minutes.
 
 Files in /var/tmp play USB sticks that look like Flint sticks and hold traps:
 programs where Flint's own are (each leaves a mark on the running system, out of
@@ -252,6 +252,33 @@ def family_stick():
                 note("the new initramfs has a key file")
             if fs.read_text(system + "/var/lib/flint/backup/boot-pending") != "repaired":
                 note("the repaired stick isn't told to make its own menu at its next start")
+            if "custom.cfg" in menu:
+                note("the new menu reads another menu file")
+
+        # Files that nobody explains (security review, finding 3): found and moved away.
+        there = f"{top}/parts"
+        os.makedirs(there, exist_ok=True)
+        planted_files = {3: ("grub/custom.cfg", "odd name.img"), 2: ("EFI/Microsoft/Boot/bootmgfw.efi",)}
+        for number, names in planted_files.items():
+            sh("mount", disk.part(number), there)
+            for name in names:
+                write(f"{there}/{name}", "from someone else\n")
+            if number == 3:
+                os.symlink(f"{TRAP}/recovery-key", f"{there}/grub/link")
+            sh("umount", there)
+        found = rescue.check(fs.Job(), disk, PASSWORD)
+        if found["result"] != "repair" or not any("didn't put there" in w for w in found["found"]):
+            note(f"files in the start-up parts that Flint didn't put there: the check says {found}")
+        rescue.repair(fs.Job(), disk, PASSWORD)
+        if rescue.check(fs.Job(), disk, PASSWORD)["result"] != "ok":
+            note("after the second repair the check isn't content")
+        for number, names in planted_files.items():
+            sh("mount", "-o", "ro", disk.part(number), there)
+            left = [n for n in (*names, "grub/link") if os.path.lexists(f"{there}/{n}")]
+            sh("umount", there)
+            if left:
+                note(f"still where the PC starts from: {left}")
+        same(before, "a family stick with added files")
 
 
 def stranger():

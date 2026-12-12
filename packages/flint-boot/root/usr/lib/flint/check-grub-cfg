@@ -4,11 +4,20 @@
 # Every menu entry that starts a Linux kernel (/vmlinuz-X) must also load that
 # kernel's initramfs (/initrd.img-X), and both files must be in /boot and not
 # empty. Otherwise the next start would stop before the password prompt.
-# Exit status: 0 = fine, 1 = not (says why on stderr).
+#
+# And the menu must not read another menu file: that file could be put into the
+# unencrypted /boot by anyone, and its commands would run at once. Flint's menu
+# never does (Debian's 41_custom, which did, isn't used).
+# Exit status: 0 = fine, 1 = not (says why on stderr), 3 = it reads another one.
 set -eu
 
 [ $# -eq 1 ] && [ -r "$1" ] || { echo "Usage: check-grub-cfg FILE" >&2; exit 2; }
 BOOT=${FLINT_BOOT:-/boot}       # (another folder only in tests)
+
+foreign=$(sed -e 's/^[[:space:]]*#.*//' "$1" \
+    | grep -n -E '(^|[;{&|]|then|else|do)[[:space:]]*(\.|source|configfile|normal|normal_exit|legacy_source|legacy_configfile|syslinux_source|syslinux_configfile|extract_(entries|legacy_entries|syslinux_entries)_(source|configfile))([[:space:]]|;|$)' \
+    | head -n 3) || true
+[ -z "$foreign" ] || { printf 'check-grub-cfg: the menu reads another menu file:\n%s\n' "$foreign" >&2; exit 3; }
 
 # One line per entry with a kernel: KERNEL INITRD (as file names, "-" if none).
 entries=$(awk '

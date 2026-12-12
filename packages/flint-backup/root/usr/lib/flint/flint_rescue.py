@@ -237,7 +237,8 @@ def family(disk, ident, system, by_key):
 
 def compare(boot, esp, disk, record):
     """Its start-up files against its own list: {"changed": [], "missing": []}, or
-    None if it has no list."""
+    None if it has no list. "new": files that aren't on it, and that no package
+    explains."""
     if not is_file(record, empty=True):
         return None
     done = fl.run(["/usr/lib/flint/boot-files", "compare", "--list", record, "--boot", boot, "--esp", esp,
@@ -268,7 +269,7 @@ def look_at_boot(job, stick, system):
     boot, esp = stick.boot, stick.esp
     kernels, images = set(start_files(boot, "vmlinuz")), set(start_files(boot, "initrd.img"))
     lacking = sorted(f"boot/initrd.img-{k}" for k in kernels - images)
-    found = compare(boot, esp, disk, fb.inside(system, LIST) or "") or {"changed": [], "missing": []}
+    found = compare(boot, esp, disk, fb.inside(system, LIST) or "") or {"changed": [], "missing": [], "new": []}
     missing = sorted({*found["missing"], *lacking,
                       *(f"esp/EFI/BOOT/{n}" for n in ("BOOTX64.EFI", "grubx64.efi", "grub.cfg")
                         if not os.path.isfile(f"{esp}/EFI/BOOT/{n}"))})
@@ -280,6 +281,8 @@ def look_at_boot(job, stick, system):
     if changed:
         problems.append(("changed", "Some of the files it starts with are damaged, or were changed outside Flint.",
                          changed))
+    if found["new"]:
+        problems.append(("new", "There are files in its start-up parts that Flint didn't put there.", found["new"]))
     menu = boot + "/grub/grub.cfg"
     try:
         if not is_file(menu):
@@ -713,6 +716,27 @@ def still_wrong(left, retired):
     return wrong
 
 
+def move_away(job, stick, system, name):
+    """A file in the start-up parts that isn't Flint's: into the encrypted part of
+    the same stick (/var/lib/flint/boot-files.found), where nothing starts from it."""
+    place, _, rest = name.partition("/")
+    top = stick.boot if place == "boot" else stick.esp
+    folder = fb.inside(top, os.path.dirname(rest)) if os.path.dirname(rest) else top
+    if not folder or not os.path.lexists(os.path.join(folder, os.path.basename(rest))):
+        log(f"rescue: {name} can't be moved away")
+        return
+    path = os.path.join(folder, os.path.basename(rest))
+    log(f"rescue: not put there by Flint, moved away: {name}")
+    if is_file(path, empty=True) and os.path.getsize(path) < GiB:
+        found = at(system, "var/lib/flint/boot-files.found")
+        with job.step():
+            os.makedirs(found, mode=0o700, exist_ok=True)
+        with contextlib.suppress(OSError):      # (no room: then it only goes)
+            put_there(path, found, name.replace("/", "_"))
+    with job.step():
+        os.unlink(path)
+
+
 def rebuild(job, disk, stick, system, ident, keep=None):
     boot = stick.boot
     for folder in (boot, at(boot, "grub")):
@@ -766,6 +790,7 @@ def rebuild(job, disk, stick, system, ident, keep=None):
             status, out, err = view.run(["/usr/lib/flint/update-boot-menu"], ok=ANY)
             if status:
                 log(f"rescue: the look of the menu: status {status}: {(err or out).strip()[-500:]}")
+            view.run(["/usr/lib/flint/boot-files", "bootloader", "theme"])
         status, out, err = view.run(["/usr/sbin/update-grub"], ok=ANY)
         log(f"rescue: update-grub: status {status}: {(err or out).strip()[-500:]}")
         if status:
@@ -775,6 +800,10 @@ def rebuild(job, disk, stick, system, ident, keep=None):
                  and not os.path.lexists(f"{boot}/{n[5:]}")}
         names |= {f"boot/{kind}-{k}" for k in good for kind in ("vmlinuz", "initrd.img")} | {"boot/grub/grub.cfg"}
         view.run(["/usr/lib/flint/boot-files", "record", *sorted(names)])
+        # What nobody explains doesn't stay where the PC starts from.
+        strangers = view.run(["/usr/lib/flint/boot-files", "strangers", "--esp", stick.esp])[1].splitlines()
+        for name in strangers:
+            move_away(job, stick, system, name)
         view.finish()
         job.run(["sync", "--file-system", stick.esp], timeout=600)
     finally:

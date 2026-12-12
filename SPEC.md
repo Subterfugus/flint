@@ -91,9 +91,11 @@ privacy setting ever gets in the way of normal use, it gets dialled back.
   the same. Those files are not covered by Secure Boot's signature check (the
   initramfs is unsigned, and Debian ships no signed alternative, decision D8).
   Flint checks them after every start and says if they changed outside Flint,
-  but a skilled attacker could fake that check too. Only the check run from
-  your spare can't be faked. If someone may have altered the stick, leave it
-  locked and start from your spare.
+  but a skilled attacker could fake that check too. The check run from your
+  spare compares the files with a list inside the stick's encrypted part, so you
+  can rely on it as long as nobody has typed the password into that stick since
+  it was out of your hands: after that, the list could have been changed as well.
+  If someone may have altered the stick, leave it locked and start from your spare.
 - **Sleep keeps the stick unlocked.** While a laptop sleeps, the disk key is in
   its memory. Shut down when you leave the PC somewhere.
 - **The PC still sees you.** Flint leaves the PC's drives alone, but the PC,

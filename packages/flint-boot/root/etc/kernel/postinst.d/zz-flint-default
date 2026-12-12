@@ -10,7 +10,7 @@ version=${1:-}
 [ -n "$version" ] && [ -x /usr/lib/flint/boot-files ] || exit 0
 if systemd-detect-virt --quiet --chroot || ! mountpoint -q /boot; then exit 0; fi
 
-/usr/lib/flint/boot-files record "boot/vmlinuz-$version" || true
+/usr/lib/flint/boot-files record "boot/vmlinuz-$version" "boot/System.map-$version" "boot/config-$version" || true
 
 newest=$(for k in /boot/vmlinuz-*; do echo "${k#/boot/vmlinuz-}"; done | sort -V | tail -n 1)
 [ "$version" = "$newest" ] || exit 0

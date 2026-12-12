@@ -897,8 +897,10 @@ class Window(QStackedWidget):
         save = button("Copy its files to this stick", self.next_step("CopyFiles"),
                       default=kind == "files" or report["bad_reads"])
         if kind == "ok":
-            page = MessagePage(self, "Its start-up files are fine",
-                               "If that stick still doesn't start on a PC, the cause is probably that PC's settings. See "
+            page = MessagePage(self, "Its start-up files match Flint's list",
+                               "Nothing is missing or changed. You can rely on this only if nobody has typed the password "
+                               "into that stick since it was out of your hands: from then on, someone's changes could have "
+                               "changed the list as well.\n\nIf that stick still doesn't start on a PC, the cause is probably that PC's settings. See "
                                "\"When a computer won't start Flint\" in Help.", back, save, more=found)
         elif kind == "lock":
             page = MessagePage(self, "The lock of this stick is damaged", "\n".join(report["found"]), back,

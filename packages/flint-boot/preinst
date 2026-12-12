@@ -2,6 +2,10 @@
 # flint-boot: runs before the package's files are unpacked. Moves Debian's
 # dracut and update-grub aside (to *.distrib), so that Flint's wrappers can
 # take their names. dpkg keeps the diversion through updates of those packages.
+#
+# And moves Debian's 40_custom and 41_custom out of /etc/grub.d: they make GRUB run
+# whatever is in /boot/grub/custom.cfg, and /boot isn't encrypted, so anyone with
+# the stick could put that file there (security review, finding 3).
 set -e
 
 case "$1" in
@@ -10,6 +14,11 @@ case "$1" in
             --divert /usr/bin/dracut.distrib /usr/bin/dracut
         dpkg-divert --package flint-boot --add --rename \
             --divert /usr/sbin/update-grub.distrib /usr/sbin/update-grub
+        mkdir -p /usr/share/flint-boot/unused
+        for name in 40_custom 41_custom; do
+            dpkg-divert --package flint-boot --add --rename \
+                --divert /usr/share/flint-boot/unused/$name /etc/grub.d/$name
+        done
         ;;
 esac
 
