@@ -1,0 +1,6 @@
+# The session of first setup's screens (flint-setup-ui.service). systemd opens it
+# for the account flint-setup, which has no password; nobody can sign in with this.
+auth     required pam_deny.so
+account  required pam_unix.so
+session  required pam_unix.so
+session  required pam_systemd.so

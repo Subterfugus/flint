@@ -114,6 +114,25 @@ python3-gi
 gir1.2-glib-2.0
 libnotify-bin
 
+# The setup screens (packages/flint-firstboot/ui): a window manager with one
+# program in it. qt6-virtualkeyboard-plugin is its on-screen keyboard, orca reads
+# it aloud (also in 55-languages.list).
+kwin-wayland
+kbd
+procps
+libpam-systemd
+dbus-user-session
+python3-pyside6.qtcore
+python3-pyside6.qtgui
+python3-pyside6.qtqml
+qml6-module-qtquick
+qml6-module-qtquick-controls
+qml6-module-qtquick-layouts
+qt6-virtualkeyboard-plugin
+fonts-noto-core
+orca
+speech-dispatcher
+
 # flint-backup (packages/flint-backup): makes a spare stick (rsync for /boot,
 # dosfstools, gdisk and e2fsprogs to prepare it) and switches it off when it's
 # done (udisks2); sysctl (procps) while repairing another stick; xdg-open to

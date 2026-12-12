@@ -12,6 +12,9 @@
 #   e2fsprogs, dosfstools        the stick's own IDs; repairing /boot
 #   python3-gi, gir1.2-glib-2.0  the D-Bus interface
 #   locales, perl-base           the chosen language
+#   kwin-wayland, pyside6, qml6  the setup screens, alone in a window manager
+#   qt6-virtualkeyboard-plugin   their on-screen keyboard; orca reads them aloud
+#   kbd, procps                  chvt, pkill: taking the screen over
 Package: flint-firstboot
 Version: 1.0
 Architecture: all
@@ -19,7 +22,7 @@ Section: admin
 Priority: important
 Protected: yes
 Maintainer: Flint <flint@localhost>
-Depends: flint-boot, flint-unlock, flint-desktop, flint-theme, flint-unplugd, cryptsetup, btrfs-progs, gdisk, util-linux, mount, e2fsprogs, dosfstools, grub2-common, dracut, systemd, udev, dbus, passwd, perl-base, locales, tzdata, libnotify-bin, python3, python3-gi, gir1.2-glib-2.0
+Depends: flint-boot, flint-unlock, flint-desktop, flint-theme, flint-unplugd, cryptsetup, btrfs-progs, gdisk, util-linux, mount, e2fsprogs, dosfstools, grub2-common, dracut, systemd, udev, dbus, passwd, perl-base, locales, tzdata, libnotify-bin, python3, python3-gi, gir1.2-glib-2.0, kwin-wayland, kbd, procps, libpam-systemd, dbus-user-session, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtqml, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qt6-virtualkeyboard-plugin, fonts-noto-core, orca, speech-dispatcher
 Description: first setup of a Flint stick
  A fresh stick is locked with a public key that everyone has. Before anything
  personal is written to it, first setup replaces that key:

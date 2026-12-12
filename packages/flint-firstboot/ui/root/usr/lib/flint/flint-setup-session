@@ -1,0 +1,37 @@
+#!/bin/sh
+# flint-setup-session: the screen of first setup. Only a window manager and one
+# program in it (flint-setup-ui), full screen. Started by flint-setup-ui.service
+# as the account flint-setup. The keyboard (XKB_DEFAULT_LAYOUT, _VARIANT) comes
+# from /run/flint-setup.env, which flint-setupd writes.
+set -eu
+# In memory (RuntimeDirectory), so nothing of this is ever written to the stick.
+export HOME=/run/flint-setup
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+export XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+# These screens are in English, whatever the language of the desktop will be; so
+# the screen reader has to speak English too.
+export LANG=C.UTF-8 LANGUAGE=en
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+
+# Nothing may happen when the mouse touches an edge or a corner of the screen,
+# and there are no other windows to look at.
+cat > "$XDG_CONFIG_HOME/kwinrc" <<'EOF'
+[Plugins]
+overviewEnabled=false
+windowviewEnabled=false
+tileseditorEnabled=false
+screenedgeEnabled=false
+
+[Effect-overview]
+BorderActivate=9
+
+[Windows]
+ElectricBorders=0
+ElectricBorderMaximize=false
+ElectricBorderTiling=false
+EOF
+
+# When flint-setup-ui ends, the window manager ends too, and the service starts
+# both again.
+exec /usr/bin/kwin_wayland --no-lockscreen --no-global-shortcuts \
+    --exit-with-session=/usr/lib/flint/flint-setup-ui

@@ -1,0 +1,741 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint-setup-ui: the screens of first setup. Runs as the account flint-setup,
+#  alone on the screen, inside flint-setup-ui.service.
+#  (docs/design/first-boot-handover.md §6, docs/research/languages-and-accessibility.md §5, §7)
+#
+#  It only asks and shows. Everything is done by /usr/lib/flint/flint-setupd
+#  (D-Bus, org.flint.Setup1.xml). If this program ends, nothing stops.
+#
+#    this file               talks to the engine, keeps the answers (in memory)
+#    setup_flow.py           which screen is on, from what the engine says
+#    setup_region.py         languages, countries, keyboards, time zones
+#    /usr/share/flint/setup-ui/Texts.qml      every text, in one place
+#    /usr/share/flint/setup-ui/Page*.qml      one screen each
+#
+#  The little that has to survive a restart of the screens (the step, the
+#  accessibility choices) is in $HOME, which is in memory. Never a password, a
+#  name or anything else of the person's.
+# =============================================================================
+import ctypes
+import glob
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+
+# Two event loops live here: Qt's in the main thread, GLib's (for D-Bus) in
+# another. This keeps Qt off GLib's.
+os.environ["QT_NO_GLIB"] = "1"
+# Describe the screens to the screen reader however late it is started.
+os.environ["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"] = "1"
+
+sys.path.insert(0, "/usr/lib/flint")
+import setup_flow as flow                                   # noqa: E402
+
+HOME = os.environ.get("HOME", "/run/flint-setup")
+STATE = os.path.join(HOME, "screens.json")
+
+
+def remembered():
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+MEMORY = remembered()
+if MEMORY.get("touch_keyboard") is True:
+    # Qt's own on-screen keyboard. Only when asked for: with it, accents typed
+    # with two keys on a real keyboard don't work.
+    os.environ["QT_IM_MODULE"] = "qtvirtualkeyboard"
+else:
+    os.environ.pop("QT_IM_MODULE", None)
+
+import gi                                                   # noqa: E402
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib                         # noqa: E402
+from PySide6.QtCore import Property, QLocale, QObject, QTimer, QUrl, Signal, Slot   # noqa: E402
+from PySide6.QtGui import QGuiApplication                   # noqa: E402
+from PySide6.QtQml import QQmlApplicationEngine             # noqa: E402
+
+import password_rules as rules                              # noqa: E402
+import setup_region as region                               # noqa: E402
+import setup_steps as steps                                 # noqa: E402
+
+QML = os.environ.get("FLINT_SETUP_QML", "/usr/share/flint/setup-ui")
+NAME, PATH = "org.flint.Setup1", "/org/flint/Setup1"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+PR_SET_PDEATHSIG = 1
+
+
+def log(text):
+    print(f"flint-setup-ui: {text}", file=sys.stderr, flush=True)
+
+
+# --- The engine ----------------------------------------------------------------------------
+
+class Link(QObject):
+    """The connection to flint-setupd. It may come and go at any time."""
+    properties = Signal(object)             # all of them, or None: no engine
+    progress = Signal(object)               # (stage, fraction, seconds)
+    finished = Signal(str, bool, str)       # job, ok, message
+    answered = Signal(str, str, str)        # method, error name, message ("", "": accepted)
+
+    def __init__(self):
+        super().__init__()
+        self.values = None
+        self.bus = None
+        threading.Thread(target=self.run, name="dbus", daemon=True).start()
+
+    # Everything below runs in the D-Bus thread.
+
+    def run(self):
+        try:
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except GLib.Error as e:
+            # Can't go on without it: end, and be started again a second later.
+            log(f"no system bus: {e.message}")
+            os._exit(1)
+        self.bus.signal_subscribe(NAME, None, None, PATH, None, Gio.DBusSignalFlags.NONE, self.signal)
+        Gio.bus_watch_name_on_connection(self.bus, NAME, Gio.BusNameWatcherFlags.NONE, self.came, self.went)
+        GLib.MainLoop().run()
+
+    def came(self, *_):
+        self.read_all()
+
+    def went(self, *_):
+        self.values = None
+        self.properties.emit(None)
+
+    def read_all(self):
+        self.bus.call(NAME, PATH, PROPERTIES, "GetAll", GLib.Variant("(s)", (NAME,)),
+                      GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 60000, None, self.have_all)
+
+    def have_all(self, bus, result):
+        try:
+            self.values = bus.call_finish(result).unpack()[0]
+        except GLib.Error as e:
+            log(f"reading the engine's state: {e.message}")
+            GLib.timeout_add_seconds(2, self.again)
+            return
+        self.properties.emit(dict(self.values))
+
+    def again(self):
+        if self.values is None:
+            self.read_all()
+        return False
+
+    def signal(self, _bus, _sender, _path, interface, name, arguments):
+        values = arguments.unpack()
+        if interface == PROPERTIES and name == "PropertiesChanged" and values[0] == NAME:
+            if self.values is not None:
+                self.values.update(values[1])
+                self.properties.emit(dict(self.values))
+        elif interface == NAME and name == "Progress":
+            if self.values is not None:
+                self.values["LastProgress"] = tuple(values)
+            self.progress.emit(tuple(values))
+        elif interface == NAME and name == "JobFinished":
+            self.finished.emit(*values)
+
+    # This one is for the main thread.
+
+    def ask(self, method, arguments=None):
+        """Call a method of the engine; `answered` comes later."""
+        def go():
+            self.bus.call(NAME, PATH, NAME, method, arguments, None, Gio.DBusCallFlags.NONE, 60000, None, done)
+            return False
+
+        def done(bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error as e:
+                name = Gio.DBusError.get_remote_error(e) or ""
+                Gio.DBusError.strip_remote_error(e)
+                ours = name.startswith(NAME + ".Error.")
+                log(f"{method}: {name or e.domain} {e.message if ours else ''}")
+                self.answered.emit(method, name.rpartition(".")[2] if ours else "Failed",
+                                   e.message if ours else "failed")
+            else:
+                self.answered.emit(method, "", "")
+
+        GLib.idle_add(go)
+
+
+# --- What the screens see as "setup" ----------------------------------------------------------
+
+class Setup(QObject):
+    changed = Signal()
+    progress_changed = Signal()
+    access_changed = Signal()
+    lists_changed = Signal()
+    keyboards_ready = Signal(str, object)
+
+    def __init__(self, link):
+        super().__init__()
+        self.link = link
+        self.p = None                       # the engine's properties
+        self.ui = flow.Ui(step=str(MEMORY.get("step", "")), fake_seen=MEMORY.get("fake_seen") is True)
+        self.language = str(MEMORY.get("language", ""))
+        self.country = str(MEMORY.get("country", ""))
+        self.access = {"text": min(max(int(MEMORY.get("text", 0) or 0), 0), 2),
+                       "contrast": MEMORY.get("contrast") is True,
+                       "reader": False,
+                       "touch_keyboard": MEMORY.get("touch_keyboard") is True}
+        self.password = ""                  # chosen, until the engine has it
+        self.suggested = ""
+        self.answers = {}                   # of "About you"
+        self.sent = False                   # ...and they were sent to this engine
+        self.problem = ""                   # a message ID; Texts.qml has the words
+        self.asked = ""                     # the method that wasn't answered yet
+        self.page = "connecting"
+        self.lost_for = 0
+        self.keyboard_list, self.keyboard_list_for = [], None
+        self.reader = None
+        self.keyboards_ready.connect(self.have_keyboards)
+        link.properties.connect(self.have_properties)
+        link.progress.connect(self.have_progress)
+        link.finished.connect(self.job_finished)
+        link.answered.connect(self.call_answered)
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.tick)
+        self.clock.start(1000)
+        if MEMORY.get("reader") is True:
+            self.start_reader()
+
+    # --- From the engine ---
+
+    def have_properties(self, values):
+        self.p = values
+        if values is None:
+            self.sent = False
+            self.asked = ""
+        else:
+            self.lost_for = 0
+            if not self.language and values["Locale"]:
+                self.language = region.language_of(values["Locale"])
+            if not self.country and values["Locale"]:
+                self.country = region.guess_country(values["Locale"], values["Keyboard"])
+            if values["PersonalGiven"]:
+                self.sent = True
+            else:
+                self.sent = False           # (also when the engine was restarted and forgot them)
+            self.send_answers()
+        self.refresh()
+
+    def have_progress(self, values):
+        if self.p is not None:
+            self.p["LastProgress"] = values
+            self.progress_changed.emit()
+            if values[0] == "restart":
+                self.refresh()
+
+    def call_answered(self, method, error, message):
+        if method == self.asked:
+            self.asked = ""
+        if error:
+            if method == "SetPersonal":
+                self.sent = False
+                if error == "BadValue":
+                    self.ui.about = "place" if message in ("timezone", "country", "formats", "formats_time") \
+                        else "look" if message == "look" else "name"
+                    self.problem = message
+                # Otherwise the phase is wrong (it's sent again when that changes).
+            elif error == "Busy":
+                pass                        # the running job's end is shown anyway
+            elif error in ("WrongPhase", "NotReady"):
+                self.link_again()           # we were behind; the properties decide
+            else:
+                self.problem = message or "failed"
+        elif method == "PrepareCheck":
+            self.password = self.suggested = ""
+        self.refresh()
+
+    def link_again(self):
+        GLib.idle_add(lambda: self.link.read_all() and False)
+
+    def job_finished(self, job, ok, message):
+        self.problem = "" if ok else (message or "failed")
+        if ok and job == "locale" and self.ui.step == "country":
+            self.ui.step = "keyboard"
+        elif ok and job == "keyboard":
+            self.ui.step = "try-keyboard"   # (the screens may be restarted right after this)
+        elif not ok and job == "check":
+            self.ui.step, self.ui.has_password = "password", False
+            self.ui.retype = True
+        elif job == "secure" or (ok and job == "passphrase"):
+            self.problem = ""               # property Error says it
+        self.remember()
+        self.refresh()
+
+    def tick(self):
+        if self.p is None:
+            self.lost_for += 1
+            if self.lost_for == 60:
+                self.refresh()
+        if self.page in ("password", "passphrase"):
+            self.refresh_caps()
+
+    # --- Where we are ---
+
+    def refresh(self):
+        page = flow.page_for(self.p, self.ui)
+        if page != self.page:
+            self.page = page
+            if page in ("password", "passphrase", "language", "country"):
+                self.type_first_layout()
+            if page not in ("password", "passphrase", "name", "place", "look", "all-set", "finish-failed",
+                            "country", "keyboard", "proof-failed", "restart-needed"):
+                self.problem = ""
+            if page == "keyboard":
+                self.load_keyboards()
+            self.refresh_caps()
+        self.changed.emit()
+        self.progress_changed.emit()
+
+    def remember(self):
+        keep = {"step": self.ui.step, "fake_seen": self.ui.fake_seen, "language": self.language,
+                "country": self.country, **self.access}
+        try:
+            with open(STATE + ".new", "w", encoding="utf-8") as f:
+                json.dump(keep, f)
+            os.replace(STATE + ".new", STATE)
+        except OSError as e:
+            log(f"can't write {STATE}: {e}")
+
+    def go(self, step=None, about=None):
+        self.problem = ""
+        if step is not None:
+            self.ui.step = step
+        if about is not None:
+            self.ui.about = about
+        self.remember()
+        self.refresh()
+
+    def ask(self, method, signature="", *values):
+        self.asked = method
+        self.problem = ""
+        self.link.ask(method, GLib.Variant(signature, values) if signature else None)
+        self.refresh()
+
+    def value(self, key, default=""):
+        return default if self.p is None else self.p[key]
+
+    @Property("QVariantMap", notify=changed)
+    def state(self):
+        """Everything the screens go by, but for the progress."""
+        p, phase = self.p, self.value("Phase")
+        keyboard = self.value("Keyboard")
+        boot = self.value("BootKeyboard", "us:")
+        return {
+            "page": self.page,
+            "canGoBack": p is not None and flow.can_go_back(self.page, p, self.ui),
+            "busy": bool(self.asked) or (p is not None and bool(p["Job"]) and p["Job"] != "secure"),
+            "problem": self.problem,
+            "lost": self.lost_for >= 60,
+            "early": p is not None and phase in (*flow.CHOOSING, "preparing", "proof-failed"),
+            "again": phase == "preparing" and not self.ui.retype,
+            "securing": p is not None and (phase in flow.SECURING or phase == "grown"),
+            "interrupted": self.value("Interruptions", 0) > 0,
+            "secured": phase == "grown",
+            "error": self.value("Error"),
+            "slowPort": self.value("SlowPort", False),
+            "slowStick": self.value("SlowStick", False),
+            "gigabytes": round(self.value("DiskSize", 0) / 1e9),
+            "language": self.language,
+            "country": self.country,
+            "countryName": region.country_names().get(self.country, ""),
+            "keyboard": keyboard,
+            "keyboardName": region.keyboard_name(keyboard) if keyboard else "",
+            "severalKeyboards": "," in keyboard.partition(":")[0],
+            "bootKeyboardName": rules.layout_name(*boot.partition(":")[::2]),
+            "fullName": self.answers.get("full_name", ""),
+            "userName": self.answers.get("user_name", ""),
+            "timezone": self.answers.get("timezone", ""),
+            "look": self.answers.get("look", "dark"),
+            "haveAnswers": len(self.answers) >= 4,
+        }
+
+    @Property("QVariantMap", notify=progress_changed)
+    def progress(self):
+        if self.p is None:
+            return {"id": "", "percent": -1, "seconds": -1, "stage": "", "job": ""}
+        name, percent, seconds = flow.securing_text(self.p)
+        return {"id": name, "percent": percent, "seconds": seconds, "stage": self.p["LastProgress"][0],
+                "job": self.p["Job"]}
+
+    @Slot()
+    def back(self):
+        if self.p is not None and flow.can_go_back(self.page, self.p, self.ui):
+            if self.page == "check":
+                self.ui.has_password = False
+                self.password = ""
+            self.ui.step, self.ui.about, self.ui.retype = flow.back_from(self.page, self.p, self.ui)
+            self.go()
+
+    # --- Language, country, keyboard ---
+
+    @Property("QVariantList", notify=lists_changed)
+    def languages(self):
+        return region.languages()
+
+    @Property("QVariantList", notify=lists_changed)
+    def keyboards(self):
+        return self.keyboard_list
+
+    @Slot(result="QVariantList")
+    def countries(self):
+        return region.countries(self.language or "en")
+
+    @Slot(str)
+    def chooseLanguage(self, code):
+        if code != self.language:
+            self.language = code
+            self.country = region.home_country(code) or "US"
+        self.go(step="country")
+
+    @Slot(str)
+    def chooseCountry(self, country):
+        self.country = country
+        locale = region.locale_for(self.language or "en", country) or "en_US.UTF-8"
+        if locale == self.value("Locale"):
+            self.go(step="keyboard")
+            return
+        self.ui.step = "country"
+        self.remember()
+        self.ask("SetLocale", "(s)", locale)
+
+    def load_keyboards(self):
+        """Trying all keyboards takes a second or two, so not in this thread."""
+        wanted = (self.language or "en", self.country)
+        if self.keyboard_list_for == wanted:
+            return
+        self.keyboard_list_for = wanted
+
+        def work():
+            try:
+                # The few likely ones are there at once, the rest a little later.
+                self.keyboards_ready.emit("/".join(wanted), region.keyboards(*wanted, likely=True))
+                found = region.keyboards(*wanted)
+            except Exception as e:          # there must always be something to choose
+                log(f"the list of keyboards: {type(e).__name__}: {e}")
+                found = [{"code": "us:", "name": "English (US)", "more": False, "search": "english (us) us"}]
+            self.keyboards_ready.emit("/".join(wanted), found)
+
+        threading.Thread(target=work, name="keyboards", daemon=True).start()
+
+    def have_keyboards(self, wanted, found):
+        if self.keyboard_list_for and "/".join(self.keyboard_list_for) == wanted:
+            self.keyboard_list = found
+            self.lists_changed.emit()
+
+    @Slot(str, result=str)
+    def bootKeyboardFor(self, keyboard):
+        """The start-up keyboard's name, if it isn't simply the chosen one."""
+        if "," not in keyboard.partition(":")[0]:
+            return ""
+        boot = region.boot_keyboard(keyboard)
+        return rules.layout_name(*boot.partition(":")[::2]) if boot else ""
+
+    @Slot(str)
+    def chooseKeyboard(self, keyboard):
+        layouts, _, variants = keyboard.partition(":")
+        self.ask("SetKeyboard", "(ss)", layouts, variants)
+
+    @Slot()
+    def keyboardIsRight(self):
+        self.go(step="password")
+
+    def type_first_layout(self):
+        self.set_layout(0)
+
+    @Slot(int)
+    def set_layout(self, index):
+        """The password is typed on the first keyboard, as at the start-up prompt."""
+        if "," not in self.value("Keyboard"):
+            return
+
+        def work():
+            try:
+                bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                bus.call_sync("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "setLayout",
+                              GLib.Variant("(u)", (index,)), None, Gio.DBusCallFlags.NONE, 5000, None)
+            except GLib.Error as e:
+                log(f"switching the keyboard: {e.message}")
+
+        threading.Thread(target=work, name="layout", daemon=True).start()
+
+    # --- Password ---
+
+    @Slot(str, result="QVariantMap")
+    def judge(self, password):
+        layout, _, variant = self.value("BootKeyboard", "us:").partition(":")
+        try:
+            v = rules.check(password, layout, variant, suggested=bool(password) and password == self.suggested)
+        except rules.UnknownKeyboard:
+            v = rules.check(password, "us")
+        return {"ok": v.ok, "level": v.level, "message": v.message}
+
+    @Slot(result=str)
+    def suggest(self):
+        self.suggested = rules.suggest()
+        return self.suggested
+
+    @Slot(str)
+    def choosePassword(self, password):
+        if self.judge(password)["ok"]:
+            self.password = password
+            self.ui.has_password = True
+            self.go(step="check")
+
+    @Slot()
+    def restartNow(self):
+        if self.password:
+            self.ask("PrepareCheck", "(ay)", self.password.encode("utf-8"))
+
+    @Slot()
+    def retryCheck(self):
+        self.ask("RetryCheck")
+
+    @Slot()
+    def otherPassword(self):
+        self.ui.retype, self.ui.has_password = True, False
+        self.go(step="password")
+
+    @Slot(str)
+    def supplyPassword(self, password):
+        self.ask("SupplyPassphrase", "(ay)", password.encode("utf-8"))
+
+    def refresh_caps(self):
+        on = self.page in ("password", "passphrase") and caps_lock_on()
+        if on != self.access.get("caps", False):
+            self.access["caps"] = on
+            self.access_changed.emit()
+
+    # --- About you ---
+
+    @Slot(str, result="QVariantMap")
+    def nameFor(self, full_name):
+        """The account name for a person's name, and what is wrong with it."""
+        full_name = full_name.strip()
+        user = flow.user_name(full_name, lambda n: self.personal_problem("x", n) != "")
+        return {"user": user, "problem": self.personal_problem(full_name, user) if full_name else ""}
+
+    @staticmethod
+    def personal_problem(full_name, user_name):
+        return steps.check_personal({"full_name": full_name, "user_name": user_name,
+                                     "timezone": "Etc/UTC", "look": "dark"})
+
+    @Slot(str, str)
+    def setName(self, full_name, user_name):
+        full_name, user_name = full_name.strip(), user_name.strip()
+        self.problem = self.personal_problem(full_name, user_name)
+        if self.problem:
+            self.refresh()
+            return
+        self.answers.update(full_name=full_name, user_name=user_name)
+        self.go(about="place")
+
+    @Slot(str, result="QVariantList")
+    def zones(self, country):
+        return region.zones(country)
+
+    @Slot(str, result=str)
+    def example(self, country):
+        return region.example(self.value("Locale") or "en_US.UTF-8", country)
+
+    @Slot(str, str)
+    def setPlace(self, country, zone):
+        if not steps.valid_timezone(zone):
+            self.problem = "timezone"
+            self.refresh()
+            return
+        self.country = country
+        formats, formats_time = region.formats_for(self.value("Locale") or "en_US.UTF-8", country)
+        for key, value in (("country", country), ("formats", formats), ("formats_time", formats_time)):
+            self.answers.pop(key, None)
+            if value:
+                self.answers[key] = value
+        self.answers["timezone"] = zone
+        self.go(about="look")
+
+    @Slot(str)
+    def setLook(self, look):
+        self.answers["look"] = look
+        self.go(about="privacy")
+
+    @Slot()
+    def privacyRead(self):
+        self.ui.about = ""
+        self.sent = False
+        self.send_answers()
+        self.go()
+
+    @Slot()
+    def changeAnswers(self):
+        self.go(about="name")
+
+    def send_answers(self):
+        """Once they are complete; again if the engine forgot them."""
+        if (self.sent or self.ui.about or self.p is None
+                or self.p["Phase"] not in (*flow.SECURING, "grown") or self.p["Job"] == "finish"):
+            return
+        if any(not self.answers.get(k) for k in ("full_name", "user_name", "timezone", "look")):
+            return
+        self.sent = True
+        # The screens go on at once; a refusal leads back to the question.
+        self.p["PersonalGiven"] = True
+        self.link.ask("SetPersonal", GLib.Variant("(a{sv})", (
+            {k: GLib.Variant("s", v) for k, v in self.answers.items()},)))
+
+    # --- The end, and trouble ---
+
+    @Slot()
+    def fakeStickRead(self):
+        self.ui.fake_seen = True
+        self.go()
+
+    @Slot()
+    def finish(self):
+        self.ask("Finish")
+
+    @Slot()
+    def tryAgain(self):
+        self.ask("Retry")
+
+    @Slot()
+    def powerOff(self):
+        self.power("PowerOff")
+
+    @Slot()
+    def restart(self):
+        self.power("Restart")
+
+    def power(self, what):
+        if self.p is not None:
+            self.ask(what)
+            return
+        # Without the engine: straight to systemd.
+        subprocess.Popen(["systemctl", "poweroff" if what == "PowerOff" else "reboot"],
+                         stdin=subprocess.DEVNULL)
+
+    # --- Accessibility ---
+
+    @Property("QVariantMap", notify=access_changed)
+    def accessibility(self):
+        return {"text": self.access["text"], "contrast": self.access["contrast"], "reader": self.access["reader"],
+                "touchKeyboard": self.access["touch_keyboard"], "capsLock": self.access.get("caps", False)}
+
+    def access_set(self, **values):
+        self.access.update(values)
+        self.remember()
+        self.access_changed.emit()
+
+    @Slot(int)
+    def setTextSize(self, size):
+        self.access_set(text=min(max(size, 0), 2))
+
+    @Slot(bool)
+    def setContrast(self, on):
+        self.access_set(contrast=on)
+
+    @Slot(bool)
+    def setTouchKeyboard(self, on):
+        """Qt looks only at its start which keyboard to use, so start again."""
+        self.access_set(touch_keyboard=on)
+        self.stop_reader()
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+
+    @Slot()
+    def toggleReader(self):
+        self.setReader(not self.access["reader"])
+
+    @Slot(bool)
+    def setReader(self, on):
+        if on and not self.access["reader"]:
+            self.start_reader()
+        elif not on:
+            self.stop_reader()
+        self.remember()
+        self.access_changed.emit()
+
+    def start_reader(self):
+        try:
+            self.reader = subprocess.Popen(["orca", "--replace"], stdin=subprocess.DEVNULL,
+                                           preexec_fn=end_with_parent)
+            self.access["reader"] = True
+        except OSError as e:
+            log(f"the screen reader: {e}")
+
+    def stop_reader(self):
+        if self.reader is not None:
+            self.reader.terminate()
+            try:
+                self.reader.wait(5)
+            except subprocess.TimeoutExpired:
+                self.reader.kill()
+                self.reader.wait()
+            self.reader = None
+        self.access["reader"] = False
+
+    @Slot(str)
+    def say(self, text):
+        """One spoken sentence without the screen reader, on the first screen only."""
+        if self.access["reader"] or MEMORY.get("said"):
+            return
+        MEMORY["said"] = True
+        try:
+            subprocess.Popen(["spd-say", "--language", "en", text], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=end_with_parent)
+        except OSError:
+            pass
+
+
+LIBC = ctypes.CDLL(None)
+
+
+def end_with_parent():
+    """The child ends when this program does."""
+    LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
+
+
+def caps_lock_on():
+    for path in glob.glob("/sys/class/leds/*::capslock/brightness"):
+        try:
+            with open(path, encoding="ascii") as f:
+                if f.read().strip() not in ("", "0"):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def main():
+    end_with_parent()                       # without the window manager there's nothing to show
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    QLocale.setDefault(QLocale("en_US"))    # these screens are in English (decision O6)
+    app = QGuiApplication(sys.argv)
+    app.setApplicationName("flint-setup-ui")
+    app.setQuitOnLastWindowClosed(False)
+    link = Link()
+    setup = Setup(link)
+    engine = QQmlApplicationEngine()
+    engine.setInitialProperties({"setup": setup})
+    engine.load(QUrl.fromLocalFile(os.path.join(QML, "Main.qml")))
+    if not engine.rootObjects():
+        log("the screens can't be loaded")
+        return 1
+    status = app.exec()
+    setup.stop_reader()
+    del engine                              # before `setup`, which it uses
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

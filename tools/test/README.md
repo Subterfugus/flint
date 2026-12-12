@@ -76,6 +76,10 @@ Each check is one small file in `checks/`, run in name order:
 | `13-setup-sticks.py` | on scratch disks: fake sticks are noticed and genuine ones aren't accused; a used stick is cleaned, also after a cut; a re-encryption cut in its last moment is repaired |
 | `14-first-setup.host.py` | (20 to 40 minutes per mode, its own VMs, up to 25 GiB in `out/vm`) the whole of first setup on a stick as fresh as a release image, with the password typed at the real prompt: three wrong passwords, power cuts, a crash; then nothing is readable with the public key. `FLINT_SETUP_CUTS=10 FLINT_SETUP_RESTARTS=10` for the long run before a release |
 | `15-two-sticks.host.py` | (about 30 minutes, its own VMs, `uefi` and `bios`) two sticks from one image, set up and started next to each other, are never mixed up; a missing menu entry stops setup with an error |
+| `16-setup-flow.py` | the right setup screen in every state setup can be in, also after a crash or a power cut |
+| `17-setup-region.py` | languages, countries, keyboards, time zones in setup: good first guesses, and nothing the engine refuses |
+| `18-setup-screens.py` | every setup screen loads (pretend engine, no display); setup can be done with the keyboard alone |
+| `19-setup-kiosk.host.py` | (about 30 minutes, its own VM, `uefi-sb`) setup through the real screens; no shortcut opens anything else; killed screens come back. Look at `kiosk-*.png` |
 | `20-failed-units.sh` | no system or user services failed |
 | `21-startup-keyboard.sh` | the start-up keyboard, the hints and "restart after a failed check start" are in the initramfs; Debian's `console-setup` is not; the menu names the keyboard |
 | `22-password-rules.py` | which keyboards can be the start-up keyboard, which characters and passwords are refused, "Suggest one" is strong |
