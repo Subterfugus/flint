@@ -1,0 +1,51 @@
+#!/usr/bin/python3
+# about-updates: the "Software updates" part of Settings > About this System
+# (decisions E10; docs/design/updates-and-recovery.md §16.5). The page runs the
+# programs named in ExtraSoftwareData= (/etc/xdg/kcm-about-distrorc) as the
+# signed-in user and shows their first line as the label and their second as
+# the text next to it. Lists, for each source of apps, when Flint last
+# checked it and when its maker last published something new.
+# What it shows is collected by flint-updates-daily.
+import datetime
+import json
+import os
+
+STATUS = os.environ.get("FLINT_UPDATE_STATUS", "/var/lib/flint/update-status.json")
+NEW_LINE = " "       # a line break inside the one line the page reads
+
+
+def day(epoch):
+    d = datetime.datetime.fromtimestamp(epoch)
+    today = datetime.date.today()
+    if d.date() == today:
+        return "today"
+    if d.date() == today - datetime.timedelta(days=1):
+        return "yesterday"
+    return f"{d.day} {d.strftime('%B %Y')}"
+
+
+def line(s):
+    parts = [f"last update check {day(s['checked'])}" if s.get("checked") else "not checked yet"]
+    if s.get("newest"):
+        parts.append(f"newest version from its maker {day(s['newest'])}")
+    text = f"{s['name']}: " + ", ".join(parts)
+    return text + {"expired": ". Can't get updates any more.",
+                   "failing": ". Updates haven't worked lately.",
+                   "quiet": ". Nothing new from its maker for over 4 months.",
+                   }.get(s.get("state"), "")
+
+
+def main():
+    lines = []
+    try:
+        with open(STATUS, encoding="utf-8") as fh:
+            status = json.load(fh)
+        lines = [line(s) for s in status.get("sources", [])]
+        lines += [f"{name}: no longer kept up to date by its maker." for name in status.get("ended", [])]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    print("Software updates:")
+    print(NEW_LINE.join(lines) or "Not checked yet. Flint checks once a day when it's online.")
+
+
+main()

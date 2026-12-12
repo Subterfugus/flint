@@ -10,7 +10,13 @@
 # Store's settings keeps their choice (it is saved in their home folder).
 #
 # Other packages must not ship a second discoverrc: KDE reads only one per
-# folder. Later Flint settings for Discover (updates design, [Software]
-# UseOfflineUpdates) belong in this file.
+# folder.
 [ResourcesModel]
 currentApplicationBackend=packagekit-backend
+
+# Updates are downloaded while you work and installed at the next restart,
+# before any program is open, with an undo copy from just before (package
+# flint-updates; docs/design/updates-and-recovery.md §3.2). [$i]: a setting in
+# the home folder can't switch this off.
+[Software]
+UseOfflineUpdates[$i]=true

@@ -1,0 +1,12 @@
+# Package flint-updates; /usr/lib/flint/flint-updates-daily explains what it does.
+[Unit]
+Description=Flint: look after updates
+WantsMountsFor=/boot /.snapshots
+# Not before setup is finished.
+ConditionPathExists=!/var/lib/flint/handover/active
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/flint-updates-daily
+Nice=15
+IOSchedulingClass=idle

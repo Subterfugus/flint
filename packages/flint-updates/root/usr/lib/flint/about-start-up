@@ -1,0 +1,11 @@
+#!/bin/sh
+# about-start-up: a line in Settings > About this System while an installed
+# update is waiting for a full restart (decisions E9; see about-updates for
+# how the page reads it). The page leaves out an entry without a text.
+. /usr/lib/flint/updates-lib.sh
+if start_pending; then
+    echo "Start-up version:"
+    echo "A new start-up version is installed. It will be used the next time you start the PC."
+else
+    printf '\n\n'
+fi

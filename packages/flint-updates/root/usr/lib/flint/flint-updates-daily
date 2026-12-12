@@ -1,0 +1,560 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint-updates-daily: looks after updates in the background, as root
+#  (flint-updates-daily.timer: 10 minutes after start-up, then every 4 hours;
+#  docs/design/updates-and-recovery.md §8.1, §9.2, §16.2, §16.5; decisions E9,
+#  E10). Most runs only look; what needs the internet happens once a day.
+#
+#   - deletes old undo copies (undo-copies tidy)
+#   - asks each app source whether it still works and when its maker last
+#     published something, checks how long the signing keys are valid, and
+#     which Flathub apps were given up by their makers
+#   - posts notices for flint-health in /var/lib/flint/updates/notices and
+#     takes them away when their cause is gone:
+#       U-10  updates have been waiting for a week
+#       U-11  an app's signing key has run out, or will within 30 days
+#       U-12  an app's source hasn't worked for 30 days
+#       U-12b an app's maker published nothing for 120 days, or gave it up
+#       U-13  support for this version of Flint ends within 90 days
+#       U-14  a new start-up version has been waiting for a restart for a week
+#       U-16  the stick is nearly full, and the last undo copy can only go
+#             after a full restart
+#   - writes /var/lib/flint/update-status.json for Settings > About this
+#     System (/usr/lib/flint/about-updates)
+#   - starts the repair if something is only half installed
+#
+#  Why not just look at the age of the lists apt has downloaded? apt gives
+#  those files the date of the maker's server, not the date of the check, so
+#  an old file can't tell "the maker is quiet" from "the check fails". Here
+#  each source is asked by itself, into memory, with apt's own checks of the
+#  signature; only the small signed cover page (InRelease) is fetched.
+#
+#  Tests can replace: FLINT_UPDATES_DIR, FLINT_UPDATE_STATUS, FLINT_SOURCES
+#  (folder of .sources files), FLINT_NOW (seconds since 1970).
+#  --sources-only: only the app sources, right now.
+# =============================================================================
+import csv
+import datetime
+import email.utils
+import fcntl
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+UPD = os.environ.get("FLINT_UPDATES_DIR", "/var/lib/flint/updates")
+STATUS = os.environ.get("FLINT_UPDATE_STATUS", "/var/lib/flint/update-status.json")
+SOURCES = os.environ.get("FLINT_SOURCES", "/etc/apt/sources.list.d")
+NOW = float(os.environ.get("FLINT_NOW", 0)) or time.time()
+NOTICES = f"{UPD}/notices"
+MEMORY = f"{UPD}/sources.json"
+RUN = "/run/flint"
+LIB = "/usr/lib/flint"
+LISTS = "/var/lib/apt/lists"
+PROTON = "/var/lib/flint/proton-apps"
+FLATHUB_KEY = "/var/lib/flatpak/repo/flathub.trustedkeys.gpg"
+DEBIAN_CSV = "/usr/share/distro-info/debian.csv"
+DAY = 86400
+QUIET_DAYS = 120          # decisions E10: "4 months"
+ENV = dict(os.environ, LC_ALL="C", LANGUAGE="C")
+
+# What people call it, by the address of the source.
+NAMES = {
+    "deb.debian.org": "Flint and its built-in apps",
+    "security.debian.org": "Flint and its built-in apps",
+    "brave-browser-apt-release.s3.brave.com": "Brave",
+    "packages.element.io": "Element",
+    "repo.protonvpn.com": "Proton VPN",
+    "updates.signal.org": "Signal",
+    PROTON: "Proton Mail and Proton Pass",
+}
+FLATHUB_NAME = "Flathub apps"
+
+
+def log(text):
+    print(f"flint-updates-daily: {text}", file=sys.stderr, flush=True)
+
+
+def run(*cmd, timeout=600, **kw):
+    """(exit status, what it printed). 127 if it couldn't be started."""
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", env=ENV, timeout=timeout, **kw)
+        return p.returncode, p.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+
+
+def read(path, default=""):
+    try:
+        with open(path, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return default
+
+
+def read_json(path):
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, data):
+    """In one step, and only if something changed (it's a flash drive)."""
+    text = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    if read(path) == text:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def nice_date(epoch):
+    d = datetime.datetime.fromtimestamp(epoch)
+    return f"{d.day} {d.strftime('%B %Y')}"
+
+
+# --------------------------------------------------------------------------
+# Notices
+# --------------------------------------------------------------------------
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def parse_created(text):
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+
+
+def notice(nid, args, again_days, about=None):
+    """Post notice nid. While its file stays the same, flint-health shows it
+    once (urgent ones at every sign-in); it gets a new date, and is shown
+    again, after again_days."""
+    path = f"{NOTICES}/{nid}{'-' + slug(about) if about else ''}.json"
+    old = read_json(path)
+    if old and 0 <= NOW - parse_created(old.get("created")) < again_days * DAY:
+        return
+    # Two apps must not get the same date: flint-health tells notices with
+    # the same number apart by it.
+    offset = sum(slug(about).encode()) % 60 if about else 0
+    created = datetime.datetime.fromtimestamp(NOW - offset, datetime.timezone.utc)
+    write_json(path, {"id": nid, "args": args,
+                      "created": created.strftime("%Y-%m-%dT%H:%M:%SZ")})
+    log(f"notice {nid} {args}")
+
+
+def clear(nid, about=None):
+    try:
+        os.remove(f"{NOTICES}/{nid}{'-' + slug(about) if about else ''}.json")
+    except FileNotFoundError:
+        pass
+
+
+def clear_others(nid, names):
+    """Take away the notices nid about apps that aren't in names any more."""
+    wanted = {f"{nid}-{slug(n)}.json" for n in names}
+    for path in glob.glob(f"{NOTICES}/{nid}-*.json"):
+        if os.path.basename(path) not in wanted:
+            os.remove(path)
+
+
+# --------------------------------------------------------------------------
+# Kernels, undo copies, half-finished installations
+# --------------------------------------------------------------------------
+
+def newest_kernel():
+    names = [p[len("/boot/vmlinuz-"):] for p in glob.glob("/boot/vmlinuz-*")]
+    names = [n for n in names if os.path.exists(f"/boot/initrd.img-{n}")]
+    if not names:
+        return None
+    _, out = run("sort", "-V", input="\n".join(names))
+    return out.split()[-1]
+
+
+def after_full_start(newest):
+    """Forget that an update waits for a full start, once there was one."""
+    path = f"{UPD}/need-start"
+    boot = read(path).strip()
+    if not boot or boot == read("/proc/sys/kernel/random/boot_id").strip():
+        return
+    if os.uname().release == newest and run("systemctl", "-q", "is-active",
+                                            "display-manager.service")[0] == 0:
+        os.remove(path)
+
+
+def check_restart(newest, full):
+    running = os.uname().release
+    waiting_since = None
+    if newest and newest != running:
+        for name in (f"linux-image-{newest}", f"linux-binary-{newest}"):
+            try:
+                waiting_since = os.stat(f"/var/lib/dpkg/info/{name}.list").st_mtime
+                break
+            except OSError:
+                pass
+    # If Flint chose the older one because the newest doesn't start on this
+    # PC, another restart wouldn't help (notice U-15 told the user).
+    fallback = "flint.fallback=1" in read("/proc/cmdline").split()
+    if full and not fallback:
+        notice("U-16", {}, 3)
+    else:
+        clear("U-16")
+    if waiting_since and NOW - waiting_since >= 7 * DAY and not fallback:
+        notice("U-14", {}, 7)
+    else:
+        clear("U-14")
+
+
+def check_waiting():
+    """Updates that were downloaded but never installed."""
+    age = 0
+    for path in ("/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update"):
+        try:
+            age = max(age, NOW - os.stat(path).st_mtime)
+        except OSError:
+            pass
+    if age >= 7 * DAY:
+        notice("U-10", {"n": int(age // DAY)}, 3)
+    else:
+        clear("U-10")
+
+
+def check_half_installed():
+    """Whatever the start-up repair's quick look can't see (§6.1)."""
+    if os.path.exists(f"{UPD}/repair-online"):
+        run("systemctl", "start", "--no-block", "flint-update-repair-online.service")
+        return
+    try:
+        with open("/var/lib/dpkg/lock-frontend", "a") as fh:
+            fcntl.lockf(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)      # released on close
+            _, out = run("dpkg", "--audit")
+    except OSError:
+        return                      # something is being installed right now
+    if out.strip():
+        log("something is only half installed: " + out.strip().splitlines()[0])
+        open(f"{UPD}/repair-online", "w").close()
+        run("systemctl", "start", "--no-block", "flint-update-repair-online.service")
+
+
+def check_support_end():
+    """U-13: the end of Debian's long-term support, 90 days before."""
+    codename = ""
+    for line in read("/etc/os-release").splitlines():
+        if line.startswith("VERSION_CODENAME="):
+            codename = line.split("=", 1)[1].strip('"')
+    end = None
+    try:
+        with open(DEBIAN_CSV, newline="") as fh:
+            for row in csv.DictReader(fh):
+                if row.get("series") == codename and (row.get("eol-lts") or row.get("eol")):
+                    end = datetime.datetime.fromisoformat(row.get("eol-lts") or row["eol"])
+    except (OSError, ValueError):
+        return
+    if end and end.timestamp() - NOW <= 90 * DAY:
+        notice("U-13", {"date": nice_date(end.timestamp())}, 365)
+    else:
+        clear("U-13")
+
+
+# --------------------------------------------------------------------------
+# App sources
+# --------------------------------------------------------------------------
+
+def read_sources():
+    """[{name, file, keys, paths, uses}], one per .sources file."""
+    found = []
+    for path in sorted(glob.glob(f"{SOURCES}/*.sources")):
+        uris, keys, prefixes = [], set(), []
+        for part in re.split(r"\n\s*\n", read(path)):
+            fields, last = {}, None
+            for line in part.splitlines():
+                if line.startswith("#") or not line.strip():
+                    continue
+                if line[0] in " \t" and last:
+                    fields[last] += " " + line.strip()
+                elif ":" in line:
+                    last, value = line.split(":", 1)
+                    last = last.strip().lower()
+                    fields[last] = value.strip()
+            if not fields.get("uris") or fields.get("enabled", "yes").lower() in ("no", "false"):
+                continue
+            uris += fields["uris"].split()
+            keys |= {k for k in fields.get("signed-by", "").split() if k.startswith("/")}
+        if not uris:
+            continue
+        local = re.sub(r"^file:(//)?", "", uris[0]).rstrip("/") if uris[0].startswith("file:") else None
+        host = local or re.sub(r"^[a-z+]+://", "", uris[0]).split("/")[0]
+        found.append({
+            "file": path, "uris": uris, "keys": sorted(keys), "local": local,
+            "name": NAMES.get(host) or os.path.basename(path)[:-len(".sources")].replace("-", " ").capitalize(),
+            "debian": host.endswith(".debian.org"),
+        })
+    return found
+
+
+def installed_packages():
+    _, out = run("dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Package}\n")
+    return {line.split("|")[1] for line in out.splitlines()
+            if "|" in line and line[1:2] == "i"}
+
+
+def in_use(source, installed):
+    """Is any app from this source installed? (An app that was removed must
+    not cause notices.) If unknown, yes."""
+    if source["debian"]:
+        return True
+    files = []
+    if source["local"]:
+        files = [source["local"] + "/Packages"]
+    else:
+        for uri in source["uris"]:
+            prefix = re.sub(r"^[a-z+]+://", "", uri).strip("/").replace("_", "%5f").replace("/", "_")
+            files += glob.glob(f"{LISTS}/{glob.escape(prefix)}_*_Packages")
+    names = set()
+    for path in files:
+        names |= set(re.findall(r"^Package: *(\S+)", read(path), re.M))
+    return not names or bool(names & installed)
+
+
+def release_date(text):
+    m = re.search(r"^Date: *(.+)$", text, re.M)
+    try:
+        return email.utils.parsedate_to_datetime(m.group(1)).timestamp() if m else None
+    except (TypeError, ValueError):
+        return None
+
+
+def probe(source):
+    """Ask one source. Returns (worked, date of its newest release or None,
+    True if the signature's key has run out)."""
+    work = tempfile.mkdtemp(prefix="source-check-", dir=RUN)
+    os.chmod(work, 0o755)                   # apt downloads as the user _apt
+    try:
+        lists = f"{work}/lists"
+        os.makedirs(f"{lists}/partial")
+        # Only the signed cover page, none of the lists it describes.
+        _, dump = run("apt-config", "dump", "Acquire::IndexTargets::deb")
+        options = []
+        for target in sorted(set(re.findall(r"^Acquire::IndexTargets::deb::([^:\s]+)::", dump, re.M))):
+            options += ["-o", f"Acquire::IndexTargets::deb::{target}::DefaultEnabled=false"]
+        code, out = run("apt-get", "update", "-q", "-c", "/usr/share/flint/apt-probe.conf",
+                        "-o", f"Dir::Etc::sourcelist={source['file']}",
+                        "-o", f"Dir::State::lists={lists}/", *options)
+        dates = [release_date(read(p)) for p in glob.glob(f"{lists}/*Release")]
+        dates = [d for d in dates if d]
+        if code != 0:
+            log(f"{source['name']}: " + " / ".join(
+                line for line in out.splitlines() if line[:2] in ("E:", "W:"))[:500])
+        expired = code != 0 and bool(re.search(r"EXPKEYSIG|key .*expired|expired on", out, re.I))
+        return code == 0 and bool(dates), max(dates, default=None), expired
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def key_expiry(paths):
+    """The last date any of the keys in these files can still sign
+    (0 = never ends, None = no usable key)."""
+    best = None
+    home = tempfile.mkdtemp(prefix="keys-", dir=RUN)
+    try:
+        for path in paths:
+            _, out = run("gpg", "--homedir", home, "--batch", "--show-keys", "--with-colons", path)
+            keys, key = [], None
+            for line in out.splitlines():
+                f = line.split(":")
+                if len(f) < 12:
+                    continue
+                if f[0] == "pub":
+                    key = {"end": int(f[6] or 0), "signs": "s" in f[11], "subs": []}
+                    if f[1] != "r":
+                        keys.append(key)
+                elif f[0] == "sub" and key and "s" in f[11] and f[1] != "r":
+                    key["subs"].append(int(f[6] or 0))
+            for key in keys:
+                if key["subs"]:
+                    end = 0 if 0 in key["subs"] else max(key["subs"])
+                elif key["signs"]:
+                    end = key["end"]
+                else:
+                    continue
+                if key["end"] and (end == 0 or key["end"] < end):
+                    end = key["end"]
+                best = end if best is None else (0 if 0 in (best, end) else max(best, end))
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return best
+
+
+def local_check_time():
+    """When proton-apps-update last ran without problems (or None)."""
+    _, out = run("systemctl", "show", "flint-vendor-refresh.service", "--timestamp=unix",
+                 "-p", "Result", "-p", "InactiveEnterTimestamp")
+    values = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    when = values.get("InactiveEnterTimestamp", "").lstrip("@")
+    return float(when) if values.get("Result") == "success" and when.isdigit() else None
+
+
+def flathub_state():
+    """(apps installed from Flathub?, last check, apps given up by their makers)"""
+    if not shutil.which("flatpak"):
+        return False, None, []
+    code, out = run("flatpak", "list", "--system", "--runtime", "--columns=ref,options")
+    dead_runtimes = {line.split("\t")[0].removeprefix("runtime/") for line in out.splitlines()
+                     if "\teol" in line or ",eol" in line} if code == 0 else set()
+    code, out = run("flatpak", "list", "--system", "--app", "--columns=name,runtime,options")
+    apps, dead = 0, []
+    for line in out.splitlines() if code == 0 else []:
+        parts = (line.split("\t") + ["", ""])[:3]
+        if not parts[0].strip():
+            continue
+        apps += 1
+        if re.search(r"(^|,)\s*eol", parts[2]) or parts[1].removeprefix("runtime/") in dead_runtimes:
+            dead.append(parts[0].strip())
+    checked = None
+    for path in glob.glob("/var/lib/flatpak/repo/tmp/cache/summaries/flathub*"):
+        checked = max(checked or 0, os.stat(path).st_mtime)
+    return apps > 0, checked, sorted(set(dead))
+
+
+def check_sources(memory):
+    """The daily look at every source. Returns False when offline."""
+    installed = installed_packages()
+    today = datetime.date.fromtimestamp(NOW).isoformat()
+    results, online = [], False
+    for s in read_sources():
+        if not in_use(s, installed):
+            continue
+        if s["local"] == PROTON:
+            when = local_check_time()
+            results.append((s, when is not None, release_date(read(f"{PROTON}/Release")), False, when))
+            continue
+        worked, date, expired = probe(s)
+        online = online or worked
+        results.append((s, worked, date, expired, NOW if worked else None))
+    if not online:
+        log("no source answered: offline")
+        return False
+
+    known = memory.setdefault("sources", {})
+    listed, failing, quiet, expiring = [], [], [], []
+    for s, worked, date, expired, when in results:
+        m = known.setdefault(s["name"], {"last_ok": NOW, "fail_days": []})
+        # (Debian's two sources share a name: one that fails, fails for both.)
+        if worked:
+            m["last_ok"] = max(m["last_ok"], when)
+            if s["name"] not in failing:
+                m["fail_days"] = []
+        elif today not in m["fail_days"]:
+            m["fail_days"] = (m["fail_days"] + [today])[-10:]
+        if date:
+            m["newest"] = max(date, m.get("newest") or 0)
+
+        end = key_expiry(s["keys"]) if s["keys"] else 0
+        if expired or (end and end <= NOW) or (s["keys"] and end is None):
+            expiring.append((s["name"], None))
+        elif end and end - NOW <= 30 * DAY:
+            expiring.append((s["name"], end))
+        # A check that failed once or twice means nothing (a hotel Wi-Fi, the
+        # maker's server being down): it must have failed on 3 days, with the
+        # other sources working.
+        elif not worked and len(m["fail_days"]) >= 3 and NOW - m["last_ok"] >= 30 * DAY:
+            failing.append(s["name"])
+        if not s["debian"] and worked and m.get("newest") and NOW - m["newest"] > QUIET_DAYS * DAY:
+            quiet.append(s["name"])
+        if s["name"] not in listed:
+            listed.append(s["name"])
+
+    has_flathub, checked, dead = flathub_state()
+    if has_flathub:
+        known[FLATHUB_NAME] = {"last_ok": checked or 0, "fail_days": []}
+        listed.append(FLATHUB_NAME)
+        end = key_expiry([FLATHUB_KEY]) if os.path.exists(FLATHUB_KEY) else 0
+        if end and end <= NOW + 30 * DAY:
+            expiring.append((FLATHUB_NAME, end if end > NOW else None))
+    for name in [n for n in known if n not in listed]:
+        del known[name]
+
+    ends = dict(expiring)
+    for name, end in ends.items():
+        # From "will stop" to "has stopped": a new notice.
+        old = read_json(f"{NOTICES}/U-11-{slug(name)}.json")
+        if old and bool((old.get("args") or {}).get("date")) != bool(end):
+            clear("U-11", name)
+        notice("U-11", dict({"app": name}, **({"date": nice_date(end)} if end else {})), 30, name)
+    clear_others("U-11", ends)
+    for name in set(failing):
+        notice("U-12", {"app": name, "n": int((NOW - known[name]["last_ok"]) // DAY)}, 14, name)
+    clear_others("U-12", failing)
+    for name in quiet:
+        notice("U-12b", {"app": name}, 30, name)
+    for name in dead:
+        notice("U-12b", {"app": name, "ended": 1}, 30, name)
+    clear_others("U-12b", quiet + dead)
+
+    memory["listed"] = [
+        {"name": n, "checked": known[n]["last_ok"] or None, "newest": known[n].get("newest"),
+         "state": ("expired" if n in ends and not ends[n] else "failing" if n in failing
+                   else "quiet" if n in quiet else "ok")}
+        for n in listed]
+    memory["ended"] = dead
+    memory["checked"] = NOW
+    return True
+
+
+# --------------------------------------------------------------------------
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("flint-updates-daily: must run as root")
+    os.umask(0o022)
+    for d in (UPD, NOTICES, RUN):
+        os.makedirs(d, exist_ok=True)
+    with open(f"{RUN}/updates-daily.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0
+        memory = read_json(MEMORY)
+        sources_only = "--sources-only" in sys.argv
+
+        if not sources_only:
+            newest = newest_kernel()
+            after_full_start(newest)
+            full = run(f"{LIB}/undo-copies", "tidy", timeout=3600)[0] == 4
+            check_restart(newest, full)
+            check_waiting()
+            check_half_installed()
+            check_support_end()
+
+        # Once a day, or sooner if the PC was offline then. (A clock that was
+        # wrong may have left a date in the future.)
+        if sources_only or not 0 <= NOW - memory.get("checked", 0) < 20 * 3600:
+            if check_sources(memory):
+                write_json(MEMORY, memory)
+                # Damaged or half-written start-up files (§6.1).
+                if not sources_only and run(f"{LIB}/install-bootloader", "--self", "--check",
+                                            "--quiet", timeout=1800)[0] != 0:
+                    log("the start-up files are not complete")
+        write_json(STATUS, {"version": 1, "checked": memory.get("checked"),
+                            "sources": memory.get("listed", []),
+                            "ended": memory.get("ended", [])})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

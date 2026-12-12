@@ -10,7 +10,7 @@
 #     (written by /usr/lib/flint/stick-check, as root, to /var/lib/flint/health)
 #   - backups (H-6, H-7, B-1, B-2): /var/lib/flint/backup-status.json
 #   - "not shut down properly" (H-8): /var/lib/flint/last-unclean
-#   - updates (U-1 to U-15): /var/lib/flint/updates/notices/*.json and
+#   - updates (U-1 to U-19): /var/lib/flint/updates/notices/*.json and
 #     /var/lib/flint/update-status.json
 #   - time zone (T-1, T-2), little memory (L-1), slow USB port (S-1, S-2)
 # Every text the user can see is in NOTICES below.
@@ -212,6 +212,14 @@ def notice_text(nid, f, args):
                  f"{a.get('n', 30)} days",
                  "Flint is checking. If this message stays for another two "
                  "weeks, you may need a newer Flint stick.", [("ok", "OK")]),
+        # (No update for 4 months, or given up by its maker: decisions E10.)
+        "U-12b": (f"{a.get('app', 'An app')} is no longer kept up to date by "
+                  "its maker" if a.get("ended") else
+                  f"{a.get('app', 'An app')} hasn't received updates from its "
+                  "maker for 4 months",
+                  "It still works, but security problems in it may not get "
+                  "fixed. Consider another app for anything important.",
+                  [("ok", "OK")]),
         "U-13": ("This version of Flint stops getting security updates on "
                  f"{a.get('date', '')}",
                  "Get a newer Flint stick before then.", [("ok", "OK")]),
@@ -221,14 +229,35 @@ def notice_text(nid, f, args):
                  "The newest one didn't start properly on this computer. "
                  "Everything works as before. Flint will try the newest one "
                  "again after the next update.", [("ok", "OK")]),
+        "U-16": ("Restart your PC to finish the update",
+                 "Your Flint stick is getting full. After a restart, Flint can "
+                 "delete what it kept in case the update went wrong.",
+                 [("restart", "Restart now"), ("ok", "Later")]),
+        "U-17": ("Flint's start-up files changed outside Flint",
+                 "If you didn't expect this, stop using this stick on computers "
+                 "you don't know. " +
+                 ("Start from your spare stick and repair this one with Back up "
+                  "Flint." if tool else "Copy your important files to another "
+                  "drive, then get a new Flint stick."), [("ok", "OK")]),
+        "U-18": ("Flint's start-up code was updated",
+                 "Some older PCs that haven't had Windows or firmware updates "
+                 "for a while may now refuse to start Flint. If that happens, "
+                 "see \"When a computer won't start Flint\" in Help.",
+                 [("help", "Open Help"), ("ok", "OK")]),
+        "U-19": ("Updates couldn't be installed this time",
+                 "Nothing is broken, and Flint works as before. They will be "
+                 "tried again the next time you choose \"Install Updates and "
+                 "Restart\".", [("ok", "OK")]),
     }
     return T[nid]
 
 
-URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13"}
+URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
+          "U-17"}
 # Non-urgent notices, most important first (one per sign-in).
-ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-14", "U-1", "U-15", "U-8",
-         "U-9", "U-4", "U-5", "U-7", "U-10", "U-12", "B-1", "H-7", "H-6",
+ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
+         "U-12b", "B-1", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
 
@@ -579,7 +608,7 @@ def decide(f, s):
         elif (f.get("stick_version") or 0) >= 3.0 and kind not in s["told"].get("S-1", []):
             normal["S-1"] = {"kind": kind}
 
-    # ---- Updates (U-1 ... U-15), written by root ----
+    # ---- Updates (U-1 ... U-19), written by root ----
     for n in f.get("updates", []):
         i = str(n.get("id"))
         try:
@@ -627,6 +656,7 @@ def list_all():
                 "U-3": {"date": "3 December 2026"}, "U-5": {"n": 2},
                 "U-9": {"date": "3 December 2026"}, "U-10": {"n": 9},
                 "U-11": {"app": "Signal"}, "U-12": {"app": "Signal", "n": 31},
+                "U-12b": {"app": "Signal"},
                 "U-13": {"date": "30 June 2030"}}
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
@@ -705,6 +735,8 @@ def act(chosen, p):
         spawn(BACKUP_TOOL)
     elif chosen == "tz":
         spawn("systemsettings", "kcm_clock")
+    elif chosen == "help":
+        spawn("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
     elif chosen == "undo":
         spawn("pkexec", "/usr/lib/flint/undo-request")
     elif chosen == "restart":

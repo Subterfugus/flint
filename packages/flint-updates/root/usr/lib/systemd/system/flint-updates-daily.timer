@@ -1,0 +1,11 @@
+# Flint may only be on for an hour a day: so not at a fixed time, but some
+# time after each start-up. The program itself knows what it already did today.
+[Unit]
+Description=Flint: look after updates
+
+[Timer]
+OnActiveSec=10min
+OnUnitActiveSec=4h
+
+[Install]
+WantedBy=timers.target
