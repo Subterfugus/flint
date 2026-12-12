@@ -318,7 +318,8 @@ shrink the unencrypted `/boot` and EFI parts, so it can't bring the file under
   *(Needs a test on Windows 11: `copy /b` on files over 4 GB, and timing.)*
 - **The build PC copy.** `out/` in WSL keeps the latest images, and
   `tools/export-image.sh` still copies a release to `Documents\Flint images`
-  for writing sticks at home. Keep the **last two** releases.
+  for writing sticks at home. It keeps **two** releases there: the one just copied,
+  however old it is, and the newest complete one of the others.
 - **Not GitHub LFS** (quotas and bandwidth billing).
 
 **Is a public image safe?** Yes for the stick's security: every copy shares the
@@ -455,7 +456,7 @@ LUKS header and with it everything (`4-unbuilt-design.md` M6).
    parts, the manifest, the bill of materials from `tools/release/bom.py`, both
    checkers with the public key filled in, the printed card). `--to-windows` copies
    a signed release to Documents (or next to it if OneDrive has taken Documents
-   over) and keeps the last two releases. It prints a reminder that O8 must be
+   over) and keeps two releases (that one and the newest of the others). It prints a reminder that O8 must be
    settled before anything goes public; `bom.py` assumes neither answer.
 9. **`tools/windows/Check Flint image.cmd`** (section 3), with the public key
    embedded, and a matching `check-flint-image.sh` for Mac and Linux;

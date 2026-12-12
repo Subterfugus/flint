@@ -168,11 +168,36 @@ fill
 # --- Copying to Windows, and keeping two -----------------------------------------------------
 STEM=$RELEASE
 find "$PLACE" -mindepth 1 -maxdepth 1 -type f -delete
-touch "$PLACE/flint-20290101-000000.img.zst" "$PLACE/flint-20280101-000000.img.zst" "$PLACE/flint-20280101-000000.manifest" "$PLACE/my notes.txt"
-expect "copying a signed release" 0 "Check Flint image" "$FLINT_DIR/tools/export-image.sh" --to-windows "$STEM" --to "$PLACE"
-{ [ -e "$PLACE/flint-20290101-000000.img.zst" ] && [ ! -e "$PLACE/flint-20280101-000000.img.zst" ] \
-    && [ ! -e "$PLACE/flint-20280101-000000.manifest" ] && [ -e "$PLACE/my notes.txt" ]; } \
-    && ok "the last two are kept, and nothing else is touched" || { ls "$PLACE" > "$WORK/said"; bad "the last two are kept"; }
+# pretend VERSION...: releases that were copied there before, as far as "keep two" looks
+pretend() {
+    local v
+    for v in "$@"; do
+        echo image > "$PLACE/flint-$v.img.zst"; echo zst_bytes=6 > "$PLACE/flint-$v.manifest"; echo sig > "$PLACE/flint-$v.manifest.sig"
+    done
+}
+to_place() { expect "$1" 0 "Check Flint image" "$FLINT_DIR/tools/export-image.sh" --to-windows "$STEM" --to "$PLACE"; }
+# there NAME VERSION...: are exactly these images in $PLACE, and the lists that go with them?
+there() {
+    local name=$1; shift
+    ls "$PLACE" > "$WORK/said"
+    if [ "$(sed -n 's/^flint-\(.*\)\.img\.zst$/\1/p' "$WORK/said" | sort | xargs)" = "$(printf '%s\n' "$@" | sort | xargs)" ] \
+        && [ -e "$PLACE/my notes.txt" ] && [ -s "$PLACE/$STEM.manifest.sig" ]; then ok "$name"; else bad "$name"; fi
+}
+THIS=${STEM#flint-}
+touch "$PLACE/my notes.txt"
+pretend 20290101-000000 20280101-000000
+to_place "copying a signed release"
+there "the two newest are kept, and nothing else is touched" "$THIS" 20290101-000000
+[ ! -e "$PLACE/flint-20280101-000000.manifest" ] && ok "the old one's list is gone as well" || bad "the old one's list is gone as well"
+# An old release, to go back to, with two newer ones there already.
+pretend 20990101-000000 20980101-000000
+to_place "copying a release older than the two that are there"
+there "the one asked for is kept, with the newest" "$THIS" 20990101-000000
+# One without its list doesn't take a place, and isn't deleted.
+echo image > "$PLACE/flint-20990202-000000.img.zst"
+to_place "copying next to an incomplete release"
+there "an incomplete one doesn't push out a good one" "$THIS" 20990101-000000 20990202-000000
+rm -f -- "${PLACE:?}"/flint-2099*
 [ -z "$WIN" ] || expect "Windows: the copied release" 0 "Good: signed" windows
 
 # --- As big as a real one -------------------------------------------------------------------------

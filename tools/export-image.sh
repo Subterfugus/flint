@@ -23,8 +23,8 @@
 #        is a test build, can't be signed, and the checkers refuse it.
 #    tools/export-image.sh --to-windows [VERSION]
 #        Copies a signed release (default: the newest) to Windows, as one whole
-#        .img.zst, with the list, the signature and the checker. Keeps the last
-#        two releases there and deletes older ones.
+#        .img.zst, with the list, the signature and the checker. Keeps two
+#        releases there, this one and the newest of the others, and deletes the rest.
 #          --to DIR   copy to DIR instead
 #
 #  Other settings: FLINT_OUT (instead of out/), FLINT_SIGNERS (instead of
@@ -34,7 +34,7 @@ set -euo pipefail
 # shellcheck source=tools/release/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/release/common.sh"
 
-KEEP=2                     # releases kept in the Windows folder
+KEEP=2                     # releases kept in the Windows folder, with the new one
 MODE="make"
 TARGET=""
 WHAT=""
@@ -73,8 +73,14 @@ windows_folder() {
     printf '%s/Flint images\n' "$(wslpath -u "$docs")"
 }
 
+# Is release $2 in folder $1 as a whole: image, list and signature?
+is_whole() {
+    [ -s "$1/$2.img.zst" ] && [ -s "$1/$2.manifest" ] && [ -s "$1/$2.manifest.sig" ] \
+        && [ "$(size "$1/$2.img.zst")" = "$(manifest_value "$1/$2.manifest" zst_bytes)" ]
+}
+
 to_windows() {
-    local dir stem zst free need f old n=0
+    local dir stem zst free need f old n=1
     need sha256sum ssh-keygen
     dir=$(release_folder "$WHAT")
     stem=$(basename "$dir")
@@ -97,20 +103,33 @@ to_windows() {
         cp -f -- "$dir/$f" "$TARGET/"
     done
 
-    # Keep the newest two. Only files with exactly a release's names are touched.
+    # Keep the one just copied, however old it is, and the newest of the others.
+    # Only files with exactly a release's names are touched. An image whose list or
+    # signature is missing can't be checked, so it doesn't count as one of the two,
+    # but it isn't deleted either: it may be all there is of it.
     while read -r old; do
-        n=$((n + 1))
-        [ "$n" -gt "$KEEP" ] || continue
+        [ "$old" != "$stem" ] || continue
+        if [ -e "$TARGET/$old.img.zst" ] && ! is_whole "$TARGET" "$old"; then
+            warn "$old.img.zst in $TARGET isn't complete: its list or signature is missing, or
+it is damaged. Flint leaves it alone; delete it if you don't need it."
+            continue
+        fi
+        if is_whole "$TARGET" "$old"; then
+            n=$((n + 1))
+            [ "$n" -gt "$KEEP" ] || continue
+        fi
         say "Deleting the older release $old from there"
         rm -f -- "${TARGET:?}/${old:?}.img.zst" "${TARGET:?}/${old:?}.manifest" \
             "${TARGET:?}/${old:?}.manifest.sig" "${TARGET:?}/${old:?}.bom.tsv"
     done < <(find "$TARGET" -maxdepth 1 -type f -printf '%f\n' \
                 | sed -nE 's/^(flint-[0-9]{8}-[0-9]{6})\.(img\.zst|manifest)$/\1/p' | sort -ru)
 
+    is_whole "$TARGET" "$stem" || die "$stem isn't complete in $TARGET. Try again."
+
     step "Done"
     say "In Windows, open this folder and double-click \"Check Flint image\":
     $(wslpath -w "$TARGET" 2>/dev/null || echo "$TARGET")
-When it shows the green line, write $stem.img.zst to a stick with
+If it asks which release, choose $stem. When it shows the green line, write $stem.img.zst to a stick with
 Raspberry Pi Imager (\"Use custom\")."
 }
 if [ "$MODE" = windows ]; then to_windows; exit 0; fi
