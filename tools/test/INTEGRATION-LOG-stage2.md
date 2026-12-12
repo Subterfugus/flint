@@ -158,11 +158,17 @@ old key refused. Screenshots `f-bios-*`.
   right. It failed only on its own search for a text sign-in, which found
   systemd-logind (`67a6028` CHECK). Screenshots `e19-kiosk-*`.
 
+- 19 PASS in `uefi-sb` (second run).
+- 14 in `bios`, first run: the cut between the two IDs heals by itself (setup was
+  back after 241 s). It stopped at the engine's crash: the check expected the
+  typed password to be gone 200 s after the start, but it lives 150 s from when
+  it was typed (`2c0b14a` CHECK).
+
 ## Next
 - Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
   flint_sticks.py fix).
-- Running since 03:28: 14 in `bios` (`~/f2dev/e14-bios.out`) and 19 again in
-  `uefi-sb` (`~/f2dev/e19.out`).
-- Then 14 in `uefi` and `uefi-sb`; 15 in `uefi`; 49 in `uefi-sb` and `bios`:
+- Running since 03:42: 14 in `bios` (`~/f2dev/e14-bios.out`) and in `uefi`
+  (`~/f2dev/e14-uefi.out`).
+- Then 14 in `uefi-sb`; 15 in `uefi`; 49 in `uefi-sb` and `bios`:
   e.g. `tools/test/smoke.py --modes uefi --stage 2 --only 15- --image IMAGE`
   with `FLINT_IMAGE` set to the same image. Then tidy up and report.
