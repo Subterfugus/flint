@@ -1430,20 +1430,26 @@ class Backup:
 
     def sync_keys(self, new):
         """The spare opens with today's password (and recovery key). New keys are
-        added now; old ones are removed only after the new copy is in place."""
+        added now, each in a keyslot that is free; no key the spare has now is
+        touched before the new copy is in place (tidy removes the old ones). So a
+        run cut off at any point leaves the spare opening with all its present
+        keys, a recovery key made on the spare itself included."""
         job, dev, key = self.job, self.disk.part(4), self.pair.key()
         here = fl.read_keyslots()
         there = fl.read_json(self.top + "/@/var/lib/flint/keyslots.json") or {}
         present = fl.slots(fl.header(dev))
+        taken = {int(n) for n in fl.header(dev).get("keyslots", {})}
 
         def settle(secret, now, choice):
             """The slot that holds `secret`: the present one, or a new one."""
             if now in present and fl.opens(dev, now, secret):
                 return now
-            slot = next((s for s in choice if s not in present), None)
+            spare = [s for s in range(32) if s not in (PAIRING_SLOT, *PASSWORD_SLOTS, *RECOVERY_SLOTS)]
+            slot = next((s for s in (*choice, *spare) if s not in taken), None)
             if slot is None:
-                slot = next(s for s in choice if s != now)
-                job.quick(fl.kill_slot, dev, slot, PAIRING_SLOT, key)
+                raise Problem("spare-errors", "Your spare stick's lock has no room for another key. Erase the spare "
+                              "and start again.")
+            taken.add(slot)
             self.added_slots.append(slot)
             self.pair.save(adding=self.added_slots)
             job.quick(fl.add_slot, dev, slot, secret, key, PAIRING_SLOT)

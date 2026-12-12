@@ -1015,15 +1015,21 @@ reads it from the fd into a `bytearray`, passes it to `cryptsetup` as
   later backup after a password change:
 
   ```sh
-  cryptsetup luksAddKey --key-file $KEY --key-slot 31 --new-key-slot <0 or 1, whichever is free> \
+  cryptsetup luksAddKey --key-file $KEY --key-slot 31 --new-key-slot <0 or 1 if free, else any free slot> \
       --new-keyfile $PW $FLINT_PBKDF_ARGS $P4
   cryptsetup open --test-passphrase --key-slot <new> --key-file $PW $P4
+  # only after the switch to the new copy (§8.7), in phase X:
   cryptsetup luksKillSlot --batch-mode --key-file $KEY $P4 <every other slot except 31 and the recovery slot>
   ```
 
   The rule a run enforces at its end: slot 31 = pairing key, exactly one password
   slot that matches the current password, and the recovery slot if there is one.
-  An interruption leaves two password slots, and the next run removes the extra.
+  **No slot that holds a key is ever killed before the switch** (review finding
+  7, 2026-12-12): a new key always goes into a free slot, so a run cut off or
+  cancelled before the switch leaves every key the spare had working, a
+  recovery key made on the spare itself (which the Password app puts in the
+  lowest free slot, often 1) included. An interruption leaves extra slots, and
+  the next run removes them.
   `luksKillSlot` takes the remaining key through `--key-file`
   (`cryptsetup-luksKillSlot(8)`).
 - **Knowing when the password changed**: the password design keeps a counter

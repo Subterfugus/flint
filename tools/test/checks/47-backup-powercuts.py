@@ -621,6 +621,64 @@ def passwords():
             note("the recovery key doesn't open the spare")
 
 
+def main_password(new, old):
+    """Change the main stick's password, as the Password app does in the end."""
+    dev, ks = fl.Paths.device, fl.read_keyslots()
+    slot = fl.free_slot(fl.header(dev))
+    fl.add_slot(dev, slot, new, old, ks["password"])
+    fl.kill_slot(dev, ks["password"], slot, new)
+    ks.update(password=slot, generation=ks["generation"] + 1)
+    fl.write_keyslots(ks)
+    write(f"{run}/pw", new)             # (how the checks open the main stick)
+    fb.keys_changed()
+
+
+def spare_recovery_key():
+    """Review finding 7: a recovery key made on the spare itself (in the lowest free
+    keyslot, as the Password app does) still opens it when the backup that
+    replaces the spare is cancelled, or cut off, after the keys were prepared."""
+    key = pc.make_recovery_text().encode()
+    with Plugged() as disk:
+        pair, dev = fb.Pair.load(fb.locked_part(disk)), disk.part(4)
+        with fs.Stick(disk, fs.Job(), "own-key") as s:
+            s.unlock(pair.key(), fb.PAIRING_SLOT)
+            s.mount_top()
+            path = s.top + "/@/var/lib/flint/keyslots.json"
+            ks = fl.read_json(path)
+            slot = fl.free_slot(fl.header(dev))
+            fl.add_slot(dev, slot, key, pair.key(), fb.PAIRING_SLOT)
+            ks["recovery"] = slot
+            fl.write_json(path, ks)
+            write(s.top + "/@/var/lib/flint/boots.log", "2026-12-11T09:00:00Z\n")     # used on its own
+        print(f"the spare's own recovery key is in keyslot {slot}; keyslots {fl.slots(fl.header(dev))}", flush=True)
+    main_password(NEWER, OTHER)
+    cut = f"{top}/keys-cut.img"
+
+    def stop(point):
+        if point == "keys":
+            sh("cp", "--reflink=always", SPARE, cut)
+            raise fs.Cancelled()
+    fb.Places.fault = stop
+    try:
+        back_up(plan="replace", password=NEWER)
+        note("the backup wasn't stopped")
+    except fs.Cancelled:
+        pass
+    finally:
+        fb.Places.fault = None
+    for path, what in ((SPARE, "cancelled"), (cut, "cut off")):
+        with Plugged(path) as disk:
+            dev = disk.part(4)
+            if fl.which_slot(dev, key, fl.slots(fl.header(dev))) is None:
+                note(f"a backup {what} after preparing the keys took the spare's own recovery key")
+            if fl.which_slot(dev, OTHER, fl.slots(fl.header(dev))) is None:
+                note(f"a backup {what} after preparing the keys took the spare's password")
+    os.unlink(cut)
+    main_password(OTHER, NEWER)
+    back_up(plan="replace", password=OTHER)
+    settled(password=OTHER)
+
+
 def lock_repair():
     """BK-24: both copies of the encryption header destroyed."""
     with Plugged() as disk:
@@ -817,7 +875,8 @@ def put_away():
 began = time.monotonic()
 try:
     set_up()
-    for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, bad_blocks, older_lock):
+    for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, spare_recovery_key,
+                 bad_blocks, older_lock):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()
