@@ -699,12 +699,29 @@ class Window(QStackedWidget):
 
     def start_job(self, method, *args, then, failed=None, page=None):
         failed = failed or self.job_failed
-        if page is not None:
+        # When Flint asks for the password first, the page the person is on stays
+        # until that was typed. Cancel there leads back to it, with nothing said.
+        asked_on = self.currentWidget() if method in WITH_PASSWORD else None
+        focus = self.focusWidget()
+        if asked_on is not None:
+            asked_on.setEnabled(False)
+        elif page is not None:
             self.show_page(page)
 
         def started(number):
+            if asked_on is not None and page is not None:
+                self.show_page(page)
             self.waiting, self.missed = (int(number), then, failed), 0
-        self.ask(method, *args, then=started, failed=lambda code, words: failed(code.lower(), words))
+
+        def refused(code, words):
+            if asked_on is not None and code == "Cancelled":
+                if self.currentWidget() is asked_on:
+                    asked_on.setEnabled(True)
+                    if focus is not None:
+                        focus.setFocus()
+                return
+            failed(code.lower(), words)
+        self.ask(method, *args, then=started, failed=refused)
 
     def follow(self, number, kind):
         self.kind = kind

@@ -32,7 +32,8 @@
 #        copy of the lock has an older password than the stick: then only
 #    RepairLockOlder(s id, ay password) -> i    the person chose to go back to it
 #        These three first ask for the Flint password of the person at this PC
-#        (polkit shows the question). Error Cancelled: they closed it
+#        (polkit shows the question). Error Cancelled: they closed it,
+#        or gave up after wrong passwords
 #    CopyFiles(s id, ay password) -> i
 #    OpenFiles(s id, ay password) -> i          result: {"folder"}
 #    CloseFiles()
@@ -135,12 +136,16 @@ class Service(dbus.service.Object):
         the window goes on asking for GetState() meanwhile."""
         def answered(result):
             try:
-                ok, _, details = result
+                ok, could_ask, _ = result
                 self.last_use = time.monotonic()
                 if not ok:
-                    if details.get("polkit.dismissed"):
-                        raise Refused("Cancelled", "")
-                    raise Refused("NotAllowed", "Flint needs your password for that. Nothing was changed.")
+                    # Still "it could be asked" means that no window could be shown.
+                    # Otherwise the person closed it, or typed a wrong password three
+                    # times (it said so each time): Plasma's window doesn't tell which
+                    # (it never sets polkit.dismissed).
+                    if could_ask:
+                        raise Refused("NotAllowed", "Flint couldn't ask for your password. Nothing was changed.")
+                    raise Refused("Cancelled", "")
                 reply(go())
             except dbus.DBusException as e:
                 error(e)
