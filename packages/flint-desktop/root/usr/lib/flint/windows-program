@@ -50,8 +50,7 @@ kdialog --title "Windows program" --icon application-x-ms-dos-executable \
     --yes-label "Search the App Store" --no-label "Close" \
     --yesno "<p><b>“$name” is a Windows program.</b></p>
 <p>Windows programs don't run on Flint, but most popular apps have a Flint
-version in the App Store. Many websites also offer a Linux download: choose
-the <b>Flathub</b> link or the <b>.deb</b> file.</p>
+version in the App Store.</p>
 <p>$question</p>"
 [ $? -eq 0 ] || exit 0
 

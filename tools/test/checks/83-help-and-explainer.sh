@@ -6,6 +6,8 @@
 #    Flint... appear only once their package switches them on);
 #  - a Windows program (.exe) has Flint's "Windows program" file type, and
 #    opening one the way a double-click does shows the explainer;
+#  - neither the explainer nor Help talks about "Flathub links" or ".deb files"
+#    (decision J6): Help says in plain words how to get an app from a website;
 #  - the explainer's App Store search words drop installer noise;
 #  - Format drive... is in Files' menu, the tray and the Start menu, and
 #    refuses Flint's own stick; with a USB stick attached (--disk FILE:usb)
@@ -64,6 +66,9 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
                   "Flint leaves the computer's drives alone; the computer, its firmware and the network may still record that it was used." \
                   "Wi-Fi sign-in page" "Linked devices" "recovery phrase" "Security Key" \
                   "BitLocker recovery key" "Security Policy Violation" \
+                  "If an app isn't in the App Store, its own website may offer a download for Linux." \
+                  "Get it on Flathub</strong>" "Debian or Ubuntu</strong>, then open the downloaded file: the App Store installs it." \
+                  "Only do this for apps from makers you trust." \
                   "Collect usage diagnostics" "split tunnelling" "9 August 2028" "never in the same bag"; do
         [[ "$page" == *"$phrase"* ]] || problems+=("Help doesn't say '$phrase'")
     done
@@ -82,12 +87,19 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
         fi
     done
     rm -f "$fresh" "$every"
+    grep -q -i -E '\.deb\b|flathub(</[a-z]+>)? link' <<< "$page" && problems+=("Help still says 'Flathub link' or '.deb file'")
     grep -q -i -E 'konsole|terminal|sudo|apt(-get)? install' "$HELP" && problems+=("Help mentions a terminal or a command")
 else
     problems+=("$HELP or its template is missing")
 fi
 
 # ---- The Windows-program explainer ----------------------------------------------
+# The words of its window (decision J6), read from the program without its
+# comments: they are one literal text there.
+words=$(grep -v '^ *#' /usr/lib/flint/windows-program | tr -s ' \n' '  ')
+[[ "$words" == *"Windows programs don't run on Flint, but most popular apps have a Flint version in the App Store.</p>"* ]] \
+    || problems+=("the explainer doesn't have decision J6's text")
+grep -q -i -E '\.deb\b|flathub(</[a-z]+>)? link' <<< "$words" && problems+=("the explainer still says 'Flathub link' or '.deb file'")
 tmp=$(mktemp -d /tmp/flint-exe.XXXXXX); chmod 755 "$tmp"
 printf 'MZ\220\0\3\0\0\0\4\0\0\0\377\377\0\0' > "$tmp/SpotifySetup.exe"
 chmod 644 "$tmp/SpotifySetup.exe"
