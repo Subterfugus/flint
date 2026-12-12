@@ -85,7 +85,7 @@ def nothing_else():
     for number in range(2, 7):
         press(f"ctrl-alt-f{number}")
         time.sleep(2)
-        if guest("pgrep -a 'agetty|login' || true"):
+        if guest("pgrep -a -x 'agetty|login' || true"):
             note(f"Ctrl+Alt+F{number} offers a sign-in")
     press("ctrl-alt-f1")
     time.sleep(2)
