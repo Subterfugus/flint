@@ -47,6 +47,19 @@ Branch head at start: `751d4e3`. Stage 1 log says first dev build running.
 - VMs: both running ones (`flint-uefi`, `flint-uefi-sb`) belong to stage 1
   (`~/flint-final/out/vm`, check 39); left alone.
 
+### 4. C: the release image builds (00:38)
+- `~/flint-final2/out/flint-20261212-002718.img` (commit `1477aab`), first
+  try, 11 min 4 s with another VM beside it; 8.6 GB long, 5.1 GB used, root
+  6.0 GiB with 1.0 GiB free. The release guard passed with the documented
+  `ALLOW_EXPIRING_KEYS=1`. **C is done.**
+- The release image has no test agent. For D, `mkstick.sh` makes
+  `~/flint-final2/out/stick-agent.qcow2`: the release image as a 32 GB stick
+  with only the agent's three files added (nbd + factory key).
+- Check 12 ran on stage 1's dev image (`~/f2dev/dev.img`, hard link) in
+  `bios`: FAIL after 2.5 min, see step 5.
+
 ## Next
-- C: wait for that build (`FLINT_DEV=0 ALLOW_EXPIRING_KEYS=1 SKIP_COMPRESS=1`),
-  fix until it builds. Then D.
+- D in `uefi`: `tools/run-vm.sh uefi --headless --image out/stick-agent.qcow2
+  --memory 4096` in `~/flint-final2`, then drive it with `tools/vm-ctl.py`.
+- Check 12: "cryptsetup open failed (4): /dev/loop0p4 does not exist", then
+  a mount fails: probably the check's own plug_in() (loop partitions).
