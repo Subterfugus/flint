@@ -151,9 +151,18 @@ old key refused. Screenshots `f-bios-*`.
   there in bios and uefi-sb (not run yet). For the documents: step 3a and the
   table in 4.x no longer need "write Flint to the stick again".
 
+- 48 PASS in `uefi` (2 min; 40 GB USB disk) after CODE `flint_sticks.py`: opening
+  a part of the spare twice left it open ("Open in Files"). The app itself
+  doesn't do that; the check did.
+- 19 in `uefi-sb`: all 14 screens, killing the screens, German keyboard, desktop:
+  right. It failed only on its own search for a text sign-in, which found
+  systemd-logind (`67a6028` CHECK). Screenshots `e19-kiosk-*`.
+
 ## Next
-- Dev image from `7c150b8` is being built (`/tmp/f2bdev.txt`); 19 runs in uefi-sb
-  (`~/f2dev/e19.out`) with the older one.
-- Then with the new image: 14 in `bios`, `uefi`, `uefi-sb`; 15 and 48 in `uefi`;
-  49 in `uefi-sb` and `bios`: each alone, e.g. `tools/test/smoke.py --modes uefi
-  --stage 2 --only 15- --image IMAGE` with `FLINT_IMAGE` set to the same image.
+- Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
+  flint_sticks.py fix).
+- Running since 03:28: 14 in `bios` (`~/f2dev/e14-bios.out`) and 19 again in
+  `uefi-sb` (`~/f2dev/e19.out`).
+- Then 14 in `uefi` and `uefi-sb`; 15 in `uefi`; 49 in `uefi-sb` and `bios`:
+  e.g. `tools/test/smoke.py --modes uefi --stage 2 --only 15- --image IMAGE`
+  with `FLINT_IMAGE` set to the same image. Then tidy up and report.
