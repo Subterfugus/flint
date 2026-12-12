@@ -162,7 +162,11 @@ Each check is one small file in `checks/`, run in name order:
    pass "clock synchronised"
    ```
 4. A check that needs longer than 120 s says so near its top:
-   `# smoke-timeout: 300`.
+   `# smoke-timeout: 300`. A check for stage 2 (a release image, first setup,
+   or a long run of power cuts) says so too, with the reason:
+   `# smoke-stage: 2 first setup on a fresh stick`. Such checks SKIP with that
+   reason unless smoke.py runs with `--stage 2`. Marked now: 12, 14, 15, 19,
+   47, 48, 49, 56.
 5. Mark it executable (`git update-index --chmod=+x` on Windows) and run
    `tools/test/smoke.py --only NN-what` to try it.
 

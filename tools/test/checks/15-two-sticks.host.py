@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # smoke-timeout: 7200
+# smoke-stage: 2 two sticks from a release image through first setup (about 30 minutes)
 """Runs on the BUILD PC, after the VM has stopped; starts its own VMs (about 30
 minutes; only in "uefi" and "bios" mode).
 

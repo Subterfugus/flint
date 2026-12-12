@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # smoke-timeout: 5400
+# smoke-stage: 2 first setup through the real screens on a fresh stick (about 30 minutes)
 """Runs on the BUILD PC, after the VM has stopped; starts its own VM (about 30
 minutes; only in mode uefi-sb, the screens are the same in all).
 

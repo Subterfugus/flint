@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 # smoke-timeout: 2400
+# smoke-stage: 2 a long run of power cuts through first setup (up to 40 minutes)
 """Cuts the power before every single step of first setup's dangerous half:
 giving the stick its own IDs and the password, removing the public key,
 re-encrypting, and filling the stick (package flint-firstboot, setup_steps.py;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # smoke-timeout: 1500
+# smoke-stage: 2 a whole update, then Undo, at real restarts (three restarts)
 """Runs on the BUILD PC while the VM is still running. It restarts the VM three
 times and leaves it running for the checks after it.
 

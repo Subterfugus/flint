@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 # smoke-timeout: 7200
+# smoke-stage: 2 needs a 40 GB spare stick (--disk spare.img:usb); run alone
 """Back up Flint as its window uses it (package flint-backup; docs/design/backup.md
 §5, §8, §12; tests BK-1 without the start, BK-7, BK-8, BK-9): the running stick is
 backed up to a second USB stick, through org.flint.Backup1. Only with a big

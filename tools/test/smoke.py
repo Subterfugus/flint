@@ -87,6 +87,14 @@ class Check:
             found = re.search(r"^# smoke-timeout: *(\d+)", f.read(2000), re.M)
         if found:
             self.timeout = int(found.group(1))
+        # A check for stage 2 (a release image, first setup, or a long run of
+        # power cuts) says so with a "# smoke-stage: 2 WHY" line near its top.
+        # It is skipped, with WHY as the reason, unless smoke.py runs with --stage 2.
+        self.stage, self.stage_why = 1, ""
+        with open(path, encoding="utf-8", errors="replace") as f:
+            found = re.search(r"^# smoke-stage: *(\d+) *(.*)$", f.read(2000), re.M)
+        if found:
+            self.stage, self.stage_why = int(found.group(1)), found.group(2).strip()
 
 
 def find_checks(only):
@@ -99,6 +107,13 @@ def find_checks(only):
             continue
         checks.append(check)
     return checks
+
+
+def stage_skip(check, args):
+    """The result of a check this run leaves out (stage too high), else None."""
+    if check.stage <= args.stage:
+        return None
+    return "SKIP", f"stage {check.stage} (smoke.py --stage {check.stage}): {check.stage_why}", ""
 
 
 def summary_line(out, err):
@@ -298,6 +313,10 @@ def test_mode(mode, args, checks, outdir, bundle):
         for check in checks:
             if check.on_host:
                 continue
+            if stage_skip(check, args):
+                results[check.name] = stage_skip(check, args)
+                say(f"[{mode}] SKIP  {check.name}: {results[check.name][1]}")
+                continue
             script = f"{env}cd {GUEST_REPO} && exec {check.interpreter} tools/test/checks/{check.file}\n"
             log = os.path.join(mdir, "checks", check.file + ".log")
             try:
@@ -324,7 +343,8 @@ def test_mode(mode, args, checks, outdir, bundle):
         # --- Checks that end the VM (on the build PC, while it still runs) -----------
         for check in checks:
             if check.last:
-                results[check.name] = run_host_check(check, mode, args, mdir, pcap)
+                results[check.name] = (stage_skip(check, args)
+                                       or run_host_check(check, mode, args, mdir, pcap))
                 say(f"[{mode}] {results[check.name][0]}  {check.name}: {results[check.name][1]}")
     except VMError as e:
         return results, info, f"lost contact with the VM: {e}"
@@ -339,7 +359,8 @@ def test_mode(mode, args, checks, outdir, bundle):
     for check in checks:
         if not check.on_host or check.last:
             continue
-        results[check.name] = run_host_check(check, mode, args, mdir, pcap)
+        results[check.name] = (stage_skip(check, args)
+                               or run_host_check(check, mode, args, mdir, pcap))
         say(f"[{mode}] {results[check.name][0]}  {check.name}: {results[check.name][1]}")
     return results, info, None
 
@@ -410,6 +431,9 @@ def main():
                         help="don't record the VM's network traffic")
     parser.add_argument("--user", default="flint", help="who should be logged in (default flint)")
     parser.add_argument("--out", help="results folder (default out/test/<date-time>)")
+    parser.add_argument("--stage", type=int, default=1, choices=(1, 2),
+                        help="1 (default): leave out the checks marked '# smoke-stage: 2' "
+                             "(release image, first setup, long power-cut runs); 2: run them too")
     args = parser.parse_args()
 
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]

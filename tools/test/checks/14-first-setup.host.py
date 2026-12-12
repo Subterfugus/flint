@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # smoke-timeout: 7200
+# smoke-stage: 2 first setup on a stick as fresh as a release image (20 to 40 minutes per mode)
 """Runs on the BUILD PC, after the VM has stopped; starts its own VMs (20 to 40
 minutes per mode, and up to 25 GiB of temporary files in out/vm).
 

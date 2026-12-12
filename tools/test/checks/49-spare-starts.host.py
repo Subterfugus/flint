@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # smoke-timeout: 10800
+# smoke-stage: 2 starts from a finished spare (about an hour, 40 GB)
 """Runs on the BUILD PC, after the VM has stopped; starts its own VMs (about an
 hour; only in "uefi-sb" and "bios" mode; needs about 40 GB of room in out/vm).
 

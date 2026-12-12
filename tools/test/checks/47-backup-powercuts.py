@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 # smoke-timeout: 5400
+# smoke-stage: 2 a long run of power cuts through backups (15 to 60 minutes)
 """Back up Flint on scratch disks (package flint-backup, flint_backup.py;
 docs/design/backup.md §8 and §15; tests BK-2, BK-3, BK-4, BK-5, BK-6, BK-12,
 BK-14, BK-19, BK-21, BK-24, BK-27). Takes 15 to 60 minutes.
