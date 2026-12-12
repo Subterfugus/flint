@@ -13,7 +13,7 @@ re-encrypting a factory-keyed root in journal mode (HO §4.4)? cryptsetup
 | 2 | power cuts at every phase | **no data lost, but not safe as shipped by cryptsetup**: two windows need our own repair step (both proven) |
 | 3 | torn writes | **nothing lost** (as safe as journal mode) |
 | 4 | time and responsiveness | pending |
-| 5 | start-up chain cost | pending |
+| 5 | start-up chain cost | listed: about 5–7 builder days, medium risk; the first key is the main change |
 
 ## Setup
 
@@ -236,3 +236,53 @@ still whole 16 MiB lower down, and recovery writes the whole hotzone again
 from there. It doesn't ask which blocks arrived. Checksum mode has only the
 hash of the old block and no copy of it, so a block that matches neither the
 old nor the new ciphertext can't be rebuilt.
+
+## Item 5: what would change in Flint (a list, nothing built)
+
+**The first key decides the shape.** HO §13 imagined a random first key that
+the user's password replaces later. cryptsetup refuses to add or change a key
+until the encryption has finished (item 0, point 2), so a random key would
+have to sit on the stick through the whole of phase S, and every restart in
+phase S would be without a password check. Better: **start the encryption with
+the user's own password, at the check start** (today's proof boot). The stick
+is still plain while the wizard asks for language and password; the check
+start asks for the password in the initramfs, compares it with the one chosen,
+and only then runs `--init-only` with it. A mistyped or untypeable password
+then costs nothing: the stick is still plain and the wizard comes back. There
+is never a factory key.
+
+To compare, phase A can leave a small LUKS2 file on `/boot` holding a keyslot
+with the chosen password and Flint's own argon2id settings; the initramfs runs
+`cryptsetup open --test-passphrase` on it and deletes it afterwards. It is
+exactly as hard to attack as the stick's own keyslot.
+
+| Part | What changes | Difficulty | Risk |
+|---|---|---|---|
+| `build.sh` | root partition stays a plain btrfs; partition = filesystem + 32 MiB (now + 16 MiB LUKS header); no `cryptsetup luksFormat`, no factory key; GPT type 8300 | small (half a day) | low |
+| Factory key | `/etc/flint/factory.key`, `90-flint-factory-key.conf`, the hook's "key is present" check and the key's removal in housekeeping all go | small | low |
+| Initramfs, new step "start encrypting" (with the first real start's password question) | at the check start: ask (Plymouth, `systemd-ask-password --keyname=cryptsetup`, so the unlock that follows doesn't ask twice), compare, `precopy`, `--init-only --uuid U --use-random`, hand over to systemd-cryptsetup. Prototype: `90flint-ds` in `mkplain.sh`, without the question | **medium–large (2 days)** | **medium**: the one step that can lose the stick; needs window A's guard and cut tests in all three firmware modes |
+| Initramfs, `ds-guard.py` `restore` | on every start while setup is armed, before the unlock | small (prototype exists) | low–medium |
+| Initramfs, plain root | the same menu entry must start a plain, a half-way and a finished stick, because a cut can fall between the header write and the GRUB change. So the step must look at the disk, not at the menu entry: if it is still plain, map it under the same name (`dmsetup create luks-U`, linear) so `root=/dev/mapper/luks-U` is always right | small–medium (half a day) | medium |
+| GRUB (`05_flint`) and command line | setup entry without `rd.luks.key=`; check entry gains the "start encrypting" flag; `root=/dev/mapper/luks-U` in place of `root=UUID=` while setup is armed; normal entry unchanged afterwards | small | low |
+| Phase A (A3) | steps 2–3 (slot handling with the factory key) go; new: write the comparison file. Step 3a: the LUKS UUID is only *chosen* and put in `grub.cfg`; `cryptsetup luksUUID` and its crash window go | small, mostly deletion | low |
+| Phase P | P4 (delete the factory slot) goes; "proof ok" = the header exists | small, deletion | low |
+| Phase S, S1–S4 | S2 = `reencrypt --resume-only` from the start, the same command as after a cut. The segment-0 digest rule, `vk_digest` and the S3 table go: requirement set = resume, not set = done. S4 checks the same end state | small, mostly deletion (half a day) | low |
+| Finisher (S3a) | still needed, for window B: W0.3's tool plus the wipe of the saved copy (`ds-finish.py`). Shorter window, and a missed run no longer locks anyone out | small | low |
+| Phase G (grow) | must run after the finisher; the open device is 16 MiB smaller than it can be until the next start (`cryptsetup resize` covers it) | small | low |
+| Checks and HO tests | a third start-up state (plain / half-way / encrypted) in `uefi-sb`, `uefi`, `bios`; HO-2, HO-3, HO-4 rewritten for the new cut points | medium (1–2 days) | – |
+| Security text (HO §9) | gets shorter: no public volume key, ever. New to say: what was written while plain (language, keyboard, the comparison file) can stay in remapped flash | small | low |
+
+**W0.3's four fixes:**
+
+| W0.3 fix | With datashift |
+|---|---|
+| the extra S3 row for an early unbound keyslot | **not needed**: no second keyslot is ever made |
+| the key-less finisher in the initramfs | **redo**: same idea and tool, plus the wipe (proven here) |
+| `--resilience journal` | **not needed**: datashift has its own protection and the mode can't be chosen |
+| own LUKS and `/boot` IDs in phase A | **half**: `/boot` as before; the LUKS UUID is simply chosen when the header is made |
+
+**The smaller download is mostly a mistake in HO §13.** The factory root is
+already compressed (`zstd:1`), so compressing it again gains little. Files from
+the image (753 MB of `/usr`, stored the way btrfs stores them, 409 MB) shrank
+by 14 % with `zstd -3` and 16 % with `zstd -19`. So a download of about 5 GB
+becomes about 4.2–4.3 GB, not 2.5–3 GB, probably still three parts.
