@@ -25,3 +25,4 @@ proton-mail.desktop            # Proton Mail (Proton's own .deb)
 signal-desktop.desktop         # Signal
 org.kde.discover.desktop       # App Store
 systemsettings.desktop         # Settings
+flint-backup.desktop           # Back up Flint
