@@ -14,7 +14,9 @@ tools/test/smoke.py --help                # all options
 It takes about 12 minutes for all three modes (about 4 minutes each: 1.5 min
 until the desktop has settled, so apps that start by themselves after login
 are running when the checks look, then about 45 s for `apt-get update` in
-`76-vendor-pins` and a minute for starting the five apps in `97-apps-start`).
+`76-vendor-pins` and a minute for starting the five apps in `97-apps-start`),
+plus about 15 minutes for the checks that rebuild the start-up files or start
+VMs of their own (35 to 39; not measured yet).
 The full run, with the test disks attached (`sudo tools/test/make-test-disks.sh`
 makes them):
 
@@ -72,6 +74,11 @@ Each check is one small file in `checks/`, run in name order:
 | `30-root-encryption.sh` | `/`, `/home`, `/.snapshots` are btrfs on LUKS2, with build.sh's mount options; partition 4 is named Flint, `/boot` is 2 GiB, `/boot/efi` mounts on demand, fstab uses partition IDs, downloaded packages have their own subvolume, setup counts as done |
 | `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...) and the unlock ones (`tries=0 rd.shell=0 rd.emergency=reboot`), no hibernation, pstore masked |
 | `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code, and the factory key only while the system has it |
+| `35-boot-files-atomic.sh` | `dracut` and `update-grub` are Flint's wrappers; a failed or cut-short build keeps the old initramfs, a good one swaps it in one step; a menu with an unfinished kernel is refused and the old one kept |
+| `36-bootloader.sh` | `own-disk` finds the stick; the EFI and BIOS start-up files match the packages, `install-bootloader` repairs missing and changed ones, never goes back to older ones, and touches no other disk and no firmware variable; no `fbx64.efi` |
+| `37-start-entries.sh` | first setup's and the password check's start-up entries appear only when they should and equal the normal one but for their options; `boot-once` refuses unknown entries; nothing else calls `grub-reboot` |
+| `38-secure-boot-variants.host.py` | (uefi-sb, about 10 minutes, starts its own VMs) the image starts on PCs that trust Microsoft's 2011 certificates, the 2023 ones, or both, and with Secure Boot off; it is refused where shim or GRUB is revoked or signed with the wrong one; no firmware variable but shim's `SbatLevel` is written. Needs `python3-virt-firmware` and `python3-pefile` |
+| `39-one-time-start.last.host.py` | restarts the VM twice: `boot-once flint-check` starts the entry once and asks for the password, typed at the real prompt; the start after that is the normal one again |
 | `40-secure-boot.sh` | Secure Boot is on **and enforced** in uefi-sb (off in uefi, absent in bios) |
 | `41-windows-disk-read-only.sh` | a USB disk with a hibernated Windows on it opens read-only, read-write is refused, one notice says why; a clean one opens read-write (the last part needs `--disk FILE:usb`, and erases that disk inside the VM) |
 | `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |
@@ -129,7 +136,9 @@ Each check is one small file in `checks/`, run in name order:
 
 A check named `NN-name.host.sh` (or `.host.py`) runs **on the build PC**
 instead, after the VM has stopped, with `$FLINT_PCAP` (the network recording),
-`$FLINT_RESULTS` (that mode's results folder) and `$FLINT_DIR` (the repo).
+`$FLINT_RESULTS` (that mode's results folder), `$FLINT_IMAGE` (the image being
+tested) and `$FLINT_DIR` (the repo). It may start its own VM with
+`tools/run-vm.sh`, as `38-secure-boot-variants.host.py` does.
 
 A check named `NN-name.last.host.sh` (or `.py`) also runs on the build PC, but
 **while the VM still runs, after every other check** (and after the system log

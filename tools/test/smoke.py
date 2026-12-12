@@ -225,7 +225,8 @@ def run_host_check(check, mode, args, mdir, pcap):
     """Run one check on the build PC; returns its outcome()."""
     log = os.path.join(mdir, "checks", check.file + ".log")
     env = dict(os.environ, FLINT_MODE=mode, FLINT_USER=args.user, FLINT_DIR=FLINT_DIR,
-               FLINT_RESULTS=mdir, FLINT_PCAP=pcap if pcap and os.path.exists(pcap) else "")
+               FLINT_RESULTS=mdir, FLINT_PCAP=pcap if pcap and os.path.exists(pcap) else "",
+               FLINT_IMAGE=args.image)
     try:
         p = subprocess.run([check.interpreter, check.path], env=env, capture_output=True,
                            timeout=check.timeout)

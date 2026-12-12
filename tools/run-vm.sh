@@ -26,6 +26,11 @@
 #                   FILE is never changed (writes are thrown away).
 #    --pcap FILE    record all the VM's network traffic into FILE (pcap format,
 #                   opens in Wireshark)
+#    --vars FILE    uefi-sb and uefi: start with a copy of FILE as the firmware's
+#                   settings (an OVMF variable store: which Secure Boot
+#                   certificates the PC trusts, and so on), also with --keep.
+#                   Without it, uefi-sb is a PC that trusts only Microsoft's
+#                   2011 certificates.
 #
 #  The image itself is NEVER modified: the VM writes to a throwaway
 #  copy-on-write file (out/vm/MODE.qcow2) that sits on top of it.
@@ -42,7 +47,7 @@ FLINT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VMDIR=$FLINT_DIR/out/vm
 OVMF=/usr/share/OVMF
 
-usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,2\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,2\}//'; exit "${1:-0}"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 MODE=${1:-}; [ -n "$MODE" ] || usage 1; shift
@@ -51,7 +56,7 @@ case "$MODE" in uefi-sb|uefi|bios) ;; -h|--help) usage ;; *) usage 1 ;; esac
 # "need_value --opt $#" stops with a clear message if an option lacks its value.
 need_value() { [ "$2" -ge 2 ] || die "$1 needs a value (see: tools/run-vm.sh --help)"; }
 
-IMAGE="" HEADLESS=0 KEEP=0 MEMORY=4096 DISK=usb PCAP="" EXTRA_DISKS=()
+IMAGE="" HEADLESS=0 KEEP=0 MEMORY=4096 DISK=usb PCAP="" VARS_FROM="" EXTRA_DISKS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --image)    need_value "$1" $#; IMAGE=$(realpath "$2"); shift ;;
@@ -61,6 +66,7 @@ while [ $# -gt 0 ]; do
         --virtio)   DISK=virtio ;;
         --disk)     need_value "$1" $#; EXTRA_DISKS+=("$2"); shift ;;
         --pcap)     need_value "$1" $#; PCAP=$(realpath -m "$2"); shift ;;
+        --vars)     need_value "$1" $#; VARS_FROM=$(realpath "$2"); shift ;;
         -h|--help)  usage ;;
         *)          die "unknown option: $1" ;;
     esac
@@ -73,6 +79,10 @@ if [ -z "$IMAGE" ]; then
     [ -n "$IMAGE" ] || die "no out/flint-*.img found; run: sudo ./build.sh"
 fi
 [ -r "$IMAGE" ] || die "can't read $IMAGE"
+if [ -n "$VARS_FROM" ]; then
+    [ "$MODE" != bios ] || die "--vars is for UEFI modes only"
+    [ -r "$VARS_FROM" ] || die "--vars: can't read $VARS_FROM"
+fi
 [ -w /dev/kvm ] || die "no access to /dev/kvm (add yourself to the 'kvm' group)"
 
 # What format a disk file is in: "raw" or "qcow2". (-U: also works while
@@ -188,11 +198,11 @@ ARGS+=(
 
 # Firmware. UEFI needs a writable copy of the firmware's settings ("vars").
 # A fresh copy each run, except with --keep (if there is one to keep).
-fresh_vars() { [ "$KEEP" = 0 ] || [ ! -f "$VARS" ]; }
+fresh_vars() { [ "$KEEP" = 0 ] || [ ! -f "$VARS" ] || [ -n "$VARS_FROM" ]; }
 case "$MODE" in
     uefi-sb)
         # Secure Boot firmware + vars with Microsoft's keys enrolled.
-        fresh_vars && cp "$OVMF/OVMF_VARS_4M.ms.fd" "$VARS"
+        fresh_vars && cp "${VARS_FROM:-$OVMF/OVMF_VARS_4M.ms.fd}" "$VARS"
         ARGS+=(
             -global driver=cfi.pflash01,property=secure,value=on
             -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF/OVMF_CODE_4M.secboot.fd"
@@ -200,7 +210,7 @@ case "$MODE" in
         )
         ;;
     uefi)
-        fresh_vars && cp "$OVMF/OVMF_VARS_4M.fd" "$VARS"
+        fresh_vars && cp "${VARS_FROM:-$OVMF/OVMF_VARS_4M.fd}" "$VARS"
         ARGS+=(
             -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF/OVMF_CODE_4M.fd"
             -drive "if=pflash,format=raw,unit=1,file=$VARS"
