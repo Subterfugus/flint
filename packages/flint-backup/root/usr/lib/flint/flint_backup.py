@@ -270,6 +270,8 @@ def used_since(pair, top):
     """Was the spare started, or changed, since the copy was made?"""
     if os.path.exists(top + "/@/var/lib/flint/boots.log"):
         return True
+    if os.path.exists(top + "/.flint-backup/commit"):
+        return False        # the last run was interrupted while changing over
     known, (number, _) = pair["generations"] or {}, live_copy(top)
     if not number:
         return True         # it became a main stick of its own
