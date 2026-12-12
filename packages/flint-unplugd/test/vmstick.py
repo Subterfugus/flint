@@ -22,6 +22,9 @@ import time
 
 FLINT_DIR = os.environ["FLINT_DIR"]
 VMDIR = os.path.join(FLINT_DIR, "out", "vm")
+# Where tools/run-vm.sh's Flint stick is: the second USB port (a tablet is in
+# the first). Left to choose, QEMU picks the port that has been free for longest.
+STICK_PORT = "2"
 
 _spec = importlib.util.spec_from_file_location("vmctl", os.path.join(FLINT_DIR, "tools", "vm-ctl.py"))
 vmctl = importlib.util.module_from_spec(_spec)
@@ -124,19 +127,17 @@ class VM:
 
     # --- the stick --------------------------------------------------------------
     def unplug(self, device="stick-dev"):
-        self.qmp("device_del", {"id": device})
-        path = {"path": "/machine/peripheral"}
-        for _ in range(100):
-            if not any(d["name"] == device for d in self.qmp("qom-list", path)):
-                return
-            time.sleep(0.1)
-        raise VMError(f"QEMU didn't let go of {device}")
+        """Pull a USB stick out. Returns when QEMU has let go of it completely:
+        its port, its place in the start-up order and its image file."""
+        with vmctl.QMP(self.mode) as q:
+            q.cmd("device_del", {"id": device})
+            q.wait_event("DEVICE_DELETED", {"device": device})
 
     def plug(self, image, image_format="qcow2", device="stick-dev", bootindex=0):
-        """Plug in a USB stick with this image. It lands in the first free USB
-        port, so a stick plugged in after unplugging the Flint stick gets the
-        same port, and with it the same serial number (QEMU makes it up from
-        the port): to the PC it looks like the same stick."""
+        """Plug in a USB stick with this image. In place of the Flint stick
+        ("stick-dev") it goes into the same port, and with that it has the same
+        serial number (QEMU makes it up from the port): to the PC it looks like
+        the same stick. Any other stick gets a free port."""
         # A stick that was just unplugged keeps its image file locked for a moment.
         for attempt in range(50):
             self.nodes += 1
@@ -151,6 +152,8 @@ class VM:
                 time.sleep(0.2)
         arguments = {"driver": "usb-storage", "bus": "xhci.0", "drive": node, "id": device,
                      "removable": True}
+        if device == "stick-dev":
+            arguments["port"] = STICK_PORT
         if bootindex is not None:
             arguments["bootindex"] = bootindex
         self.qmp("device_add", arguments)

@@ -49,7 +49,7 @@ MODES = ("uefi-sb", "uefi", "bios")
 
 # How long to wait for QEMU to answer a control command. QEMU answers in
 # milliseconds; if it takes this long it's stuck.
-QMP_TIMEOUT = 60
+QMP_TIMEOUT = 10
 
 # Exit statuses for "run" when the command itself never ran or never finished
 # (the same numbers the "timeout" and "docker run" commands use).
@@ -95,8 +95,13 @@ class QMP:
         self.mode = mode
         self.sock = _connect(os.path.join(VMDIR, f"{mode}.qmp"), "control", mode, QMP_TIMEOUT)
         self.file = self.sock.makefile("rw")
-        self._read()                      # QEMU's greeting
-        self.cmd("qmp_capabilities")      # required first command
+        self.events = []                  # what QEMU reported by itself so far
+        try:
+            self._read()                  # QEMU's greeting
+            self.cmd("qmp_capabilities")  # required first command
+        except VMError:
+            self.close()
+            raise
 
     def _read(self):
         try:
@@ -117,18 +122,34 @@ class QMP:
             self.file.flush()
         except OSError as e:
             raise VMError(f"lost the connection to the {self.mode} VM: {e}")
-        while True:  # skip QEMU's asynchronous "event" messages until our reply arrives
+        while True:  # put QEMU's asynchronous "event" messages aside until our reply arrives
             reply = self._read()
+            if "event" in reply:
+                self.events.append(reply)
             if "error" in reply:
                 raise VMError(f"QEMU error: {reply['error'].get('desc')}")
             if "return" in reply:
                 return reply["return"]
 
+    def wait_event(self, name, wanted):
+        """Wait for QEMU to report the event `name` (with these values in its
+        data), at most QMP_TIMEOUT seconds of silence."""
+        while True:
+            for event in self.events:
+                data = event.get("data", {})
+                if event["event"] == name and all(data.get(k) == v for k, v in wanted.items()):
+                    return event
+            self.events = [e for e in [self._read()] if "event" in e]
+
     def close(self):
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        # Both: the connection stays open until the file made from it is closed
+        # too, and QEMU talks to one client at a time. Left open (an error's
+        # traceback keeps it alive), the next command would get no answer.
+        for end in (self.file, self.sock):
+            try:
+                end.close()
+            except OSError:
+                pass
 
     def __enter__(self):
         return self
