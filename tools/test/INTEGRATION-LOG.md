@@ -76,11 +76,27 @@ Failures found and fixed so far (all committed; most were the checks):
   check 89's date regex too broad; 94: pkexec is setuid by design (Undo), the
   per-user wallet key is the user's by design.
 - 83 fails only because the image predates `3bfb2c5` (Help text).
-Open, not yet understood: 36-bootloader (install-bootloader rewrites files
-on a fresh image every time; "mount warning: sdd2: Can't mount, would change
-RO state"; /boot/efi stays mounted 3 min after use) and 36-start-file-check
-(two outside changes not noticed): debug by hand in a VM.
+- `9636027` CODE + checks, both 36s: `install-bootloader` took GRUB's `fdt.lst`
+  (empty in the package too) for missing and rewrote GRUB at every run and
+  every start; "would change RO state" is `mount` being chatty (expected
+  while /boot/efi is open), now hidden. The check itself kept /boot/efi open
+  by polling with `findmnt --mountpoint`. 36-start-file-check: the changes WERE
+  noticed and put right; the check read only the last 30 log lines.
+- 27, 55, 57, 58 failed because check 51 had left /boot unmounted (all logs
+  say `own-disk: /boot is not mounted`). One real weakness seen there: `undo-copies
+  tidy` without /boot deleted the last copy; fixed.
+
+### 6. Second integrator takes over (00:28 real time)
+The clocks written above run about 5 minutes ahead; from here on `date` is used.
+- Small todo items: packages say GPL-3.0-or-later and the O7 placeholder
+  maintainer address. Tail-state "dirty" already holds back low-space notices
+  (`flint-health`, "cleaning").
+- 00:30: dev build queued in `~/flint-final` behind stage 2's release build
+  (log `~/flint-final-build.out`).
+
+## Not started on purpose (nobody's yet)
+`docs/decisions.md`, "For the integration task to check", items 4, 5, 6, 8.
 
 ## Next
-Let the uefi run finish; rebuild with the fixes; debug install-bootloader by
-hand in a uefi VM; rerun uefi.
+Let `uefi1` finish (it was at 39-failed-starts at 00:30); start the new image in
+`uefi`, rerun the failed checks first, then all.
