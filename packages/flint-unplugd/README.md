@@ -180,8 +180,9 @@ builds the package. That needs `gcc` and `libc6-dev`, and the package is
 
 The smoke test covers it with checks 51 (quiet when nothing is wrong), 52
 (sleep: cases B and D), 53 (a dead stick: case C), 54 (not on USB), 93 (armed)
-and 99 (a real pull: case A). `test/vmstick.py` holds what 52 to 54 share. They
-have not been run yet with cases B to D in place.
+and 99 (a real pull: case A). `test/vmstick.py` holds what 52 to 54 share. All of
+them passed in virtual PCs on 2026-12-12, with cases B to D in place (54 runs in
+`uefi` only).
 
 The rest of `test/` holds the tools used to test case A by hand in a Flint VM (`tools/run-vm.sh`,
 where the stick is a QEMU USB storage device):
