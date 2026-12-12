@@ -1,9 +1,11 @@
 # Flint design: the password, from choosing it to typing it on any PC
 
-> **Status (2026-12-11): written, not yet run.** Package `flint-unlock` (task W2.2)
-> implements this document: the start-up keyboard, the password rules, Change
-> password, the recovery key and the Password app. Its checks (21–29) have never
-> run on an image. `unlock-proof` (§12) was not built: the setup engine
+> **Status (2026-12-12): built, and run in virtual PCs.** Package `flint-unlock`
+> (task W2.2) implements this document: the start-up keyboard, the password rules,
+> Change password, the recovery key and the Password app. Its checks (21–29) pass in
+> virtual PCs; what the security review changed since (the recovery key's last group,
+> the locks) is in the test round under way. Real keyboards and slow PCs: W5.1.
+> `unlock-proof` (§12) was not built: the setup engine
 > (`flint-firstboot`) does that job, as the reconciliation note below says.
 > **Resolves:** audit 4 C2 (critical), H3, M2; audit 1 M4, L5; security review D4 and L3 (wallet).
 > **Read with:** `docs/design/first-boot-handover.md` (the encryption handover, designed separately)
@@ -135,7 +137,7 @@ Settled here and not owner decisions, because they follow from the facts:
 - **Key stretching.** Every password-type keyslot uses `--pbkdf argon2id --pbkdf-memory 524288 --pbkdf-parallel 4 --pbkdf-force-iterations 4`, from one shared file.
 - **Strength.** The strength check estimates guesses with zxcvbn. Under 10^10 guesses is refused. 10^12 or more is shown as strong. The meter states time to guess in plain words.
 - **Proof before anything irreversible.** The handover kills the factory keyslot only after `flint-unlock-sync` has seen a real boot unlocked with the new password. A password change keeps the old keyslot until the new password has opened the stick at a real startup.
-- **One password.** A boot service reads the password typed at the prompt from the kernel keyring (systemd caches it there for 2.5 minutes). If it opened the password keyslot and the account password differs, the service sets the account password to match. Drift can't outlive one restart.
+- **One password.** A boot service reads the password typed at the prompt from the kernel keyring (systemd caches it there for 2.5 minutes; the clock is put right first, so it can't run out early, §8.2). If it opened the password keyslot and the account password differs, the service sets the account password to match. Drift can't outlive one restart.
 - **One "Change password" path.** It's journalled and never leaves the stick without a working password. Plasma's Users page and AccountsService password changes are disabled.
 - **Boot prompt.** It asks indefinitely (`tries=0`). Short hints appear after wrong attempts: Caps Lock, a different keyboard, the recovery key.
 - **KDE Wallet** gets a random key of its own, stored outside the home folder, so it never depends on the password.
@@ -158,7 +160,7 @@ All against the Debian 13 versions: Plymouth 24.004.60-5, dracut 106-6, systemd 
 | `crypttab` `tries=`: "The default is 3. If set to 0, the user is queried for a password indefinitely." `timeout=` default 0 (waits indefinitely). `password-echo=` yes/no/masked (default masked). `password-cache=` yes/no/read-only (default yes, added in 257) | systemd 257 `crypttab(5)` | Confirmed. That `rd.luks.options=` accepts `tries=0` is very likely (same parser) but needs PW-B1 |
 | systemd's Plymouth agent ignores the echo flag: `ask_password_plymouth()` checks only HEADLESS and ACCEPT_CACHED | systemd v257 `src/shared/ask-password-api.c`, `tty-ask-password-agent.c` | Confirmed. **The password can't be shown at the boot prompt** |
 | The prompt text is `"Please enter %s for disk %s:"`. The disk name comes from the GPT partition name (`ID_PART_ENTRY_NAME`), not the LUKS label, and systemd appends the mapping name when it differs: "…for disk Flint root (luks-b3dba5cc-…):" | systemd v257 `src/cryptsetup/cryptsetup.c`; W0.2 Q1 item 9 | Measured. The Flint theme shows its own label instead (§11.1) |
-| systemd-cryptsetup caches typed passwords in **root's user keyring** under the key `cryptsetup`, with a 2.5 min timeout (`SYSTEMD_ASK_PASSWORD_KEYRING_TIMEOUT_SEC` overrides it). **Every typed password is pushed, wrong ones too**, as a NUL-separated list; the last one is the newest | `systemd-ask-password(1)`; `ask-password-api.c`; GDM's `pam_gdm.c` reads it with `find_key_by_type_and_desc("user","cryptsetup")` and takes the last entry | Measured (W0.2 Q5): **reading needs possession**, i.e. `KeyringMode=shared` or `inherit`; under the default `private` a root service finds the key but `keyctl pipe` is denied. It lasts ~150 s after the last typed attempt. An expired key stays in `/proc/keys` (`expd`) until garbage collection, so test readability, not presence |
+| systemd-cryptsetup caches typed passwords in **root's user keyring** under the key `cryptsetup`, with a 2.5 min timeout (`SYSTEMD_ASK_PASSWORD_KEYRING_TIMEOUT_SEC` overrides it). **Every typed password is pushed, wrong ones too**, as a NUL-separated list; the last one is the newest | `systemd-ask-password(1)`; `ask-password-api.c`; GDM's `pam_gdm.c` reads it with `find_key_by_type_and_desc("user","cryptsetup")` and takes the last entry | Measured (W0.2 Q5): **reading needs possession**, i.e. `KeyringMode=shared` or `inherit`; under the default `private` a root service finds the key but `keyctl pipe` is denied. It lasts ~150 s after the last typed attempt. An expired key stays in `/proc/keys` (`expd`) until garbage collection, so test readability, not presence. **The time is counted on the clock** (found 2026-12-12): if the clock jumps, the password runs out early or stays for hours (§8.2) |
 | `systemd.default_device_timeout_sec=` exists (since 254) | systemd 257 `kernel-command-line(7)` | Confirmed |
 | cryptsetup: `--pbkdf-memory` in KiB, max 4 GiB. `--pbkdf-parallel` max 4, lowered automatically to the online CPU count. `--pbkdf-force-iterations` "Avoid PBKDF benchmark and set time cost (iterations) directly", minimum 4 for Argon2. Benchmarked memory is "always in range from 64 MiB to 1 GiB". Forced values "can cause … out-of-memory conditions with unconditional process termination". The source doesn't cap forced memory to physical RAM ("Do not limit by available physical memory if user forced values") | `cryptsetup-luksAddKey(8)` trixie; `lib/utils_pbkdf.c` (main branch) | Confirmed (source read on main, not the 2.7.5 tag) |
 | `config --priority prefer` slots are "tried before *normal* priority". `open --test-passphrase --key-slot N` fails "If the given passphrase would only match a different key-slot". `luksKillSlot`: "Except running in batch-mode (-q) a remaining passphrase must be supplied". `luksAddKey --new-keyfile` / positional key file for the new key | trixie man pages | Confirmed |
@@ -249,6 +251,9 @@ install() {
     $SYSTEMCTL -q --root "$initdir" enable flint-boot-keyboard.service flint-boot-hints.service
 }
 ```
+
+Since 2026-12-12 the module also carries `flint-clock-at-start.service`, which puts the
+clock right before the typed password could run out (§8.2).
 
 `flint-failure.conf` (initrd only; harmless on normal starts, where `tries=0` means the unit never fails because of passwords, and a restart is no worse than the wait-then-restart `rd.emergency=reboot` gives for other failures):
 
@@ -512,6 +517,8 @@ WantedBy=multi-user.target
 4. **Proof bookkeeping** for the handover (§12).
 5. **Wallet key:** create `/var/lib/flint/wallet/<user>.key` if it's missing (§15).
 
+**The clock must not jump while the password is kept** (found by check 27, fixed 2026-12-12, `51e6a91`). The kernel counts the 2.5 minutes on the clock. The PC's clock shows local time, and only the stick's own system knows the time zone, so the clock used to jump by the time zone the moment that system took over from the initramfs. West of Greenwich the password ran out at once: a password change was never finished, and the old password kept opening the stick. East of it the password stayed readable for hours. Now `flint-clock-at-start.service` makes that jump in the initramfs (`/usr/lib/flint/clock-at-start`, run from the stick's system): it stops the password's time, corrects the clock and starts the 2.5 minutes afresh. The PC's own clock isn't touched, and nothing jumps again later. Checks 24 and 27 (which runs on Los Angeles time).
+
 It never deletes the keyring entry. The handover's resume step needs it too, and it expires in 2.5 minutes. If PW-S1 shows the boot reaches this service too late on slow PCs, add to the initramfs a drop-in for `systemd-cryptsetup@.service` with `Environment=SYSTEMD_ASK_PASSWORD_KEYRING_TIMEOUT_SEC=300`.
 
 **What this fixes:** a change interrupted between the LUKS and account steps (D4); a btrfs rollback that restores an old `/etc/shadow` (D4); someone using `passwd` in a terminal; a spare stick whose `/etc/shadow` came from an older backup. Each heals at the next startup.
@@ -533,7 +540,7 @@ Root, 0600, inside the encrypted root, rewritten atomically (write a temp file, 
 
 ### 9.1 Where
 
-A **Password** page: the app `flint-password` (PySide6/QML, sharing code with Flint Welcome). It appears in the Start menu as "Password", is pinned in Settings where Plasma 6.3 allows an external entry (PW-X1), and is opened by the account picture in the Start menu. It has three parts: *Change password*, *Startup keyboard* (shown, changed only together with the password), and *Recovery key* (§10).
+A **Password** page: the app `flint-password` (PySide6/QML, sharing code with Flint Welcome). It appears in the Start menu as "Password" and is pinned in Settings where Plasma 6.3 allows an external entry (PW-X1). (The account picture in the Start menu was meant to open it too. Plasma 6.3.6 hides that picture because KDE's Users page is blocked, §9.7.) It has three parts: *Change password*, *Startup keyboard* (shown, changed only together with the password), and *Recovery key* (§10).
 
 ### 9.2 Privileged helper
 
@@ -618,7 +625,7 @@ If the new-layout boot fails (wrong password because of the layout), the user tu
 
 | Path | How it's closed |
 |---|---|
-| Plasma *Settings → Users* (kcm_users) | `/etc/xdg/kdeglobals` (flint-desktop): `[KDE Control Module Restrictions]` with `kcm_users=false`. KCMUtils refuses to load it. The Start menu's account picture still tries to open this page (Plasma's launcher can't be pointed elsewhere by configuration, W2.4), so it opens nothing useful; see `decisions.md`, "For the integration task to check" |
+| Plasma *Settings → Users* (kcm_users) | `/etc/xdg/kdeglobals` (flint-desktop): `[KDE Control Module Restrictions]` with `kcm_users=false`. KCMUtils refuses to load it. The Start menu's account picture, which would open this page, is hidden by Plasma 6.3.6 when the page is blocked |
 | AccountsService over D-Bus (anything using `SetPassword`) | Polkit rule `/etc/polkit-1/rules.d/40-flint-accounts.rules` returning `polkit.Result.NO` for `org.freedesktop.accounts.change-own-password` and `org.freedesktop.accounts.user-administration`. `change-own-user-data` (name, picture) stays allowed |
 | `passwd` in a terminal | Not blocked; `/etc/pam.d/passwd` is a conffile and editing it causes upgrade prompts. Konsole is hidden, and §8 restores the startup password at the next boot |
 | KDE Wallet's own password dialog | Irrelevant: the wallet has its own random key (§15) |
@@ -901,7 +908,7 @@ with the texts as built.
 | M30 | Recovery key was used | §10.4 |
 | M31 | Recovery key offer / display / removal | §10.2, §10.3, §10.5 |
 | M40 | "Learn more" in Change password | §9.8 |
-| M41 | Flint needs attention (keyslot bookkeeping mismatch) | "Flint found something unexpected about how your stick is locked. Your files are fine. Don't change your password until this is looked at." |
+| M41 | Flint needs attention (keyslot bookkeeping mismatch) | "Flint found something unexpected about how your stick is locked. Your files are fine. Back up Flint now, and don't change your password until this message goes away." |
 
 ---
 
@@ -926,7 +933,7 @@ with the texts as built.
 | F15 | Forgotten password, no recovery key | Data lost, as warned (M3). A spare with an older password may still open if that password is remembered. |
 | F16 | Prompt left alone for an hour | Still waiting (`tries=0`, `timeout=0`; PW-B2). |
 | F17 | Main stick lost, spare used | The spare opens with the password from its last backup (M22 and the backup list warned). Its account follows that password (§8). |
-| F18 | Boot so slow that the keyring cache (2.5 min) expires before `unlock-sync` | No sync this boot, no harm; a pending change waits. If PW-S1 shows this is common, raise the timeout (§8.2). |
+| F18 | Boot so slow that the keyring cache (2.5 min) expires before `unlock-sync` | No sync this boot, no harm; a pending change waits. If PW-S1 shows this is common, raise the timeout (§8.2). Until 2026-12-12 this happened at every start west of Greenwich, because the clock jumped (§8.2); it no longer does. |
 | F19 | Two password slots exist because a previous change left a mess | `keyslots.json` ≠ header → M41, no automatic action. |
 | F20 | Someone at the lock screen guesses | About 2 s per try, no lockout; hopeless against a 10^10 password. |
 
@@ -944,7 +951,7 @@ with the texts as built.
 
 ### 18.2 Initramfs (dracut)
 
-- New module `91flint-unlock` (§4.3, §11.2) and `/usr/lib/dracut/dracut.conf.d/91-flint-unlock.conf` (`omit_dracutmodules+=" console-setup "`, `add_dracutmodules+=" flint-unlock "`), both in `flint-unlock` (task W2.2).
+- New module `91flint-unlock` (§4.3, §11.2) and `/usr/lib/dracut/dracut.conf.d/91-flint-unlock.conf` (`omit_dracutmodules+=" console-setup "`, `add_dracutmodules+=" flint-unlock "`), both in `flint-unlock` (task W2.2). The module also brings `flint-clock-at-start.service` (§8.2).
 - `overlay/etc/dracut.conf.d/10-flint.conf`: remove `install_items+=" /etc/default/keyboard "` (task W2.6). It is not harmless while `09console-setup` is in the initramfs, and has no effect once it's omitted.
 - Assert after the build (smoke check, W2.2): no `setupcon` in `lsinitrd`; `flint-failure.conf` present.
 - Nothing else; `hostonly="no"` stays.
@@ -964,7 +971,7 @@ renames partition 4 (§11.1; the two-step theme can't draw its own).
 | `/usr/lib/flint/luks-params` | §6.1 |
 | `/usr/lib/flint/boot-keyboard` | `set`, `pending`, `commit`, `abort` (§4, §9). Each writes the files and runs `update-grub` (and dracut where needed) |
 | `/usr/lib/flint/password_rules.py` | §5, §7 (uses `python3-xkbcommon`, `python3-python-zxcvbn-rs-py`) |
-| `/usr/share/flint/wordlist-en.txt` | the EFF large wordlist (CC BY 3.0, keep the attribution) |
+| `/usr/share/flint/wordlist-en.txt` | the EFF large wordlist (CC BY 4.0, credited in the package's `copyright`), each word once |
 | `/usr/lib/flint/unlock-sync` + `flint-unlock-sync.service` | §8, §9.4, §12.3, §15 |
 | `/usr/lib/flint/unlock-proof` | §12 |
 | `/usr/lib/flint/unlock-helper` + D-Bus service, config, polkit policy `org.flint.unlock.manage` | §9.2 |
@@ -979,7 +986,7 @@ Depends: `cryptsetup`, `keyutils`, `console-setup`, `python3-xkbcommon`, `python
 
 ### 18.5 Other packages
 
-- `flint-desktop`: `/etc/xdg/kdeglobals` gets `[KDE Control Module Restrictions]` `kcm_users=false`. Change the Start menu's account-picture action to open the Password app (PW-X1).
+- `flint-desktop`: `/etc/xdg/kdeglobals` gets `[KDE Control Module Restrictions]` `kcm_users=false`. (Nothing to do for the Start menu's account picture: Plasma hides it then, §9.7.)
 - `flint-welcome` (milestone 4): the keyboard and password steps (§4.1, §5, §7, messages M1–M9), the first-desktop recovery-key offer (§10.2), and the Password app.
 - `overlay/usr/lib/flint/kwallet-unlock`: §15.
 - `config/packages/10-base.list`: add `keyutils`. `console-setup` is already there. `python3-xkbcommon` and `python3-python-zxcvbn-rs-py` come in as dependencies of `flint-unlock`.
@@ -1006,7 +1013,7 @@ All tests use `tools/run-vm.sh` on a throwaway overlay. Add to `tools/vm-ctl.py`
 | PW-CH2 Old password used | Change, then boot with the old one | M23; "Go back" restores the old one; the new one no longer opens |
 | PW-CH3 Keyboard change | Change `us` → `fr` with a password using `a`/`q`; (a) type correctly; (b) type it wrong in the one-shot boot, power cycle | (a) finishes, the default command line now has `flint.kbd=fr`; (b) old layout, old password, M23 |
 | PW-R1 Recovery key | Create, then boot typing it (spaces included), with the startup layout `fr` and with `de` | Unlocks; M30; the account password unchanged; a change without the old password works |
-| PW-X1 Other paths | `systemsettings kcm_users`; KRunner "Users"; `busctl call org.freedesktop.Accounts … SetPassword` as the user; the Start menu's account picture | Disabled / denied / opens the Password app |
+| PW-X1 Other paths | `systemsettings kcm_users`; KRunner "Users"; `busctl call org.freedesktop.Accounts … SetPassword` as the user; the Start menu's account picture | Disabled / denied / not shown |
 | PW-B1 Unlimited tries | 10 wrong, then right | Unlocks; hints change at attempts 2, 4 and 6 (screenshots). Passed as a prototype in W0.2 |
 | PW-B2 No timeout | Leave the prompt 10 minutes, then type | Unlocks. If not, add `systemd.default_device_timeout_sec=infinity` and repeat |
 | PW-P1 Indicator | Screenshots at the prompt for each PW-K1 layout, Caps Lock on and off | Layout code ("fr") and Caps Lock icon visible, not overlapping the mark |
