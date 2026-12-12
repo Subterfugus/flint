@@ -53,13 +53,19 @@
  *         stick after another PC was started from it in the meantime: this
  *         PC's idea of the filesystem is then out of date, and one more write
  *         would wreck it. Both were seen in tests (W0.5). So the first thing
- *         this program does on waking is read one 4 KiB block from the stick:
- *         the filesystem's own header ("superblock"), through the encryption.
+ *         this program does on waking is read two 4 KiB blocks from the stick:
+ *         the filesystem's own header ("superblock") and the spare copy btrfs
+ *         keeps of it, through the encryption.
  *          - Another stick: our key turns its data into garbage, so the
  *            header isn't there, or it names another filesystem.
  *          - Our stick, used elsewhere, or an older copy of it: the header's
  *            counter ("generation", +1 with every batch of writes) is ahead
  *            of, or further behind, the kernel's than it can ever be.
+ *         Both blocks have to be right. If the PC fell asleep in the middle of
+ *         a batch of writes, the kernel finishes it on waking, before this
+ *         program runs, and that can put a perfectly good header on the wrong
+ *         stick; the spare copy had already gone to the right one by then
+ *         (seen in a test, check 52).
  *         This takes about 20 ms after waking.
  *
  *   4. Powering off means reboot(LINUX_REBOOT_CMD_POWER_OFF) at once. It does
@@ -165,6 +171,7 @@ static int state_fd = -1;            /* the disk's "device/state" in /sys, if it
 /* For case D. All of it stays at -1 / zero if "/" is not btrfs. */
 static int root_fd = -1;             /* the root filesystem's device, read past the cache */
 static int generation_fd = -1;       /* /sys/fs/btrfs/ID/generation: the kernel's counter */
+static int spare_header;             /* 1 = the header's spare copy was good at the start */
 static unsigned char root_fsid[16];  /* the filesystem's ID */
 /* Reading past the cache (O_DIRECT) needs a buffer that starts on a 4 KiB line. */
 static _Alignas(4096) unsigned char super_block[4096];
@@ -522,17 +529,19 @@ static void look_at_state(void)
  *
  *  btrfs keeps its header ("superblock", 4 KiB) 64 KiB into the filesystem.
  *  In it, at byte 0x20 the filesystem's ID (16 bytes), at 0x40 the text
- *  "_BHRfS_M", at 0x48 the generation (8 bytes, lowest first).
+ *  "_BHRfS_M", at 0x48 the generation (8 bytes, lowest first). Every batch of
+ *  writes ends with the header and then its spare copy, 64 MiB in.
  * ------------------------------------------------------------------------- */
 #define SUPER_OFFSET 65536
+#define SPARE_OFFSET (64 * 1024 * 1024)
 
 enum stick { OURS, NOT_OURS, USED_ELSEWHERE, UNREADABLE };
 
-static int read_super(void)
+static int read_super(off_t offset)
 {
     ssize_t n;
     do
-        n = pread(root_fd, super_block, sizeof super_block, SUPER_OFFSET);
+        n = pread(root_fd, super_block, sizeof super_block, offset);
     while (n < 0 && errno == EINTR);
     return n == (ssize_t)sizeof super_block ? 0 : -1;
 }
@@ -542,6 +551,26 @@ static int super_is_btrfs(void)
     return memcmp(super_block + 0x40, "_BHRfS_M", 8) == 0;
 }
 
+/* Is the block just read the header of Flint's filesystem? */
+static int super_is_ours(void)
+{
+    return super_is_btrfs() && memcmp(super_block + 0x20, root_fsid, sizeof root_fsid) == 0;
+}
+
+static uint64_t super_generation(void)
+{
+    uint64_t generation = 0;
+    for (int i = 7; i >= 0; i--)
+        generation = generation << 8 | super_block[0x48 + i];
+    return generation;
+}
+
+/* Can the counter on the stick belong to what the kernel has in memory? */
+static int counters_fit(uint64_t on_stick, uint64_t in_kernel)
+{
+    return on_stick <= in_kernel && on_stick + 2 >= in_kernel;
+}
+
 /* Compare what is on the stick with what the kernel thinks is on it.
  *
  * The kernel's counter is the batch of writes it is collecting (or the last
@@ -549,16 +578,25 @@ static int super_is_btrfs(void)
  * 1, and by 2 for a moment while one batch is being finished and the next has
  * begun. The stick is read first and the kernel's counter second: the kernel
  * only counts up, so the stick can never be ahead unless someone else wrote
- * to it. */
+ * to it.
+ *
+ * *on_stick is the header's counter, or the spare copy's if that is the one
+ * that doesn't fit. A spare copy that can't be read says nothing. */
 static enum stick look_at_stick(uint64_t *on_stick, uint64_t *in_kernel)
 {
     *on_stick = *in_kernel = 0;
-    if (read_super() < 0)
+    if (read_super(SUPER_OFFSET) < 0)
         return UNREADABLE;
-    if (!super_is_btrfs() || memcmp(super_block + 0x20, root_fsid, sizeof root_fsid) != 0)
+    if (!super_is_ours())
         return NOT_OURS;
-    for (int i = 7; i >= 0; i--)
-        *on_stick = *on_stick << 8 | super_block[0x48 + i];
+    *on_stick = super_generation();
+
+    uint64_t on_spare = *on_stick;
+    if (spare_header && read_super(SPARE_OFFSET) == 0) {
+        if (!super_is_ours())
+            return NOT_OURS;
+        on_spare = super_generation();
+    }
 
     char text[32];
     ssize_t n = pread(generation_fd, text, sizeof text - 1, 0);
@@ -566,8 +604,12 @@ static enum stick look_at_stick(uint64_t *on_stick, uint64_t *in_kernel)
         return OURS;                /* can't compare the counters; the ID is right */
     text[n] = '\0';
     *in_kernel = strtoull(text, NULL, 10);
-    if (*on_stick > *in_kernel || *on_stick + 2 < *in_kernel)
+    if (!counters_fit(*on_stick, *in_kernel))
         return USED_ELSEWHERE;
+    if (!counters_fit(on_spare, *in_kernel)) {
+        *on_stick = on_spare;
+        return USED_ELSEWHERE;
+    }
     return OURS;
 }
 
@@ -576,13 +618,20 @@ static enum stick look_at_stick(uint64_t *on_stick, uint64_t *in_kernel)
 static void prepare_stick_check(const char *source)
 {
     root_fd = open(source, O_RDONLY | O_DIRECT | O_CLOEXEC);
-    if (root_fd < 0 || read_super() < 0) {
+    if (root_fd < 0 || read_super(SUPER_OFFSET) < 0) {
         say("note: can't read %s directly (%s); after sleep I can't check that the stick is still the same one",
             source, strerror(errno));
     } else if (!super_is_btrfs()) {
         say("note: %s is not btrfs; after sleep I can't check that the stick is still the same one", source);
     } else {
         memcpy(root_fsid, super_block + 0x20, sizeof root_fsid);
+        /* A worn stick may have lost the spare copy. Then it's left out, or
+         * the PC would switch off every time it wakes up. */
+        uint64_t generation = super_generation();
+        spare_header = read_super(SPARE_OFFSET) == 0 && super_is_ours() &&
+                       super_generation() + 2 >= generation;
+        if (!spare_header)
+            say("note: the filesystem's spare header is damaged; after sleep I only check the main one");
         char path[96];
         size_t at = (size_t)snprintf(path, sizeof path, "/sys/fs/btrfs/");
         for (int i = 0; i < 16; i++)

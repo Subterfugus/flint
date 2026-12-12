@@ -70,8 +70,9 @@ sticks share one serial number or have none. The sleep experiment
 that a second Flint stick put in the same port is written to and ruined. The
 same goes for the right stick if another PC was started from it in between:
 the sleeping PC's idea of the files is then out of date. So right after
-waking, `flint-unplugd` reads 4 KiB from the stick, past every cache: the
-header of Flint's filesystem, through the encryption.
+waking, `flint-unplugd` reads two 4 KiB blocks from the stick, past every
+cache and through the encryption: the header of Flint's filesystem, and the
+spare copy btrfs keeps of it. Both have to pass.
 
 - Another stick: the key doesn't fit, so there is no header, or the header
   names another filesystem.
@@ -83,9 +84,11 @@ It powers off only after three bad reads in a row. If the block can't be read
 at all, it tries again for a minute and then leaves it to cases A to C. A good
 result leaves one line in the log: "still the same stick".
 
-This can't be complete: a write that was already waiting can reach the wrong
-stick in the moment before the check ends. In the experiment both sticks were
-undamaged afterwards.
+The spare copy is there for writes that were already waiting when the PC fell
+asleep: they reach the wrong stick in the moment before the check. Once, in
+check 52, that was the header itself, right on time to make an older copy of
+the stick look current; its spare copy still had the old counter. The check
+can't be complete: if both blocks were waiting, the swap goes unnoticed.
 
 It notices waking up by the clock jumping, or by its own 2-second pause taking
 more than 3 seconds. Setting the clock looks the same and only causes one
