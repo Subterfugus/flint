@@ -573,7 +573,9 @@ the `backup-final` segment; and that segment's digest has a luks2 keyslot.
 It then writes what cryptsetup would have written: only that digest's luks2
 keyslots, the one data segment bound to that digest, no requirement,
 `seqid + 1`, both header copies with fresh checksums, and zeroes in the
-dropped keyslot areas. It needs no key and refuses every other state (no
+dropped keyslot areas. If one copy is torn or older than the other, that one is
+written first, synced and read back, and only then the good one, so a cut during
+the repair itself always leaves a good header (check 13). It needs no key and refuses every other state (no
 requirement; two data segments, which means still re-encrypting; a data
 segment that isn't the final layout), so it is safe on every start of a
 setup-mode stick. W0.3's `tools/exp/handover/guest/luks-finish.py` (finisher

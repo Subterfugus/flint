@@ -379,6 +379,26 @@ def finisher():
         tear(size)          # each copy of the repaired header is good on its own
         if not opens(PASSWORD):
             note(f"{what}: the first copy of the repaired header is bad")
+    # The repair itself is cut in the middle of its first write. A good header must
+    # be left, above all when only one was good before.
+    def half_write(fd, data, offset):
+        real_pwrite(fd, data[:4096 + 512], offset)      # into the text, the rest is the old one
+        raise PowerCut("luks-finish")
+    real_pwrite = os.pwrite
+    for what, torn in (("both copies good", None), ("first copy torn", 0), ("second copy torn", 1)):
+        size = stranded()
+        if torn is not None:
+            tear(torn * size)
+        os.pwrite = half_write
+        try:
+            luks_finish.finish(path)
+            note(f"repair cut short, {what}: nothing was written")
+        except PowerCut:
+            pass
+        finally:
+            os.pwrite = real_pwrite
+        if finish() != 0 or not opens(PASSWORD):
+            note(f"repair cut short, {what}: LOCKED OUT")
     # Re-encryption that is really still going on is none of its business.
     stranded()
     fd = os.open(path, os.O_RDWR)

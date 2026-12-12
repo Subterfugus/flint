@@ -83,6 +83,16 @@ def read_header(fd):
     return max(copies, key=lambda c: c[0])
 
 
+def writing_order(fd, size):
+    """(offset, magic) of the two copies, the one that matters less first: a copy
+    that is torn or older than the other. If both are as good, the first one
+    first, as cryptsetup does."""
+    def worth(place):
+        copy = read_copy(fd, *place)
+        return -1 if copy is None else copy[0]
+    return sorted(((0, MAGIC_1), (size, MAGIC_2)), key=worth)
+
+
 def repaired(old):
     """(finished JSON, "") if this is the state to repair, else (None, why not)."""
     wanted = old.get("config", {}).get("requirements", {}).get("mandatory", [])
@@ -133,6 +143,8 @@ def write_copy(fd, raw, text, number, offset, magic):
     if os.pwrite(fd, bytes(raw), offset) != len(raw):
         raise Trouble("the header could not be written")
     os.fsync(fd)
+    # Read it from the stick, not from memory.
+    os.posix_fadvise(fd, offset, len(raw), os.POSIX_FADV_DONTNEED)
     back = read_copy(fd, offset, magic)
     if back is None or back[0] != number:
         raise Trouble("the header didn't arrive on the stick")
@@ -150,10 +162,12 @@ def finish(device, only_check=False):
             print("luks-finish: a re-encryption was cut in its last moments")
             return 0
         text = json.dumps(new, separators=(",", ":")).encode()
-        # As cryptsetup does: the first copy, then the second, with the next
-        # number. A cut in between leaves one good copy, the old or the new.
-        write_copy(fd, raw, text, number + 1, 0, MAGIC_1)
-        write_copy(fd, raw, text, number + 1, len(raw), MAGIC_2)
+        # One copy after the other, with the next number; the second only when the
+        # first has arrived (write_copy checks). The order matters if an earlier
+        # cut tore one of them: the good one is then the only header there is. So
+        # a cut at any moment leaves one good copy, the old or the new.
+        for offset, magic in writing_order(fd, len(raw)):
+            write_copy(fd, raw, text, number + 1, offset, magic)
         # What is left of the dropped keyslots (the old password's, the work area).
         for name, slot in old["keyslots"].items():
             area = slot.get("area", {})
