@@ -27,6 +27,16 @@ trap 'exit 1' HUP INT TERM
 rm -f "$NEW" "$NEW.new"
 grub-mkconfig -o "$NEW"
 
+# The names of Debian's entries end in the ID of the system's filesystem. During
+# first setup, between the stick's new IDs and the restart, grub-probe can't find
+# that (see /etc/default/grub.d/40-flint-boot.cfg), and they end in the name of a
+# device that is gone after the restart. The names must stay the same.
+root=$(findmnt -n -v -o SOURCE --mountpoint /) || root=""
+if [ -n "$root" ] && grep -q "'gnulinux-[^']*-$root'" "$NEW"; then
+    id=$(blkid -p -s UUID -o value "$root") || id=""
+    [ -z "$id" ] || sed -i "s|\('gnulinux-[^']*-\)$root'|\1$id'|" "$NEW"
+fi
+
 if ! /usr/lib/flint/check-grub-cfg "$NEW"; then
     [ -e "$CFG" ] || { echo "flint-boot: no usable start-up menu could be made" >&2; exit 1; }
     echo "flint-boot: kept the previous start-up menu; a kernel is not ready yet" >&2
