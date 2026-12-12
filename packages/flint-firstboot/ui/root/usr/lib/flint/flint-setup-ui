@@ -159,11 +159,12 @@ class Link(QObject):
                 bus.call_finish(result)
             except GLib.Error as e:
                 name = Gio.DBusError.get_remote_error(e) or ""
-                Gio.DBusError.strip_remote_error(e)
                 ours = name.startswith(NAME + ".Error.")
-                log(f"{method}: {name or e.domain} {e.message if ours else ''}")
-                self.answered.emit(method, name.rpartition(".")[2] if ours else "Failed",
-                                   e.message if ours else "failed")
+                # (Gio.DBusError.strip_remote_error has no effect in Python: it
+                # gets a copy of the error.)
+                message = e.message.removeprefix(f"GDBus.Error:{name}: ") if ours else "failed"
+                log(f"{method}: {name or e.domain} {message if ours else ''}")
+                self.answered.emit(method, name.rpartition(".")[2] if ours else "Failed", message)
             else:
                 self.answered.emit(method, "", "")
 
