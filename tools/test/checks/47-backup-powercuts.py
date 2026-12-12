@@ -1,0 +1,628 @@
+#!/usr/bin/python3
+# smoke-timeout: 5400
+"""Back up Flint on scratch disks (package flint-backup, flint_backup.py;
+docs/design/backup.md §8 and §15; tests BK-2, BK-3, BK-4, BK-5, BK-6, BK-12,
+BK-14, BK-19, BK-21, BK-24, BK-27). Takes 15 to 60 minutes.
+
+Two files in /var/tmp play the main stick (a very small "Flint") and the spare.
+On the real stick nothing but those files is changed.
+
+"Power cut" here: at every named point of a run, both files are copied at once
+(cp --reflink), WITHOUT telling the file systems on them. Such a copy has what
+they had sent to the sticks by then, and nothing that was still on its way. (Not
+covered: a stick that loses what it had already accepted.) Then, for each copy:
+  - the spare must open with the password and hold the old or the new backup,
+    complete (every file compared), with a start-up menu whose files are there;
+  - the next backup must work, and not take the spare for one that was used.
+The real thing, with real start-ups: 48 and 49."""
+import glob
+import hashlib
+import json
+import os
+import pwd
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_backup as fb
+import flint_luks as fl
+import flint_rescue as rescue
+import flint_sticks as fs
+import password_change as pc
+
+PASSWORD, OTHER = b"old horse 81 tusk", b"new kettle 47 parade"
+CHEAP = "--pbkdf pbkdf2 --pbkdf-force-iterations 1000"
+MiB, GiB = 1 << 20, 1 << 30
+problems = []
+top = tempfile.mkdtemp(prefix="flint-backup-", dir="/var/tmp")
+tag = os.path.basename(top)
+run = f"/run/{tag}"
+os.makedirs(run)
+MAIN, SPARE = f"{top}/main.img", f"{top}/spare.img"
+ROOT, HOME, SNAPS, BOOT = (f"{run}/{n}" for n in ("root", "home", "snaps", "boot"))
+
+
+def sh(*args, **kw):
+    done = subprocess.run([str(a) for a in args], capture_output=True, text=True, **kw)
+    if done.returncode != 0:
+        raise RuntimeError(f"{' '.join(map(str, args))}: {done.stderr.strip()[-400:]}")
+    return done.stdout.strip()
+
+
+def note(text):
+    print(f"PROBLEM: {text}", flush=True)
+    problems.append(text)
+
+
+def attach(path):
+    # (btrfs would refuse an older state of a file system it has seen before.)
+    subprocess.run(["btrfs", "device", "scan", "--forget"], capture_output=True)
+    loop = sh("losetup", "--show", "--find", "--partscan", path)
+    sh("udevadm", "settle", "--timeout=30")
+    return os.path.basename(loop)
+
+
+def detach(loop):
+    sh("sync")
+    sh("losetup", "--detach", f"/dev/{loop}")
+    sh("udevadm", "settle", "--timeout=30")
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb" if isinstance(data, bytes) else "w") as f:
+        f.write(data)
+
+
+def content(path, size=-1, at=0):
+    with open(path, "rb") as f:
+        f.seek(at)
+        return f.read(size)
+
+
+def manifest(folder):
+    """Every file below a folder with its checksum, its mode and its owner."""
+    found = {}
+    for at, _, names in os.walk(folder):
+        for n in names:
+            path = os.path.join(at, n)
+            st = os.lstat(path)
+            what = os.readlink(path) if os.path.islink(path) else hashlib.sha256(content(path)).hexdigest()
+            found[os.path.relpath(path, folder)] = (what, st.st_mode, st.st_uid)
+    return found
+
+
+# --- A very small main stick -----------------------------------------------------------
+
+class Main:
+    loop = None
+    mapping = tag + "-main"
+
+    @classmethod
+    def make(cls):
+        with open(MAIN, "wb") as f:
+            f.truncate(3 * GiB)
+        sh("sgdisk", "--clear", "--align-end", "--new=1:1MiB:+1MiB", "--typecode=1:EF02", "--new=2:0:+64MiB",
+           "--typecode=2:EF00", "--new=3:0:+256MiB", "--typecode=3:8300", "--new=4:0:0", "--typecode=4:8309", MAIN)
+        cls.loop = attach(MAIN)
+        dev = f"/dev/{cls.loop}p"
+        sh("mkfs.vfat", "-F", "32", "-n", "FLINT-EFI", dev + "2")
+        sh("mkfs.ext4", "-q", "-F", "-L", "flint-boot", dev + "3")
+        write(f"{run}/pw", PASSWORD)
+        sh("cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", *CHEAP.split(), "--sector-size", "4096",
+           "--key-slot", "0", "--key-file", f"{run}/pw", dev + "4")
+        sh("cryptsetup", "open", "--key-file", f"{run}/pw", dev + "4", cls.mapping)
+        sh("mkfs.btrfs", "-q", "-f", f"/dev/mapper/{cls.mapping}")
+        sh("mount", f"/dev/mapper/{cls.mapping}", ROOT)
+        for n in ("@", "@home", "@snapshots"):
+            sh("btrfs", "subvolume", "create", f"{ROOT}/{n}")
+        sh("umount", ROOT)
+        cls.mount()
+        cls.fill()
+
+    @classmethod
+    def mount(cls):
+        for where, sub in ((ROOT, "@"), (HOME, "@home"), (SNAPS, "@snapshots")):
+            sh("mount", "-o", f"noatime,compress=zstd:1,subvol={sub}", f"/dev/mapper/{cls.mapping}", where)
+        sh("mount", f"/dev/{cls.loop}p3", BOOT)
+        fs.Paths.test_own = cls.loop
+        fl.Paths.device = f"/dev/{cls.loop}p4"
+
+    @classmethod
+    def attach(cls, path=MAIN):
+        cls.loop = attach(path)
+        sh("cryptsetup", "open", "--key-file", f"{run}/pw", f"/dev/{cls.loop}p4", cls.mapping)
+        cls.mount()
+
+    @classmethod
+    def detach(cls):
+        for where in (BOOT, SNAPS, HOME, ROOT):
+            subprocess.run(["umount", where], capture_output=True)
+        subprocess.run(["cryptsetup", "close", cls.mapping], capture_output=True)
+        if cls.loop:
+            detach(cls.loop)
+        cls.loop = None
+
+    @classmethod
+    def ids(cls):
+        return fb.ids_of(fs.Disk(cls.loop), fl.luks_uuid(fl.Paths.device), sh("findmnt", "-n", "-o", "UUID", ROOT))
+
+    @classmethod
+    def menu(cls, *versions):
+        i = cls.ids()
+        entries = "".join(f"""menuentry 'Flint {v}' --class gnu-linux --id flint-{v} {{
+\tsearch --no-floppy --fs-uuid --set=root {i['boot']}
+\tlinux\t/vmlinuz-{v} root=UUID={i['filesystem']} ro rootflags=subvol=@ rd.luks.uuid={i['luks']}
+\tinitrd\t/initrd.img-{v}
+}}
+""" for v in versions)
+        write(f"{BOOT}/grub/grub.cfg", entries + f"menuentry 'Undo the last update' --id flint-undo {{\n"
+              f"\tlinux\t/vmlinuz-{versions[0]} x\n\tinitrd\t/initrd.img-{versions[0]}\n}}\n")
+
+    @classmethod
+    def fill(cls):
+        i = cls.ids()
+        write(f"{ROOT}/etc/fstab", f"UUID={i['filesystem']} / btrfs subvol=@ 0 0\n"
+              f"UUID={i['filesystem']} /home btrfs subvol=@home 0 0\n"
+              f"PARTUUID={i['part3']} /boot ext4 nofail 0 2\nPARTUUID={i['part2']} /boot/efi vfat nofail 0 2\n")
+        write(f"{ROOT}/etc/default/grub.d/20-flint-root.cfg",
+              f'GRUB_CMDLINE_LINUX="rd.luks.uuid={i["luks"]} rd.luks.options={i["luks"]}=discard,tries=0"\n')
+        write(f"{ROOT}/etc/unrelated.conf", "nothing to change here\n")
+        write(f"{ROOT}/var/lib/flint/handover/state", f"phase=done\nluks_uuid_new={i['luks']}\n")
+        write(f"{ROOT}/var/lib/flint/boots.log", "2026-12-01T10:00:00Z\n")
+        write(f"{ROOT}/var/lib/flint/session-running", "")
+        os.makedirs(f"{ROOT}/var/cache/apt")
+        sh("btrfs", "subvolume", "create", f"{ROOT}/var/cache/apt/archives")
+        write(f"{ROOT}/var/cache/apt/archives/big.deb", os.urandom(MiB))
+        fl.write_keyslots(fl.new_keyslots(i["luks"], 0))
+        for n in range(300):
+            write(f"{ROOT}/usr/share/x/{n % 7}/{n}", f"file {n}\n" * (n % 50))
+        for n in range(40):
+            write(f"{HOME}/ann/Documents/{n}.txt", os.urandom(random.randint(10, 200_000)))
+        write(f"{HOME}/ann/big.bin", os.urandom(60 * MiB))
+        os.chmod(f"{HOME}/ann/Documents/1.txt", 0o4751)
+        os.symlink("big.bin", f"{HOME}/ann/link")
+        for version in ("1.0", "2.0"):
+            cls.kernel(version)
+        cls.menu("2.0", "1.0")
+
+    @staticmethod
+    def kernel(version):
+        write(f"{BOOT}/vmlinuz-{version}", os.urandom(3 * MiB))
+        write(f"{BOOT}/initrd.img-{version}", os.urandom(9 * MiB))
+
+    @classmethod
+    def change(cls):
+        """What a week of use does: files, and a new kernel instead of an old one."""
+        write(f"{HOME}/ann/Documents/new.txt", os.urandom(5 * MiB))
+        os.unlink(f"{HOME}/ann/Documents/3.txt")
+        os.rename(f"{HOME}/ann/Documents/4.txt", f"{HOME}/ann/four.txt")
+        with open(f"{HOME}/ann/big.bin", "r+b") as f:
+            f.seek(20 * MiB)
+            f.write(os.urandom(2 * MiB))
+        write(f"{ROOT}/usr/share/x/new", "new\n")
+        shutil.rmtree(f"{ROOT}/usr/share/x/3")
+        cls.kernel("3.0")
+        for n in ("vmlinuz-1.0", "initrd.img-1.0"):
+            os.unlink(f"{BOOT}/{n}")
+        write(f"{BOOT}/initrd.img-2.0", os.urandom(9 * MiB))      # made anew: same name
+        cls.menu("3.0", "2.0")
+
+
+# --- The spare -----------------------------------------------------------------------------
+
+class Plugged:
+    """A spare that is plugged in: the Disk, as Back up Flint sees it."""
+
+    def __init__(self, path=SPARE):
+        self.path = path
+
+    def __enter__(self):
+        self.loop = attach(self.path)
+        fs.Paths.test_disks.add(self.loop)
+        return fs.Disk(self.loop)
+
+    def __exit__(self, *exc):
+        fs.clean_up_leftovers()
+        fs.Paths.test_disks.discard(self.loop)
+        detach(self.loop)
+
+
+def back_up(path=SPARE, plan=None, password=None):
+    """As the window does it: look first, then the plan that comes out."""
+    with Plugged(path) as disk:
+        facts = fb.inspect(fs.Job(), disk, None)
+        if plan and facts["plan"] != plan:
+            raise RuntimeError(f"expected the plan {plan}, got {facts['plan']} ({facts['kind']})")
+        if facts["password"] and password is None:
+            password = PASSWORD
+        return fb.Backup(fs.Job(), disk, facts["plan"], password).run()
+
+
+def plain(found):
+    """A system without what differs from stick to stick."""
+    return {n: v for n, v in found.items()
+            if not n.startswith(("var/lib/flint/", "var/cache/apt/archives/", "etc/fstab", "etc/default/"))}
+
+
+def now_here():
+    return plain(manifest(ROOT)), manifest(HOME)
+
+
+def look(path=SPARE, password=PASSWORD):
+    """Open the spare as its own start-up would. Returns what's on it: (files of @,
+    files of @home), or None if there is no system that opens."""
+    where, boot, mapping = f"{run}/look", f"{run}/lookboot", tag + "-look"
+    os.makedirs(where, exist_ok=True)
+    os.makedirs(boot, exist_ok=True)
+    write(f"{run}/pw2", password)
+    loop = attach(path)
+    try:
+        if subprocess.run(["cryptsetup", "open", "--key-file", f"{run}/pw2", f"/dev/{loop}p4", mapping],
+                          capture_output=True).returncode:
+            return None
+        sh("mount", "-o", "subvolid=5", f"/dev/mapper/{mapping}", where)
+        if not os.path.isdir(where + "/@"):
+            return None
+        sh("mount", f"/dev/{loop}p3", boot)
+        mine = fb.ids_of(fs.Disk(loop), fl.luks_uuid(f"/dev/{loop}p4"), sh("findmnt", "-n", "-o", "UUID", where))
+        main, menu = Main.ids(), boot + "/grub/grub.cfg"
+        if set(mine.values()) & set(main.values()):
+            note("the spare shares an ID with the main stick")
+        for name in (where + "/@/etc/fstab", where + "/@/etc/default/grub.d/20-flint-root.cfg",
+                     where + "/@/var/lib/flint/handover/state", menu):
+            text = content(name).decode()
+            if fb.has_ids(text, main) or not fb.has_ids(text, mine):
+                note(f"{name} doesn't name the spare")
+        if b"flint-undo" in content(menu):
+            note("the spare's menu offers Undo")
+        sh("/usr/lib/flint/check-grub-cfg", menu, env=dict(os.environ, FLINT_BOOT=boot))
+        return plain(manifest(where + "/@")), manifest(where + "/@home")
+    finally:
+        for m in (boot, where):
+            subprocess.run(["umount", m], capture_output=True)
+        subprocess.run(["cryptsetup", "close", mapping], capture_output=True)
+        detach(loop)
+
+
+def settled(path=SPARE, password=PASSWORD):
+    """After a finished run: nothing left over, and the keys are as they should be."""
+    with Plugged(path) as disk:
+        pair = fb.Pair.load(fb.locked_part(disk))
+        with fs.Stick(disk, fs.Job(), "settled") as s:
+            if not s.unlock(pair.key(), fb.PAIRING_SLOT):
+                note("the pairing key doesn't open the spare")
+                return
+            s.mount_top()
+            s.mount_boot()
+            s.mount_esp()
+            names = sorted(os.listdir(s.top))
+            if names != [".flint-backup", "@", "@home", "@snapshots"]:
+                note(f"left over on the spare: {names}")
+            n = fb.live_copy(s.top)[0]
+            for folder in (s.top + "/.flint-backup", pair.snaps):
+                if sorted(os.listdir(folder)) != [f"home-{n}", f"root-{n}"]:
+                    note(f"copy {n} is in use, but {folder} has {sorted(os.listdir(folder))}")
+            left = [p for p in os.listdir(s.boot) if "staging" in p or p.endswith(".flint-new")]
+            if left:
+                note(f"left over in /boot: {left}")
+            if os.listdir(s.top + "/@snapshots"):
+                note("the spare still has its own undo copies")
+            ks, here, dev = fl.read_json(s.top + "/@/var/lib/flint/keyslots.json"), fl.read_keyslots(), disk.part(4)
+            wanted = {ks["password"], fb.PAIRING_SLOT} | ({ks["recovery"]} if ks["recovery"] is not None else set())
+            if set(fl.slots(fl.header(dev))) != wanted or ks["discard"] or ks["generation"] != here["generation"]:
+                note(f"keyslots {fl.slots(fl.header(dev))}, but keyslots.json says {ks}")
+            if not fl.opens(dev, ks["password"], password):
+                note("the password doesn't open the spare")
+            found = rescue.compare(s.boot, s.esp, disk, s.top + "/@/var/lib/flint/boot-files.sha256")
+            if not found or found["changed"] or found["missing"]:
+                note(f"the spare's own list of start-up files is wrong: {found}")
+            for name in ("boots.log", "session-running", "backup-status.json"):
+                if os.path.exists(f"{s.top}/@/var/lib/flint/{name}"):
+                    note(f"the spare got the main stick's {name}")
+
+
+# --- Cutting the power ------------------------------------------------------------------------
+
+def with_cuts(work, name):
+    """Run `work` once, and keep what both sticks hold at each point of it."""
+    cuts = []
+
+    def at(point):
+        files = [f"{top}/{name}-{len(cuts)}-{which}.img" for which in ("main", "spare")]
+        for source, target in zip((MAIN, SPARE), files):
+            sh("cp", "--reflink=always", source, target)
+        cuts.append((f'{name}, cut at "{point}"', *files))
+    fb.Places.fault = at
+    try:
+        work()
+    finally:
+        fb.Places.fault = None
+    print(f"{name}: {len(cuts)} cuts", flush=True)
+    return cuts
+
+
+def after_cut(cut, allowed):
+    """`allowed`: what the spare may hold: states, or None (no system yet). Then
+    the next backup, from the main stick as it was at the cut."""
+    where, main, spare = cut
+    before = len(problems)
+    systems, homes = [s[0] for s in allowed if s], [s[1] for s in allowed if s]
+    Main.detach()
+    try:
+        Main.attach(main)
+        found = look(spare)
+        if found is None:
+            if None not in allowed:
+                note(f"{where}: the spare doesn't open any more")
+        # (Between the two exchanges the new files are next to the old system.)
+        elif found[0] not in systems or found[1] not in homes:
+            note(f"{where}: the spare holds neither the old nor the new backup")
+        back_up(spare, plan=None if None in allowed else "update")
+        if look(spare) != now_here():
+            note(f"{where}: after the next backup the spare isn't a copy of the main stick")
+        settled(spare)
+    except Exception as e:
+        traceback.print_exc()
+        note(f"{where}: {type(e).__name__}: {e}")
+    finally:
+        Main.detach()
+        os.unlink(main)
+        os.unlink(spare)
+    print(f"{where}: {'ok' if len(problems) == before else 'WRONG'}", flush=True)
+
+
+# --- The tests ----------------------------------------------------------------------------------
+
+def set_up():
+    for d in (ROOT, HOME, SNAPS, BOOT, f"{run}/work"):
+        os.makedirs(d)
+    paths = fl.Paths
+    paths.params, paths.state_dir, paths.run_dir = f"{run}/params", f"{ROOT}/var/lib/flint", run
+    paths.keyslots, paths.hooks = f"{paths.state_dir}/keyslots.json", f"{run}/hooks"
+    paths.lock, paths.backup_lock = f"{run}/lock", f"{run}/backup.lock"
+    write(paths.params, f'FLINT_PBKDF_ARGS="{CHEAP}"\nFLINT_RANDOM_KEY_PBKDF_ARGS="{CHEAP}"\n')
+    pc.JOURNAL, pc.RECOVERY_FILE = f"{paths.state_dir}/password-change.json", f"{paths.state_dir}/recovery-key"
+    fb.Places.root, fb.Places.home, fb.Places.boot = ROOT, HOME, BOOT
+    fb.Places.store, fb.Places.state, fb.Places.run = f"{SNAPS}/flint-backup", paths.state_dir, run
+    fs.Paths.work = f"{run}/work"
+    # These sticks are far smaller than any real one: no minimum size, and no
+    # letting go of snapshots because there's "only" 2 GB free.
+    fb.space_needed = lambda: GiB
+    fb.release_space = lambda job: None
+    rescue.GiB = MiB
+    Main.make()
+
+
+def exchange():
+    """BK-14: two subvolumes swap names, an odd number of times."""
+    for n, name in enumerate(("a", "b")):
+        sh("btrfs", "subvolume", "create", f"{SNAPS}/{name}")
+        write(f"{SNAPS}/{name}/who", str(n))
+    for _ in range(301):
+        fs.exchange(fs.Job(), f"{SNAPS}/a", f"{SNAPS}/b")
+    if content(f"{SNAPS}/a/who") != b"1" or content(f"{SNAPS}/b/who") != b"0":
+        note("exchanging two subvolumes doesn't work")
+    sh("btrfs", "subvolume", "delete", f"{SNAPS}/a", f"{SNAPS}/b")
+
+
+def fake_stick():
+    """BK-12: 2 GB that claim to be 4 (what is behind the end is the start again)."""
+    path, name = f"{top}/fake.img", tag + "-fake"
+    with open(path, "wb") as f:
+        f.truncate(2 * GiB)
+    loop = sh("losetup", "--show", "--find", path)
+    half = 2 * GiB // 512
+
+    class Whole:
+        path, size = loop, 2 * GiB
+
+        @staticmethod
+        def same_disk():
+            return True
+    try:
+        if fb.capacity_probe(fs.Job(), Whole) is not None:
+            note("the size check doesn't like a good stick")
+        sh("dmsetup", "create", name, input=f"0 {half} linear {loop} 0\n{half} {half} linear {loop} 0\n")
+        Whole.path, Whole.size = f"/dev/mapper/{name}", 4 * GiB
+        found = fb.capacity_probe(fs.Job(), Whole)
+        if found != 2 * GiB:
+            note(f"a 2 GB stick that says it's 4 GB: the size check says {found}")
+    finally:
+        subprocess.run(["dmsetup", "remove", "--retry", name], capture_output=True)
+        sh("losetup", "--detach", loop)
+        os.unlink(path)
+
+
+def power_cuts():
+    """BK-2 to BK-5: the first backup and an update, cut at every point."""
+    first_state = now_here()
+    with open(SPARE, "wb") as f:
+        f.truncate(3 * GiB)
+    first = with_cuts(lambda: back_up(plan="format"), "first")
+    settled()
+    if look() != first_state:
+        note("the first backup isn't a copy of the main stick")
+    back_up(plan="update")          # nothing changed; and the spare doesn't count as used
+    Main.change()
+    second_state, result = now_here(), {}
+    update = with_cuts(lambda: result.update(back_up(plan="update")), "update")
+    if result["bytes"] > 45 * MiB:      # (everything: more than 60)
+        note(f"an update sent {result['bytes']} bytes: not only what changed")
+    settled()
+    if look() != second_state:
+        note("the update isn't a copy of the main stick")
+    for cut in first:
+        after_cut(cut, [None, first_state])
+    for cut in update:
+        after_cut(cut, [first_state, second_state])
+    Main.attach()
+
+
+def used_on_its_own():
+    """BK-6: a spare that was started since must not be overwritten unasked."""
+    with Plugged() as disk:
+        pair = fb.Pair.load(fb.locked_part(disk))
+        for _ in range(2):
+            if fb.inspect(fs.Job(), disk, None)["plan"] != "update":
+                note("a spare nobody touched counts as used")
+        with fs.Stick(disk, fs.Job(), "use") as s:
+            s.unlock(pair.key(), fb.PAIRING_SLOT)
+            s.mount_top()
+            write(s.top + "/@/var/lib/flint/boots.log", "2026-12-10T18:20:00Z 2026-12-10T19:05:00Z\n")
+            write(s.top + "/@/var/lib/flint/spare-proven", "proven=2026-12-10T18:22:00Z\n")
+            write(s.top + "/@snapshots/updates/leftover", "x")
+        facts = fb.inspect(fs.Job(), disk, None)
+        if facts["plan"] != "replace" or facts.get("proven") != "2026-12-10T18:22:00Z" or len(facts["used"]) != 1:
+            note(f"a used spare isn't recognised: {facts}")
+        expect("changed", lambda: fb.Backup(fs.Job(), disk, "update", None).run(), "a used spare, without asking")
+    back_up(plan="replace")
+    settled()
+    if fb.Pair.all()[0]["proven"] != "2026-12-10T18:22:00Z":
+        note("the first good start of the spare wasn't remembered")
+
+
+def expect(code, work, what):
+    """`work` must be refused, for this reason."""
+    try:
+        work()
+        note(f"{what}: not refused")
+    except fs.Problem as e:
+        if e.code != code:
+            note(f"{what}: {e.code} ({e}), not {code}")
+
+
+def passwords():
+    """BK-21: the password changed since; and a recovery key."""
+    dev, ks = fl.Paths.device, fl.read_keyslots()
+    key = pc.make_recovery_text().encode()
+    fl.add_slot(dev, 5, key, PASSWORD, 0)
+    fl.write_file(pc.RECOVERY_FILE, key, 0o600)
+    ks["recovery"] = 5
+    fl.write_keyslots(ks)
+    back_up(plan="update")
+    settled()
+    fl.add_slot(dev, 1, OTHER, PASSWORD, 0)
+    fl.kill_slot(dev, 0, 1, OTHER)
+    ks.update(password=1, generation=ks["generation"] + 1)
+    fl.write_keyslots(ks)
+    fb.keys_changed()
+    if not (fl.read_json(fb.state_file("backup-status.json")) or {}).get("old_password"):
+        note("nothing says that the spare has the old password")
+    with Plugged() as disk:
+        expect("need-password", lambda: fb.Backup(fs.Job(), disk, "update", None).run(), "a changed password")
+    expect("wrong-password", lambda: back_up(password=PASSWORD), "the old password")
+    back_up(plan="update", password=OTHER)
+    settled(password=OTHER)
+    if look() is not None:
+        note("the spare still opens with the old password")
+    with Plugged() as disk:
+        if fl.which_slot(disk.part(4), key, list(fb.RECOVERY_SLOTS)) is None:
+            note("the recovery key doesn't open the spare")
+
+
+def lock_repair():
+    """BK-24: both copies of the encryption header destroyed."""
+    with Plugged() as disk:
+        with open(disk.part(4), "r+b") as f:
+            f.write(os.urandom(MiB))
+            os.fsync(f.fileno())
+    with Plugged() as disk:
+        if fb.locked_part(disk) or not rescue.find_header(disk):
+            note("a damaged lock isn't recognised")
+        expect("wrong-password", lambda: rescue.repair_lock(fs.Job(), disk, PASSWORD), "repair with a wrong password")
+        if fb.locked_part(disk):
+            note("a wrong password changed the lock")
+        rescue.repair_lock(fs.Job(), disk, OTHER)
+    if look(password=OTHER) is None:
+        note("the spare doesn't open after its lock was repaired")
+
+
+def damage_file(disk, known):
+    """Overwrite the place on the spare where these 4096 bytes are."""
+    with fs.Stick(disk, fs.Job(), "harm") as s:
+        s.unlock(fb.Pair.load(fb.locked_part(disk)).key(), fb.PAIRING_SLOT)
+        with open(s.mapper, "r+b") as f:
+            start = 0
+            while piece := f.read(16 * MiB):
+                found = piece.find(known)
+                if found >= 0:
+                    f.seek(start + found)
+                    f.write(os.urandom(64 << 10))
+                    os.fsync(f.fileno())
+                    return True
+                start += len(piece)
+    return False
+
+
+def bad_blocks():
+    """BK-27 and BK-19: a file on the spare that can't be read any more."""
+    me = pwd.getpwnam(os.environ.get("FLINT_USER", "flint"))
+    with Plugged() as disk:
+        if not damage_file(disk, content(f"{HOME}/ann/big.bin", 4096, 30 * MiB)):
+            note("the test couldn't find its own file on the spare")
+            return
+        result = rescue.copy_files(fs.Job(), disk, None, me.pw_uid)
+        folder = result["folder"]
+        try:
+            copied, right = manifest(folder), manifest(f"{HOME}/ann")
+            if result["skipped"] != 1 or "big.bin" in copied:
+                note(f"the damaged file wasn't left out: {result}")
+            for name, (what, _, _) in right.items():
+                if name != "big.bin" and copied.get(name, ("",))[0] != what:
+                    note(f"{name} wasn't rescued")
+            if any(uid != me.pw_uid or (not os.path.islink(os.path.join(folder, n)) and mode & 0o6000)
+                   for n, (_, mode, uid) in copied.items()):
+                note("rescued files belong to the wrong person, or kept special rights")
+            again = rescue.copy_files(fs.Job(), disk, None, me.pw_uid)
+            if again["copied"]:
+                note(f"a second try copied {again['copied']} files again")
+        finally:
+            shutil.rmtree(folder)
+            if not os.listdir(os.path.dirname(folder)):
+                os.rmdir(os.path.dirname(folder))
+    expect("spare-errors", lambda: back_up(password=OTHER), "a spare with a damaged block")
+    if not (fl.read_json(fb.state_file("backup-status.json")) or {}).get("last_failure"):
+        note("the failure isn't in backup-status.json")
+
+
+def put_away():
+    fb.Places.fault = None
+    fs.clean_up_leftovers()
+    for name in ("lookboot", "look", "boot", "snaps", "home", "root"):
+        subprocess.run(["umount", f"{run}/{name}"], capture_output=True)
+    for path in glob.glob(f"/dev/mapper/{tag}-*"):
+        subprocess.run(["dmsetup", "remove", "--retry", os.path.basename(path)], capture_output=True)
+    loops = subprocess.run(["losetup", "--json", "--list"], capture_output=True, text=True).stdout
+    for entry in json.loads(loops or '{"loopdevices": []}')["loopdevices"]:
+        if (entry["back-file"] or "").startswith(top + "/"):
+            subprocess.run(["losetup", "--detach", entry["name"]], capture_output=True)
+    shutil.rmtree(top, ignore_errors=True)
+    if not any(os.path.ismount(f"{run}/{n}") for n in ("root", "home", "snaps", "boot", "look", "lookboot")):
+        shutil.rmtree(run, ignore_errors=True)
+
+
+began = time.monotonic()
+try:
+    set_up()
+    for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, bad_blocks):
+        print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
+        try:
+            step()
+        except Exception as e:
+            traceback.print_exc()
+            note(f"{step.__name__}: {type(e).__name__}: {e}")
+            if step is power_cuts:
+                break               # the others need its spare
+finally:
+    put_away()
+
+if problems:
+    print(f"{len(problems)} problem(s), the first: {problems[0]}"[:300])
+    sys.exit(1)
+print("power cut at every point of a backup: the spare always has the old or the new copy, and the next backup works")
