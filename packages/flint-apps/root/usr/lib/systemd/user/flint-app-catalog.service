@@ -1,0 +1,14 @@
+# Flint (flint-apps): the App Store keeps a copy of the app list in the home
+# folder, and makes a new one only when the list is newer than the copy. A copy
+# made while the PC's clock was ahead (until network time arrives, or on a PC
+# that keeps its clock differently) counts as newer for hours. At the first
+# sign-in that copy is also empty, and then the App Store opened with "Unable to
+# load applications. Please verify Internet connectivity". So copies from the
+# future go; the next program that needs one makes it again in a second.
+[Unit]
+Description=Flint: remove copies of the app list that are dated in the future
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/test -d %C/appstream
+ExecStart=/usr/bin/find %C/appstream -type f -name *.xb -newermt now -delete

@@ -22,6 +22,8 @@ case "$1" in
                 deb-systemd-helper update-state "$unit" >/dev/null || true
             fi
         done
+        # For every user: flint-app-catalog.timer (see its service).
+        systemctl --global enable flint-app-catalog.timer >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
             # On a running stick: read the new unit files and start the timer.
             # (deb-systemd-invoke does nothing in the build, where a

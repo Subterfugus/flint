@@ -32,6 +32,8 @@ files=(
     /usr/lib/systemd/system/flint-vendor-app-permissions.service
     /usr/lib/systemd/system/flint-vendor-refresh.service
     /usr/lib/systemd/system/flint-vendor-refresh.timer
+    /usr/lib/systemd/user/flint-app-catalog.service
+    /usr/lib/systemd/user/flint-app-catalog.timer
     /usr/lib/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf
     /usr/share/dbus-1/system.d/zz-flint-proton-vpn.conf
 )

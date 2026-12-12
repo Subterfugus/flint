@@ -1,0 +1,14 @@
+# Flint (flint-apps): after signing in, and each time the clock is put right,
+# look at the App Store's copy of the app list (see the service).
+[Unit]
+Description=Flint: check the App Store's app list after the clock changed
+# Only for people: not for first setup's screens or the sign-in screen.
+ConditionUser=!@system
+
+[Timer]
+OnStartupSec=5s
+OnClockChange=yes
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
