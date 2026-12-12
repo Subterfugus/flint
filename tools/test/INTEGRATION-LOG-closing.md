@@ -173,6 +173,47 @@ Result (14:54 to 15:13), **all seen**, screenshots `r-*.png`:
 `tools/export-image.sh out/flint-20261212-144521.img`. Question: does it run up to the
 signing step (the expected stop: no release key)? Stop: it ends. Budget: 10 min.
 
+Result (15:14 to 15:17): `tools/release/test-tools.sh`: "Everything as it should be."
+`export-image.sh` ran to its end on the image as built (the `.img.zst` was there, nothing
+compressed by hand): `out/release/flint-20261212-144521/` has three parts, the manifest, the
+bill of materials, both checkers and the card. It ends with "there is no release key yet, so
+this can't be signed" and "Next: tools/sign-release.sh": **the expected place to stop.**
+Nothing signed or published; the O8 reminder as before.
+
+### 10. Status sentences (15:18)
+`SPEC.md` "Where Flint stands" (one sentence on the final images) and its open point on the
+App Store, now about Discover offline; `docs/build-plan.md` "Where things stand" (one
+sentence). Own commit.
+
+### 11. Counts and what is kept
+Image builds: 2 of 3 (dev `flint-DEV-20261212-132741.img`, release
+`flint-20261212-144521.img`, both from `14e3451`). Smoke runs: 3 (uefi-sb whole; 48 in
+uefi-sb; 49 in bios); no reruns. Other VM starts: 5 (four for the App Store by hand, one
+for first setup on the release image). 13:20 to 15:20, about 2 hours.
+Kept in `~/flint-final/out`: the two images, `flint-20261212-144521.img.zst` (+ `.sha256`),
+`release/flint-20261212-144521/` (unsigned), the results `test/closing-*`. Deleted: the
+previous dev and release images, their unsigned export, `spare.img`, the VM disks. WSL 46 GB
+free, C: 108 GB. The two helper scripts of sections 6 and 8 (`appstore-look.sh`,
+`appstore-reopen.sh`, `vmstep.sh`) are in `C:\Users\Owner\flint\out\`, not in the repo.
+
+## Open
+- Discover offline: an "Update Issue" box ("Cannot refresh cache whilst offline") and,
+  faint behind the apps, "Unable to load applications" for the internet-only sections.
+  Discover's own behaviour; not patched (the brief says not to patch the store).
+- Discover crashed once (SIGSEGV) in five offline opens, the one started from outside the
+  session; no core dump kept. Cause unknown.
+- "Most Popular" offers Chromium, which Flint's pins block: installing it from there
+  should fail. Worth a look (hide it, or a clearer message).
+- The plain text password prompt came once more in uefi (the setup's password check).
+- An emptied `grubenv` is still only made again by `install-bootloader`
+  (`grub-common.service` used to remove an empty one at the next start). With the mask, the
+  daily rewrite that could empty it is gone; `boot-ok`'s own write remains.
+- From the final round, unchanged: the plymouthd crash (Debian's), real PCs and sticks,
+  the release and app-source keys, O8, the makers' keys expiring in March 2027.
+
 ## Now / Next
-Now: the export dry run.
-Next: SPEC/build-plan sentences; close the log.
+Now: nothing runs. The closing pass is done: both final images are built from `14e3451`
+and shown as above.
+Next (for the owner): try the release image on a real PC and a real stick; make the release
+key, then `tools/sign-release.sh`; settle O8 before anything is public. A next image needs
+the makers' renewed keys before mid-January 2027.
