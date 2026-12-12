@@ -83,6 +83,16 @@ fi
 if [ -e /lib/systemd/system/openvpn.service ] || [ -e /usr/lib/systemd/system/openvpn.service ]; then
     systemctl disable openvpn.service
 fi
+# Debian's grub-common.service ("Record successful boot") removes "recordfail"
+# from GRUB's settings file (/boot/grub/grubenv) at every start and after
+# sleep. Flint's GRUB menu never sets or reads "recordfail": it counts failed
+# starts itself (flint_tries, /etc/grub.d/01_flint_tries), and
+# flint-boot-ok.service sets that back after a good start, with grub-editenv
+# of its own. But grub-editenv empties the file before writing it again, so
+# every start had a moment in which a power cut could leave GRUB unable to
+# count. Masked, not just disabled: an upgrade of grub-common can't turn a
+# masked unit back on. (Checked by checks/94-system-policy.sh.)
+systemctl mask grub-common.service
 # Kept on purpose:
 #   ModemManager   makes USB mobile-broadband sticks and built-in 4G/5G modems
 #                  work (they appear under Wi-Fi & Networking). It doesn't

@@ -4,11 +4,10 @@
 # Reviewed 2026-12-11 on the integrated image (m2-integration). Something new
 # here runs on every boot of every stick: add it only on purpose.
 
-# Booting, the console, the keyboard.
+# Booting, the console, the keyboard. (grub-common.service is masked: 94 checks it.)
 console-setup.service
 keyboard-setup.service
 getty@.service
-grub-common.service
 apparmor.service
 e2scrub_reap.service
 # Sign-in screen and desktop services.

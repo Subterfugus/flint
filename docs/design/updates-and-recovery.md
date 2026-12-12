@@ -838,6 +838,8 @@ calculate, so the steps are written out:
 - During first setup the counter runs too, and its fallback is setup's own entry
   with basic graphics, because no other entry can open the stick yet.
 - A start abandoned at the password prompt counts as one that didn't work.
+- Only GRUB and `flint-boot-ok` write `grubenv` at a start: Debian's `grub-common.service`
+  (it removes `recordfail`, which Flint doesn't use) is masked (`hooks/20-services.sh`).
 
 **Basic graphics per kind of PC.** GRUB reads the PC's maker and model from its
 firmware and looks in `/boot/grub/flint-graphics/` for `<maker>/<model>.basic` or

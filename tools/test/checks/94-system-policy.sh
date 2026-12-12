@@ -5,6 +5,7 @@
 #     (tools/test/setuid-allowed.txt);
 #   - the system services switched on are exactly the reviewed list
 #     (tools/test/enabled-units.txt);
+#   - the system units Flint switches off for good are masked (MASKED below);
 #   - no file outside /home (and the temp folders) is owned by a user account;
 #   - no shim fallback (fbx64.efi) on the stick's EFI partition: it would
 #     write boot entries into the host PC's firmware;
@@ -39,6 +40,15 @@ compare "setuid/setgid programs" "$FLINT_REPO/tools/test/setuid-allowed.txt" \
 compare "enabled system units" "$FLINT_REPO/tools/test/enabled-units.txt" \
     < <(systemctl list-unit-files --type=service,socket,timer,path,mount --state=enabled \
             --no-legend --no-pager | awk '{print $1}')
+
+# System units Flint switches off for good: masked, so that no package upgrade
+# brings them back. grub-common.service: hooks/20-services.sh says why.
+MASKED="grub-common.service"
+for unit in $MASKED; do
+    st=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+    echo "=== $unit: ${st:-not present}"
+    [ "$st" = masked ] || problems+=("$unit is ${st:-not present}, not masked")
+done
 
 # Files owned by a user account (uid/gid 1000 and up, except nobody) outside
 # /home and the temp folders.
@@ -75,4 +85,4 @@ while read -r pkg question type value; do
 done < <(grep -v '^#' "$FLINT_REPO/config/debconf.preseed")
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
-pass "setuid set and enabled units as listed; no user-owned system files; no fbx64.efi; GRUB debconf as preseeded"
+pass "setuid set and enabled units as listed; $MASKED masked; no user-owned system files; no fbx64.efi; GRUB debconf as preseeded"
