@@ -130,11 +130,17 @@ fi
 # ---- After a power cut in the fast way of writing: is every new file complete? -------------------
 # (update-preflight, step 9.) dpkg may then list a package as installed whose
 # files never reached the stick. Reading them all back is quick; only packages
-# with a damaged file are installed again.
+# with a damaged file are installed again. Which ones to read: the list that
+# was saved before the first file was written, and whatever else dpkg unpacked since.
 if [ -e "$FAST" ]; then
     damaged="" absent="" empty_conf=""
     list=$RUN/repair-list
-    prepared_ids "$COPY" > "$list"
+    [ -s "$CHECK_LIST" ] || say "the list of packages to check is gone; checking those that were unpacked since"
+    {
+        cat "$CHECK_LIST" 2>/dev/null
+        find "$DPKG_INFO" -name '*.list' -newer "$FAST" 2>/dev/null | sed -e 's|.*/||' -e 's|\.list$||' |
+            xargs -r dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' 2>/dev/null
+    } | awk 'NF == 3' | sort -u > "$list" || failed "no room to list the packages to check"
     while read -r name version arch; do
         package=$name$(arch_suffix "$arch")
         case $(dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "$package" 2>/dev/null) in
@@ -167,8 +173,11 @@ if [ -e "$FAST" ]; then
         say "incomplete after the power cut, installing again:$damaged"
         for conf in $empty_conf; do rm -f "${conf:?}"; done
         # shellcheck disable=SC2086
-        apt_get -o Dpkg::Options::=--force-confmiss --reinstall --allow-downgrades install $damaged \
-            || failed "could not install again:$damaged"
+        apt_get -o Dpkg::Options::=--force-confmiss --reinstall --allow-downgrades install $damaged || {
+            # Online, the maker may only have a newer version by now.
+            [ "$mode" = --online ] && apt_get -o Dpkg::Options::=--force-confmiss --reinstall install \
+                $(printf '%s\n' $damaged | sed 's/=.*//')
+        } || failed "could not install again:$damaged"
     fi
     [ -z "$absent" ] || failed "incomplete, and no longer downloaded:$absent"
     ldconfig || :
@@ -184,7 +193,7 @@ if boot_is_there; then
         dracut --force --quiet --kver "$release" "/boot/initrd.img-$release" \
             || failed "no initramfs for $release"
     done
-    update-grub || failed "the start-up menu could not be made"
+    FLINT_STRICT=1 update-grub || failed "the start-up menu could not be made"
 fi
 /usr/lib/flint/install-bootloader --self --check --quiet || failed "the start-up files are not complete"
 
@@ -192,7 +201,7 @@ fi
 sync
 had_failed=no
 if [ -e "$ONLINE" ]; then had_failed=yes; fi
-rm -f "${MARKER:?}" "${FAST:?}" "${ONLINE:?}" "${RESULTS:?}"
+rm -f "${MARKER:?}" "${FAST:?}" "${CHECK_LIST:?}" "${ONLINE:?}" "${RESULTS:?}"
 notice_clear U-2 U-3
 if [ "$(boot_fingerprint)" != "$before" ]; then
     write_file "$NEED_START" "$(cat /proc/sys/kernel/random/boot_id)"

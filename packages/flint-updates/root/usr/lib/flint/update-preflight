@@ -28,7 +28,9 @@ test_point preflight-saved
 # The list of updates. Flint keeps its own copy, because PackageKit deletes
 # the original as soon as anything about the installed programs changes.
 if [ -s "$PREPARED" ]; then
-    write_file "$COPY" "$(cat "$PREPARED")"
+    # (On a full stick this can fail: an older list must not stay instead. Step 9
+    # tries again, when there may be room.)
+    write_file "$COPY" "$(cat "$PREPARED")" || rm -f "${COPY:?}"
 elif [ -s "$COPY" ]; then
     install -m 0644 "$COPY" "$PREPARED"
 else
@@ -98,6 +100,15 @@ broken() {
     postpone "Updates will wait until Flint has finished the last one." "$@"
 }
 dpkg_clean || broken
+# Files of the last one may be missing although dpkg calls it complete, and the
+# repair needs the internet for them. Its notes must stay until it's done.
+if [ -e "$ONLINE" ] || [ -e "$FAST" ]; then
+    [ ! -e "$NOTICES/U-3.json" ] || broken
+    postpone "Updates will wait until Flint has finished the last one." U-2
+fi
+# The last Undo isn't finished: the start-up area doesn't fit the system yet.
+[ ! -e "$UNDONE" ] || postpone \
+    "Updates will wait because of a fault in Flint's start-up area. Flint will explain after you sign in." U-6
 
 # ---- 6. Old kernels -------------------------------------------------------------------------------------
 # Nothing else removes them, and /boot would fill up. Kept: the one running
@@ -180,8 +191,12 @@ fi
 # a flash drive that is most of the time an update takes. With an undo copy
 # to fall back on, and a repair that checks every new file if the power goes
 # (update-repair), it's enough to wait once, at the end (update-finish).
-if [ -n "$undo_copy" ]; then
-    : > "$FAST" && sync "$FAST" \
+# Without the list of what to check then, dpkg writes the careful way.
+cmp -s "$PREPARED" "$COPY" || write_file "$COPY" "$(cat "$PREPARED")" || say "could not keep a copy of the list of updates"
+checks=$(prepared_ids "$PREPARED")
+if [ -n "$undo_copy" ] && [ -n "$checks" ] \
+    && write_file "$CHECK_LIST" "$checks" && [ "$(cat "$CHECK_LIST")" = "$checks" ] && sync "$UPD"; then
+    : > "$FAST" && sync "$FAST" "$UPD" \
         && write_file "$FAST_CONF" '// Only while updates are installed at start-up (flint-updates, update-preflight).
 DPkg::Options { "--force-unsafe-io"; };'
 fi

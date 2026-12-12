@@ -65,11 +65,27 @@ echo "undo copy: ${before:-none} -> ${after:-none}"
 if [ -n "$after" ] && [ "$after" != "$before" ]; then
     apt-config dump DPkg::Options | grep -q force-unsafe-io || note "the fast way of writing isn't on"
     [ -e "$TU_UPD/fast" ] || note "the fast way of writing left no note for the repair"
+    grep -qx "$TU_NAME 2.0 all" "$TU_UPD/check-list" || note "the repair wouldn't know what to check"
     # Not a copy to keep; tidy then removes its note, too.
     btrfs subvolume delete "/.snapshots/updates/$after" > /dev/null
     /usr/lib/flint/undo-copies tidy
 elif [ ! -e /run/flint/no-undo-copy ]; then
     note "neither an undo copy nor a note that there is none"
+fi
+
+# ---- The list of what to check can't be saved: no fast writing ------------------------------------------
+rm -f "$TU_UPD/fast" "$TU_UPD/check-list" /etc/apt/apt.conf.d/95flint-fast
+test_update_prepare
+mkdir "$TU_UPD/check-list.new"          # (stands in for a full stick)
+/usr/lib/flint/update-preflight; status=$?
+[ "$status" = 0 ] || note "list not saved: exit status $status, not 0"
+[ ! -e "$TU_UPD/fast" ] && [ ! -e /etc/apt/apt.conf.d/95flint-fast ] \
+    || note "fast writing is on although the list of what to check couldn't be saved"
+rmdir "$TU_UPD/check-list.new"
+extra=$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)
+if [ -n "$extra" ] && [ "$extra" != "$before" ]; then
+    btrfs subvolume delete "/.snapshots/updates/$extra" > /dev/null
+    /usr/lib/flint/undo-copies tidy
 fi
 
 # ---- A start-up area that is full (UP-5) -------------------------------------------------------------

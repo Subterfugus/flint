@@ -65,8 +65,10 @@ test_update_cleanup() {
           /var/lib/PackageKit/offline-update-competed
     rm -f /var/lib/flint/updates/prepared-update /var/lib/flint/updates/after \
           /var/lib/flint/updates/rearm /var/lib/flint/updates/dpkg-running \
-          /var/lib/flint/updates/fast /var/lib/flint/updates/repair-online
+          /var/lib/flint/updates/fast /var/lib/flint/updates/repair-online \
+          /var/lib/flint/updates/check-list /var/lib/flint/updates/pending-copy
     rm -f /var/lib/flint/updates/notices/U-1.json /var/lib/flint/updates/notices/U-2.json \
+          /var/lib/flint/updates/notices/U-3.json \
           /var/lib/flint/updates/notices/U-4.json /var/lib/flint/updates/notices/U-6.json \
           /var/lib/flint/updates/notices/U-8.json /var/lib/flint/updates/notices/U-19.json
     rm -f /run/flint/update-state /run/flint/no-undo-copy /run/flint/boot-before /run/flint/kernel-before
