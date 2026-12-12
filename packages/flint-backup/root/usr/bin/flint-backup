@@ -914,8 +914,12 @@ class Window(QStackedWidget):
         words = f"{result['copied']} files ({size(result['bytes'])}) were copied to \"Rescued files\" in your Home folder."
         more = []
         if result["skipped"]:
-            more.append(f"{result['skipped']} could not be read. Their names are in \"Files that could not be read\" in "
-                        "that folder.")
+            report = os.path.basename(result.get("report") or "")[:-4] or "files that could not be read"
+            more.append(f"{result['skipped']} could not be read. Their names are in \"{report}\", next to that "
+                        "folder.")
+        if result.get("beside"):
+            more.append(f"{result['beside']} files were already in that folder and had been changed there. They were "
+                        "kept as they are; the stick's version is next to each, marked \"(from the stick)\".")
         folder = result["folder"]
         self.show_page(MessagePage(
             self, "Your files are copied", words, button("Done", self.home),

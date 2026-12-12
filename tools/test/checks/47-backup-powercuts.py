@@ -198,6 +198,9 @@ class Main:
         write(f"{HOME}/ann/big.bin", os.urandom(60 * MiB))
         os.chmod(f"{HOME}/ann/Documents/1.txt", 0o4751)
         os.symlink("big.bin", f"{HOME}/ann/link")
+        # Names that rescuing files must not take for its own (review finding 4).
+        write(f"{HOME}/ann/notes.part", "a real file whose name ends in .part\n")
+        write(f"{HOME}/ann/Files that could not be read.txt", "my own list\n")
         for version in ("1.0", "2.0"):
             cls.kernel(version)
         cls.menu("2.0", "1.0")
@@ -752,13 +755,44 @@ def bad_blocks():
             if any(uid != me.pw_uid or (not os.path.islink(os.path.join(folder, n)) and mode & 0o6000)
                    for n, (_, mode, uid) in copied.items()):
                 note("rescued files belong to the wrong person, or kept special rights")
+            if not result["report"] or os.path.dirname(result["report"]) != os.path.dirname(folder) \
+                    or "big.bin" not in content(result["report"]).decode():
+                note(f"the list of unreadable files isn't next to the folder: {result}")
+            # Review finding 4: each rescue gets its own folder; the first one's
+            # files, edited meanwhile, are never replaced.
+            write(f"{folder}/Documents/2.txt", "edited after rescuing\n")
             again = rescue.copy_files(fs.Job(), disk, None, me.pw_uid)
-            if again["copied"]:
-                note(f"a second try copied {again['copied']} files again")
+            if again["folder"] == folder or again["copied"] != result["copied"]:
+                note(f"a second rescue didn't get a folder of its own: {again}")
+            if content(f"{folder}/Documents/2.txt") != b"edited after rescuing\n":
+                note("a second rescue changed the first one's files")
+            # An interrupted rescue goes on in its own folder, keeps what the
+            # person changed there, and copies only the rest.
+            real, count = rescue.Rescue.copy_file, [0]
+
+            def cut(self, *args):
+                count[0] += 1
+                if count[0] > 5:
+                    raise fs.Cancelled()
+                real(self, *args)
+            rescue.Rescue.copy_file = cut
+            try:
+                rescue.copy_files(fs.Job(), disk, None, me.pw_uid)
+                note("the interrupted rescue wasn't interrupted")
+            except fs.Cancelled:
+                pass
+            finally:
+                rescue.Rescue.copy_file = real
+            third = os.path.join(os.path.dirname(folder), os.path.basename(folder) + " (3)")
+            touched = sorted(n for n, _ in manifest(third).items())[0]
+            write(f"{third}/{touched}", "changed by its owner\n")
+            last = rescue.copy_files(fs.Job(), disk, None, me.pw_uid)
+            if last["folder"] != third or last["copied"] >= result["copied"] or last["beside"] != 1:
+                note(f"an interrupted rescue didn't go on where it stopped: {last}")
+            if content(f"{third}/{touched}") != b"changed by its owner\n":
+                note("going on with a rescue replaced a file its owner had changed")
         finally:
-            shutil.rmtree(folder)
-            if not os.listdir(os.path.dirname(folder)):
-                os.rmdir(os.path.dirname(folder))
+            shutil.rmtree(os.path.dirname(folder))
     expect("spare-errors", lambda: back_up(password=OTHER), "a spare with a damaged block")
     if not (fl.read_json(fb.state_file("backup-status.json")) or {}).get("last_failure"):
         note("the failure isn't in backup-status.json")

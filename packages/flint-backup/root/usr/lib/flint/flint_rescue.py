@@ -21,6 +21,7 @@ import ctypes
 import datetime
 import errno
 import glob
+import json
 import os
 import pwd
 import re
@@ -644,11 +645,14 @@ SKIP = re.compile(r"(^|/)(\.cache|\.local/share/(Trash|baloo)|\.var/app/[^/]+/ca
 
 
 class Rescue:
-    """Copies a folder tree, leaving out what can't be read."""
+    """Copies a folder tree, leaving out what can't be read. Never replaces a file
+    that is already there: one that is exactly what this run copied before (it
+    was interrupted) is left as it is; anything else stays too, and the stick's
+    file goes next to it. Unfinished files are in `work`, outside the tree."""
 
-    def __init__(self, job, disk, who):
-        self.job, self.disk, self.who = job, disk, who
-        self.skipped, self.copied, self.bytes, self.done = [], 0, 0, 0
+    def __init__(self, job, disk, who, work=None):
+        self.job, self.disk, self.who, self.work = job, disk, who, work
+        self.skipped, self.copied, self.bytes, self.done, self.beside = [], 0, 0, 0, 0
 
     def unreadable(self, name, error):
         """Skip one file, unless the whole stick is gone."""
@@ -708,13 +712,19 @@ class Rescue:
 
     def copy_file(self, name, source, path, st):
         with as_person(self.who):
-            try:
-                there = os.lstat(path)
-                if there.st_size == st.st_size and int(there.st_mtime) == int(st.st_mtime):
-                    return              # from an earlier try
-            except FileNotFoundError:
-                pass
-        part = path + ".part"
+            for place in self.names(path):
+                try:
+                    there = os.lstat(place)
+                except FileNotFoundError:
+                    break
+                if stat.S_ISREG(there.st_mode) and there.st_size == st.st_size \
+                        and there.st_mtime_ns == st.st_mtime_ns:
+                    return              # copied by this run before it was interrupted
+                # Something else is there (changed since, or not ours): it stays.
+            if place != path:
+                self.beside += 1
+            path = place
+        part = os.path.join(self.work, "part")
         try:
             fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         except OSError as e:
@@ -750,19 +760,78 @@ class Rescue:
                 os.close(out)
                 with as_person(self.who):
                     if good:
-                        os.replace(part, path)
-                    else:
-                        os.unlink(part)
+                        os.link(part, path)         # (never over anything)
+                    os.unlink(part)
             if good:
                 self.copied += 1
                 self.bytes += st.st_size
         finally:
             os.close(fd)
-        if self.copied % 50 == 0:
+        if self.copied % 50 == 0 and good:
             free = os.statvfs(os.path.dirname(path))
             if free.f_bavail * free.f_frsize < GiB:
                 raise Problem("no-room", "This stick is almost full, so Flint stopped. What was copied so far is in your "
                               "Home folder.")
+
+
+    @staticmethod
+    def names(path):
+        """The name, then "name (from the stick).txt", "name (from the stick 2).txt"..."""
+        yield path
+        folder, base = os.path.split(path)
+        stem, dot, ext = base.rpartition(".")
+        if not stem or not dot:
+            stem, ext = base, ""
+        for n in range(1, 1000):
+            mark = " (from the stick)" if n == 1 else f" (from the stick {n})"
+            yield os.path.join(folder, stem + mark + (f".{ext}" if ext else ""))
+        raise Problem("failed", "The files couldn't be copied.")
+
+
+def save_notes(path, source, finished):
+    """(As the person.) Which stick a folder of rescued files is from, and whether
+    that run got to its end."""
+    tmp = path + ".new"
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(tmp)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"source": source, "finished": finished}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def rescue_folder(who, title, source):
+    """Where this run's files go: (folder, its notes, its work folder). A new
+    folder for each run; only an interrupted run of the same stick goes on in
+    its own. The notes and unfinished files are next to it, never inside."""
+    folder = os.path.join(who.pw_dir, "Rescued files")
+    day = datetime.date.today().isoformat()
+    base = re.sub(r"[^\w .-]", "", f"{title} {day}").strip() or day
+    with as_person(who):
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(folder, 0o700)
+        if os.path.islink(folder) or not os.path.isdir(folder):
+            raise Problem("failed", "The folder \"Rescued files\" can't be used.")
+        for n in range(1, 1000):
+            name = base if n == 1 else f"{base} ({n})"
+            target, notes = os.path.join(folder, name), os.path.join(folder, f".{name}.flint-rescue")
+            work = os.path.join(folder, f".{name}.flint-unfinished")
+            found = fl.read_json(notes) if os.path.isfile(notes) and not os.path.islink(notes) else None
+            if os.path.lexists(target) or os.path.lexists(notes):
+                if not (found and found.get("source") == source and not found.get("finished")
+                        and os.path.isdir(target) and not os.path.islink(target)):
+                    continue
+            else:
+                os.mkdir(target, 0o700)
+                save_notes(notes, source, False)
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(work, 0o700)
+            if os.path.islink(work) or not os.path.isdir(work):
+                raise Problem("failed", "The folder \"Rescued files\" can't be used.")
+            return target, notes, work
+    raise Problem("failed", "The folder \"Rescued files\" can't be used.")
 
 
 def copy_files(job, disk, password, uid):
@@ -793,16 +862,9 @@ def copy_files(job, disk, password, uid):
             if total + 2 * GiB > room:
                 raise Problem("no-room", f"There are {fs.nice_size(total)} of files on that stick, but only "
                               f"{fs.nice_size(max(0, room - 2 * GiB))} of room on this one.")
-            day = datetime.date.today().isoformat()
-            folder = os.path.join(who.pw_dir, "Rescued files")
-            target = os.path.join(folder, re.sub(r"[^\w .-]", "", f"{disk.model} {day}").strip() or day)
+            target, notes, work = rescue_folder(who, disk.model, f"{ident}:{stick.fsid()}")
+            rescue.work = work
             job.stage("rescue-copy", total=total)
-            with as_person(who):
-                for path in (folder, target):
-                    with contextlib.suppress(FileExistsError):
-                        os.mkdir(path, 0o700)
-                    if os.path.islink(path) or not os.path.isdir(path):
-                        raise Problem("failed", "The folder \"Rescued files\" can't be used.")
             try:
                 for name in people:
                     # Usually there's one person: their files go right into the folder.
@@ -817,20 +879,30 @@ def copy_files(job, disk, password, uid):
                     raise Problem("no-room", "This stick is full. What was copied so far is in your Home folder.") from e
                 raise
             finally:
-                if rescue.skipped:
-                    write_skipped(target, who, rescue.skipped)
+                report = write_skipped(target, who, rescue.skipped)
+            with as_person(who):
+                save_notes(notes, f"{ident}:{stick.fsid()}", True)
+                with contextlib.suppress(OSError):
+                    os.rmdir(work)
             fl.run(["sync", "--file-system", target], timeout=3600)
-            return {"folder": target, "copied": rescue.copied, "skipped": len(rescue.skipped), "bytes": rescue.bytes}
+            return {"folder": target, "copied": rescue.copied, "skipped": len(rescue.skipped), "bytes": rescue.bytes,
+                    "beside": rescue.beside, "report": report}
 
 
 def write_skipped(target, who, names):
-    path = os.path.join(target, "Files that could not be read.txt")
+    """The list of what couldn't be read, next to the folder (never inside it,
+    where it could meet a file of the same name). Returns its path, or ""."""
+    path = target + " - files that could not be read.txt"
     with contextlib.suppress(OSError), as_person(who):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
+        if not names:
+            return ""
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             f.write("These files couldn't be read from the damaged stick:\n\n" + "\n".join(names) + "\n")
+        return path
+    return ""
 
 
 # --- Open its files (to look at them, before replacing a spare that was used) ---------------------------------------
