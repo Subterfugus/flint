@@ -73,7 +73,10 @@ def fakes():
         try:
             subprocess.run(["dmsetup", "create", "flint-fake"], input="\n".join(table(loop)) + "\n",
                            text=True, check=True, capture_output=True)
-            shell = ss.sh("losetup", "--find", "--show", "--partscan", "/dev/mapper/flint-fake").strip()
+            # --direct-io=on: the probe reads past the page cache (O_DIRECT); a buffered
+            # loop on top would answer its reads from the cache and hide a forgetful stick.
+            shell = ss.sh("losetup", "--find", "--show", "--partscan", "--direct-io=on",
+                          "/dev/mapper/flint-fake").strip()
             ss.sh("udevadm", "settle")
             status, text = probe("stride", shell)
             print(f"{what}: {text}", flush=True)
@@ -169,7 +172,8 @@ def used_stick():
     cleaner.log = lambda text: print(text, flush=True)
     cleaner.setup_state.active = lambda: False
     real_state = cleaner.setup_state.State
-    cleaner.setup_state.State = lambda: real_state(stick.state_file)
+    # (setup_state is shared with scratch_stick, whose stick.state() passes the path.)
+    cleaner.setup_state.State = lambda path=None: real_state(path or stick.state_file)
     real_clean, rounds = cleaner.clean, []
 
     def clean(fd, begin, stop):

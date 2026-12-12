@@ -288,10 +288,13 @@ try:
         if not works & set(first):
             problems.append(f"{where}: LOCKED OUT (no password opens the stick)")
             return
+        # The keyboards the next start can ask with, as the cut left them (taken
+        # once here: each try below changes World before load() resets it).
+        keyboards = {World.keyboard, World.pending_keyboard or World.keyboard}
         for name, password in (("old", OLD), ("new", NEW)):
             if name not in works:
                 continue
-            for keyboard in {World.keyboard, World.pending_keyboard or World.keyboard}:
+            for keyboard in keyboards:
                 load(state)
                 start(password, keyboard)
                 at = f"{where}, then the {name} password on {keyboard[0]}"

@@ -60,7 +60,13 @@ grep -qx phase=done $state/state || bad "the state file doesn't say that setup i
 for unit in flint-setup.target flint-setupd.service flint-setup-ui.service flint-handover-finish.service \
             flint-grow.service; do
     ! systemctl is-active --quiet $unit || bad "$unit runs"
-    ! systemctl is-enabled --quiet $unit 2> /dev/null || bad "$unit is switched on"
+    # (is-enabled also succeeds for "static" units, ones without an [Install]
+    # section that nothing switches on: only these words mean "on".)
+    enabled=$(systemctl is-enabled $unit 2> /dev/null)
+    case "$enabled" in
+        enabled|enabled-runtime|linked|linked-runtime|alias|indirect|generated)
+            bad "$unit is switched on ($enabled)" ;;
+    esac
 done
 ! getent passwd flint-setup || bad "the account flint-setup exists"
 for image in /boot/initrd.img-*; do
