@@ -1,0 +1,6 @@
+# Flint (flint-system): Plasma's low-space watcher isn't started at all. With
+# its warning off (freespacenotifierrc) it would still look at every mounted
+# disk once a minute, and that kept the stick's EFI partition (/boot/efi) open
+# for good after its first use instead of closing again after a minute.
+[Module-freespacenotifier]
+autoload=false

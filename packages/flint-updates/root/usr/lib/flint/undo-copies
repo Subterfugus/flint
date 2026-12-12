@@ -73,16 +73,20 @@ room() {
 
 # The start-up menu's and the Start menu's "Undo the last update" follow the copies.
 # (/usr/local/share is searched for Start menu entries like /usr/share, and a
-# file that comes or goes there is noticed right away.)
+# file that comes or goes there is noticed right away.) The start-up menu itself
+# is looked at, so one that an interrupted run left behind is put right too.
 follow() {
-    if newest >/dev/null; then
+    _want=$(newest) || _want=""
+    if [ -n "$_want" ]; then
         if ! cmp -s "$MENU_ENTRY" "$LAUNCHER"; then
             mkdir -p "${LAUNCHER%/*}" && install -m 0644 "$MENU_ENTRY" "$LAUNCHER"
         fi
     else
         rm -f "${LAUNCHER:?}"
     fi
-    [ "$before" = "$(newest)" ] || update-grub >/dev/null || say "the start-up menu could not be updated"
+    boot_is_there || return 0
+    _menu=$(sed -n 's/.*flint\.undo=\([^ ]*\).*/\1/p' /boot/grub/grub.cfg 2>/dev/null | head -n 1)
+    [ "${_want%% *}" = "$_menu" ] || update-grub >/dev/null || say "the start-up menu could not be updated"
 }
 
 mountpoint -q /.snapshots || { say "/.snapshots is not mounted"; exit 1; }
@@ -94,7 +98,6 @@ newest)
     ;;
 
 create)
-    before=$(newest)
     mkdir -p "$COPIES" || exit 1
     name=update-$(date -u +%Y%m%d-%H%M%S)
     btrfs subvolume snapshot -r / "$COPIES/$name" >/dev/null || { say "no undo copy could be made"; exit 1; }

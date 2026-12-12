@@ -37,6 +37,8 @@ udevadm settle --timeout=20
 # so put them back as a start would, for the checks after this one.
 systemctl start local-fs.target
 mountpoint -q /boot || fail "/boot didn't come back after the replayed events"
+# (flint-unplugd gives each announced removal a second to come true.)
+for _ in {1..15}; do ! log | grep -qF 'ignored a "remove"' || break; sleep 1; done
 log | grep -F 'ignored a "remove"' || fail "the replayed remove never reached it (nothing in its log)"
 
 echo "=== USB port reset"

@@ -12,6 +12,9 @@ echo "baloo only basic indexing: $basic"
 fsn=$(as_user kreadconfig6 --file freespacenotifierrc --group General --key enableNotification)
 echo "freespacenotifier enableNotification: $fsn"
 [ "$fsn" = false ] || fail "Plasma's own low-space warning is on"
+modules=$(as_user busctl --user call org.kde.kded6 /kded org.kde.kded6 loadedModules)
+grep -q statusnotifierwatcher <<< "$modules" || fail "can't ask Plasma which helpers it started: $modules"
+! grep -q freespacenotifier <<< "$modules" || fail "Plasma's low-space watcher runs (it keeps /boot/efi open)"
 aptc=$(apt-config dump); grep -E 'Keep-Downloaded|force-conf' <<< "$aptc"
 grep -q 'APT::Keep-Downloaded-Packages "false"' <<< "$aptc" || fail "apt keeps downloaded packages"
 grep -q -- '--force-confdef' <<< "$aptc" && grep -q -- '--force-confold' <<< "$aptc" \
