@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 3, smoke runs 10, other VM starts 2.
+Counts: builds 3, smoke runs 11, other VM starts 2.
 
 ## Steps
 
@@ -225,8 +225,30 @@ security agent's checks pass (23, 26, 27, 35, 36-bootloader,
 host-lvm:nvme, host-md-a:sata, host-md-b:sata, usb-stick:usb.
 Stop: run ends; a check that fails is read at once. Budget: 75 min.
 
+Result (08:20 to 09:04, 43 min): **5 FAIL, 77 PASS, 11 SKIP** (stage 2).
+All five failures were the checks (each fixed, reasons in the commits):
+- 35-boot-files-atomic and 39-failed-starts: their pretend kernels had no
+  drivers folder, and since `c1f65fc` (finding 5) update-grub leaves such a
+  kernel out of the menu on purpose (an undone kernel). Now they make the
+  folder, as an installed kernel has it (`f2e7856`, `5663f33`).
+- 36-locks (new): its search for locks also took the user's own KDE Wallet
+  key, which that user must read (`f2e7856`).
+- 58-undo-copies: the stick had 2.8 GB free by then, so the plain `tidy`
+  (3 GiB wanted) also deleted for room, as designed; the age/use parts now
+  call `tidy 0`, the room part is unchanged (`30d33d1`).
+- 83-format-drive-swap: USB port 4 was taken late in a whole run; now a free
+  port, the same for both sticks (`5663f33`).
+Passed among the named ones: 23, 26, 27, 36-bootloader, 36-start-file-check,
+47-hostile-stick, 55, 57, 83-help-and-explainer; also 20 (no failed unit),
+38, 41, 52, 53, 99.
+
+### 16. Run 11: uefi-sb, the five failed checks again (build 3)
+Question: do 35, 36-locks, 39-failed-starts, 58-undo-copies and 83 pass with
+their fixed checks? 52 runs before 83, as in a whole run. Disk: usb-stick:usb.
+Stop: run ends. Budget: 35 min.
+
 ## Now / Next
-Now: run 10 (section 15): the full uefi-sb run on build 3.
+Now: run 11 (section 16): the five failed checks again.
 Next: the six by-hand looks on build 3 (section 9, item 3).
 
 ## Open
