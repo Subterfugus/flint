@@ -201,7 +201,7 @@ def to_the_check():
                 note(f"after a cut while preparing: {now}")
         else:
             # It was already about to restart into the check.
-            sv.type_password("cut-while-preparing", boot, keys, 5)
+            sv.type_password("cut-while-preparing", boot, keys)
             return None
     boot = sv.check_password(PASSWORD)
     return three_wrong_passwords(boot) if GERMAN else boot

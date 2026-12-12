@@ -90,6 +90,50 @@ def wait_up(old_boot, seconds):
     return False
 
 
+def prompt_shown():
+    """Is the start-up picture's password box on the screen? Looked for in the
+    middle of the picture: the box's light edge above and below its dark inside
+    (the colours of flint-theme's start-up picture; check 31 looks at those)."""
+    picture = os.path.join(RESULTS, "prompt-now.ppm")
+    try:
+        vmctl.qmp(MODE, "screendump", {"filename": picture, "format": "ppm"})
+        with open(picture, "rb") as f:
+            magic, width, height, _ = (f.readline() + f.readline() + f.readline()).split()
+            data = f.read()
+    except (VMError, OSError, ValueError):
+        return False
+    finally:
+        if os.path.exists(picture):
+            os.remove(picture)
+    width, height = int(width), int(height)
+    if magic != b"P6" or len(data) < width * height * 3:
+        return False
+
+    def like(y, colour):
+        at = (y * width + width // 2) * 3
+        return all(abs(a - b) <= 10 for a, b in zip(data[at:at + 3], colour))
+
+    rows = range(height // 2, height * 3 // 4)
+    edges = [y for y in rows if like(y, (0x8A, 0x7F, 0x77))]
+    return bool(edges) and edges[-1] - edges[0] >= 20 and like(edges[-1] - 10, (0x2E, 0x2A, 0x27))
+
+
+def wait_prompt(old_boot, seconds=120):
+    """Until the start after `old_boot` asks for a password. True: the box is
+    there; False: the system came up without asking. After `seconds` True as
+    well: the prompt may be the plain text one."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if answering(old_boot):
+            return False
+        if prompt_shown():
+            time.sleep(1)
+            return True
+        time.sleep(1)
+    print("no password box seen; typing anyway", flush=True)
+    return True
+
+
 def keys(combos):
     """Press physical keys (named as on a US keyboard), then Enter."""
     with vmctl.QMP(MODE) as q:
@@ -103,13 +147,13 @@ def us_keys(text):
     return [vmctl._PLAIN.get(c, c) if not c.isupper() else f"shift-{c.lower()}" for c in text]
 
 
-def prompt_start(name, tries, prompt_after=35):
+def prompt_start(name, tries):
     """Restart to the prompt and type each of `tries` (lists of keys) in turn.
 
     True when the system came up. The next one is only typed when the one
     before didn't start it within 45 s (on a slow PC an unlock takes a few)."""
     boot = restart()
-    if wait_up(boot, prompt_after):
+    if not wait_prompt(boot):
         note(f"{name}: the start didn't ask for a password")
         return True
     screenshot(f"{name}-prompt")

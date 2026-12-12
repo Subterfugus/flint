@@ -282,10 +282,10 @@ def wait_gone(boot, seconds, what):
     raise VMError(f"{what}: no restart within {seconds} s")
 
 
-def type_password(name, boot, keys, prompt_after=40):
+def type_password(name, boot, keys):
     """At the prompt of the start that follows `boot`. Typed once more if
     nothing happens (said so in the results: it shouldn't be needed)."""
-    if vm.wait_up(boot, prompt_after):
+    if not vm.wait_prompt(boot):
         note(f"{name}: the start didn't ask for a password")
         return
     vm.screenshot(f"{name}-prompt")

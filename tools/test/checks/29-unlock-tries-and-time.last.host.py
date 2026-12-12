@@ -28,7 +28,7 @@ try:
 
     # --- Three wrong ones ---------------------------------------------------------------
     boot = vm.restart()
-    if vm.wait_up(boot, 35):
+    if not vm.wait_prompt(boot):
         note("the check start didn't ask for a password")
     for number in range(1, 4):
         vm.keys(vm.us_keys(f"wrong {number}"))
