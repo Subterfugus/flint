@@ -40,7 +40,13 @@ Branch head at start: `751d4e3`. Stage 1 log says first dev build running.
   DESIGN NOTE for the report: with a 120-day margin the owner cannot build
   a real release until the makers renew (usually weeks before expiry).
 
+### 3. Taken over by a second agent (00:30, real time)
+- `--big` result: all ok, including more than 4 GB on Windows. **A is done.**
+- The first integrator's release build runs on in `~/flint-final2` (started
+  00:27:18, log `~/flint-final2/out/build-20261212-002718.log`).
+- VMs: both running ones (`flint-uefi`, `flint-uefi-sb`) belong to stage 1
+  (`~/flint-final/out/vm`, check 39); left alone.
+
 ## Next
-- Check `--big` result (`~/flint-final2-ttbig.out` in WSL).
-- C: `sudo FLINT_DEV=0 ALLOW_EXPIRING_KEYS=1 SKIP_COMPRESS=1 ./build.sh` in
-  `~/flint-final2` (apt cache hard-linked from `~/flint-final/out/cache`).
+- C: wait for that build (`FLINT_DEV=0 ALLOW_EXPIRING_KEYS=1 SKIP_COMPRESS=1`),
+  fix until it builds. Then D.
