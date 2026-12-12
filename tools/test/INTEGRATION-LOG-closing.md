@@ -130,7 +130,21 @@ key warning and no ALLOW_EXPIRING_KEYS, and how big is the compressed image now?
 build ends. Budget: 20 min. Before: deleted the old release image
 `flint-20261212-121716.img` (+ `.zst`) and its unsigned export `out/release/flint-20261212-121716/`.
 
+Result (14:45 to 14:54, 8 min 34 s): built, `~/flint-final/out/flint-20261212-144521.img`
+(+ `.img.zst`, 5.2 GB) from **`14e3451`**, the same commit as build 1. Shipped at 8.6 GB as
+before; 5.3 GB on disk against 5.1 GB for the last release image; zstd: 8.52 GiB =>
+5.13 GiB. So the lists add about 0.2 GB to the image (313 MB before btrfs compression). The
+same key warning (Element 2027-03-15, Proton VPN 2027-03-03), and the build went on without
+ALLOW_EXPIRING_KEYS. WSL 61 GB free.
+
+### 8. Run R: first setup by hand, release image, uefi, one VM
+Stick `out/vm/rel-stick.qcow2` (32 GB on top of the image), `run-vm.sh uefi --image ... --keep`.
+Question: from "Choose your language" to the desktop; the App Store opened in the first
+minute after the desktop (screenshot); restart and sign in with the one password? Also
+read `/boot/grub/grub.cfg` for `recordfail` and `systemctl is-enabled grub-common`.
+Screenshots `out\screenshots\closing-pass\r-*`. Stop: signed in after the restart.
+Budget: 40 min.
+
 ## Now / Next
-Now: build 2 (release) in WSL, output `~/flint-closing-build2.out`.
-Next: on it, uefi: first setup from "Choose your language" to the desktop, the App Store
-in the first minute (screenshot), restart, sign in; then the export dry run up to signing.
+Now: run R (first setup by hand on build 2, uefi).
+Next: the export dry run up to signing; then SPEC/build-plan sentences; close the log.
