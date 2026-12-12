@@ -352,7 +352,7 @@ grep -oE 'flint\\.(proof|setup)=[^ ]*|rd\\.luks\\.key=[^ ]*' /proc/cmdline && ba
 [ "$(ls -A /var/lib/systemd/coredump 2> /dev/null)" = "" ] || bad "there are crash dumps"
 ls /etc/systemd/*.conf.d/60-flint-setup.conf 2> /dev/null && bad "setup's log settings are still there"
 systemctl restart systemd-journal-flush.service
-[ "$(journalctl --list-boots --no-legend 2> /dev/null | wc -l)" = 1 ] || bad "the log has starts from during setup"
+[ "$(journalctl -q --list-boots 2> /dev/null | wc -l)" = 1 ] || bad "the log has starts from during setup"
 loginctl list-sessions --no-legend | grep -qw {user} || bad "{user} isn't signed in"
 [ "$(cat /var/lib/flint/user)" = {user} ] || bad "the account isn't on record"
 id -nG {user} | grep -qw sudo || bad "{user} has no admin rights"
