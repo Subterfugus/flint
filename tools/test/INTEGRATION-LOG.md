@@ -161,7 +161,25 @@ Everything that can run passed, 38-secure-boot-variants, 28 and 29 included, but
   53 and 99 in uefi-sb had failed only because 52 left the stick out.
   52 passes in uefi and bios, 53 in uefi, with the fixed checks.
 
+## 9. Second whole smoke test (image 02:33, from `994a125`)
+
+- uefi-sb: everything passes but 94 (the dev image's new test-agent service wasn't
+  in the list: fixed `967da35`). 38, 39, 52, 53, 99 pass.
+- bios: 94 as above, and **52 part 4 CODE, the most serious find so far**: after a
+  swap for an older copy of the same stick (same port, same serial number),
+  Flint ran on with the wrong stick and wrecked the filesystem. A batch of writes
+  cut in two by the sleep was finished on waking, which put the newest header on
+  the wrong stick before flint-unplugd looked at it. Fixed `c50d93d`: it also
+  checks btrfs' spare copy of the header (at 64 MiB). 8 of 8 swaps caught, before
+  it was about every second one. Seen only now because the swapped stick used to
+  land in another port (section 8). 53 and 99 failed as a consequence.
+  Left over: if both headers were still waiting, the swap goes unnoticed
+  (said in flint-unplugd's README).
+- uefi: whole run on image 03:22 (from `ca3fb0c`), `out/test/final-uefi.out`.
+- `50-flint-updates.rules` (hooks/60-apps.sh): kept. Discover's button asks for
+  "system-update", and stage 2's update check (56) passed with the rule there.
+
 ## Next
-Fourth image building (log `~/flint-final-build.out`). Then the whole smoke test
-in all three modes with the test disks, at most two modes at a time
-(`--out out/test/final-MODE`).
+Fifth image building since 03:53 (from `c50d93d`). On it: the whole smoke test in
+uefi-sb and bios (`out/test/last-MODE.out`), then in uefi at least 51 to 54, 93, 99
+(only flint-unplugd changed since its whole run). Then the report.
