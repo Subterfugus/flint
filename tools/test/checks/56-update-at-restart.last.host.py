@@ -135,6 +135,10 @@ echo "archives=$(stat -c %i /var/cache/apt/archives)"
 echo "failed=$(systemctl --failed --plain --no-legend | awk '{{print $1}}' | tr '\\n' ' ')"
 for k in /boot/vmlinuz-*; do dpkg-query -S "$k" > /dev/null || echo "orphan=$k"; done
 journalctl -q -b -u flint-after-undo.service -o cat --no-pager | tail -n 25 >&2
+for u in $(systemctl --failed --plain --no-legend | awk '{{print $1}}'); do
+    echo "--- why $u failed:" >&2
+    journalctl -q -b -u "$u" -o short-monotonic --no-pager | tail -n 20 >&2
+done
 """)
         got = dict(line.split("=", 1) for line in state.splitlines() if "=" in line)
         if got.get("version") != "1.0":
