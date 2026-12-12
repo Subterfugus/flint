@@ -61,11 +61,10 @@ Pin-Priority: -1
 
 # Desktop tidy-ups (decisions K3, K7; flint-desktop's task W1.4):
 # - kde-inotify-survey: a technical "inotify watch limit" pop-up.
-# - kwin-x11: the X11 session; Flint runs Plasma on Wayland only.
 # - plasma-vault: encrypted folders inside an already encrypted stick.
 # - fprintd, libpam-fprintd: fingerprint login is not supported (SPEC
 #   non-goal); installed, they make the lock screen say "scan your
 #   fingerprint on the reader".
-Package: kde-inotify-survey kwin-x11 plasma-vault fprintd libpam-fprintd
+Package: kde-inotify-survey plasma-vault fprintd libpam-fprintd
 Pin: release *
 Pin-Priority: -1

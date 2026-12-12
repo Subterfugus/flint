@@ -1,0 +1,14 @@
+# Package flint-boot; /usr/lib/flint/basic-session explains what it does.
+[Unit]
+Description=Flint: choose the desktop that works with basic graphics
+ConditionKernelCommandLine=nomodeset
+After=local-fs.target systemd-udev-trigger.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/flint/basic-session sddm
+
+[Install]
+WantedBy=graphical.target

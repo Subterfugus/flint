@@ -86,13 +86,20 @@ update-grub 2>&1 | tail -n 3""", timeout=180)
     vm.wait_desktop()
     vm.guest("for i in {1..12}; do systemctl -q is-active flint-graphics-watchdog.service || break; sleep 5; done; "
              "journalctl -b -u flint-graphics-watchdog.service -o cat --no-pager | tail -n 3")
+    # No graphics driver then, so the desktop must have come up on X11 (basic-session).
+    vm.guest("for i in {1..30}; do pgrep -x plasmashell > /dev/null && break; sleep 3; done; "
+             "ls /dev/dri 2>&1; pgrep -a 'kwin|plasmashell'; pgrep -x plasmashell > /dev/null "
+             "|| echo 'no desktop with basic graphics'", timeout=120)
+    if vm.guest("pgrep -x plasmashell || true") == "":
+        vm.note("with basic graphics, signing in doesn't lead to a desktop")
     vm.screenshot("basic-graphics-desktop")
-    vm.guest("pgrep -x plasmashell > /dev/null || { sleep 30; pgrep -x plasmashell; }", timeout=60)
     vm.guest("/usr/lib/flint/pc-graphics forget")
     up(vm.restart(), "the start after that")
     if "nomodeset" in options():
         vm.note("basic graphics stays although it was told to go")
     vm.wait_desktop()
+    if vm.guest("for i in {1..30}; do pgrep -x kwin_wayland && break; sleep 2; done", timeout=90) == "":
+        vm.note("the desktop isn't back on Wayland after basic graphics")
 except vm.VMError as e:
     vm.note(str(e))
 

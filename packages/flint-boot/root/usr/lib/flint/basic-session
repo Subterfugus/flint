@@ -1,0 +1,54 @@
+#!/bin/sh
+# basic-session: which kind of desktop can this start show?
+# (flint-basic-session.service; docs/research/hardware-compatibility.md §1.5)
+#
+#   basic-session needs-x11   exit status 0 if only an X11 desktop can work
+#   basic-session sddm        tell the sign-in screen (before it starts)
+#
+# Flint's desktop is Plasma on Wayland, and that needs a graphics driver
+# (/dev/dri/card*). With basic graphics ("nomodeset") there is none: Debian's
+# kernel has no driver for the plain picture the PC's firmware set up
+# (CONFIG_DRM_SIMPLEDRM is off), so KWin ends with "No suitable DRM devices"
+# and signing in leads straight back to the sign-in screen. The X server can draw
+# on that plain picture. So then, and only then, the same desktop runs on X11.
+# A later kernel that has the driver gets Wayland here as well, by itself.
+set -eu
+
+needs_x11() {
+    grep -qw nomodeset /proc/cmdline || return 1
+    for card in /dev/dri/card*; do
+        [ ! -e "$card" ] || return 1
+    done
+    return 0
+}
+
+case "${1:-}" in
+needs-x11)
+    needs_x11
+    ;;
+sddm)
+    # /etc/sddm.conf.d/zzz-flint-basic-graphics.conf leads here. It's in
+    # memory, so the next start decides anew.
+    out=/run/flint/sddm-basic-graphics.conf
+    if needs_x11; then
+        echo "basic-session: no graphics driver: the desktop runs on X11"
+        [ -d /run/flint ] || install -d -m 0755 /run/flint
+        cat > "$out.new" << 'CONF'
+[X11]
+SessionDir=/usr/share/xsessions
+[Wayland]
+SessionDir=/run/flint/no-sessions
+[Autologin]
+Session=plasmax11
+CONF
+        chmod 0644 "$out.new"
+        mv -f "$out.new" "$out"
+    else
+        rm -f "$out"
+    fi
+    ;;
+*)
+    sed -n '5,6p' "$0" | sed 's/^# *//' >&2
+    exit 2
+    ;;
+esac

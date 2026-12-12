@@ -31,6 +31,35 @@ ElectricBorderMaximize=false
 ElectricBorderTiling=false
 EOF
 
+# With basic graphics there may be no graphics driver, and kwin_wayland can't
+# start without one (/usr/lib/flint/basic-session says why). Then the same screens
+# run on an X server, with the X11 window manager.
+if /usr/lib/flint/basic-session needs-x11; then
+    export DISPLAY=:0 XAUTHORITY="$HOME/xauthority" QT_QPA_PLATFORM=xcb XDG_SESSION_TYPE=x11
+    : > "$XAUTHORITY"
+    chmod 0600 "$XAUTHORITY"
+    xauth -q add "$DISPLAY" . "$(mcookie)"
+    # (It only starts for someone at the console, which it knows by its input;
+    # "&" alone would give it none.)
+    exec 3<&0
+    /usr/bin/Xorg "$DISPLAY" "vt${XDG_VTNR:-1}" -keeptty -nolisten tcp -noreset \
+        -background none -auth "$XAUTHORITY" <&3 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    tries=0
+    until setxkbmap -layout "${XKB_DEFAULT_LAYOUT:-us}" -variant "${XKB_DEFAULT_VARIANT:-}" 2>/dev/null; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 60 ] || ! kill -0 "$server" 2>/dev/null; then
+            echo "flint-setup-session: the X server didn't start" >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
+    /usr/bin/kwin_x11 &
+    /usr/lib/flint/flint-setup-ui || true
+    exit 0
+fi
+
 # When flint-setup-ui ends, the window manager ends too, and the service starts
 # both again.
 exec /usr/bin/kwin_wayland --no-lockscreen --no-global-shortcuts \

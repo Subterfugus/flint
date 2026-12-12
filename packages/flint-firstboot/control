@@ -15,6 +15,7 @@
 #   kwin-wayland, pyside6, qml6  the setup screens, alone in a window manager
 #   qt6-virtualkeyboard-plugin   their on-screen keyboard; orca reads them aloud
 #   kbd, procps                  chvt, pkill: taking the screen over
+#   xauth, x11-xkb-utils         the screens with basic graphics (an X server)
 #   flint-system                 no-idle-sleep: no sleeping on its own while securing
 Package: flint-firstboot
 Version: 1.0
@@ -23,7 +24,7 @@ Section: admin
 Priority: important
 Protected: yes
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: flint-boot, flint-unlock, flint-system, flint-desktop, flint-theme, flint-unplugd, cryptsetup, btrfs-progs, gdisk, util-linux, mount, e2fsprogs, dosfstools, grub2-common, dracut, systemd, udev, dbus, passwd, perl-base, locales, tzdata, libnotify-bin, python3, python3-gi, gir1.2-glib-2.0, kwin-wayland, kbd, procps, libpam-systemd, dbus-user-session, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtqml, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qt6-wayland, qt6-virtualkeyboard-plugin, fonts-noto-core, orca, speech-dispatcher
+Depends: flint-boot, flint-unlock, flint-system, flint-desktop, flint-theme, flint-unplugd, cryptsetup, btrfs-progs, gdisk, util-linux, mount, e2fsprogs, dosfstools, grub2-common, dracut, systemd, udev, dbus, passwd, perl-base, locales, tzdata, libnotify-bin, python3, python3-gi, gir1.2-glib-2.0, kwin-wayland, kbd, procps, libpam-systemd, dbus-user-session, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtqml, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qt6-wayland, qt6-virtualkeyboard-plugin, fonts-noto-core, orca, speech-dispatcher, xauth, x11-xkb-utils
 Description: first setup of a Flint stick
  A fresh stick is locked with a public key that everyone has. Before anything
  personal is written to it, first setup replaces that key:

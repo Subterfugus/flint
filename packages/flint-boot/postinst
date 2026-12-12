@@ -7,7 +7,7 @@
 # the disk is ready.
 set -e
 
-UNITS="flint-boot-ok.service flint-graphics-watchdog.service flint-boot-verify.timer"
+UNITS="flint-boot-ok.service flint-graphics-watchdog.service flint-basic-session.service flint-boot-verify.timer"
 
 case "$1" in
     configure)
@@ -19,6 +19,10 @@ case "$1" in
                 deb-systemd-helper update-state "$unit" >/dev/null || true
             fi
         done
+        # Where the sign-in screen finds basic-session's answer. Normally it
+        # leads nowhere, and the sign-in screen passes over it.
+        mkdir -p /etc/sddm.conf.d
+        ln -sfn /run/flint/sddm-basic-graphics.conf /etc/sddm.conf.d/zzz-flint-basic-graphics.conf
         if systemd-detect-virt --quiet --chroot; then
             exit 0
         fi
