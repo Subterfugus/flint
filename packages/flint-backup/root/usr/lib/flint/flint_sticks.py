@@ -755,10 +755,10 @@ class Stick:
 
     def mount(self, device, where, options, fstype, reuse=False):
         os.makedirs(where, mode=0o700, exist_ok=True)
+        self.unmount(where)         # (never two on top of each other: one would stay)
         with self.job.step():
             fl.run(["mount", "-t", fstype, "-o", options, device, where], timeout=300)
-        if where not in self.mounted:
-            self.mounted.append(where)
+        self.mounted.append(where)
         return where
 
     def mount_top(self, options=None):
