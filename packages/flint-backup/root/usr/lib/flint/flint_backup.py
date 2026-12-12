@@ -683,7 +683,11 @@ def parse_length(line):
 
 class Backup:
     """One backup. Make it, then call run(); it raises Problem or Cancelled, or
-    returns {"first", "bytes", "slow", "switched_off"}."""
+    returns {"first", "bytes", "slow", "switched_off", "covers"}.
+
+    covers: when the copy began (just before the snapshots). The spare has what
+    was saved up to then; nothing saved later. That time, not the end of the
+    run, is what the window shows and what is recorded (review finding 14)."""
 
     def __init__(self, job, disk, plan, password=None):
         self.job, self.disk, self.plan, self.password = job, disk, plan, password
@@ -694,6 +698,7 @@ class Backup:
         self.committed = False
         self.sent = 0
         self.seconds = 0.0
+        self.cutoff = ""
 
     # Small names for the folders on the spare
 
@@ -767,10 +772,10 @@ class Backup:
                 os.unlink(running)
             with contextlib.suppress(OSError, fl.LuksError):
                 fl.remove_file(notes)
-        write_status(last_success=now_text(), last_failure=None)
+        write_status(last_success=self.cutoff or now_text(), last_failure=None)
         self.become_a_main_stick()
         speed = self.sent / self.seconds if self.seconds > 5 else 0
-        return {"first": first, "bytes": self.sent, "switched_off": off, "name": self.pair.name,
+        return {"first": first, "bytes": self.sent, "switched_off": off, "name": self.pair.name, "covers": self.cutoff,
                 "slow": round(speed / 1e6, 1) if self.sent > 200e6 and 0 < speed < 5e6 else 0}
 
     def explain(self, error):
@@ -1006,6 +1011,9 @@ class Backup:
         job.stage("snapshot")
         with packages_held_still(job):
             job.stage("snapshot")
+            # What is saved from now on may miss this copy: (a little before) here
+            # is what it covers.
+            self.cutoff = now_text()
             fs.snapshot(job, Places.root, f"{pair.snaps}/root-{n}", readonly=True)
             fs.snapshot(job, Places.home, f"{pair.snaps}/home-{n}", readonly=True)
             fs.sync_fs(job, Places.store)
@@ -1296,7 +1304,7 @@ class Backup:
         with job.step():
             os.makedirs(folder, mode=0o755, exist_ok=True)
             fl.write_json(folder + "/origin.json", {"self": self.pair.id, "copy_of": old_ids["luks"], "gen": n,
-                                                    "made": now_text()}, 0o644)
+                                                    "made": self.cutoff or now_text()}, 0o644)
             # The spare makes its own start-up menu when it starts for the first time.
             fl.write_file(folder + "/boot-pending", "")
         disk.check(free=False)
@@ -1646,7 +1654,7 @@ class Backup:
         ks = fl.read_keyslots()
         pair.save(state="ready", name=self.disk.model, serial=self.disk.serial, adding=[],
                   partition=self.disk.parts[4].guid, errors=False, last_error=None,
-                  last_ok={"gen": n, "at": now_text(), "bytes": self.sent},
+                  last_ok={"gen": n, "at": self.cutoff or now_text(), "bytes": self.sent},
                   password_generation=ks["generation"] if ks else None,
                   generations={"n": n, "root": Subvolume(top + "/@").generation,
                                "home": Subvolume(top + "/@home").generation})

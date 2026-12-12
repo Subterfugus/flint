@@ -343,6 +343,9 @@ Written into the new `@` before the switch, at
   "made": "2026-12-10T15:09:40Z" }
 ```
 
+`made` is when the copy began (just before its snapshots), not when the run
+ended: the copy has what was saved up to then.
+
 A Flint system reads it at login. If `self` equals its own root LUKS UUID, it is
 running from a backup stick, and it shows the notice in §9.6. When this stick
 later makes a backup of its own, it renames the file to `origin.previous.json`,
@@ -850,7 +853,7 @@ backup, your previous backup stays as it was." and a **Cancel** button.
 
 | Result | Text |
 |---|---|
-| Done | "**Backup finished.** Your backup stick now has everything as of 15:42 today. It's safe to unplug it. Keep it somewhere safe, away from this stick." |
+| Done | "**Backup finished.** Your spare stick now has everything that was saved up to 15:42 today, when this backup began. What you saved after that goes on the next backup. It's safe to unplug it. Keep it somewhere safe, away from this stick." The time is when the copy **began** (taken just before the snapshots; "23:50 yesterday" for a run past midnight), never when it ended: work saved while it copies isn't on the spare. The same time is recorded as `last_ok.at`, `origin.json` `made` and `last_success` (review finding 14). |
 | Stick pulled / cancelled / power lost | "This backup didn't finish. Your previous backup from Tuesday is still on the stick and still works. Plug it in and try again." (first ever backup: "The stick doesn't have a working backup yet. Plug it in and try again.") |
 | Fake stick | "This stick isn't as big as it says (it really holds about 8 GB). It would lose your files. Please use a different stick." |
 | Errors on the backup stick | "The backup stick made errors while we checked the copy. It may be worn out or faulty. Please use a different stick." |

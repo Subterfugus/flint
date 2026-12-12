@@ -582,6 +582,41 @@ def used_on_its_own():
         note("the first good start of the spare wasn't remembered")
 
 
+def saved_during_copy():
+    """Review finding 14: what a backup covers is what was saved when it began,
+    not when it ended. A run that goes on past midnight; a file saved while it
+    copies is not on the spare, and no record says it is."""
+    began, later = "2026-12-11T23:59:30Z", "2026-12-12T00:20:00Z"
+    clock, real_now, saved = [began], fb.now_text, f"{HOME}/ann/Documents/saved during the copy.txt"
+
+    def during(name):
+        if name == "snapshotted" and clock[0] == began:
+            clock[0] = later
+            write(saved, "saved while the backup was copying\n")
+    fb.now_text, fb.Places.fault = lambda: clock[0], during
+    try:
+        result = back_up()
+    finally:
+        fb.now_text, fb.Places.fault = real_now, None
+    try:
+        if result.get("covers") != began:
+            note(f"the backup says it covers {result.get('covers')}, but it began at {began}")
+        status = fl.read_json(fb.state_file("backup-status.json")) or {}
+        pair = fb.Pair.all()[0]
+        if status.get("last_success") != began or pair.last_ok != began:
+            note(f"recorded as the last backup: {status.get('last_success')}, {pair.last_ok}; it began at {began}")
+        with Plugged() as disk, fs.Stick(disk, fs.Job(), "covers", readonly=True) as s:
+            s.unlock(pair.key(), fb.PAIRING_SLOT)
+            s.mount_top()
+            made = (fl.read_json(s.top + "/@/var/lib/flint/backup/origin.json") or {}).get("made")
+            if made != began:
+                note(f"the spare says it was made {made}, but its copy began at {began}")
+            if os.path.exists(s.top + "/@home/ann/Documents/" + os.path.basename(saved)):
+                note("a file saved after the snapshot is on the spare")
+    finally:
+        os.unlink(saved)
+
+
 def expect(code, work, what):
     """`work` must be refused, for this reason."""
     try:
@@ -1029,7 +1064,7 @@ def put_away():
 began = time.monotonic()
 try:
     set_up()
-    for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, spare_recovery_key,
+    for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, passwords, lock_repair, spare_recovery_key,
                  bad_blocks, read_only_stick, older_lock, boot_part_doubt, repair_last_look):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
