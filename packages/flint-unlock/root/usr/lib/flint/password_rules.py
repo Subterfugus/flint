@@ -59,7 +59,10 @@ def allowed_chars(layout, variant=""):
         raise UnknownKeyboard(f"{layout}:{variant}") from e
     chars = {" "}
     for key in keymap:
-        name = keymap.key_get_name(key) or ""
+        try:
+            name = keymap.key_get_name(key) or ""
+        except xkb.XKBError:
+            continue                # a number without a key
         if not (name[:2] in ("AB", "AC", "AD", "AE") or name in ("TLDE", "BKSL", "LSGT")):
             continue                # not one of the ordinary writing keys
         if keymap.num_layouts_for_key(key) < 1:
