@@ -41,6 +41,9 @@ test_update_setup() {
 }
 
 test_update_prepare() {
+    # A running PackageKit forgets prepared updates a few seconds after the
+    # installed programs changed, and test_update_setup has just done that.
+    systemctl stop packagekit.service
     mkdir -p "$TU_PK"
     printf '[update]\nprepared_ids=%s;2.0;all;flint-test\n' "$TU_NAME" > "$TU_PK/prepared-update"
     printf 'reboot' > "$TU_PK/offline-update-action"
