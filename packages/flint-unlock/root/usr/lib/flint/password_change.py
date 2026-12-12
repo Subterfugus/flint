@@ -369,7 +369,8 @@ def checked_keyslots(dev):
         log(f"keyslots: {wrong}")
         fl.set_flag("keyslots-mismatch")
         raise Refused("Unexpected", "Flint found something unexpected about how your stick is locked. "
-                      "Your files are fine. Don't change your password until this is looked at.")
+                      "Your files are fine. Back up Flint now, and don't change your password "
+                      "until this message goes away.")
     return ks, hdr
 
 
