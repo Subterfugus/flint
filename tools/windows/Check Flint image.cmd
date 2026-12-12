@@ -420,8 +420,10 @@ function All-Good($t) {
     Finish $GOOD 'This file is ready to be written to a USB stick:' @(
         "    $($t.file)", '',
         "The stick must hold at least 32 GB. Everything on it will be erased.", '',
-        'Next: open Raspberry Pi Imager. Under "OS" choose "Use custom" and pick that',
-        'file, then pick your USB stick. Say No to its customisation settings.', '',
+        'Next: open Raspberry Pi Imager. If it asks which Raspberry Pi you have, pick',
+        'any one: it makes no difference for Flint. Under "OS" choose "Use custom" and',
+        'pick that file, then pick your USB stick. Say No (or Skip) to its',
+        'customisation settings.', '',
         'If Windows then says the stick needs to be formatted, click Cancel.')
 }
 
