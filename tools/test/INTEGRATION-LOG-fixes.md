@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 2 (one running), smoke runs 5.
+Counts: builds 2, smoke runs 6.
 
 ## Steps
 
@@ -154,10 +154,16 @@ Static sweep of the security commits (405f6ed..92ff8d9): nothing new beyond
 the known false positives. Question: does it build? Stop: build ends.
 Budget: 10 min.
 
+Result (07:27 to 07:33): built, `~/flint-final/out/flint-DEV-20261212-072723.img`
+from `c229f76` (all security commits up to `92ff8d9`).
+
+### 11. Run 6: uefi-sb, stage 2, 47-backup-powercuts and 49 (build 2)
+Question: as section 8, now with image and checks from the same commit.
+Stop: run ends. Budget: 45 min (47 took 310 s in run 5; 49 about 10 min).
+
 ## Now / Next
-Now: build 2 (section 10).
-Next: the list in section 9, in this order: 47-backup + 49 in uefi-sb
-(stage 2), 49 bios, 48, 12, the final uefi-sb full run, the six by-hand looks.
+Now: run 6 (section 11): 47-backup and 49 in uefi-sb, build 2.
+Next: the list in section 9, in this order: 49 bios, 48, 12, the final uefi-sb full run, the six by-hand looks.
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
