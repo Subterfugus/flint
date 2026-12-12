@@ -88,6 +88,9 @@ Each check is one small file in `checks/`, run in name order:
 | `80-pinned-apps.sh` | every pinned app's `.desktop` file exists |
 | `85-host-disks-untouched.sh` | extra disks (`--disk`) are not mounted or assembled (skipped without `--disk`) |
 | `86-host-disks-guarded.sh` | extra disks are classed `host`, hidden from Files, read-only in the kernel, root's raw writes fail; polkit refuses the desktop user outright (no password prompt); no RAID/LVM assembled (skipped without `--disk`) |
+| `87-languages.sh` | KDE, LibreOffice and spelling for the 34 pre-installed languages; a locale can be made offline; Letter or A4 for the right countries |
+| `88-input-methods.sh` | the engines for Chinese, Japanese, Korean, Vietnamese and Indic scripts are installed, off for English, set up once for a person who chose Japanese, and accepted by Fcitx 5; Win+Space switches keyboards |
+| `89-accessibility.sh` | Orca is off, starts and stops through its shortcut and has a voice; Flint High Contrast is at least 7:1 and switches back; the sign-in screen follows the language's dates and direction |
 | `90-listening-sockets.py` | nothing listens on the network except what `allowed-listeners.txt` allows |
 | `91-firewall.sh` | firewalld runs, zone `public` is active and lets in only `dhcpv6-client` and `mdns` |
 | `93-unplugd-armed.sh` | `flint-unplugd` is active, found the stick under `/` (`--check`), is not in test mode and is locked into RAM |
