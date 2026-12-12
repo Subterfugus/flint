@@ -858,7 +858,8 @@ H1–H6.
 - **A Windows disk that wasn't fully shut down** (hibernated, or Windows'
   Fast Startup) opens **read-only**, with a notice saying why and how to fix
   it in Windows (hold Shift while clicking Shut down). Reading is safe;
-  writing could destroy what Windows saved (decision H5).
+  writing could destroy what Windows saved (decision H5). If Flint can't check the
+  disk (a slow or failing drive), it opens read-only too, and the notice says so.
 - **Flint's own stick** is hidden from Files, file dialogs and the tray, and
   udisks refuses to unmount or lock it; it is never read-only. It is marked
   with `UDISKS_IGNORE`, `UDISKS_SYSTEM` and `UDISKS_AUTO=0`, and its LUKS

@@ -9,10 +9,13 @@
 #  2. the notice program waits in the user's session from the moment the disk
 #     is there, and posts exactly one notice once the disk is opened;
 #  3. the same disk with a clean NTFS volume opens read-write as before, with
-#     no notice.
+#     no notice;
+#  4. the check gets no answer (a pretend ntfs-3g.probe that hangs, then one that
+#     fails): read-only as well, and the notice says that Flint couldn't check.
+#     With the real one back, the same disk opens for writing again.
 # Leaves the disk with the clean, empty NTFS volume, which the later checks
 # (83, 85, 86) use like any other USB disk.
-# smoke-timeout: 240
+# smoke-timeout: 420
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
@@ -51,7 +54,7 @@ echo "USB disk: $part ($sys)"; echo "notice unit: $unit"
 log=$(mktemp)
 as_user dbus-monitor --session "interface='org.freedesktop.Notifications',member='Notify'" > "$log" 2>&1 &
 monitor=$!
-tmp=$(mktemp -d); trap 'kill $monitor 2>/dev/null; umount "$part" 2>/dev/null; rm -rf "$tmp" "$log"' EXIT
+tmp=$(mktemp -d); trap 'kill $monitor 2>/dev/null; umount "$part" /usr/bin/ntfs-3g.probe 2>/dev/null; rm -rf "$tmp" "$log"' EXIT
 notices() { grep -c -E 'string "This Windows (disk|drive) is read-only"' "$log"; }
 
 prop() { udevadm info --query=property --property="$1" --value "$part"; }
@@ -118,5 +121,29 @@ sleep 3
 [ "$(notices)" = 1 ] || problems+=("a notice came for the clean disk")
 udisks_unmount
 
+# ---- 4: no answer ---------------------------------------------------------------------
+before=$(notices)
+for how in "exec sleep 300" "echo 'something is wrong' >&2; exit 18"; do
+    printf '#!/bin/sh\n%s\n' "$how" > "$tmp/probe"; chmod 755 "$tmp" "$tmp/probe"
+    mount --bind "$tmp/probe" /usr/bin/ntfs-3g.probe || fail "couldn't put a pretend probe in place"
+    look
+    [ "$(prop FLINT_WINDOWS_DISK)" = unknown ] || problems+=("a disk that can't be checked ($how) is called '$(prop FLINT_WINDOWS_DISK)'")
+    udisks_mount rw
+    [ "$st" != 0 ] && [ -z "$opts" ] || problems+=("a disk that can't be checked ($how) may be opened for writing")
+    [ -z "$opts" ] || udisks_unmount
+    udisks_mount
+    case ",$opts," in *,ro,*) ;; *) problems+=("a disk that can't be checked ($how) is mounted '${opts:-not at all}', not read-only") ;; esac
+    for _ in $(seq 1 15); do [ "$(notices)" -gt "$before" ] && break; sleep 1; done
+    udisks_unmount
+    umount /usr/bin/ntfs-3g.probe || fail "the pretend probe is still in place"
+done
+[ "$(notices)" -gt "$before" ] || problems+=("no notice about the disk that couldn't be checked")
+grep -q "couldn't check whether Windows has finished with this drive" "$log" || problems+=("the notice doesn't say that Flint couldn't check the disk")
+look
+[ "$(prop FLINT_WINDOWS_DISK)" = clean ] || problems+=("the disk doesn't count as clean once the check works again")
+udisks_mount
+case ",$opts," in *,rw,*) ;; *) problems+=("once the check works again, the disk is mounted '${opts:-not at all}', not read-write") ;; esac
+udisks_unmount
+
 [ ${#problems[@]} -eq 0 ] || { printf '%s\n' "${problems[@]}"; fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"; }
-pass "a hibernated Windows disk opens read-only, read-write is refused, one notice says why; a clean one opens read-write"
+pass "a hibernated Windows disk opens read-only, read-write is refused, one notice says why; one that can't be checked is read-only too; a clean one opens read-write"

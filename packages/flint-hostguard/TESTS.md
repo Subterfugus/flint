@@ -302,6 +302,14 @@ status 14). That status has two causes, told apart by the probe's message:
   Windows PC without "Eject" is read-only here too, with its own notice ("...
   choose Eject, then plug it in here again").
 
+If the probe gives no clear answer (it has 60 seconds; a slow or failing drive), the
+answer is `unknown`, and the disk opens read-only as well, with a notice that says
+Flint couldn't check it. Only `clean` opens for writing. Exit status 15 (pulled out in
+the middle of something, but not from under a Windows that remembers it) counts as
+`clean`: it's a definite answer, and the drivers repair such a disk themselves. Check 41
+puts a pretend probe in the place of the real one that never answers, then one that
+fails, then the real one again.
+
 udisks reads the per-disk options from the udev properties
 `UDISKS_MOUNT_OPTIONS_DEFAULTS` and `UDISKS_MOUNT_OPTIONS_ALLOW` (checked in the
 source of udisks 2.10.1, `udiskslinuxmountoptions.c`). If a later udisks adds

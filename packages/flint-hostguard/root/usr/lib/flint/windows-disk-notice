@@ -3,7 +3,7 @@
 #  windows-disk-notice SYSFS-FOLDER: says why a Windows disk is read-only.
 #
 #  Part of flint-hostguard (decision H5). A Windows disk that Windows hasn't
-#  let go of opens read-only on Flint (90-flint-hostguard.rules). When such a
+#  let go of, or that couldn't be checked, opens read-only on Flint (90-flint-hostguard.rules). When such a
 #  disk is plugged in, that rule starts flint-windows-disk@.service in the
 #  user's session, which runs this. It waits, asleep, until the disk is
 #  opened (mounted), shows one notice, and ends. If the disk is unplugged
@@ -22,6 +22,12 @@ until mounted; do
     findmnt --poll=mount --first-only --timeout 60000 --source "$dev" >/dev/null 2>&1 || sleep 5
 done
 
+# Opened before Flint knew, or by hand: then it isn't read-only.
+case ,$(findmnt -n -o OPTIONS --source "$dev" | head -n 1), in
+    *,ro,*) ;;
+    *) exit 0 ;;
+esac
+
 case $(udevadm info --query=property --property=FLINT_WINDOWS_DISK --value --path="$sys") in
     hibernated)
         title="This Windows disk is read-only"
@@ -30,6 +36,10 @@ case $(udevadm info --query=property --property=FLINT_WINDOWS_DISK --value --pat
     in-use)
         title="This Windows drive is read-only"
         body="This drive is read-only here, because Windows hasn't finished with it. You can open and copy files from it. To change files on it, plug it into the Windows computer, right-click the drive in File Explorer and choose Eject, then plug it in here again."
+        ;;
+    unknown)
+        title="This Windows drive is read-only"
+        body="Flint couldn't check whether Windows has finished with this drive, so it's read-only here to be safe. You can open and copy files from it. To let Flint check it again, eject the drive, unplug it and plug it in again."
         ;;
     *)  exit 0 ;;      # formatted since it was plugged in
 esac

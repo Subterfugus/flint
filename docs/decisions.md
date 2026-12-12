@@ -1190,6 +1190,9 @@ is decided. If you disagree with one, say which, by number.
     drive.
   - **Why:** writing to a hibernated NTFS volume can destroy whatever
     Windows saved in memory when it resumes. Reading is safe.
+  - **Changed 2026-12-12** (review finding 17): if the check gives no answer (a
+    slow or failing drive), the disk opens read-only too, and the notice says
+    that Flint couldn't check it. Before, it opened for writing.
 - **H6. Q:** Does the whole host guard match "nothing should be saved on the
   host PC"?
   - **Decided:** yes, with one stated exception. Checked 2026-12-11:

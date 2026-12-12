@@ -14,10 +14,12 @@
 #     FLINT_WINDOWS_DISK=in-use      a data drive Windows still keeps unwritten
 #                                    changes for: it was unplugged without
 #                                    "Eject", or while Windows was hibernated.
-#     FLINT_WINDOWS_DISK=unknown     couldn't tell (the log says why)
+#     FLINT_WINDOWS_DISK=unknown     couldn't tell: the drive was too slow, or
+#                                    couldn't be read (the log says why)
 #
-#  For "hibernated" and "in-use" the udev rule makes udisks open the disk
-#  read-only: Windows carries on from what it remembers of the disk, so
+#  For everything but "clean" the udev rule makes udisks open the disk
+#  read-only, also if this program prints nothing at all: no answer is no
+#  permission. Windows carries on from what it remembers of the disk, so
 #  anything changed in between can destroy files. Reading is safe.
 #
 #  It asks ntfs-3g's own test, "ntfs-3g.probe --readwrite": exit status 14

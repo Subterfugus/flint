@@ -105,7 +105,8 @@ GOTO="flint_hostguard_end"
 # hasn't let go of (decision H5): hibernated, shut down with Fast Startup, or a
 # data drive unplugged without "Eject". Windows carries on from what it
 # remembers of the disk, so writing to it here can destroy files. It opens
-# read-only instead, and a notice says why. Reading is safe.
+# read-only instead, and a notice says why. Reading is safe. The same if the
+# check gave no answer (a slow or failing drive): only "clean" opens for writing.
 # (A drive that is still mounted keeps the answer from before: IMPORT{db}.)
 #
 # How: udisks takes mount options for one disk from its udev properties
@@ -120,7 +121,8 @@ LABEL="flint_hostguard_removable"
 ENV{ID_FS_TYPE}!="ntfs", GOTO="flint_hostguard_end"
 IMPORT{db}="FLINT_WINDOWS_DISK"
 IMPORT{program}="/usr/lib/flint/hostguard-ntfs"
-ENV{FLINT_WINDOWS_DISK}!="hibernated|in-use", GOTO="flint_hostguard_end"
+ENV{FLINT_WINDOWS_DISK}=="clean", GOTO="flint_hostguard_end"
+ENV{FLINT_WINDOWS_DISK}=="", ENV{FLINT_WINDOWS_DISK}="unknown"
 ENV{UDISKS_MOUNT_OPTIONS_DEFAULTS}="ro"
 ENV{UDISKS_MOUNT_OPTIONS_ALLOW}="exec,noexec,nodev,nosuid,atime,noatime,nodiratime,relatime,strictatime,lazytime,ro,sync,dirsync,noload,acl,nosymfollow"
 # The notice, in the session of whoever is signed in.
