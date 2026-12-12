@@ -36,10 +36,11 @@ ls -la "$locks"
 for file in "$locks"/*; do
     if runuser -u "$user" -- flock --nonblock "$file" true 2>/dev/null; then note "$user can hold $file"; fi
 done
-# One that is kept anywhere else:
+# One that is kept anywhere else (not every file with "flint" in its name: the
+# user's own wallet key, /var/lib/flint/wallet/USER.key, is theirs to read):
 while IFS= read -r file; do
     if runuser -u "$user" -- test -r "$file"; then note "$user can open $file"; fi
-done < <(find /run/flint /run/lock /var/lib/flint -type f \( -name '*.lock' -o -name '*flint*' \) 2>/dev/null)
+done < <(find /run/flint /run/lock /var/lib/flint -type f \( -name '*.lock' -o \( -path '/run/lock/*' -name '*flint*' \) \) 2>/dev/null)
 if grep -rIlE '/run/lock/flint|(RUN|/run/flint)\}?/[a-z-]+\.lock' /usr/lib/flint /usr/bin/dracut /usr/sbin/update-grub; then
     note "these programs keep a lock outside $locks"
 fi

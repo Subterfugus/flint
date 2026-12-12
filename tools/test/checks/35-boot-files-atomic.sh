@@ -65,12 +65,17 @@ update-grub > /dev/null 2>&1
 [ "$(id_of "$cfg")" = "$before" ] || note "update-grub rewrote a menu that didn't change"
 fake=/boot/vmlinuz-99.99-flint-test
 cp "/boot/vmlinuz-$kver" "$fake"
+# As dpkg leaves a kernel before its initramfs is made: its drivers are unpacked
+# already. (Without them it counts as an undone kernel, which update-grub leaves
+# out of the menu on purpose: 58-after-undo.)
+mkdir -p /lib/modules/99.99-flint-test/kernel
 update-grub || note "update-grub failed in the middle of a kernel update (dpkg would stop there)"
 FLINT_STRICT=1 update-grub > /dev/null 2>&1
 status=$?
 [ "$status" = 4 ] || note "FLINT_STRICT=1 update-grub ended with $status, not 4"
 rm -f "$fake"
 [ "$(id_of "$cfg")" = "$before" ] || note "a kernel without an initramfs got into the menu"
+rm -rf /lib/modules/99.99-flint-test
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
 pass "initramfs and menu are swapped in one step; failed, cut-short and unfinished ones keep the old file"
