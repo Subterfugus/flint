@@ -1,17 +1,22 @@
 #!/bin/bash
-# Finishes setting up the apps (SPEC.md "Apps"). The apps themselves were
-# installed in build step 1: Debian's from config/packages/50-apps.list, the
-# makers' own by hooks/bootstrap/vendor-apps.sh.
+# Finishes setting up the apps (SPEC.md "Apps"). Debian's apps were installed
+# in build step 1 (config/packages/50-apps.list). The makers' own (Brave,
+# Signal, Element, Proton) are NOT in the image: each stick installs them the
+# first time it is online (docs/decisions.md O8, /usr/lib/flint/first-apps);
+# hooks/bootstrap/vendor-apps.sh proved they install today and left their
+# keys, sources and pins. Everything below that concerns them applies the
+# moment they arrive.
 set -euo pipefail
 
 # Flathub (the App Store's Flatpak source) is added by flint-apps' postinst.
 
 # --- Brave Origin is the default browser -----------------------------------------
 # For desktop apps, /etc/xdg/mimeapps.list (flint-apps) makes Brave Origin open web
-# links and web pages. This covers older programs that ask Debian's
-# "x-www-browser" instead.
-update-alternatives --set x-www-browser /usr/bin/brave-origin-stable
-update-alternatives --set gnome-www-browser /usr/bin/brave-origin-stable
+# links and web pages; until Brave arrives, that name is Flint's stand-in, which
+# shows them in a plain page window (/usr/lib/flint/flint-web). Older programs
+# ask Debian's "x-www-browser": Brave registers itself there with the highest
+# priority when it is installed (flint-apps registers flint-web at a low one), so
+# the alternatives stay in their automatic mode.
 
 # --- One password store for apps: KDE Wallet ------------------------------------
 # Apps keep saved logins in the desktop's password store. Flint uses KDE
@@ -121,10 +126,13 @@ for f in /usr/lib/proton-mail/chrome-sandbox /usr/lib/proton-pass/chrome-sandbox
          /opt/brave.com/brave-origin/chrome-sandbox; do
     if [ -u "$f" ]; then echo "ERROR: $f is still setuid root" >&2; exit 1; fi
 done
-# Proton Mail and Proton Pass must be installed, and the stick's own repo
-# for their updates must be in place (it's empty after the build).
-for pkg in proton-mail proton-pass; do
-    installed "$pkg" || { echo "ERROR: $pkg is not installed" >&2; exit 1; }
+# The makers' apps must NOT be in the image (decisions O8), and the stick's own
+# repo for Proton Mail and Pass must be in place, empty, for the first-online job.
+for pkg in brave-origin signal-desktop element-desktop proton-vpn-gnome-desktop proton-mail proton-pass; do
+    if installed "$pkg"; then
+        echo "ERROR: $pkg is installed, but the makers' apps must not be in the image (decisions O8)" >&2
+        exit 1
+    fi
 done
 [ -f /var/lib/flint/proton-apps/Packages ] \
     || { echo "ERROR: /var/lib/flint/proton-apps has no index" >&2; exit 1; }
@@ -136,8 +144,9 @@ done
 python3 -c 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' \
     /usr/lib/libreoffice/share/registry/flint.xcd \
     || { echo "ERROR: flint.xcd is not valid XML" >&2; exit 1; }
-# Every app named as a default in mimeapps.list must really be installed.
+# Every app named as a default in mimeapps.list must really be installed, or
+# be one of the makers' apps whose stand-in answers until it arrives.
 for app in $(grep -o '[A-Za-z0-9._-]*\.desktop' /etc/xdg/mimeapps.list | sort -u); do
-    [ -f "/usr/share/applications/$app" ] \
+    [ -f "/usr/share/applications/$app" ] || [ -f "/usr/share/flint/xdg-waiting/applications/$app" ] \
         || { echo "ERROR: mimeapps.list names $app, which isn't installed" >&2; exit 1; }
 done

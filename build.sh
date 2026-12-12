@@ -15,8 +15,10 @@
 #
 #  What it does (see SPEC.md "Build system" for the why):
 #    1. mmdebstrap builds a Debian 13 "trixie" system in out/work/rootfs.
-#       Its last step, hooks/bootstrap/vendor-apps.sh, adds the apps that come
-#       from their makers' own repos (Brave, Signal, Element, Proton).
+#       Its last step, hooks/bootstrap/vendor-apps.sh, proves that the apps
+#       that come from their makers (Brave, Signal, Element, Proton) install
+#       today, then takes them out again: no image contains them; each stick
+#       installs them the first time it is online (docs/decisions.md O8).
 #    2. Our files from overlay/ are copied in, Flint's own packages
 #       (packages/flint-*) are built and installed, then hooks/*.sh run inside
 #       it. Then the finished system is checked.
@@ -76,8 +78,9 @@
 #    IMAGE_SIZE=11G   size of the image file while it's being built (default
 #                     11G, dev builds 12G). It is shrunk before it's done.
 #    ROOT_FREE=256M   free space left in the encrypted partition when it's
-#                     shrunk (default 256M). Dev builds get 3G, because no
-#                     setup ever grows them.
+#                     shrunk (default 256M). Dev builds get 5G, because no
+#                     setup ever grows them and their first start installs
+#                     the makers' apps (about 2 GB).
 # =============================================================================
 set -euo pipefail
 umask 022     # everything this script creates: readable by all, writable by root
@@ -244,7 +247,9 @@ case "$FLINT_DEV" in 0|1) ;; *) die "FLINT_DEV must be 1 (dev build) or 0" ;; es
 export FLINT_DEV       # hooks can read it too
 if [ "$FLINT_DEV" = 1 ]; then
     IMAGE_SIZE=${IMAGE_SIZE:-12G}
-    ROOT_FREE=${ROOT_FREE:-3G}
+    # 3G until 2026-12-12, when the makers' apps (about 2 GB) still came in
+    # the image; they now arrive at the first start (decisions O8).
+    ROOT_FREE=${ROOT_FREE:-5G}
 else
     IMAGE_SIZE=${IMAGE_SIZE:-11G}
     ROOT_FREE=${ROOT_FREE:-256M}
@@ -437,7 +442,9 @@ is_dev_only_hook() {
 # =============================================================================
 #  Checks on the finished system (out/work/rootfs), before it goes into the image
 # =============================================================================
-# Every app in the pinned-apps list (Start menu and taskbar) must be installed.
+# Every app in the pinned-apps list (Start menu and taskbar) must be installed,
+# or be one of the makers' apps that arrive the first time a stick is online,
+# whose stand-in (same name) is in /usr/share/flint/xdg-waiting until then.
 check_pinned_apps() {
     local list=$ROOTFS/usr/share/flint/pinned-apps id missing=""
     [ -f "$list" ] || die "$list is missing (it comes from packages/flint-desktop)"
@@ -449,13 +456,43 @@ check_pinned_apps() {
         if [ ! -e "$ROOTFS/usr/share/applications/$id" ] &&
            [ ! -L "$ROOTFS/usr/share/applications/$id" ] &&
            [ ! -e "$ROOTFS/var/lib/flatpak/exports/share/applications/$id" ] &&
-           [ ! -L "$ROOTFS/var/lib/flatpak/exports/share/applications/$id" ]; then
+           [ ! -L "$ROOTFS/var/lib/flatpak/exports/share/applications/$id" ] &&
+           [ ! -f "$ROOTFS/usr/share/flint/xdg-waiting/applications/$id" ]; then
             missing="$missing $id"
         fi
     done < "$list"
     [ -z "$missing" ] || die "the pinned apps list names apps that aren't installed:$missing
        Fix packages/flint-desktop/root/usr/share/flint/pinned-apps (use the
        .desktop file names from /usr/share/applications in the built system)."
+}
+
+# No image contains the makers' apps (docs/decisions.md O8): each stick installs
+# them the first time it is online (/usr/lib/flint/first-apps). Nothing of them
+# may be in the system (hooks/bootstrap/vendor-apps.sh purged them), and each
+# one needs its stand-in in the Start menu until it arrives.
+check_first_apps() {
+    local list=$ROOTFS/usr/share/flint/first-apps name desktop pkgs pkg found="" dir
+    [ -f "$list" ] || die "$list is missing (it comes from packages/flint-apps)"
+    while IFS='|' read -r name desktop pkgs; do
+        name=$(echo "$name" | xargs); desktop=$(echo "$desktop" | xargs)
+        [ -n "$desktop" ] || continue
+        [ -f "$ROOTFS/usr/share/flint/xdg-waiting/applications/$desktop" ] \
+            || die "$name has no stand-in /usr/share/flint/xdg-waiting/applications/$desktop"
+        for pkg in $pkgs; do
+            case "$pkg" in gir1.2-*|lib*) continue ;; esac      # Debian's, kept on purpose
+            if dpkg-query --admindir="$ROOTFS/var/lib/dpkg" -W -f '${db:Status-Abbrev}' "$pkg" 2>/dev/null \
+                    | grep -q '^.[^n]'; then
+                found="$found $pkg"
+            fi
+        done
+    done < <(sed 's/#.*//' "$list")
+    [ -z "$found" ] || die "the image contains the makers' apps:$found (decisions O8: none may be in it)"
+    for dir in /opt/brave.com /opt/Signal /opt/Element /usr/lib/proton-mail /usr/lib/proton-pass; do
+        [ ! -e "$ROOTFS$dir" ] || die "$dir is in the image (decisions O8: the makers' apps arrive on the stick)"
+    done
+    ! ls "$ROOTFS"/var/lib/flint/proton-apps/*.deb >/dev/null 2>&1 \
+        || die "Proton's .debs are in the image's /var/lib/flint/proton-apps"
+    echo "makers' apps: none in the image; each has its stand-in"
 }
 
 # Checks for both kinds of build. In a dev build, problems that only matter
@@ -794,9 +831,10 @@ else
     #     the like), root-owned, so they apply from the first package on.
     # The apt cache trick: copy previously downloaded .debs in before apt
     # runs (sync-in), and copy the new ones back out afterwards (sync-out).
-    # In between, hooks/bootstrap/vendor-apps.sh adds the apps that come from
-    # their makers' own repos (Brave, Signal, Element, Proton), so their
-    # downloads are cached too.
+    # In between, hooks/bootstrap/vendor-apps.sh installs the apps that come
+    # from their makers' own repos (Brave, Signal, Element, Proton) to prove a
+    # stick can, and purges them again; their downloads stay in the cache
+    # (the smoke test serves them to its VMs).
     with_flint_hostname mmdebstrap \
         --mode=root \
         --variant=important \
@@ -1002,6 +1040,7 @@ rm -f "$ROOTFS/usr/sbin/policy-rc.d"
 
 log "     checking the finished system"
 check_pinned_apps
+check_first_apps
 check_flint_packages
 check_vendor_keys
 check_setup_tools

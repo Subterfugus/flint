@@ -1,5 +1,7 @@
 # Everyday apps from Debian (SPEC.md "Apps"). Apps from their makers' own
-# repos (Brave, Signal, Element, Proton) are in config/apps/vendor.list.
+# repos (Brave, Signal, Element, Proton) are not in the image: each stick
+# installs them the first time it is online (packages/flint-apps:
+# usr/share/flint/first-apps; docs/decisions.md O8).
 # Developer, partition and disk tools are deliberately left out.
 
 # --- App store and updates ---------------------------------------------------
