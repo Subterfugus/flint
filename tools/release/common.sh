@@ -20,6 +20,7 @@ FLINT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 OUT=${FLINT_OUT:-$FLINT_DIR/out}
 RELEASES=$OUT/release
 SIGNERS=${FLINT_SIGNERS:-$FLINT_DIR/config/release-signers}
+FRONT_PAGE=${FLINT_FRONT_PAGE:-$FLINT_DIR/README.md}     # where the key's fingerprint is shown
 PRIVATE_KEY=${FLINT_RELEASE_KEY:-$HOME/.config/flint/release-key}
 NAMESPACE=flint-image          # what this key signs; nothing else uses this name
 IDENTITY=flint-release
@@ -56,6 +57,16 @@ size() { stat -c %s -- "$1"; }
 # The key lines of config/release-signers (nothing while there is no key).
 signer_lines() { sed -n '/^[[:space:]]*#/d; /^flint-release[[:space:]].*ssh-rsa /p' "$SIGNERS" 2>/dev/null || true; }
 
+# The fingerprints of those keys, as the checkers show them: the SHA-256 of the public
+# key, in two rows of eight groups.
+fingerprints() {
+    local key hex
+    signer_lines | sed 's/.*ssh-rsa //; s/ .*//' | while read -r key; do
+        hex=$(base64 -d <<<"$key" | sha256sum | cut -c1-64 | tr a-f A-F | sed 's/..../& /g')
+        printf '%s\n%s\n' "${hex:0:39}" "${hex:40:39}"
+    done
+}
+
 # A value from a manifest: manifest_value FILE NAME
 manifest_value() { sed -n "s/^$2=//p" "$1" | head -n 1; }
 
@@ -70,6 +81,16 @@ put_checkers() {
     template=$(cat "$FLINT_DIR/tools/check-flint-image.sh")
     printf '%s\n' "${template/@RELEASE-SIGNERS@/"$lines"}" > "$dir/check-flint-image.sh"
     chmod 0755 "$dir/check-flint-image.sh"
+}
+
+# The card to print, with the fingerprint of Flint's key on it.
+put_card() {
+    local card shown
+    shown=$(fingerprints | sed 's/$/<br>/')
+    [ -n "$shown" ] || shown="(Flint's release key isn't made yet)"
+    card=$(cat "$FLINT_DIR/tools/release/flint-card.html")
+    [[ $card == *@RELEASE-FINGERPRINT@* ]] || die "tools/release/flint-card.html has no place for the fingerprint"
+    printf '%s\n' "${card/@RELEASE-FINGERPRINT@/"$shown"}" > "$1/flint-card.html"
 }
 
 # Cut the compressed image into parts and write the manifest.
@@ -112,7 +133,7 @@ make_release() {
         || die "the parts don't add up to $base. Is the disk full or failing?"
     n=$(grep -c '^part=' "$dir/$stem.manifest.new")
     put_checkers "$dir"
-    cp "$FLINT_DIR/tools/release/flint-card.html" "$dir/flint-card.html"
+    put_card "$dir"
     mv "$dir/$stem.manifest.new" "$dir/$stem.manifest"    # last: now it's complete
     say "$n parts."
 }

@@ -46,9 +46,20 @@ fi
 
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
-printf '%s\n' "$SIGNERS" > "$TMP/signers"
-ssh-keygen -Y verify -f "$TMP/signers" -I flint-release -n flint-image -s "$LIST.sig" < "$LIST" >/dev/null 2>&1 \
-    || bad "Don't use these files: they are NOT a genuine Flint release." \
+# (One key at a time, to know which of them it was.)
+KEY=""
+while read -r line; do
+    case "$line" in flint-release*ssh-rsa*) ;; *) continue ;; esac
+    printf '%s\n' "$line" > "$TMP/signers"
+    if ssh-keygen -Y verify -f "$TMP/signers" -I flint-release -n flint-image -s "$LIST.sig" < "$LIST" >/dev/null 2>&1; then
+        KEY=${line##*ssh-rsa }
+        KEY=${KEY%% *}
+        break
+    fi
+done <<EOF
+$SIGNERS
+EOF
+[ -n "$KEY" ] || bad "Don't use these files: they are NOT a genuine Flint release." \
         "Delete everything you downloaded and get it again from Flint's own page.
 If you see this again, don't use Flint from there."
 echo "Signed by Flint: yes"
@@ -60,9 +71,27 @@ WHOLE=$(value zst_sha256)
 case "$IMAGE" in *[!A-Za-z0-9._-]*|"") bad "This checker can't read the list. Download a newer one." ;; esac
 [ "$(value channel)" = release ] || bad "Don't use this: it is a TEST build of Flint, not a release."
 
+# The fingerprint of Flint's key: the SHA-256 of the public key, in two rows.
+fingerprint() {
+    local hex
+    printf '%s\n' "$KEY" > "$TMP/key"
+    base64 -d < "$TMP/key" > "$TMP/key.bin" 2>/dev/null || base64 -D < "$TMP/key" > "$TMP/key.bin"     # (-D: older Macs)
+    hex=$(sum "$TMP/key.bin" | tr a-f A-F | sed 's/..../& /g')
+    printf '    %s\n    %s\n' "${hex:0:39}" "${hex:40:39}"
+}
+release_date() {        # 20300102-030405 -> 2 January 2030
+    local v=$1 months=(January February March April May June July August September October November December)
+    echo "$((10#${v:6:2})) ${months[$((10#${v:4:2} - 1))]} ${v:0:4}"
+}
+
 good() {
     printf '\n\033[1;32mGood: signed Flint release %s\033[0m\n' "$(value version)"
     echo "Write this file to a USB stick with Raspberry Pi Imager (\"Use custom\"): $IMAGE"
+    echo
+    echo "Release date: $(release_date "$(value version)"). Check that this is the newest release."
+    echo "Compare this fingerprint with the one on Flint's front page or your printed card:"
+    fingerprint
+    echo "If it is different, don't use the file."
     exit 0
 }
 if [ -f "$IMAGE" ]; then

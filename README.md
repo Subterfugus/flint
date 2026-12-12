@@ -6,6 +6,21 @@ Created in [T3 Code](https://t3.codes).
 
 A whole computer on an encrypted USB stick. See [SPEC.md](SPEC.md) for the design.
 
+## Is my download genuine?
+
+Every release comes with a checker: "Check Flint image" for Windows,
+`check-flint-image.sh` for a Mac or Linux PC. At the end it shows the release date and
+a fingerprint. Check that this is the newest release, and compare the fingerprint
+with this one:
+
+<!-- release-fingerprint -->
+**FINGERPRINT GOES HERE: there is no release key yet, and no release.**
+(`tools/sign-release.sh --new-key` fills this in.)
+<!-- /release-fingerprint -->
+
+If you still have the checker from an earlier release, use that one rather than the
+new one: whoever changed a download could also have changed the checker next to it.
+
 ## Build the image
 
 On a Debian or Ubuntu PC (needs about 40 GB of free space and an internet

@@ -189,6 +189,20 @@ Not supported: Intel Macs from 2018 to 2020 (those with Apple's "T2" chip).
 
 ---
 
+## Making a stick from a download
+
+"Check Flint image", which comes with every release (`check-flint-image.sh` on a Mac
+or Linux PC), tells you whether the download is genuine.
+
+- **If you still have the checker from an earlier release, use that one.** It is
+  worth more than a new one: whoever changed a download could also have changed the
+  checker next to it.
+- At the end it shows the release date. **Check that this is the newest release.**
+- It also shows a fingerprint. **Compare this fingerprint with the one on Flint's
+  front page or your printed card.** If it is different, don't use the file.
+
+---
+
 ## Keep yourself safe
 
 - **Use Flint on computers you trust.**

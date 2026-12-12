@@ -35,6 +35,7 @@
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7mm; }
   .note { color: var(--soft); font-size: 9pt; }
   .fill { display: inline-block; min-width: 55mm; border-bottom: 1px solid var(--ink); }
+  .key { font: 10.5pt/1.5 Consolas, "Courier New", monospace; }
   .print { display: block; margin: 12px auto 0; font: inherit; font-size: 11pt; padding: 8px 18px; cursor: pointer; }
   @media (max-width: 720px) { .cols { grid-template-columns: 1fr; } .sheet { padding: 16px; min-height: 0; } }
   @page { size: A4; margin: 0; }
@@ -173,6 +174,14 @@
     devices</strong> on your phone, <strong>sign out of other sessions</strong> in Proton's
     settings, and <strong>make a new spare</strong> from your remaining one.</p>
   </div>
+
+  <h2>Making a new stick from a download</h2>
+  <p>"Check Flint image" tells you whether a download is genuine. <strong>If you still have
+  that checker from an earlier release, use that one:</strong> whoever changed a download could
+  also have changed the checker next to it. Check that the release is the newest, and compare
+  the fingerprint it shows with this one:</p>
+  <!-- tools/export-image.sh puts the fingerprint of config/release-signers in here. -->
+  <p class="key">@RELEASE-FINGERPRINT@</p>
   <p class="note">Your files on a lost stick stay locked without your password. The steps
   above stop the stick from still being signed in to your accounts.</p>
 </section>

@@ -156,7 +156,9 @@ exist, the manual equivalents are given in brackets.
    (the script from section 3). If the image came in parts, it checks each part,
    joins them into one `flint-<version>.img.zst` and offers to delete the parts
    (§4). It must say **"Good: signed Flint release <version>"**. If it says
-   anything else, don't use the file.
+   anything else, don't use the file. If you have the checker from an earlier release,
+   use that one. Check that the date it shows is the newest release's, and compare its
+   fingerprint with the one on Flint's front page or your printed card.
    *(Today: open PowerShell and run
    `Get-FileHash "$HOME\Documents\Flint images\flint-<date>.img.zst"`,
    then `Get-Content "$HOME\Documents\Flint images\flint-<date>.img.zst.sha256"`.
@@ -264,7 +266,23 @@ within what PowerShell allows on locked-down PCs, "constrained language mode"),
 3. joins the parts, checks the whole file, and offers to delete the parts;
 4. ends with one green line, **"Good: signed Flint release <version>"**, or one red
    line saying what's wrong: not signed by Flint's key, a part damaged or missing,
-   or "this is a TEST build".
+   or "this is a TEST build";
+5. after a good check, shows the release date ("check that this is the newest
+   release") and the fingerprint of the key that signed it ("compare this fingerprint
+   with the one on Flint's front page or your printed card"). The fingerprint is the
+   SHA-256 of the public key, in 16 groups of four.
+
+**What this can't do** (security review, finding 7). The checker and its public key
+come from the same page as the image. Someone who can change that page can replace all
+of them, and a changed checker can show any date and any fingerprint it likes. So:
+
+- A checker kept from an earlier release is worth more than a new one. The guide, the
+  card, the README and Help say so.
+- The fingerprint is in places that don't come with the download: the repository's
+  front page (filled in by `sign-release.sh --new-key`) and the card printed from an
+  earlier release (filled in by `export-image.sh`). It catches a page that was copied
+  with another key and a checker that wasn't changed with care, not more.
+- An old release is signed too. Only the date tells, so the checkers show it.
 
 `check-flint-image.sh` does the same on a Mac or Linux PC. **Least sure (never
 run):** the hand-written RSA check in PowerShell, above all its use of large

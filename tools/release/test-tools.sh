@@ -28,6 +28,7 @@ trap cleanup EXIT
 
 # Everything below works on these instead of the real ones.
 export FLINT_OUT=$WORK/out FLINT_SIGNERS=$WORK/signers FLINT_RELEASE_KEY=$WORK/key/release-key
+export FLINT_FRONT_PAGE=$WORK/README.md
 export FLINT_PART_SIZE=2M FLINT_CHECK_TEST=N
 export WSLENV=FLINT_CHECK_TEST${WSLENV:+:$WSLENV}
 # shellcheck source=tools/release/common.sh
@@ -36,6 +37,7 @@ mkdir -p "$OUT" "$WORK/key" "$RELEASES"
 chmod 700 "$WORK/key"
 cp "$FLINT_DIR/config/release-signers" "$SIGNERS"
 sed -i '/^flint-release/d' "$SIGNERS"
+cp "$FLINT_DIR/README.md" "$FLINT_FRONT_PAGE"
 
 # The folder the checkers run in has the awkward characters people's folders have.
 if command -v cmd.exe >/dev/null && command -v wslpath >/dev/null; then
@@ -104,15 +106,29 @@ typed() { SSH_ASKPASS=$WORK/askpass SSH_ASKPASS_REQUIRE=force setsid -w "$@" </d
 expect "making a key" 0 "Commit config/release-signers" typed "$SIGN" --new-key
 [ "$(signer_lines | wc -l)" = 1 ] && ! grep -q "NO KEY YET" "$SIGNERS" && ok "the public half is in release-signers" \
     || { cp "$SIGNERS" "$WORK/said"; bad "the public half is in release-signers"; }
+# The fingerprint: ssh-keygen's own, written another way.
+ssh-keygen -lf "$PRIVATE_KEY.pub" | sed 's/.*SHA256:\([^ ]*\) .*/\1=/' | base64 -d | od -An -v -tx1 | tr -d ' \n' \
+    | tr a-f A-F | sed 's/..../& /g' > "$WORK/hex"
+ROW1=$(cut -c1-39 "$WORK/hex") ROW2=$(cut -c41-79 "$WORK/hex")
+[ ${#ROW2} = 39 ] && grep -qx "$ROW1" "$FLINT_FRONT_PAGE" && grep -qx "$ROW2" "$FLINT_FRONT_PAGE" \
+    && ! grep -q "FINGERPRINT GOES HERE" "$FLINT_FRONT_PAGE" && ok "the fingerprint is on the front page" \
+    || { diff "$FLINT_DIR/README.md" "$FLINT_FRONT_PAGE" > "$WORK/said" || true; bad "the fingerprint is on the front page"; }
 expect "a second key is refused" 1 "there is a release key already" typed "$SIGN" --new-key
 fill
 [ -z "$WIN" ] || expect "Windows: a checker without Flint's key" 21 "doesn't know Flint's signature" windows
+fingerprint_card() { put_card "$RELEASES/$STEM"; grep -q "$ROW1<br>" "$RELEASES/$STEM/flint-card.html" && echo filled; }
+expect "the fingerprint is on the card" 0 filled fingerprint_card
 expect "signing" 0 "Signed" typed "$SIGN"
 expect "signing twice" 0 "already signed" typed "$SIGN"
 
 # --- Good files -----------------------------------------------------------------------
 fill
 check "good parts" 0 "Good: signed Flint release 20300102-030405" "Good: signed Flint release 20300102-030405"
+# What to compare, in the last lines.
+flat() { "$@" | tr -d '\r' | tr -s ' \n' '  '; }
+LAST="Release date: 2 January 2030. Check that this is the newest release. Compare this fingerprint with the one on Flint's front page or your printed card: $ROW1 $ROW2 If it is different, don't use the file. ?$"
+[ -z "$WIN" ] || expect "Windows: the date and the fingerprint come last" 0 "$LAST" flat windows
+expect "Mac/Linux: the date and the fingerprint come last" 0 "$LAST" flat unix
 cmp -s "$PLACE/$STEM.img.zst" "$OUT/$STEM.img.zst" && ok "the joined file is the image" || { : > "$WORK/said"; bad "the joined file is the image"; }
 if [ -n "$WIN" ]; then
     fill

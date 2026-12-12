@@ -81,7 +81,20 @@ please give it one now:"
     sed -i '/^# THERE IS NO KEY YET/,/^# repository\. Then commit this file\.$/c\# The owner made this key with:  tools/sign-release.sh --new-key' "$SIGNERS"
     # One line in "allowed signers" form: who, for what, and the public key.
     printf '%s namespaces="%s" %s\n' "$IDENTITY" "$NAMESPACE" "$(cut -d' ' -f1,2 "$PRIVATE_KEY.pub")" >> "$SIGNERS"
+    # The fingerprint on the front page (README.md), between its two marks.
+    if grep -q '^<!-- release-fingerprint -->$' "$FRONT_PAGE" && grep -q '^<!-- /release-fingerprint -->$' "$FRONT_PAGE"; then
+        { echo '```'; fingerprints; echo '```'; } > "$PRIVATE_KEY.fingerprint"
+        sed -i -e '/^<!-- release-fingerprint -->$/,/^<!-- \/release-fingerprint -->$/{//!d}' \
+            -e "/^<!-- release-fingerprint -->\$/r $PRIVATE_KEY.fingerprint" "$FRONT_PAGE"
+    else
+        warn "README.md has no place for the key's fingerprint; put it there yourself."
+    fi
     step "Done"
+    say "The fingerprint, which the checkers show and people compare (it's in README.md now,
+and tools/export-image.sh puts it on the card to print):
+
+$(fingerprints | sed 's/^/    /')
+"
     say "The secret half:  $PRIVATE_KEY   (never copy it into the Flint folder)
 The public half:  config/release-signers
 
@@ -89,7 +102,7 @@ Now:
   1. If your Proton Pass can hold files, add the secret key file to the entry with the
      passphrase. Otherwise this PC has the only copy. In Windows it's at
      $(wslpath -w "$PRIVATE_KEY" 2>/dev/null || echo "$PRIVATE_KEY")
-  2. Commit config/release-signers.
+  2. Commit config/release-signers and README.md.
   3. tools/sign-release.sh"
     exit 0
 fi

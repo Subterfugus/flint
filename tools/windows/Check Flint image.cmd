@@ -113,10 +113,13 @@ function Checksum([string]$path, [string]$kind, [int]$digits) {
 function Sha256-Of([string]$name) { return (Checksum (In-Folder $name) 'SHA256' 64) }
 
 $scratch = Join-Path $env:TEMP "flint-check-$PID.tmp"
-function Sha512-Bytes([byte[]]$bytes) {
+function Checksum-Bytes([byte[]]$bytes, [string]$kind, [int]$digits) {
     Set-Content -LiteralPath $scratch -Value $bytes -Encoding Byte
-    try { $hex = Checksum $scratch 'SHA512' 128 }
+    try { return (Checksum $scratch $kind $digits) }
     finally { Remove-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue }
+}
+function Sha512-Bytes([byte[]]$bytes) {
+    $hex = Checksum-Bytes $bytes 'SHA512' 128
     for ($i = 0; $i -lt 128; $i += 2) { [byte][int]("0x" + $hex.Substring($i, 2)) }
 }
 
@@ -169,6 +172,14 @@ function To-Number($bytes) {
     return $n
 }
 
+# The fingerprint of the key that signed: the SHA-256 of the public key, in two rows.
+$script:fingerprint = @()
+function Fingerprint([byte[]]$key) {
+    $hex = (Checksum-Bytes $key 'SHA256' 64).ToUpper()
+    $groups = @(for ($i = 0; $i -lt 64; $i += 4) { $hex.Substring($i, 4) })
+    return @(($groups[0..7] -join ' '), ($groups[8..15] -join ' '))
+}
+
 # Is $sigText a good signature, by one of $signers, of the file's bytes?
 function Signature-Is-Good([byte[]]$message, [string]$sigText) {
     if ($sigText -notmatch '(?s)^\s*-----BEGIN SSH SIGNATURE-----(.*)-----END SSH SIGNATURE-----\s*$') { return $false }
@@ -189,6 +200,7 @@ function Signature-Is-Good([byte[]]$message, [string]$sigText) {
         }
     }
     if (-not $known) { return $false }
+    $script:fingerprint = @(Fingerprint ([byte[]]$f[0]))
     $key = Fields $f[0] 0      # "ssh-rsa", e, n
     if ($null -eq $key -or $key.Count -ne 3) { return $false }
     $e = To-Number $key[1]
@@ -404,6 +416,12 @@ function Check-Release([string]$list) {
     All-Good $t
 }
 
+# 20300102-030405 -> 2 January 2030
+function Release-Date([string]$version) {
+    $months = 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'
+    return "$([int]$version.Substring(6, 2)) $($months[[int]$version.Substring(4, 2) - 1]) $($version.Substring(0, 4))"
+}
+
 function All-Good($t) {
     $left = @($t.parts | Where-Object { Is-There $_.name })
     Say
@@ -424,7 +442,11 @@ function All-Good($t) {
         'any one: it makes no difference for Flint. Under "OS" choose "Use custom" and',
         'pick that file, then pick your USB stick. Say No (or Skip) to its',
         'customisation settings.', '',
-        'If Windows then says the stick needs to be formatted, click Cancel.')
+        'If Windows then says the stick needs to be formatted, click Cancel.', '',
+        "Release date: $(Release-Date $t.version). Check that this is the newest release.",
+        'Compare this fingerprint with the one on Flint''s front page or your printed card:',
+        "    $($script:fingerprint[0])", "    $($script:fingerprint[1])",
+        'If it is different, don''t use the file.')
 }
 
 # --- Start -----------------------------------------------------------------------
