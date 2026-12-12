@@ -58,7 +58,16 @@ grep -q '^heading: .*Brave' <<< "$out" || fa_problem "Brave's stand-in, clicked,
 site=/run/flint-test/portal
 rm -rf "$site"; mkdir -p "$site"
 echo '<html><head><title>Hotel sign-in test</title></head><body><p>Accept and connect</p></body></html>' > "$site/index.html"
-python3 -m http.server 8079 --bind 127.0.0.1 --directory "$site" > /tmp/flint-portal-server.log 2>&1 &
+# A server that writes down who asked: KIO may fetch the page itself first, to
+# learn its type; only the page window's own request says "QtWebEngine".
+python3 - "$site" > /tmp/flint-portal-server.log 2>&1 <<'PY' &
+import functools, http.server, sys
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        print(f"{self.command} {self.path} {self.headers.get('User-Agent', '-')}", flush=True)
+http.server.ThreadingHTTPServer(("127.0.0.1", 8079),
+                                functools.partial(H, directory=sys.argv[1])).serve_forever()
+PY
 server=$!
 sleep 1
 # KDE's own way to open an address (what QDesktopServices and the applet's
@@ -66,11 +75,12 @@ sleep 1
 as_user kioclient exec http://127.0.0.1:8079/ > /tmp/flint-portal-open.log 2>&1 &
 opened=""
 for _ in $(seq 1 60); do
-    if grep -q '"GET / HTTP' /tmp/flint-portal-server.log; then opened=yes; break; fi
+    if grep -q '^GET / .*QtWebEngine' /tmp/flint-portal-server.log; then opened=yes; break; fi
     sleep 1
 done
 echo "--- processes:"; pgrep -a -u "$FLINT_USER" -f 'flint-web|first-apps-wait|QtWebEngine' | head -n 5
-[ -n "$opened" ] || { cat /tmp/flint-portal-open.log; fa_problem "the sign-in page was never loaded"; }
+echo "--- requests:"; cat /tmp/flint-portal-server.log
+[ -n "$opened" ] || { cat /tmp/flint-portal-open.log; fa_problem "the page window never loaded the sign-in page"; }
 [ -n "$(web_pids)" ] || fa_problem "flint-web isn't running: something else opened the page"
 pgrep -u "$FLINT_USER" -f '/opt/brave.com' > /dev/null && fa_problem "Brave runs although it was removed"
 pkill -u "$FLINT_USER" -f /usr/lib/flint/flint-web
