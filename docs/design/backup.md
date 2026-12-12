@@ -231,6 +231,14 @@ accepts a device path from the app.
    are listed greyed out: "Too small. Your Flint needs at least 24 GB; this stick
    holds 16 GB."
 
+   Rule 5's "writable" is only for writing. A write-protected stick (a lock
+   switch, or a worn stick the kernel made read-only) is listed greyed out for
+   backups, but **Check**, **Open its files** and **Copy its files** work on it:
+   they ask `by_seq(..., write=False)` and open it read-only, and `Disk.check`
+   lets a read-only stick through only when nothing will be written. Every
+   repair is refused, and the app greys its buttons out with the reason
+   (review finding 10). Rules 1–4 still apply to reading.
+
 ### 5.2 Holding on to the chosen disk
 
 Device names like `/dev/sdb` are reused when sticks are swapped. The helper

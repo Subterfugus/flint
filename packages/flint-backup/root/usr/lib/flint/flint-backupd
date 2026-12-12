@@ -267,10 +267,13 @@ class Service(dbus.service.Object):
 
     @staticmethod
     def describe(disk, why, needed):
+        # usable: to back up to (write). readable: to check, open or copy files
+        # from; a write-protected stick is (review finding 10).
         item = {"id": disk.seq, "title": disk.title, "size": disk.size, "note": why[1] if why else "",
                 "usable": why is None, "kind": "other", "fits": disk.size >= needed, "spare": "", "last_ok": "",
-                "proven": ""}
-        if why and why[0] != "in-use":
+                "proven": "", "read_only": bool(why) and why[0] == "read-only",
+                "readable": not why or why[0] == "read-only"}
+        if why and why[0] not in ("in-use", "read-only"):
             return item
         if disk.layout:
             ident = fb.locked_part(disk)
@@ -388,7 +391,9 @@ class Service(dbus.service.Object):
         def work(job):
             self.need_files_closed()
             fs.clean_up_leftovers()
-            disk = fs.by_seq(ident)
+            # Checking, opening and copying files only read: a write-protected
+            # stick is fine for those. Repairs write.
+            disk = fs.by_seq(ident, write=kind in ("repair", "lock"))
             try:
                 return what(job, disk, password)
             except (fl.LuksError, OSError) as e:

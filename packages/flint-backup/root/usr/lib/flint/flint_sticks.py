@@ -232,11 +232,12 @@ class Disk:
         finally:
             os.close(fd)
 
-    def check(self, free=True):
+    def check(self, free=True, write=True):
         """Call right before writing to the whole stick: is it certainly the one
         that was chosen, and is it one we may write to? Raises Problem if not.
 
-        free=False: we have parts of it open ourselves."""
+        free=False: we have parts of it open ourselves. write=False: we only
+        read from it, so a write-protected stick is fine."""
         for _ in range(25):             # (udev may be renewing the path just now)
             if self.same_disk() or read_text(self.sys + "/diskseq") != self.seq:
                 break
@@ -244,7 +245,7 @@ class Disk:
         if not self.same_disk() or Disk(self.name).identity != self.identity:
             raise Problem("gone", "The stick was unplugged or changed. Nothing more was written to it. "
                                   "Plug it in and try again.")
-        why = refused(self, own(), free)
+        why = refused(self, own(), free, write)
         if why:
             raise Problem("not-allowed", why[1])
 
@@ -323,10 +324,12 @@ def connection_ok(disk):
             and re.search(r"/usb\d+/|/mmc_host/", disk.sys) is not None)
 
 
-def refused(disk, mine, free=True):
+def refused(disk, mine, free=True, write=True):
     """Why this disk may not be written to: None, or (code, words).
 
-    code "never": don't even show it."""
+    code "never": don't even show it. code "read-only" comes last: a stick
+    that has nothing else against it can still be read from (write=False:
+    that's all we want; review finding 10)."""
     if not connection_ok(disk):
         return "never", "That isn't a USB stick or SD card."
     if disk.name == mine.name or disk.dev == mine.dev or disk.seq == mine.seq:
@@ -335,8 +338,6 @@ def refused(disk, mine, free=True):
         return "never", "There is no stick there."
     if not free:
         return None
-    if read_text(disk.sys + "/ro") != "0":
-        return "read-only", "It is write-protected. Some sticks and SD cards have a small switch for that."
     nodes = [disk.sys] + [os.path.dirname(p) for p in glob.glob(disk.sys + "/*/partition")]
     used = busy_devices()
     for node in nodes:
@@ -347,7 +348,12 @@ def refused(disk, mine, free=True):
         os.close(os.open(f"/dev/{disk.name}", os.O_RDONLY | os.O_EXCL | os.O_CLOEXEC))
     except OSError:
         return "in-use", "In use by another program. Close it first."
+    if write and read_text(disk.sys + "/ro") != "0":
+        return "read-only", READ_ONLY
     return None
+
+
+READ_ONLY = "It is write-protected. Some sticks and SD cards have a small switch for that."
 
 
 def candidates():
@@ -368,13 +374,14 @@ def candidates():
     return found
 
 
-def by_seq(seq):
-    """The chosen disk, by its number. It must be there and allowed."""
+def by_seq(seq, write=True):
+    """The chosen disk, by its number. It must be there and allowed (write=False:
+    only to read from it, so it may be write-protected)."""
     if not re.fullmatch(r"[0-9]{1,19}", seq):
         raise Problem("gone", "That stick isn't plugged in any more.")
     for disk, why in candidates():
         if disk.seq == seq:
-            if why:
+            if why and (write or why[0] != "read-only"):
                 raise Problem(why[0], why[1])
             return disk
     raise Problem("gone", "That stick isn't plugged in any more.")
@@ -743,7 +750,7 @@ class Stick:
         if header:
             args += ["--header", header]
         args += ["--readonly"] if self.readonly else ["--allow-discards"]
-        self.disk.check()
+        self.disk.check(write=not self.readonly)
         with self.job.step():
             done = fl.run([*args, self.disk.part(4), self.mapping], timeout=300, ok=(0, 2))
         self.open = done.returncode == 0

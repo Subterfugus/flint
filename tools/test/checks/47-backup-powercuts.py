@@ -856,6 +856,48 @@ def bad_blocks():
         note("the failure isn't in backup-status.json")
 
 
+def read_only_stick():
+    """Review finding 10: a write-protected stick can be checked, opened, and its
+    files copied; whatever would write to it is refused."""
+    me = pwd.getpwnam(os.environ.get("FLINT_USER", "flint"))
+    subprocess.run(["btrfs", "device", "scan", "--forget"], capture_output=True)
+    loop = os.path.basename(sh("losetup", "--show", "--find", "--partscan", "--read-only", SPARE))
+    sh("udevadm", "settle", "--timeout=30")
+    fs.Paths.test_disks.add(loop)
+    folder = ""
+    try:
+        if fs.read_text(f"/sys/block/{loop}/ro") != "1":
+            raise RuntimeError("the loop device isn't write-protected")
+        why = {d.name: why for d, why in fs.candidates()}.get(loop, ("not shown",))
+        if not why or why[0] != "read-only":
+            note(f"a write-protected stick is listed as {why}, not as write-protected")
+        seq = fs.Disk(loop).seq
+        expect("read-only", lambda: fs.by_seq(seq), "choosing a write-protected stick to write to")
+        disk = fs.by_seq(seq, write=False)
+        expect("not-allowed", lambda: disk.check(), "writing to a write-protected stick")
+        expect("not-allowed", lambda: fs.Stick(disk, fs.Job(), "write").unlock(b"x"),
+               "opening a write-protected stick to write")
+        answer = rescue.check(fs.Job(), disk, None)
+        if answer["result"] not in ("ok", "repair"):
+            note(f"checking a write-protected stick: {answer}")
+        result = rescue.copy_files(fs.Job(), disk, None, me.pw_uid)
+        folder = result["folder"]
+        if not result["copied"] or not os.path.isfile(f"{folder}/Documents/2.txt"):
+            note(f"copying files from a write-protected stick: {result}")
+        files = rescue.OpenFiles(fs.Job(), disk, None)
+        try:
+            if not os.path.isdir(f"{files.where}/ann/Documents"):
+                note("a write-protected stick's files couldn't be opened")
+        finally:
+            files.close()
+    finally:
+        fs.clean_up_leftovers()
+        fs.Paths.test_disks.discard(loop)
+        detach(loop)
+        if folder:
+            shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
+
+
 class Checker(fs.Job):
     """A job whose file system checker can't do its work (e2fsck status 8)."""
     def run(self, args, *a, **kw):
@@ -988,7 +1030,7 @@ began = time.monotonic()
 try:
     set_up()
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, spare_recovery_key,
-                 bad_blocks, older_lock, boot_part_doubt, repair_last_look):
+                 bad_blocks, read_only_stick, older_lock, boot_part_doubt, repair_last_look):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()

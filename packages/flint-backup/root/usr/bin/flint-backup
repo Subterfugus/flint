@@ -243,12 +243,28 @@ class WaitPage(Page):
         self.box.addStretch(1)
 
 
+READ_ONLY_STICK = ("It is write-protected: Flint can check it and copy its files, but can't repair it. Some sticks "
+                   "and SD cards have a small switch for that.")
+READ_ONLY_REPAIR = ("That stick is write-protected, so Flint can't repair it. If it has a small lock switch, slide it "
+                    "back, plug the stick in again and check it once more. Otherwise, copy its files.")
+
+
+def writes(b, stick):
+    """A button that would write to that stick: not for a write-protected one."""
+    if stick and stick.get("read_only"):
+        b.setEnabled(False)
+        b.setToolTip(READ_ONLY_REPAIR)
+    return b
+
+
 class StickList(QListWidget):
     """The sticks that are plugged in. Keeps what is chosen while it changes."""
 
-    def __init__(self, kinds=None, words=None, empty="No other USB stick is plugged in."):
+    def __init__(self, kinds=None, words=None, empty="No other USB stick is plugged in.", pick=None):
         super().__init__()
         self.kinds, self.words, self.empty, self.shown = kinds, words or self.describe, empty, None
+        # Which can be chosen: by default those that can be written to.
+        self.pick = pick or (lambda s: bool(s["usable"] and (self.kinds or s["fits"] or s["kind"] == "spare")))
         self.setAccessibleName("USB sticks")
         self.setWordWrap(True)
         self.setSpacing(2)
@@ -277,7 +293,7 @@ class StickList(QListWidget):
     def fill(self, sticks):
         if self.kinds:
             sticks = [s for s in sticks if s["kind"] in self.kinds]
-        now = [(s["id"], s["title"], self.words(s), s["usable"], s["kind"]) for s in sticks]
+        now = [(s["id"], s["title"], self.words(s), self.pick(s), s["kind"]) for s in sticks]
         if now == self.shown:
             return
         chosen, self.shown = self.chosen(), now
@@ -285,7 +301,7 @@ class StickList(QListWidget):
         for s in sticks:
             item = QListWidgetItem(QIcon.fromTheme(STICK_ICON), f"{s['title']}\n{self.words(s)}")
             item.setData(Qt.ItemDataRole.UserRole, s)
-            if not s["usable"] or (not self.kinds and not s["fits"] and s["kind"] != "spare"):
+            if not self.pick(s):
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.addItem(item)
             if chosen and chosen["id"] == s["id"]:
@@ -477,10 +493,13 @@ class ProgressPage(Page):
 class RescuePage(Page):
     def __init__(self, window):
         super().__init__(window)
+        # A write-protected stick can be checked and its files copied; only
+        # repairs need to write to it (review finding 10).
         self.sticks = StickList(
             kinds=("flint", "spare", "lock"), empty="No other Flint stick is plugged in.",
-            words=lambda s: s["note"] or {"spare": "Your spare stick.", "lock": "A Flint stick whose lock is damaged."
-                                          }.get(s["kind"], "A Flint stick."))
+            pick=lambda s: s.get("readable", s["usable"]),
+            words=lambda s: (READ_ONLY_STICK if s.get("read_only") else s["note"]) or {
+                "spare": "Your spare stick.", "lock": "A Flint stick whose lock is damaged."}.get(s["kind"], "A Flint stick."))
         self.go_button = button("Check it", self.go, default=True)
         self.save_button = button("Copy its files to this stick…", self.save)
         self.sticks.itemSelectionChanged.connect(self.choose)
@@ -856,17 +875,20 @@ class Window(QStackedWidget):
                                "\"When a computer won't start Flint\" in Help.", back, save, more=found)
         elif kind == "lock":
             page = MessagePage(self, "The lock of this stick is damaged", "\n".join(report["found"]), back,
-                               button("Repair the lock", self.next_step("RepairLock"), default=True))
+                               writes(button("Repair the lock", self.next_step("RepairLock"), default=True), self.stick),
+                               more=[READ_ONLY_REPAIR] if self.stick.get("read_only") else [])
         elif kind == "older":
             self.show_older("\n".join(report["found"]), report["made"])
             return
         elif kind == "files":
             page = MessagePage(self, "Flint can't repair this stick", "\n".join(report["found"]), back, save)
         else:
+            read_only = self.stick.get("read_only")
             page = MessagePage(
                 self, "This stick needs a repair", "\n".join(found), back, save,
-                button("Repair it", self.next_step("RepairStick"), default=not report["bad_reads"]),
-                more=["Repairing makes the files the stick starts with again. Your own files on it aren't touched."])
+                writes(button("Repair it", self.next_step("RepairStick"), default=not report["bad_reads"]), self.stick),
+                more=[READ_ONLY_REPAIR if read_only else
+                      "Repairing makes the files the stick starts with again. Your own files on it aren't touched."])
         self.show_page(page)
 
     def show_older(self, words, made):
@@ -877,7 +899,7 @@ class Window(QStackedWidget):
         self.show_page(MessagePage(
             self, "The password of that stick was changed", words,
             button("Copy its files to this stick", self.next_step("CopyFiles")),
-            button(f"Go back to the password {when}", self.next_step("RepairLockOlder")),
+            writes(button(f"Go back to the password {when}", self.next_step("RepairLockOlder")), stick),
             button("Type its newer password", lambda: self.rescue("CheckStick", stick), default=True),
             more=[f"Going back puts that stick's lock back as it was {when.replace('from ', 'on ')}. It then opens with "
                   "the password you just typed, and its newer password stops working. Copying its files changes "
