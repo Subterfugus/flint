@@ -385,6 +385,12 @@ prompt).
 - **App installs.** The App Store installs apt apps straight away. That isn't an update, and
   the user expects to use the app straight away. A pull during an install is
   handled by the same repair (§6).
+- **The makers' apps at the first online start** (decisions O8,
+  `/usr/lib/flint/first-apps`) are installed the same way: straight away, apt's
+  lock, the `dpkg-running` note, no undo copy. So "Undo the last update" never
+  removes them; an Undo to a copy from before they arrived also undoes the job's
+  notes, and it installs them again when next online. It waits while an update
+  is armed for the restart (installing would drop it) or a backup runs.
 - **Flatpak.** Discover's Flatpak backend updates online even in offline mode.
   Flatpak writes objects into its OSTree repository and switches the app's
   deployment in one rename, so a pull leaves either the old or the new version.

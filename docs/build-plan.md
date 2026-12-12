@@ -23,7 +23,8 @@ from one commit (`14e3451`): the App Store's lists of apps ship in the image, an
 - real flash drives and real PCs (wave 5). Nothing has run on real hardware yet, so
   real times, sleep, basic graphics on an old PC and pulled sticks are all unproven;
 - the two signing keys: for releases (O3) and for Flint's own app source (W4.3);
-- publishing, after O8 (the bundled apps' terms) is settled;
+- publishing (O8 is answered: the makers' apps are installed when a stick is
+  first online, and no image holds them; built 2026-12-12, not yet run);
 - points 5, 6 and 8 at the end of `decisions.md`.
 
 **Signing keys of app makers:** those of Proton VPN (until 2027-03-03) and Element

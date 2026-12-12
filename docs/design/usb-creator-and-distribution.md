@@ -55,7 +55,7 @@ Each one is a single choice. My recommendation comes first.
    after writing and hides the PC's own disks. Drop the plan to rebrand Fedora Media
    Writer for now. *(Recommended. Alternative: keep the rebrand as milestone 7.)*
 2. **Should the image be public?** *(Answered by the owner: yes, on GitHub.)*
-   Public once open item O8 (the bundled apps' terms) is settled (§4).
+   O8 is answered (2026-12-12): no image contains the makers' apps (§4).
 3. **Where does the image live?** *(Answered by the owner: GitHub.)* On the
    repository's release page, in parts of at most 1.9 GiB, because a release file
    must be under 2 GiB and the image is about 5 GB compressed; plus the build PC
@@ -315,8 +315,8 @@ shrink the unencrypted `/boot` and EFI parts, so it can't bring the file under
 
 - **Where:** the release page of the public Flint GitHub repository. The owner
   publishes; agents never do. Dev images (`flint-DEV-…`) are never published.
-  **Not before the owner settles O8** (the bundled apps); until then images
-  stay on the build PC.
+  An image holds none of the makers' apps (O8, answered 2026-12-12): each
+  stick installs them from their makers the first time it is online.
 - **Parts.** `tools/export-image.sh` cuts the `.img.zst` into parts of at most
   1.9 GiB (`split -b 1900M -d -a 3 --numeric-suffixes=1`):
   `flint-<version>.img.zst.001`, `.002`, `.003`. Each release page holds the
@@ -345,9 +345,10 @@ shrink the unencrypted `/boot` and EFI parts, so it can't bring the file under
 **Is a public image safe?** Yes for the stick's security: every copy shares the
 factory key, and the design already treats it as public (`first-boot-handover.md`
 §9); an unused image holds nothing personal. What a public image changes is
-licensing: it passes on copies of Brave Origin, Signal, Element and the Proton
-apps, and of Debian's GPL programs. That is open item O8 in `decisions.md`, with
-what the makers' own pages say.
+licensing: it passes on copies of Debian's GPL programs. It no longer passes on
+Brave Origin, Signal, Element or the Proton apps: the owner answered O8 in
+`decisions.md` on 2026-12-12, and each stick installs them from their makers the
+first time it is online.
 
 ---
 
@@ -476,8 +477,9 @@ LUKS header and with it everything (`4-unbuilt-design.md` M6).
    parts, the manifest, the bill of materials from `tools/release/bom.py`, both
    checkers with the public key filled in, the printed card). `--to-windows` copies
    a signed release to Documents (or next to it if OneDrive has taken Documents
-   over) and keeps two releases (that one and the newest of the others). It prints a reminder that O8 must be
-   settled before anything goes public; `bom.py` assumes neither answer.
+   over) and keeps two releases (that one and the newest of the others). It warns if the image holds a
+   program not from Debian or Flint (since O8 there should be none); `bom.py`
+   also lists what a stick fetches by itself when first online, from whom.
 9. **`tools/windows/Check Flint image.cmd`** (section 3), with the public key
    embedded, and a matching `check-flint-image.sh` for Mac and Linux;
    `tools/release/test-tools.sh` tests both (UC-3).
@@ -683,8 +685,8 @@ decompressed).
   software and refuse test builds. Windows SmartScreen may say "Windows protected
   your PC" for the downloaded checker: More info, then Run anyway.
 - **Images are published on GitHub** (owner's answer O4), as parts of at most
-  1.9 GiB that `Check Flint image.cmd` checks and joins, once the owner settles
-  O8 (the bundled apps). Dev images are never published.
+  1.9 GiB that `Check Flint image.cmd` checks and joins; they hold none of the
+  makers' apps (O8). Dev images are never published.
 - **Sticks:** see "Min stick" above. New sticks are checked for fake capacity
   (ValiDrive on Windows, f3 elsewhere) before writing; Flint checks again,
   read-only, at first boot.
