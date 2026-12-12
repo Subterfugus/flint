@@ -277,7 +277,10 @@ def interrupted():
         else:
             boot, starts, begun = sv.boot_id(), sv.firmware_starts(), time.monotonic()
             print(f"-- restart: {stage} {now['LastProgress'][1]:.2f}", flush=True)
-            problem = ask("Restart")
+            try:
+                problem = ask("Restart")
+            except VMError:
+                problem = ""        # it restarted before the answer came back
             if problem:
                 note(f"Restart: {problem}")
             while sv.firmware_starts() == starts and time.monotonic() - begun < 300:
