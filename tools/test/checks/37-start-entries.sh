@@ -48,7 +48,11 @@ echo '{ "state": "pending-proof", "old": 1, "new": 2, "layout": "de", "variant":
 m=$(menu)
 [ "$(ids <<< "$m")" = flint-check ] || note "no flint-check entry during a password change"
 [[ $(grep -m 1 '^menuentry ' <<< "$m") == *gnulinux-simple-* ]] || note "flint-check comes before the normal entry"
-[[ $(options_of "$(entry "$m" flint-check)") != *flint.kbd=* ]] || note "flint-check changes the keyboard without a pending layout"
+# (Every entry has the start-up keyboard's flint.kbd= from boot-keyboard; without a
+# pending layout, flint-check must have exactly the normal entry's.)
+kbd_of() { options_of "$1" | grep -o 'flint\.kbd=[^ ]*' | xargs; }
+[ "$(kbd_of "$(entry "$m" flint-check)")" = "$(kbd_of "$(entry "$m" "'gnulinux-simple-")")" ] \
+    || note "flint-check changes the keyboard without a pending layout"
 printf 'XKBMODEL="pc105"\nXKBLAYOUT="de"\nXKBVARIANT="nodeadkeys"\nXKBOPTIONS=""\n' > "$tmp/etc/boot-keyboard.pending"
 check=$(menu)
 echo '{"state":"adding"}' > "$tmp/var/password-change.json"
@@ -56,7 +60,8 @@ echo '{"state":"adding"}' > "$tmp/var/password-change.json"
 
 # ---- The same as the normal entry, apart from the kernel options -----------------------------
 # (10_linux also writes lines that only matter on other machines.)
-core() { grep -vE '^menuentry|^\tlinux|gfxmode|gfxpayload|grub_platform|^\techo' <<< "$1" | sort; }
+# (grep -E has no \t: [[:space:]].)
+core() { grep -vE '^menuentry|^[[:space:]]+(linux|echo)[[:space:]]|gfxmode|gfxpayload|grub_platform' <<< "$1" | sort; }
 normal=$(entry "$pending" "'gnulinux-simple-")
 echo "--- normal"; echo "$normal"
 [ -n "$(core "$normal")" ] || note "can't find the normal entry"

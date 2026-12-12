@@ -69,7 +69,8 @@ wipefs -q -a "$part"
 mkntfs -q -F -Q -L Windows "$part" || fail "couldn't make an NTFS volume"
 { printf 'HIBR'; head -c 65532 /dev/zero; } > "$tmp/hiberfil.sys"
 echo "a letter" > "$tmp/letter.txt"
-ntfscp -q "$part" "$tmp/hiberfil.sys" hiberfil.sys && ntfscp -q "$part" "$tmp/letter.txt" letter.txt \
+# The letter first: once hiberfil.sys says "hibernated", ntfscp refuses to write too.
+ntfscp -q "$part" "$tmp/letter.txt" letter.txt && ntfscp -q "$part" "$tmp/hiberfil.sys" hiberfil.sys \
     || fail "couldn't put files on the NTFS volume"
 look
 udevadm info --query=property "$part" | grep -E '^(ID_FS_TYPE|FLINT_|UDISKS_|SYSTEMD_USER_WANTS)'
