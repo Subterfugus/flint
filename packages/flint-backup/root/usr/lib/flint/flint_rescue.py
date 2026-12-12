@@ -28,6 +28,7 @@ import re
 import shutil
 import stat
 import sys
+import time
 
 sys.path.insert(0, "/usr/lib/flint")
 import flint_backup as fb
@@ -257,18 +258,111 @@ class Inside:
                 self.stick.unmount(where)
 
 
-def repair_filesystems(job, disk):
-    """The two unencrypted parts. One that is beyond repair is made anew: all
-    that belongs on it can be made again."""
-    for number, kind, look in ((3, "ext4", ["e2fsck", "-f", "-y"]), (2, "vfat", ["fsck.fat", "-a"])):
-        part = disk.part(number)
-        usable = fs.low_probe(part).get("TYPE") == kind
-        if usable:
-            status, out, err = job.run([*look, part], ok=ANY, timeout=3600)
-            log(f"rescue: checked partition {number}: status {status}")
-            usable = not status & ~3 if number == 3 else status in (0, 1)
-        if usable:
+UNSURE = ("Flint couldn't read the start-up part of that stick properly, so it changed nothing. Unplug the stick, "
+          "plug it in again and try once more. If this keeps happening, copy your files from it.")
+
+
+def probe(job, disk, number, kind):
+    """Is there a file system of this kind on the partition? False only if the
+    partition can be read and twice holds something else, or nothing: beyond
+    repair. A read that fails, or an unclear answer (blkid 8: two kinds at
+    once), is no answer: it is tried again, and in the end Problem("unsure"),
+    so nothing is made anew on a doubt."""
+    part, other = disk.part(number), 0
+    for attempt in range(4):
+        if attempt:
+            time.sleep(3)
+        disk.check()
+        try:
+            fd = os.open(part, os.O_RDONLY | os.O_CLOEXEC)
+            try:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                for at in range(0, 4 * MiB, MiB):           # where its main blocks are
+                    os.pread(fd, MiB, at)
+            finally:
+                os.close(fd)
+            done = fl.run(["blkid", "-p", "-o", "export", part], timeout=60, ok=ANY)
+        except (OSError, fl.LuksError) as e:
+            log(f"rescue: partition {number} can't be read (try {attempt + 1}): {e}")
             continue
+        found = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line).get("TYPE")
+        log(f"rescue: partition {number}: blkid status {done.returncode}, {found or 'nothing'}")
+        if done.returncode == 0 and found == kind:
+            return True
+        if done.returncode in (0, 2):
+            other += 1
+            if other == 2:
+                return False
+    raise Problem("unsure", UNSURE)
+
+
+def check_filesystem(job, disk, number, kind):
+    """Its checker: True = usable (perhaps after putting things right), False =
+    beyond repair. A checker that can't do its work (e2fsck 8 and up, or no
+    answer) is tried again, then Problem("unsure")."""
+    part = disk.part(number)
+    for attempt in range(3):
+        if attempt:
+            time.sleep(3)
+        disk.check()
+        args = ["e2fsck", "-f", "-y", part] if kind == "ext4" else ["fsck.fat", "-a", part]
+        try:
+            status, _, _ = job.run(args, ok=ANY, timeout=3600)
+        except fl.LuksError as e:
+            log(f"rescue: checking partition {number}: {e}")
+            continue
+        log(f"rescue: checked partition {number}: status {status}")
+        if kind == "ext4":
+            if status & ~7:             # 8: it couldn't do its work; 16, 32, 128: no answer
+                continue
+            return not status & 4       # 4: errors it couldn't put right
+        return status in (0, 1)
+    raise Problem("unsure", UNSURE)
+
+
+def kernels_to_restore(job, disk, system, keep):
+    """Before the part with the start-up files is made anew: save what can still
+    be read of its kernels (to `keep`, on this stick), and make sure that at least
+    one kernel the system there has modules for can be put back, from there or
+    from this stick. Raises Problem("no-kernel") if not; nothing is changed then."""
+    versions = sorted(os.path.basename(p) for p in glob.glob(f"{glob.escape(system)}/usr/lib/modules/*")
+                      if os.path.isdir(p + "/kernel"))
+    theirs, ours = listed(f"{system}/{LIST}"), listed("/" + LIST)
+    os.makedirs(keep, mode=0o700, exist_ok=True)
+    where = os.path.join(fs.Paths.work, "old-boot")
+    os.makedirs(where, mode=0o700, exist_ok=True)
+    if fl.run(["mount", "-t", "ext4", "-o", "ro,noload,nodev,nosuid,noexec", disk.part(3), where], timeout=120,
+              ok=ANY).returncode == 0:
+        try:
+            for version in versions:
+                job.check()
+                path, right = f"{where}/vmlinuz-{version}", theirs.get(f"boot/vmlinuz-{version}", set())
+                with contextlib.suppress(OSError):
+                    if os.path.getsize(path) and (not right or fb.digest(path) in right):
+                        shutil.copyfile(path, f"{keep}/vmlinuz-{version}")
+                        log(f"rescue: kept vmlinuz-{version} from the damaged start-up part")
+        finally:
+            fl.run(["umount", where], timeout=120, ok=ANY)
+    back = [v for v in versions if os.path.isfile(f"{keep}/vmlinuz-{v}")
+            or (os.path.isfile(f"/boot/vmlinuz-{v}") and fb.digest(f"/boot/vmlinuz-{v}") in (
+                theirs.get(f"boot/vmlinuz-{v}") or ours.get(f"boot/vmlinuz-{v}") or set()))]
+    if not back:
+        raise Problem("no-kernel", "The part with that stick's start-up files is damaged beyond repair, and the version "
+                      "of Flint's core it needs can't be put back: this stick doesn't have it. Flint changed nothing. "
+                      "Copy your files from that stick, and then make a new spare on it.")
+    return back
+
+
+def repair_filesystems(job, disk, system, keep):
+    """The two unencrypted parts. One that is beyond repair is made anew: all
+    that belongs on it can be made again. But never on a doubt (a read or a
+    check that failed), and the start-up part only once a kernel for the
+    system there is sure to be put back (`system`: its files, read-only)."""
+    for number, kind in ((3, "ext4"), (2, "vfat")):
+        if probe(job, disk, number, kind) and check_filesystem(job, disk, number, kind):
+            continue
+        if number == 3:
+            kernels_to_restore(job, disk, system, keep)
         log(f"rescue: partition {number} is beyond repair; making it anew")
         disk.check()
         if number == 3:
@@ -287,10 +381,10 @@ def listed(path):
     return names
 
 
-def restore_kernels(job, root):
+def restore_kernels(job, root, keep=None):
     """A kernel that is missing or damaged: this stick, a copy of the other one (or
-    the other way round), often has the very same file. Returns what's still
-    missing."""
+    the other way round), often has the very same file; or it was saved to `keep`
+    before its part was made anew. Returns what's still missing."""
     theirs, ours, lost = listed(f"{root}/{LIST}"), listed("/" + LIST), []
     versions = {os.path.basename(p) for p in glob.glob(f"{glob.escape(root)}/usr/lib/modules/*")
                 if os.path.isdir(p + "/kernel")}
@@ -302,7 +396,10 @@ def restore_kernels(job, root):
         right = theirs.get(name) or ours.get(name) or set()
         if there and (there in right or not right):
             continue
-        if os.path.isfile(mine) and fb.digest(mine) in right:
+        kept = f"{keep}/vmlinuz-{version}" if keep else ""
+        if kept and os.path.isfile(kept) and (not right or fb.digest(kept) in right):
+            mine = kept
+        if os.path.isfile(mine) and (mine == kept or fb.digest(mine) in right):
             with job.step():
                 shutil.copyfile(mine, path + ".flint-new")
                 os.chmod(path + ".flint-new", 0o600)
@@ -324,6 +421,8 @@ def repair(job, disk, password):
         ident = other_stick(disk)
         if not ident:
             raise Problem("lock", "The lock of this stick has to be repaired first.")
+        keep = os.path.join(fs.Paths.work, "kept-kernels")
+        shutil.rmtree(keep, ignore_errors=True)
         with Stick(disk, job, "rescue") as stick:
             # Read-only first: is this really a Flint system that can be repaired?
             with Stick(disk, job, "look", readonly=True) as look:
@@ -334,16 +433,16 @@ def repair(job, disk, password):
                     if not os.path.isfile(f"{system}/{name}"):
                         raise Problem("no-system", "There is no complete Flint system on this stick, so it can't be "
                                       "repaired. You can copy your files from it, and then use it as a new spare.")
-            job.stage("rescue-disks")
-            disk.check()
-            repair_filesystems(job, disk)
+                job.stage("rescue-disks")
+                disk.check()
+                repair_filesystems(job, disk, system, keep)
             open_stick(stick, ident, password)
             inside = Inside(job, stick)
             job.watch = fs.Watch(disk)
             try:
                 inside.set_up()
                 job.watch.mounts = [inside.root, inside.root + "/boot"]
-                lost = rebuild(job, disk, inside)
+                lost = rebuild(job, disk, inside, keep)
                 fs.sync_fs(job, inside.root)
                 inside.tear_down()
                 # A last look, at what's really on the stick now.
@@ -362,12 +461,12 @@ def repair(job, disk, password):
         return {"lost": lost}
 
 
-def rebuild(job, disk, inside):
+def rebuild(job, disk, inside, keep=None):
     root = inside.root
     for path in glob.glob(f"{glob.escape(root)}/boot/*.flint-new") + glob.glob(f"{glob.escape(root)}/boot/grub/*.flint-new"):
         with job.step():
             os.unlink(path)
-    lost = restore_kernels(job, root)
+    lost = restore_kernels(job, root, keep)
     kernels = sorted(os.path.basename(p)[8:] for p in glob.glob(f"{glob.escape(root)}/boot/vmlinuz-*")
                      if os.path.getsize(p))
     good = [k for k in kernels if k not in lost and os.path.isdir(f"{root}/usr/lib/modules/{k}/kernel")]

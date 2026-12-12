@@ -1347,7 +1347,14 @@ Decisions F8 (changed), F12, N6 (changed). Tasks: W4.1 (main app), W4.4
 4. **Rescue from the spare** (`updates-and-recovery.md` §16.4; task W4.4).
    Started from a spare, the app offers **"Check or repair another Flint
    stick"**: check the other stick's start-up files against its own record;
-   repair its start-up files from inside its own system (chroot); and
+   repair its start-up files from inside its own system (chroot). A start-up
+   partition is made anew (`mkfs`) only when it is certainly beyond repair: a
+   read or `blkid -p` that fails or is unclear (status 8), or an `e2fsck` that
+   can't do its work (status 8 and up), is tried again and then stops with
+   nothing changed. Before `/boot` is made anew, its kernels that can still be
+   read and match the record are kept aside, and the repair stops unless at
+   least one kernel the system has modules for can be put back (kept, or the
+   same file on the running stick) (review finding 8). And
    **"Copy my files to this spare"**, a file-level copy of the other stick's
    `/home` that skips unreadable files, for a main stick that can no longer
    complete a `send` (moved here from §17 "Not in v1").

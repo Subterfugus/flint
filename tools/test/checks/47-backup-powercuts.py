@@ -856,6 +856,96 @@ def bad_blocks():
         note("the failure isn't in backup-status.json")
 
 
+class Checker(fs.Job):
+    """A job whose file system checker can't do its work (e2fsck status 8)."""
+    def run(self, args, *a, **kw):
+        if args[0] in ("e2fsck", "fsck.fat"):
+            return 8, "", ""
+        return super().run(args, *a, **kw)
+
+
+def boot_part_doubt():
+    """Review finding 8: the start-up part is made anew only when it is certainly
+    beyond repair, and only once a kernel for the system there is sure to be put
+    back (what can still be read of its kernels is kept first)."""
+    real, calls = fl.run, []
+
+    def blkid(answers):
+        def flaky(args, *a, **kw):
+            if args[0] == "blkid":
+                calls.append(args)
+                answer = answers[min(len(calls), len(answers)) - 1]
+                if answer == "fail":
+                    raise fl.LuksError("blkid -p: took too long")
+                if answer == "unclear":
+                    return subprocess.CompletedProcess(args, 8, "", "")
+            return real(args, *a, **kw)
+        calls.clear()
+        fl.run = flaky
+
+    keep, system = f"{run}/kept", f"{run}/system"
+    sleep, rescue.time.sleep = rescue.time.sleep, lambda s: None
+    try:
+        with Plugged() as disk:
+            uuid = lambda: sh("blkid", "-p", "-s", "UUID", "-o", "value", disk.part(3))
+            before = uuid()
+            blkid(["fail", "unclear", "real"])
+            if not rescue.probe(fs.Job(), disk, 3, "ext4"):
+                note("a failed and an unclear look at the start-up part count as 'beyond repair'")
+            blkid(["unclear"])
+            expect("unsure", lambda: rescue.repair_filesystems(fs.Job(), disk, system, keep),
+                   "repair when blkid never gives a clear answer")
+            fl.run = real
+            expect("unsure", lambda: rescue.repair_filesystems(Checker(), disk, system, keep),
+                   "repair when the file system checker can't do its work")
+            if uuid() != before:
+                note("the start-up part was made anew on a doubt")
+            # What's on the spare's start-up part now: kernels, and their checksums.
+            os.makedirs(f"{run}/look", exist_ok=True)
+            sh("mount", "-o", "ro", disk.part(3), f"{run}/look")
+            try:
+                there = {os.path.basename(p)[8:]: fb.digest(p) for p in glob.glob(f"{run}/look/vmlinuz-*")}
+            finally:
+                sh("umount", f"{run}/look")
+            if len(there) < 2:
+                raise RuntimeError(f"the spare should have two kernels, it has {sorted(there)}")
+            good, bad = sorted(there)[:2]
+            # A system whose only kernel is on neither stick: nothing is changed.
+            shutil.rmtree(system, ignore_errors=True)
+            os.makedirs(f"{system}/usr/lib/modules/9.9/kernel")
+            real_probe = rescue.probe
+            rescue.probe = lambda job, d, number, kind: number != 3     # "certainly beyond repair"
+            try:
+                expect("no-kernel", lambda: rescue.repair_filesystems(fs.Job(), disk, system, keep),
+                       "making the start-up part anew though no kernel for its system can be put back")
+            finally:
+                rescue.probe = real_probe
+            if uuid() != before:
+                note("the start-up part was made anew though no kernel could be put back")
+            # A kernel that is still readable and right is kept; one that is wrong isn't.
+            for v in (good, bad):
+                os.makedirs(f"{system}/usr/lib/modules/{v}/kernel")
+            write(f"{system}/{rescue.LIST}", f"{there[good]}  boot/vmlinuz-{good}\n{'0' * 64}  boot/vmlinuz-{bad}\n")
+            shutil.rmtree(keep, ignore_errors=True)
+            back = rescue.kernels_to_restore(fs.Job(), disk, system, keep)
+            if back != [good] or sorted(os.listdir(keep)) != [f"vmlinuz-{good}"]:
+                note(f"kept kernels: {sorted(os.listdir(keep))}, can be put back: {back}; expected only {good}")
+            elif fb.digest(f"{keep}/vmlinuz-{good}") != there[good]:
+                note("the kept kernel isn't the one that was on the stick")
+        # ... and put back into the system after the part was made anew.
+        os.makedirs(f"{system}/boot")
+        lost = rescue.restore_kernels(fs.Job(), system, keep)
+        if not os.path.isfile(f"{system}/boot/vmlinuz-{good}") or fb.digest(f"{system}/boot/vmlinuz-{good}") != there[good]:
+            note("the kept kernel wasn't put back")
+        if sorted(lost) != sorted([bad, "9.9"]):
+            note(f"lost after putting back: {lost}, expected {sorted([bad, '9.9'])}")
+    finally:
+        fl.run = real
+        rescue.time.sleep = sleep
+        shutil.rmtree(keep, ignore_errors=True)
+        shutil.rmtree(system, ignore_errors=True)
+
+
 def put_away():
     fb.Places.fault = None
     fs.clean_up_leftovers()
@@ -876,7 +966,7 @@ began = time.monotonic()
 try:
     set_up()
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, spare_recovery_key,
-                 bad_blocks, older_lock):
+                 bad_blocks, older_lock, boot_part_doubt):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()
