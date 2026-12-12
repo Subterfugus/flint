@@ -152,17 +152,43 @@ def open_stick(stick, ident, password, old_lock=False):
     raise Problem("wrong-password", WRONG)
 
 
-def look_inside(stick, ways=("ro", "ro,rescue=nologreplay", "ro,rescue=usebackuproot:nologreplay",
-                            "ro,rescue=usebackuproot:nologreplay:ignorebadroots")):
+LOOKS = ("ro", "ro,rescue=nologreplay", "ro,rescue=usebackuproot:nologreplay",
+         "ro,rescue=usebackuproot:nologreplay:ignorebadroots")
+
+
+def look_inside(stick, ways=LOOKS):
     """Mount its system read-only, more and more forgiving."""
     last = None
     for way in ways:
         try:
-            return stick.mount_top(way)
+            top = stick.mount_top(way)
+            stick.looked = way
+            return top
         except fl.LuksError as e:
             log(f"rescue: {e}")
             last = e
     raise Problem("unreadable", "That stick's contents can't be read any more.") from last
+
+
+def home_on(top):
+    """Make sure that the stick's Home (@home) is what Flint makes: a subvolume of
+    its own. A link or an ordinary folder there was put there by someone."""
+    try:
+        st = os.lstat(top + "/@home")
+    except OSError as e:
+        raise Problem("unreadable", "The files on that stick can't be read any more.") from e
+    if not stat.S_ISDIR(st.st_mode) or st.st_ino != 256:
+        raise Problem("changed", "The files on that stick aren't where Flint keeps them. Someone changed that stick "
+                      "outside Flint, so Flint didn't open them.")
+
+
+def look_at_home(stick):
+    """Mount only its Home, read-only: nothing else of the stick can be reached
+    from the folder this returns."""
+    home_on(look_inside(stick))
+    where = stick.mount(stick.mapper, os.path.join(stick.base, "home"), f"subvol=@home,{stick.looked}", "btrfs")
+    stick.unmount(stick.top)
+    return where
 
 
 def system_on(top):
@@ -1182,7 +1208,7 @@ def copy_files(job, disk, password, uid):
             raise Problem("lock", "The lock of this stick has to be repaired first.")
         with Stick(disk, job, "rescue", readonly=True) as stick:
             open_stick(stick, ident, password, old_lock=True)
-            homes = look_inside(stick) + "/@home"
+            homes = look_at_home(stick)
             try:
                 people = sorted(n for n in os.listdir(homes)
                                 if os.path.isdir(os.path.join(homes, n)) and not os.path.islink(os.path.join(homes, n)))
@@ -1253,6 +1279,7 @@ class OpenFiles:
             inside = self.stick.fsid()
             if not inside or inside in fs.own_filesystems():
                 raise Problem("unreadable", "That stick's contents can't be read.")
+            home_on(look_inside(self.stick, LOOKS[:2]))
             os.makedirs(self.where, mode=0o755, exist_ok=True)
             last = None
             for way in ("ro", "ro,rescue=nologreplay"):
@@ -1264,6 +1291,7 @@ class OpenFiles:
                     last = e
             else:
                 raise Problem("unreadable", "That stick's contents can't be read.") from last
+            self.stick.unmount(self.stick.top)
         except BaseException:
             self.close()
             raise

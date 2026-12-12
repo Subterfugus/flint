@@ -1381,7 +1381,10 @@ Decisions F8 (changed), F12, N6 (changed). Tasks: W4.1 (main app), W4.4
    same file on the running stick) (review finding 8). And
    **"Copy my files to this spare"**, a file-level copy of the other stick's
    `/home` that skips unreadable files, for a main stick that can no longer
-   complete a `send` (moved here from §17 "Not in v1").
+   complete a `send` (moved here from §17 "Not in v1"). Only the stick's `@home`
+   is mounted for that (`subvol=@home`, `nosymfollow`), and only if it is a real
+   subvolume: a link planted there would have led the copy, which reads as root,
+   into the running system (security review, finding 2; check 47-hostile-stick).
 5. **New tests:**
    - BK-25: break the main stick's ESP (delete `EFI/BOOT`), start from the
      spare, Repair → the main stick starts again.

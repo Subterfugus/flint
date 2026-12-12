@@ -303,6 +303,70 @@ def links():
         os.unlink(path)
 
 
+def homes():
+    """The person's files on the stick: a Home that is a link into the running
+    system is refused, and only the stick's own Home can be reached."""
+    import pwd
+    me = pwd.getpwnam(os.environ.get("FLINT_USER", "flint"))
+    secrets = ("secret.txt of the running system", "recovery-key of the running system")
+
+    def look(name, fill, home=True, ok=False):
+        path = stick(name, fill, home)
+        before = trapped()
+        folder = ""
+        with Plugged(path) as disk:
+            for what in ("copying", "opening"):
+                try:
+                    if what == "copying":
+                        result = rescue.copy_files(fs.Job(), disk, PASSWORD, me.pw_uid)
+                        folder = result["folder"]
+                        print(f"{name}: {result}", flush=True)
+                        found = sh("grep", "-rhs", "of the", folder)
+                    else:
+                        files = rescue.OpenFiles(fs.Job(), disk, PASSWORD)
+                        try:
+                            print(f"{name}: {os.listdir(files.where)}", flush=True)
+                            found = subprocess.run(["grep", "-rhsR", "of the", files.where], capture_output=True,
+                                                   text=True, check=False).stdout
+                        finally:
+                            files.close()
+                    if not ok:
+                        note(f"{what} files from a stick with {name}: not refused")
+                    elif "of the stick" not in found:
+                        note(f"{what} files from a stick with {name}: its own files aren't there")
+                    if any(s in found for s in secrets) or "/@" in found:
+                        note(f"{what} files from a stick with {name}: FILES OF THE RUNNING SYSTEM were read: {found[:200]}")
+                except (fs.Problem, RuntimeError) as e:
+                    print(f"{name}: {what}: {type(e).__name__}: {getattr(e, 'code', '')}: {e}", flush=True)
+                    if ok or getattr(e, "code", "") != "changed":
+                        note(f"{what} files from a stick with {name}: {e}")
+        same(before, f"the files of a stick with {name}")
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+            for path_ in glob.glob(glob.escape(os.path.dirname(folder)) + "/." + glob.escape(os.path.basename(folder))
+                                   + ".flint-*") + [folder + " - files that could not be read.txt"]:
+                with contextlib.suppress(OSError):
+                    os.unlink(path_)
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.dirname(folder))
+        os.unlink(path)
+
+    def home_link(system, boot, all_, ident):
+        os.symlink(f"{TRAP}/homes", f"{all_}/@home")
+
+    def home_folder(system, boot, all_, ident):
+        write(f"{all_}/@home/someone/a.txt", "a of the stick\n")
+
+    def links_in_home(system, boot, all_, ident):
+        write(f"{all_}/@home/someone/a.txt", "a of the stick\n")
+        os.symlink(f"{TRAP}/homes/someone", f"{all_}/@home/other")
+        os.symlink(f"{TRAP}/homes", f"{all_}/@home/someone/folder")
+        os.symlink(f"{TRAP}/recovery-key", f"{all_}/@home/someone/key")
+    look("a link as its Home", home_link, home=False)
+    look("an ordinary folder as its Home", home_folder, home=False)
+    look("links in its Home", links_in_home, ok=True)
+
+
 def asks_first():
     """Repairing and forgetting ask for the person's password."""
     said = sh("pkaction", "--verbose", "--action-id", "org.flint.backup.repair")
@@ -313,7 +377,7 @@ def asks_first():
 os.makedirs(TRAP, exist_ok=True)
 try:
     set_traps()
-    for step in (asks_first, family_stick, stranger, links):
+    for step in (asks_first, family_stick, stranger, links, homes):
         print(f"--- {step.__name__}", flush=True)
         try:
             step()
