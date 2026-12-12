@@ -11,6 +11,8 @@ for moddir in /lib/modules/*; do
 done
 
 # Make sure the factory key really made it into every initramfs.
+# Dev builds unlock with it at every start; other builds need it for the
+# start-up entry of first setup.
 # (List the contents into a variable first: piping into "grep -q" can fail
 # spuriously, because grep stops reading early.)
 for img in /boot/initrd.img-*; do

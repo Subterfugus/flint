@@ -18,8 +18,10 @@ rm -rf /var/lib/apt/lists/*
 rm -f /var/lib/dbus/machine-id
 # The random seed and NetworkManager's secret key (which, among other things,
 # decides the network addresses the stick uses) must differ on every stick.
-# Both are created on first boot when missing.
-rm -f /var/lib/systemd/random-seed /var/lib/NetworkManager/secret_key
+# The same goes for the key systemd protects stored service passwords with
+# (credential.secret). All three are created when missing.
+rm -f /var/lib/systemd/random-seed /var/lib/systemd/credential.secret \
+    /var/lib/NetworkManager/secret_key
 
 # --- Logs and histories from the build ------------------------------------------
 # Old (rotated or compressed) logs are deleted; current ones are emptied but

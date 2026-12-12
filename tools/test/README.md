@@ -69,9 +69,9 @@ Each check is one small file in `checks/`, run in name order:
 |---|---|
 | `10-desktop-session.sh` | the dev user is logged in to Plasma on Wayland |
 | `20-failed-units.sh` | no system or user services failed |
-| `30-root-encryption.sh` | `/`, `/home`, `/.snapshots` are btrfs on LUKS2, with build.sh's mount options |
-| `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...), no hibernation, pstore masked |
-| `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code and carries `/etc/default/keyboard` |
+| `30-root-encryption.sh` | `/`, `/home`, `/.snapshots` are btrfs on LUKS2, with build.sh's mount options; partition 4 is named Flint, `/boot` is 2 GiB, `/boot/efi` mounts on demand, fstab uses partition IDs, downloaded packages have their own subvolume, setup counts as done |
+| `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...) and the unlock ones (`tries=0 rd.shell=0 rd.emergency=reboot`), no hibernation, pstore masked |
+| `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code, and the factory key only while the system has it |
 | `40-secure-boot.sh` | Secure Boot is on **and enforced** in uefi-sb (off in uefi, absent in bios) |
 | `41-windows-disk-read-only.sh` | a USB disk with a hibernated Windows on it opens read-only, read-write is refused, one notice says why; a clean one opens read-write (the last part needs `--disk FILE:usb`, and erases that disk inside the VM) |
 | `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |

@@ -24,6 +24,10 @@
 #       the root is encrypted with the factory key and formatted as btrfs,
 #       and the system is copied in.
 #    4. GRUB is installed for legacy BIOS and for UEFI (with Secure Boot).
+#       Then the image is shrunk: the encrypted partition ends just after the
+#       system (plus ROOT_FREE), because first setup re-encrypts all of it on
+#       the stick, and every megabyte costs time there. Setup grows it to the
+#       whole stick afterwards.
 #    5. The image is compressed with zstd.
 #
 #  Dev builds (FLINT_DEV=1, the default until milestone 4's setup wizard):
@@ -33,8 +37,10 @@
 #    Its file name says "DEV", and /etc/flint/build-info inside it says
 #    FLINT_DEV=1. With FLINT_DEV=0 the dev-only pieces (listed below, at
 #    DEV_ONLY_HOOKS and DEV_ONLY_FILES) are left out, and the build fails if
-#    anything dev-like is still in the system. Until milestone 4, such an
-#    image has no user account at all, so nobody can log in yet.
+#    anything dev-like is still in the system. Such an image has no user
+#    account: it starts in first setup (docs/design/first-boot-handover.md),
+#    where the user makes theirs. A dev image counts as already set up, and
+#    unlocks by itself with the public factory key.
 #
 #  Safety rules this script keeps:
 #    - It only writes under out/, plus a lock file in /run/lock and temporary
@@ -60,7 +66,11 @@
 #                     config/apt/*.sources and vendor-apps.sh are NOT picked
 #                     up then.
 #    KEEP_ROOTFS=1    don't delete out/work/rootfs at the end
-#    IMAGE_SIZE=11G   size of the image file (default 11G)
+#    IMAGE_SIZE=11G   size of the image file while it's being built (default
+#                     11G, dev builds 12G). It is shrunk before it's done.
+#    ROOT_FREE=256M   free space left in the encrypted partition when it's
+#                     shrunk (default 256M). Dev builds get 3G, because no
+#                     setup ever grows them.
 # =============================================================================
 set -euo pipefail
 umask 022     # everything this script creates: readable by all, writable by root
@@ -219,7 +229,15 @@ fi
 FLINT_DEV=${FLINT_DEV:-1}
 case "$FLINT_DEV" in 0|1) ;; *) die "FLINT_DEV must be 1 (dev build) or 0" ;; esac
 export FLINT_DEV       # hooks can read it too
-IMAGE_SIZE=${IMAGE_SIZE:-11G}
+if [ "$FLINT_DEV" = 1 ]; then
+    IMAGE_SIZE=${IMAGE_SIZE:-12G}
+    ROOT_FREE=${ROOT_FREE:-3G}
+else
+    IMAGE_SIZE=${IMAGE_SIZE:-11G}
+    ROOT_FREE=${ROOT_FREE:-256M}
+fi
+ROOT_FREE_BYTES=$(numfmt --from=iec "$ROOT_FREE" 2>/dev/null) \
+    || die "ROOT_FREE must be a size such as 256M or 3G, not '$ROOT_FREE'"
 KEEP_IMAGES=${KEEP_IMAGES:-3}
 case "$KEEP_IMAGES" in ''|*[!0-9]*) die "KEEP_IMAGES must be a number" ;; esac
 REUSE_ROOTFS=${REUSE_ROOTFS:-0}
@@ -229,7 +247,8 @@ fi
 
 for tool in mmdebstrap sgdisk losetup cryptsetup mkfs.btrfs mkfs.ext4 \
             mkfs.vfat btrfs rsync zstd uuidgen findmnt udevadm flock hostname \
-            sha256sum dpkg-deb dpkg-query git gcc strip; do
+            sha256sum dpkg-deb dpkg-query git gcc strip numfmt truncate \
+            fstrim cmp; do
     command -v "$tool" >/dev/null || die "missing tool: $tool (see README)"
 done
 [ -f /usr/share/keyrings/debian-archive-keyring.gpg ] \
@@ -302,6 +321,19 @@ release_image() {
         losetup -d "$LOOP" || return 1
         LOOP=""
     fi
+}
+# Attach the image as a loop device, with one device per partition.
+# Extra options (such as --read-only) go to losetup.
+attach_image() {
+    local n
+    LOOP=$(losetup --find --show --partscan "$@" "$IMG_PART")
+    # Paranoia: make sure the loop device really is our image file.
+    [ "$(losetup -n -O BACK-FILE "$LOOP" | xargs)" = "$IMG_PART" ] \
+        || die "$LOOP is not backed by $IMG_PART"
+    udevadm settle
+    for n in 1 2 3 4; do
+        [ -b "${LOOP}p$n" ] || die "partition ${LOOP}p$n did not appear"
+    done
 }
 # Give the results to the user who ran sudo, so tools/run-vm.sh works
 # without root. (The apt cache and out/work stay root's.)
@@ -479,6 +511,64 @@ $(sed "s|^$ROOTFS|      |" <<<"$found")" ;;
     fi
 }
 
+# First setup needs these programs on the stick: sgdisk and partx (growing to
+# the whole stick), keyctl (the password typed at the start-up prompt). The
+# milestone-2 image had neither sgdisk nor keyctl (W0.3).
+check_setup_tools() {
+    local tool dir found missing=""
+    for tool in sgdisk partx keyctl cryptsetup btrfs tune2fs; do
+        found=0
+        for dir in usr/sbin usr/bin; do [ ! -x "$ROOTFS/$dir/$tool" ] || found=1; done
+        [ "$found" = 1 ] || missing="$missing $tool"
+    done
+    [ -z "$missing" ] || die "programs that first setup needs are not in the system:$missing
+       (see config/packages/20-boot.list)"
+}
+
+# Only for non-dev builds: the system must be exactly what first setup expects
+# (docs/design/first-boot-handover.md §8.1), and hold nothing that has to be
+# different on every stick.
+check_release_state() {
+    local problems="" found f state=$ROOTFS/var/lib/flint/handover
+    found=$(find "$ROOTFS/home" -mindepth 1 -maxdepth 1 -printf '%f ')
+    [ -z "$found" ] || problems="$problems
+  - folders in /home: $found"
+    # The account the setup screens run as: no password, no admin rights.
+    # (check_finished_system already refuses any member of sudo.)
+    found=$(awk -F: '$1 == "flint-setup" {print $2}' "$ROOTFS/etc/shadow")
+    case "$found" in
+        '!'*|'*'*) ;;
+        '') problems="$problems
+  - the flint-setup account is missing, or has an empty password" ;;
+        *)  problems="$problems
+  - the flint-setup account has a password" ;;
+    esac
+    grep -qx 'phase=factory' "$state/state" 2>/dev/null || problems="$problems
+  - /var/lib/flint/handover/state does not say phase=factory"
+    [ -e "$state/active" ] || problems="$problems
+  - /var/lib/flint/handover/active is missing (setup would never start)"
+    for f in var/lib/systemd/random-seed var/lib/systemd/credential.secret \
+             var/lib/NetworkManager/secret_key; do
+        [ ! -e "$ROOTFS/$f" ] || problems="$problems
+  - /$f exists (it must be different on every stick)"
+    done
+    if [ ! -e "$ROOTFS/etc/machine-id" ] || [ -s "$ROOTFS/etc/machine-id" ]; then
+        problems="$problems
+  - /etc/machine-id must exist and be empty"
+    fi
+    # systemd tries key files in these folders by itself, which would make the
+    # "does your password work?" start pass without the password.
+    for f in etc/cryptsetup-keys.d usr/lib/cryptsetup-keys.d; do
+        [ ! -e "$ROOTFS/$f" ] || problems="$problems
+  - /$f exists (it could unlock the stick without the password)"
+    done
+    if grep -q 'rd\.luks\.key=' "$ROOTFS/etc/default/grub.d/20-flint-root.cfg"; then
+        problems="$problems
+  - the normal start would unlock with the public factory key"
+    fi
+    [ -z "$problems" ] || die "this is not a dev build (FLINT_DEV=0), but the system isn't ready for first setup:$problems"
+}
+
 # Every Flint package built in step 2 must really be installed (apt could
 # have skipped one without failing the build, and flint-hostguard in
 # particular is what keeps the host PC's disks safe).
@@ -600,7 +690,12 @@ LUKS_UUID=$(uuidgen)
 ROOT_UUID=$(uuidgen)       # btrfs inside LUKS
 BOOT_UUID=$(uuidgen)       # ext4 /boot
 ESP_ID=$(uuidgen | tr -d - | head -c 8 | tr a-f A-F)   # FAT volume ID
-ESP_UUID="${ESP_ID:0:4}-${ESP_ID:4:4}"                 # how fstab writes it
+# The partitions' own IDs (in the partition table). fstab finds /boot and the
+# EFI partition by these, because first setup changes /boot's filesystem ID.
+BIOS_PARTUUID=$(uuidgen)
+ESP_PARTUUID=$(uuidgen)
+BOOT_PARTUUID=$(uuidgen)
+ROOT_PARTUUID=$(uuidgen)
 
 # =============================================================================
 log "1/5  Building the Debian $SUITE system with mmdebstrap"
@@ -688,26 +783,38 @@ in_chroot "$ROOTFS" debconf-set-selections < "$CONFIG/debconf.preseed"
 # Where the root, /home and /boot filesystems are.
 # btrfs options: noatime + zstd compression spare the stick; commit=10 means at
 # most ~10 s of writes are lost if the stick is pulled out.
+# nofail: a damaged /boot or EFI partition doesn't stop Flint from starting
+# (so everything that writes to /boot checks first that it's mounted).
+# /boot/efi is mounted only while something uses it, so a pulled stick rarely
+# leaves it in a half-written state.
 cat > "$ROOTFS/etc/fstab" <<EOF
 # /etc/fstab, written by Flint's build.sh.
 # <file system>      <mount point>  <type> <options>                        <dump> <pass>
 UUID=$ROOT_UUID  /            btrfs  subvol=@,$BTRFS_OPTS           0 0
 UUID=$ROOT_UUID  /home        btrfs  subvol=@home,$BTRFS_OPTS       0 0
 UUID=$ROOT_UUID  /.snapshots  btrfs  subvol=@snapshots,$BTRFS_OPTS  0 0
-UUID=$BOOT_UUID  /boot        ext4   noatime                          0 2
-UUID=$ESP_UUID   /boot/efi    vfat   umask=0077,noatime               0 1
+PARTUUID=$BOOT_PARTUUID  /boot      ext4  noatime,nofail  0 2
+PARTUUID=$ESP_PARTUUID  /boot/efi  vfat  umask=0077,noatime,flush,noauto,nofail,x-systemd.automount,x-systemd.idle-timeout=60  0 2
 EOF
 mkdir -p "$ROOTFS/.snapshots" "$ROOTFS/boot/efi"
 
 # Kernel command line (SPEC.md "Booting on any PC"):
 #   rd.luks.uuid      unlock this LUKS partition in the initramfs
-#   rd.luks.key       ...using the factory key embedded in the initramfs
-#   rd.luks.options   allow TRIM through the encryption (kinder to flash)
+#   rd.luks.options   discard: allow TRIM through the encryption (kinder to
+#                     flash); tries=0: ask for the password until it's right
+#   rd.shell=0 rd.emergency=reboot
+#                     if starting fails, restart instead of showing a command
+#                     line nobody can use
 #   systemd.gpt_auto=0, rd.lvm=0, rd.md=0, rd.dm=0
 #                     never auto-mount or assemble anything on the host's disks
+# Dev builds add rd.luks.key: unlock with the factory key embedded in the
+# initramfs. In other builds only the start-up entry for first setup has that
+# (/etc/grub.d/05_flint), so the normal start always asks for the password.
+KEY_OPTION=""
+if [ "$FLINT_DEV" = 1 ]; then KEY_OPTION=" rd.luks.key=$LUKS_UUID=/etc/flint/factory.key"; fi
 cat > "$ROOTFS/etc/default/grub.d/20-flint-root.cfg" <<EOF
 # Written by Flint's build.sh: this stick's encrypted root partition.
-GRUB_CMDLINE_LINUX="rd.luks.uuid=$LUKS_UUID rd.luks.key=$LUKS_UUID=/etc/flint/factory.key rd.luks.options=$LUKS_UUID=discard systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0"
+GRUB_CMDLINE_LINUX="rd.luks.uuid=$LUKS_UUID$KEY_OPTION rd.luks.options=$LUKS_UUID=discard,tries=0 rd.shell=0 rd.emergency=reboot systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 EOF
 
@@ -742,6 +849,38 @@ remove_work_dir "$ROOTFS/tmp/flint-debs"
 # Lock the root account: admin tasks go through sudo.
 in_chroot "$ROOTFS" passwd -l root >/dev/null
 
+# Where first setup stands (docs/design/first-boot-handover.md §4.0). Written
+# here and not by a package, so that updating a package can never start setup
+# again on a finished stick.
+#   state    which step is done; "factory" = none yet, "done" = finished
+#   active   exists until setup is finished; while it does, Flint starts the
+#            setup screens instead of the desktop
+install -d -m 0755 "$ROOTFS/var/lib/flint"
+install -d -m 0700 "$ROOTFS/var/lib/flint/handover"
+rm -f "$ROOTFS/var/lib/flint/handover/active"
+SETUP_DROPINS=(etc/systemd/journald.conf.d/60-flint-setup.conf
+               etc/systemd/coredump.conf.d/60-flint-setup.conf)
+if [ "$FLINT_DEV" = 1 ]; then
+    printf 'phase=done\n' > "$ROOTFS/var/lib/flint/handover/state"
+    for f in "${SETUP_DROPINS[@]}"; do rm -f "$ROOTFS/$f"; done
+else
+    printf 'phase=factory\nfactory_slot=0\ninterruptions=0\n' \
+        > "$ROOTFS/var/lib/flint/handover/state"
+    : > "$ROOTFS/var/lib/flint/handover/active"
+    # The account the setup screens run as: no password, no admin rights.
+    in_chroot "$ROOTFS" useradd --system --no-create-home \
+        --shell /usr/sbin/nologin flint-setup
+    # Until setup has re-encrypted the stick, anyone could read what is written
+    # to it, so the log and crash dumps stay in memory. Setup deletes these two
+    # files. (60-: they must come after flint-privacy's 50-flint.conf to win.)
+    for f in "${SETUP_DROPINS[@]}"; do mkdir -p "$(dirname "$ROOTFS/$f")"; done
+    printf '# Flint first setup: keep the log in memory. Deleted when setup is done.\n[Journal]\nStorage=volatile\n' \
+        > "$ROOTFS/${SETUP_DROPINS[0]}"
+    printf '# Flint first setup: keep no crash dumps. Deleted when setup is done.\n[Coredump]\nStorage=none\n' \
+        > "$ROOTFS/${SETUP_DROPINS[1]}"
+fi
+find "$ROOTFS/var/lib/flint/handover" -type f -exec chmod 0600 {} +
+
 # Run hooks/*.sh in order, inside the new system. (Copied fresh each time,
 # so a renamed or deleted hook never runs from an earlier, failed build.)
 remove_work_dir "$ROOTFS/tmp/flint-hooks"
@@ -763,7 +902,9 @@ log "     checking the finished system"
 check_pinned_apps
 check_flint_packages
 check_vendor_keys
+check_setup_tools
 check_finished_system
+if [ "$FLINT_DEV" != 1 ]; then check_release_state; fi
 echo "OK"
 
 # =============================================================================
@@ -774,26 +915,21 @@ truncate -s "$IMAGE_SIZE" "$IMG_PART"     # sparse: takes no space until written
 # GPT layout (SPEC.md "Disk layout"). sgdisk works on the image *file*.
 #   1  BIOS boot   1 MiB    GRUB core for legacy BIOS
 #   2  EFI system  512 MiB  FAT32: shim + GRUB at EFI/BOOT/BOOTX64.EFI
-#   3  /boot       1 GiB    ext4: kernels and initramfs (not encrypted)
-#   4  root        rest     LUKS2 -> btrfs
+#   3  /boot       2 GiB    ext4: kernels and initramfs (not encrypted). Room
+#                           for 3 kernels plus one arriving in an update.
+#   4  root        rest     LUKS2 -> btrfs (shrunk at the end of step 4)
+# Partition 4 is named "Flint" because the password prompt at start-up shows
+# that name ("Please enter passphrase for disk Flint").
 # --align-end keeps every partition a whole number of 4 KiB blocks (LUKS below
 # uses 4 KiB sectors, which is faster on flash).
 sgdisk --clear --align-end \
-    --new=1:1MiB:+1MiB    --typecode=1:EF02 --change-name=1:"BIOS boot" \
-    --new=2:0:+512MiB     --typecode=2:EF00 --change-name=2:"EFI system" \
-    --new=3:0:+1GiB       --typecode=3:8300 --change-name=3:"Flint boot" \
-    --new=4:0:0           --typecode=4:8309 --change-name=4:"Flint root" \
+    --new=1:1MiB:+1MiB --typecode=1:EF02 --change-name=1:"BIOS boot"  --partition-guid=1:"$BIOS_PARTUUID" \
+    --new=2:0:+512MiB  --typecode=2:EF00 --change-name=2:"EFI system" --partition-guid=2:"$ESP_PARTUUID" \
+    --new=3:0:+2GiB    --typecode=3:8300 --change-name=3:"Flint boot" --partition-guid=3:"$BOOT_PARTUUID" \
+    --new=4:0:0        --typecode=4:8309 --change-name=4:"Flint"      --partition-guid=4:"$ROOT_PARTUUID" \
     "$IMG_PART"
 
-# Attach the image as a loop device, with one device per partition.
-LOOP=$(losetup --find --show --partscan "$IMG_PART")
-# Paranoia: make sure the loop device really is our image file.
-[ "$(losetup -n -O BACK-FILE "$LOOP" | xargs)" = "$IMG_PART" ] \
-    || die "$LOOP is not backed by $IMG_PART"
-udevadm settle
-for n in 1 2 3 4; do
-    [ -b "${LOOP}p$n" ] || die "partition ${LOOP}p$n did not appear"
-done
+attach_image
 echo "Image attached as $LOOP"
 
 log "     formatting EFI and /boot"
@@ -803,7 +939,8 @@ mkfs.ext4 -q -F -L flint-boot -U "$BOOT_UUID" "${LOOP}p3"
 log "     encrypting the root partition with the factory key"
 # The factory key is public, so a slow key-stretching function would only slow
 # down boot without adding security: use the cheapest PBKDF. The user's own
-# password slot (milestone 4) gets cryptsetup's strong default (argon2id).
+# password slot uses the strong settings in /usr/lib/flint/luks-params
+# (docs/design/password-and-unlock.md §6).
 cryptsetup luksFormat --batch-mode --type luks2 \
     --uuid "$LUKS_UUID" --label flint-root \
     --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
@@ -828,6 +965,11 @@ mount_tracked "/dev/mapper/$MAPPER" "$MNT/.snapshots" -o "subvol=@snapshots,$BTR
 mount_tracked "${LOOP}p3" "$MNT/boot"
 mkdir -p "$MNT/boot/efi"
 mount_tracked "${LOOP}p2" "$MNT/boot/efi"
+# Downloaded packages get their own subvolume, so that the snapshot made before
+# an update ("Undo the last update") doesn't keep hundreds of megabytes of
+# them on the stick. It needs no mount: it's simply inside @.
+mkdir -p "$MNT/var/cache/apt"
+btrfs subvolume create "$MNT/var/cache/apt/archives"
 
 log "     copying the system into the image"
 # -aHAX keeps permissions, hard links, ACLs and extended attributes.
@@ -870,11 +1012,87 @@ if [ -e "$MNT/boot/efi/EFI/BOOT/fbx64.efi" ]; then
 fi
 echo "EFI partition contents:"; (cd "$MNT/boot/efi" && find . -type f | sort)
 
+log "     shrinking the encrypted partition (system + $ROOT_FREE)"
+# First the filesystem, while it's mounted. btrfs hands out space in big
+# pieces ("allocated"); the new size is that plus ROOT_FREE, rounded up to a
+# whole 256 MiB. btrfs moves whatever lies beyond the new end.
+btrfs filesystem sync "$MNT"
+btrfs_bytes() { btrfs filesystem usage -b "$MNT" | sed -n "s/^ *$1:[[:space:]]*\([0-9]*\)\$/\1/p"; }
+STEP=$((256 * 1024 * 1024))
+ALLOCATED=$(btrfs_bytes 'Device allocated')
+BUILT_BYTES=$(btrfs_bytes 'Device size')
+[ "${ALLOCATED:-0}" -gt 0 ] && [ "${BUILT_BYTES:-0}" -gt 0 ] \
+    || die "could not read how much space the system takes"
+ROOT_BYTES=$(( (ALLOCATED + ROOT_FREE_BYTES + STEP - 1) / STEP * STEP ))
+SHRUNK=0
+for _ in 1 2 3 4 5; do
+    [ "$ROOT_BYTES" -lt "$BUILT_BYTES" ] || break
+    if btrfs filesystem resize "$ROOT_BYTES" "$MNT"; then SHRUNK=1; break; fi
+    # Moving the last pieces can need a little more room than is left.
+    ROOT_BYTES=$((ROOT_BYTES + STEP))
+    warn "btrfs couldn't shrink that far; trying $((ROOT_BYTES / 1048576)) MiB"
+done
+if [ "$SHRUNK" != 1 ]; then
+    # Only a dev build may stay at its full size: first setup on a real stick
+    # would otherwise have to re-encrypt all the empty space too.
+    [ "$FLINT_DEV" = 1 ] || die "the system could not be shrunk below $IMAGE_SIZE (allocated: $((ALLOCATED / 1048576)) MiB).
+       Use a larger IMAGE_SIZE."
+    warn "this dev image stays at its full size ($IMAGE_SIZE)"
+fi
+# Give freed blocks back, so the image file stays sparse and compresses well.
+fstrim "$MNT" || warn "could not trim the encrypted partition (the image is only a bit larger)"
+fstrim "$MNT/boot" || warn "could not trim /boot (the image is only a bit larger)"
+# Where the encrypted data starts inside partition 4 (after the LUKS header).
+LUKS_OFFSET=$(cryptsetup luksDump "${LOOP}p4" | awk '$1 == "offset:" {print $2}')
+case "$LUKS_OFFSET" in ''|*[!0-9]*) die "could not read the LUKS data offset" ;; esac
+# A fresh stick has exactly one way in: the public factory key.
+SLOTS=$(cryptsetup luksDump "${LOOP}p4" | grep -cE '^ +[0-9]+: luks2$' || true)
+[ "$SLOTS" = 1 ] || die "the encrypted partition has $SLOTS keyslots instead of 1"
+
 log "     unmounting and closing the image"
 sync
 release_image || die "could not release the image (unmount, close or detach failed)"
 [ ! -e "/dev/mapper/$MAPPER" ] || die "/dev/mapper/$MAPPER is still open"
+
+if [ "$SHRUNK" = 1 ]; then
+    # Then the partition, in the image file, and last the file itself. The
+    # partition keeps its start, name and ID. The partition table's second copy
+    # moves to the new end of the file (1 MiB is kept for it).
+    mbr_code() { head -c 440 "$IMG_PART" | sha256sum; }
+    MBR_BEFORE=$(mbr_code)
+    P4_START=$(sgdisk --info=4 "$IMG_PART" | awk '/^First sector:/ {print $3}')
+    case "$P4_START" in ''|*[!0-9]*) die "could not read where partition 4 starts" ;; esac
+    P4_END=$(( P4_START + (ROOT_BYTES + LUKS_OFFSET) / 512 - 1 ))
+    [ $(( (P4_END + 1) % 8 )) = 0 ] || die "partition 4 would not end on a 4 KiB boundary"
+    sgdisk --delete=4 --new=4:"$P4_START":"$P4_END" --typecode=4:8309 \
+        --change-name=4:"Flint" --partition-guid=4:"$ROOT_PARTUUID" "$IMG_PART"
+    truncate -s $(( (P4_END + 1) * 512 + 1024 * 1024 )) "$IMG_PART"
+    sgdisk --move-second-header "$IMG_PART"
+    # sgdisk must not have touched the BIOS start-up code in the first sector.
+    [ "$(mbr_code)" = "$MBR_BEFORE" ] || die "shrinking the image damaged the BIOS start-up code"
+fi
+# (sgdisk --verify reports problems in its text, not in its exit status.)
+GPT_REPORT=$(sgdisk --verify "$IMG_PART")
+grep -q 'No problems found' <<<"$GPT_REPORT" || die "the partition table has problems:
+$GPT_REPORT"
+
+# Open the finished image once more, read-only, to see that it's complete.
+log "     checking the finished image"
+attach_image --read-only
+[ "$(blkid -p -s PART_ENTRY_NAME -o value "${LOOP}p4")" = Flint ] \
+    || die "partition 4 is not named Flint"
+[ "$(blkid -p -s PART_ENTRY_UUID -o value "${LOOP}p3")" = "$BOOT_PARTUUID" ] \
+    || die "partition 3 lost its ID"
+cryptsetup open --readonly --key-file "$FACTORY_KEY" "${LOOP}p4" "$MAPPER"
+MAPPER_OPEN=1
+mount_tracked "/dev/mapper/$MAPPER" "$MNT" -o ro,subvol=@
+cmp "$MNT/etc/flint/build-info" "$ROOTFS/etc/flint/build-info" \
+    || die "the finished image doesn't hold this build's system"
+btrfs filesystem usage "$MNT" | sed -n '/Device size\|Device allocated\|Free (est/s/^ */  /p'
+release_image || die "could not release the image (unmount, close or detach failed)"
 mv "$IMG_PART" "$IMG"     # only now does the image get its real name
+SHIPPED_SIZE=$(stat -c %s "$IMG" | numfmt --to=iec)
+echo "Built at $IMAGE_SIZE, shipped at $SHIPPED_SIZE"
 
 # =============================================================================
 log "5/5  Compressing"
@@ -899,7 +1117,7 @@ prune_old_images
 
 ELAPSED=$(( $(date +%s) - START ))
 log "Done in $((ELAPSED / 60)) min $((ELAPSED % 60)) s"
-echo "Image:       $IMG ($(du -h "$IMG" | cut -f1) used of $IMAGE_SIZE)"
+echo "Image:       $IMG (built at $IMAGE_SIZE, shipped at $SHIPPED_SIZE, $(du -h "$IMG" | cut -f1) on disk)"
 [ ! -e "$IMG.zst" ] || echo "Compressed:  $IMG.zst ($(du -h "$IMG.zst" | cut -f1))"
 if [ "$FLINT_DEV" = 1 ]; then
     echo "This is a DEV build (test user flint/flint, logs in by itself)."

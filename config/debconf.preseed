@@ -1,10 +1,12 @@
 # Answers to Debian's install-time questions (fed to debconf-set-selections).
 
 # --- GRUB: never touch the host PC's firmware boot entries --------------------
-# Every GRUB update also refreshes the removable-media copy (EFI/BOOT/BOOTX64.EFI),
-# which is what a USB stick boots from on any PC...
-grub-efi-amd64 grub2/force_efi_extra_removable boolean true
-# ...and never writes boot entries into the PC's NVRAM.
+# Debian's GRUB update doesn't touch the stick's EFI start-up files (EFI/BOOT):
+# it overwrites them in place, so a stick pulled at that moment would no longer
+# start. Flint's own /usr/lib/flint/install-bootloader (package flint-boot)
+# refreshes them safely after every update instead...
+grub-efi-amd64 grub2/force_efi_extra_removable boolean false
+# ...and nothing writes boot entries into the PC's firmware (NVRAM).
 grub-efi-amd64 grub2/update_nvram boolean false
 
 # --- Language, keyboard, time (the M4 setup wizard will let the user change these)

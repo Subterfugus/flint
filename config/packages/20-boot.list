@@ -8,6 +8,10 @@ cryptsetup
 btrfs-progs
 dosfstools
 e2fsprogs
+# First setup: sgdisk grows the stick's partition to the whole stick, keyctl
+# reads the password typed at the start-up prompt. (build.sh checks for both.)
+gdisk
+keyutils
 # UEFI: Microsoft-signed shim -> Debian-signed GRUB -> Debian-signed kernel,
 # so Secure Boot works with no setup.
 shim-signed
