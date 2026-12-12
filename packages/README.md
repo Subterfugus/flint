@@ -17,12 +17,13 @@ rebuild or rewrite the stick.
 | `flint-privacy` | Invisible network and privacy defaults: per-network identity, firewall, sign-in page detection, Brave encrypted DNS, quiet logs, no crash reports or feedback (tests: `flint-privacy/TESTS.md`) | NetworkManager, firewalld, systemd-resolved, systemd-timesyncd |
 | `flint-unplugd` | Pull-to-shutdown: powers the PC off the moment the Flint stick is pulled out (a small static C program, `Architecture: amd64`; compiled with the build PC's `gcc` for now) | systemd |
 | `flint-updates` | Updates that survive a USB stick: checks and an undo copy before they're installed at start-up, a soft restart after them (no second password), a repair after a power cut, "Undo the last update" (Start menu, start-up menu, dracut module `91flint-undo`), a daily look at app makers that stopped updating and at the end of Debian's support, the update lines in Settings' About page | `flint-boot`, PackageKit, dracut, Plymouth, btrfs-progs |
+| `flint-backup` | A second stick as a complete, startable spare: the **Back up Flint** app, its service `org.flint.Backup1` (`flint-backupd`: first copy, updates that send only what changed, the spare's own IDs and keys, a check of everything written), and rescue from the spare: check and repair another Flint stick, put back a damaged lock, save its files. A power cut at any moment leaves the old or the new copy. `flint_sticks.py` decides which disks may be written to | `flint-boot`, `flint-unlock`, btrfs-progs, cryptsetup, gdisk, rsync, udisks2, PySide6 |
 
 They are split because they change at different rates. `flint-desktop` is tiny
 and will change often (a different pinned app, a new shortcut). `flint-theme`
 carries the wallpapers (a few MB), and when its boot splash changes it has to
-rebuild the initramfs. Later milestones add `flint-welcome` (setup wizard),
-`flint-backup` and `flint-unplugd` in the same way.
+rebuild the initramfs. Later milestones add `flint-welcome` (setup wizard)
+and `flint-unplugd` in the same way.
 
 ## Layout of a package
 
