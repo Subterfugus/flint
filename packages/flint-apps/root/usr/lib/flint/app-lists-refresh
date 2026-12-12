@@ -1,0 +1,45 @@
+#!/bin/sh
+# app-lists-refresh (flint-app-lists.service, a user service of flint-apps):
+# fresh lists of apps for the App Store, in the background, once, soon after a
+# person's first sign-in.
+#
+# The image comes with the lists of the day it was built (build.sh, "the App
+# Store's lists of apps"), so the App Store has something to show from its
+# first minute, also without a network. This brings them up to date:
+#   - Debian's: PackageKit fetches apt's lists anew, as the App Store's own
+#     refresh does; apt's AppStream hook then renews the App Store's copy;
+#   - Flathub's: flatpak fetches the remote's app list.
+# It waits for the internet first (up to 30 minutes). If there is none, or a
+# fetch fails, nothing is marked, and the next sign-in tries again. Nothing
+# waits for this: not the sign-in, not the desktop, not the App Store.
+set -u
+STAMP=${XDG_STATE_HOME:-$HOME/.local/state}/flint/app-lists-fetched
+WAIT=${FLINT_APP_LISTS_WAIT:-1800}        # seconds (shorter only in tests)
+
+say() { echo "app-lists-refresh: $*"; }
+
+waited=0
+until [ "$(nmcli -t networking connectivity 2>/dev/null)" = full ]; do
+    if [ "$waited" -ge "$WAIT" ]; then
+        say "no internet after $WAIT s: the next sign-in tries again"
+        exit 0
+    fi
+    sleep 10
+    waited=$((waited + 10))
+done
+
+ok=yes
+if pkcon --noninteractive refresh >/dev/null 2>&1; then
+    say "Debian's list of apps: fetched"
+else
+    say "Debian's list of apps: PackageKit couldn't fetch it"; ok=no
+fi
+if flatpak update --system --appstream --noninteractive flathub >/dev/null 2>&1; then
+    say "Flathub's list of apps: fetched"
+else
+    say "Flathub's list of apps: flatpak couldn't fetch it"; ok=no
+fi
+if [ "$ok" = yes ]; then
+    mkdir -p "${STAMP%/*}" && date -u +%Y-%m-%dT%H:%M:%SZ > "$STAMP"
+fi
+exit 0

@@ -9,7 +9,8 @@
 # removing VLC must not be forced to remove Flint's settings too.
 #   python3, python3-dbus  kwallet-unlock, proton-apps-update, vendor-keys-refresh
 #   gnupg                  vendor-keys-refresh checks renewed signing keys
-#   flatpak                postinst adds the Flathub source
+#   flatpak                postinst adds the Flathub source; app-lists-refresh
+#   packagekit-tools, network-manager  app-lists-refresh (pkcon, nmcli)
 #   init-system-helpers    deb-systemd-helper/-invoke (postinst, postrm)
 Package: flint-apps
 Version: 1.0
@@ -17,7 +18,7 @@ Architecture: all
 Section: misc
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: python3, python3-dbus, gnupg, flatpak, init-system-helpers
+Depends: python3, python3-dbus, gnupg, flatpak, packagekit-tools, network-manager, init-system-helpers
 Description: Flint's app setup: defaults, first-start answers, app updates
  How Flint's apps are set up, so they open the right files and start
  without questions:
@@ -29,7 +30,8 @@ Description: Flint's app setup: defaults, first-start answers, app updates
     memory instead of on the stick, no "free on Linux" or welcome screens
   * first-start questions answered for LibreOffice, VLC and KDE Wallet; the
     wallet opens by itself at login
-  * Flathub as an app source in the App Store
+  * Flathub as an app source in the App Store, and fresh lists of apps
+    for it after the first sign-in
   * Proton Mail and Proton Pass updates through the Update button, renewed
     signing keys for the app makers' sources, and safe file permissions for
     their apps after every update

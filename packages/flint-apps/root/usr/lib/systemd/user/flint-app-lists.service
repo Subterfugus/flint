@@ -1,0 +1,18 @@
+# Flint (flint-apps): fresh lists of apps for the App Store, once, in the
+# background, after a person's first sign-in (/usr/lib/flint/app-lists-refresh
+# says how). Until it has worked once, every sign-in tries again.
+[Unit]
+Description=Flint: fetch fresh lists of apps for the App Store
+# Only for people: not for first setup's screens or the sign-in screen.
+ConditionUser=!@system
+ConditionPathExists=!%S/flint/app-lists-fetched
+
+[Service]
+# exec, not oneshot: nothing should wait for this.
+Type=exec
+ExecStart=/usr/lib/flint/app-lists-refresh
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target

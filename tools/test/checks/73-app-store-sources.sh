@@ -7,6 +7,10 @@
 #     holds Flathub's signing key (fingerprint in flathub.flatpakrepo);
 #   - a copy of the app list dated in the future (the clock was ahead) is
 #     removed when the clock is corrected: it left the App Store empty.
+#   - the stick has the App Store's lists of apps without a network:
+#     Debian's AppStream data (apt's lists, which the image keeps) and
+#     Flathub's app list, both from the build; and flint-app-lists.service,
+#     which fetches fresh ones after the first sign-in, is on for every user.
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
@@ -56,5 +60,21 @@ for _ in $(seq 20); do [ -e "$home/.cache/appstream/flint-test-ahead.xb" ] || br
 [ -e "$home/.cache/appstream/flint-test-now.xb" ] || problems+=("a good copy of the app list was removed too")
 rm -f "$home"/.cache/appstream/flint-test-*.xb
 
+# --- 4. The lists of apps, in the image -------------------------------------------
+dep11=$(compgen -G '/var/lib/apt/lists/*debian*_dep11_Components-amd64.yml*' | wc -l)
+echo "Debian AppStream files in apt's lists: $dep11"
+[ "$dep11" -gt 0 ] || problems+=("no Debian AppStream data (DEP-11) in /var/lib/apt/lists")
+# Apps the App Store can show from Debian's data, read as the person does.
+n=$(as_user appstreamcli search kmines 2>/dev/null | grep -c "^Identifier:.*kmines" || true)
+echo "appstreamcli finds KMines: $n"
+[ "$n" -gt 0 ] || problems+=("AppStream doesn't know KMines: Debian's app list isn't readable")
+fh=/var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz
+ls -l "$fh" 2>&1
+[ -s "$fh" ] && [ "$(zcat "$fh" | grep -c '<component')" -gt 1000 ] \
+    || problems+=("no Flathub app list (or under 1000 apps) in $fh")
+st=$(systemctl --global is-enabled flint-app-lists.service 2>/dev/null || true)
+echo "flint-app-lists.service (all users): ${st:-not present}"
+[ "$st" = enabled ] || problems+=("flint-app-lists.service is ${st:-not present}, not enabled for every user")
+
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
-pass "Discover prefers Debian (packagekit-backend); Flathub is a signed system remote with key ${want: -16}; copies of the app list from the future go"
+pass "Discover prefers Debian (packagekit-backend); Flathub is a signed system remote with key ${want: -16}; copies of the app list from the future go; Debian's and Flathub's app lists are on the stick"

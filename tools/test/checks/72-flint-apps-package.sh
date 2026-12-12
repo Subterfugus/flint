@@ -24,6 +24,7 @@ files=(
     /etc/xdg/kwalletrc
     /etc/xdg/mimeapps.list
     /etc/xdg/discoverrc
+    /usr/lib/flint/app-lists-refresh
     /usr/lib/flint/kwallet-unlock
     /usr/lib/flint/proton-apps-update
     /usr/lib/flint/vendor-app-permissions
@@ -34,6 +35,7 @@ files=(
     /usr/lib/systemd/system/flint-vendor-refresh.timer
     /usr/lib/systemd/user/flint-app-catalog.service
     /usr/lib/systemd/user/flint-app-catalog.timer
+    /usr/lib/systemd/user/flint-app-lists.service
     /usr/lib/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf
     /usr/share/dbus-1/system.d/zz-flint-proton-vpn.conf
 )

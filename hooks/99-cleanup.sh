@@ -8,9 +8,11 @@ set -euo pipefail
 # USB stick that might be pulled out). Our own settings live in overlay/.
 rm -f /etc/apt/apt.conf.d/99mmdebstrap /etc/dpkg/dpkg.cfg.d/99mmdebstrap
 
-# Downloaded packages and package lists: apt fetches fresh ones on the stick.
+# Downloaded packages go. apt's package lists stay: the App Store reads Debian's
+# list of apps from them (build.sh, "the App Store's lists of apps"), also on a
+# stick without a network. apt replaces them at its next refresh.
 apt-get clean
-rm -rf /var/lib/apt/lists/*
+rm -rf /var/lib/apt/lists/partial/*
 
 # --- Identities each stick makes for itself on first boot --------------------
 # A fresh machine ID is generated on first boot (an empty file means "make one").

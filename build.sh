@@ -920,6 +920,34 @@ in_chroot "$ROOTFS" sh -c 'apt-get install -y --reinstall --no-remove --no-insta
     -o Dpkg::Options::=--force-confnew /tmp/flint-debs/*.deb'
 remove_work_dir "$ROOTFS/tmp/flint-debs"
 
+# The App Store's lists of apps: Debian's (apt's package lists and the AppStream
+# data apt fetches with them) and Flathub's. Without them, the App Store's first
+# page on a new stick said "Unable to load applications" until it was closed and
+# opened again, because the lists only arrived after it had opened. A stick now
+# has them from its first minute, also without a network; flint-app-lists.service
+# (flint-apps) fetches fresh ones in the background after the first sign-in.
+# hooks/99-cleanup.sh keeps apt's lists. Needs flint-apps' postinst (above), which
+# adds Flathub. The hooks below have no network; this one command gets the build
+# PC's name servers, in its own /run, which vanishes with it.
+log "     fetching the App Store's lists of apps"
+in_chroot "$ROOTFS" /bin/bash -euc '
+    target=$(readlink -f /etc/resolv.conf)
+    case "$target" in
+        /run/*) mkdir -p "${target%/*}"; cat > "$target" ;;
+        *) echo "ERROR: /etc/resolv.conf does not point into /run ($target)" >&2; exit 1 ;;
+    esac
+    apt-get update -q
+    appstreamcli refresh-cache --force >/dev/null
+    flatpak update --system --appstream flathub
+    ls /var/lib/apt/lists/*_dep11_Components-amd64.yml* >/dev/null 2>&1 \
+        || { echo "ERROR: apt fetched no AppStream data (DEP-11) for the App Store" >&2; exit 1; }
+    [ -s /var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz ] \
+        || { echo "ERROR: no Flathub app list in /var/lib/flatpak/appstream" >&2; exit 1; }
+    appstreamcli status 2>&1 | grep -i -E "components|total" | head -n 5 || true
+    du -shc /var/lib/apt/lists /var/lib/flatpak/appstream /var/lib/flatpak/repo \
+        /var/cache/swcatalog /var/lib/swcatalog 2>/dev/null | sed "s/^/    /"
+' < /etc/resolv.conf
+
 # Lock the root account: admin tasks go through sudo.
 in_chroot "$ROOTFS" passwd -l root >/dev/null
 
