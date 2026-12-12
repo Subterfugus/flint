@@ -307,7 +307,9 @@ any package changes. In order:
    `/etc/flint/test-battery` instead (UP-8).
 5. **Unfinished dpkg work.** `flint-update-repair.service` is ordered before
    this unit (§6), so dpkg is consistent here. If `dpkg --audit` still reports
-   something, it postpones with U-3, because repair already failed.
+   something, it postpones with U-3, because repair already failed. It also
+   postpones while a repair still needs the internet (U-2), and while the last
+   Undo isn't finished (U-6).
 6. **Kernel tidy.** It keeps the running kernel (`uname -r`), the last kernel
    that started properly (`/var/lib/flint/kernel-ok`), the newest installed
    kernel, and the newest of Debian's standard kernels (6.12; the default kernel
@@ -408,6 +410,9 @@ each forced write wears the flash. So:
   so. At the next start the repair compares every package of that update with its
   checksums (`dpkg --verify`) and installs the damaged ones again from the
   downloaded packages, or online if they are gone.
+- The list of packages to check (`check-list`) is saved, forced out and read back
+  first; without it, dpkg writes the careful way. Until those checks have been
+  done, also when they need the internet, no further updates are installed.
 - The start-up files are not part of this: the wrappers in §4.3 and
   `install-bootloader` always force their files out before renaming them.
 
@@ -898,14 +903,18 @@ It runs at the next start, before the display manager, with
 1. moves a leftover `@.undo` to `@snapshots/updates/undone-*` and writes
    `.used`, if the swap was interrupted;
 2. recreates the nested `/var/cache/apt/archives` subvolume if it is missing;
-3. removes every `/boot/{vmlinuz,initrd.img,System.map,config}-X` whose kernel
-   package dpkg no longer lists (`dpkg-query -S /boot/vmlinuz-X` fails). Those
-   files came from the undone update;
-4. builds any missing initramfs (via the atomic wrapper) and runs `update-grub`;
+3. clears the old notes and sets the notice U-9 (only at the first try);
+4. makes a menu without the kernels that came with the undone update
+   (`FLINT_STRICT=1 update-grub`, which leaves out every kernel whose modules the
+   system doesn't have), and only once that is checked and on the stick removes
+   their `/boot/{vmlinuz,initrd.img}-X`. Then it builds any missing initramfs and
+   makes the menu again;
 5. runs `install-bootloader --self`. The ESP stays at its newer version
    because the helper never downgrades, and a newer shim and GRUB boot an older
    system fine;
-6. sets the notice U-9 and removes the `undone` marker.
+6. removes the `undone` marker, **only if all of this worked**. Otherwise it runs
+   again at the next start, and updates wait until it has worked (U-6). If Flint
+   was started with the undone update's kernel, it restarts once.
 
 ### 7.7 `boot-once`: the only way to arm a one-time start (W0.2)
 
@@ -948,8 +957,9 @@ It deletes:
 - everything except the newest `update-*` when free space is below 3 GiB;
 - everything when free space is below 1.5 GiB.
 
-**Except** the newest undo copy while the newest kernel hasn't had a good full start
-yet (§16.2). Then it stays, and U-16 asks for a restart.
+**Except** the copy from before the updates that haven't had a good full start yet
+(§16.2). Its name is written down when it's made (`pending-copy`). It stays and
+Undo offers it, whatever its age, and U-16 asks for a restart if room runs out.
 
 It deletes with `btrfs subvolume delete --commit-after`, then runs
 `update-grub`.

@@ -75,7 +75,7 @@ rm -f "${new:?}/system-update" \
       "${new:?}/var/lib/PackageKit/offline-update-action" \
       "${new:?}/var/lib/PackageKit/offline-update-competed" \
       "${new:?}/etc/apt/apt.conf.d/95flint-fast"
-for f in prepared-update after rearm dpkg-running fast repair-online need-start; do
+for f in prepared-update after rearm dpkg-running fast check-list repair-online need-start undone-seen; do
     rm -f "${new:?}/var/lib/flint/updates/${f:?}"
 done
 mkdir -p "$new/var/lib/flint/updates"

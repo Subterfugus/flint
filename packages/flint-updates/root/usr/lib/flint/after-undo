@@ -2,8 +2,9 @@
 # after-undo: the first start after "Undo the last update", before the sign-in
 # screen (flint-after-undo.service; docs/design/updates-and-recovery.md §7.6).
 # The system went back, but /boot and the start-up files are outside of it:
-# this makes them fit again. Every step can run any number of times, and the
-# note that starts it goes last.
+# this makes them fit again. Every step can run any number of times. The note
+# that starts it goes last, and only if everything worked: otherwise all of it
+# is tried again at the next start, and updates wait until then.
 set -u
 umask 022
 . /usr/lib/flint/updates-lib.sh
@@ -35,46 +36,115 @@ fi
 install -d -m 0755 "$archives"
 install -d -m 0700 -o _apt -g root "$archives/partial"
 
-# ---- 3. Kernels: /boot and the list of packages must agree --------------------------------------
-if boot_is_there && [ -n "$(kernels)" ]; then
-    for f in /boot/vmlinuz-*; do
-        release=${f#/boot/vmlinuz-}
-        [ -e "$f" ] && [ "$release" != "$(uname -r)" ] || continue
-        kernels | cut -d' ' -f1 | grep -qxF -- "$release" && continue
-        say "removing kernel $release, which came with the undone update"
-        for part in vmlinuz initrd.img System.map config; do
-            rm -f "/boot/${part:?}-${release:?}"
-        done
+# ---- 3. Old notes, and the message to the user: only at the first try -----------------------------
+# (If something below fails, this all runs again at the next start, and by then
+# such a note can belong to something newer.)
+if [ "$(cat "$UNDONE_SEEN" 2>/dev/null)" != "$name" ]; then
+    rm -f "${TRIGGER:?}" "${PREPARED:?}" "${ACTION:?}" "${RESULTS:?}" "${COPY:?}" "${REARM:?}" \
+          "${MARKER:?}" "${FAST:?}" "${FAST_CONF:?}" "${CHECK_LIST:?}" "${ONLINE:?}" "${NEED_START:?}"
+    [ "$(cat "$PENDING_COPY" 2>/dev/null)" != "$name" ] || rm -f "${PENDING_COPY:?}"
+    notice_clear U-1 U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-15 U-16 U-19
+    day=$(nice_date "$(copy_time "$name")")
+    notice U-9 date "${day:-before the last update}"
+    sync
+    write_file "$UNDONE_SEEN" "$name"
+fi
+
+# ---- 4. Kernels: /boot and the list of packages must agree --------------------------------------
+# The undone update's kernel is still the start-up menu's first choice, and it
+# can't do much: its drivers went with the update. So first a menu without it,
+# checked and safe on the stick, and only then its files go. If the power goes
+# anywhere in between, or a step fails, every entry still has its files.
+kernels_fit() {
+    boot_is_there || { say "/boot is not mounted"; return 1; }
+    have=$(kernels | cut -d' ' -f1)
+    [ -n "$have" ] || { say "the list of packages names no kernel"; return 1; }
+    retired=$(
+        for f in /boot/vmlinuz-* /boot/initrd.img-* /boot/System.map-* /boot/config-*; do
+            [ -f "$f" ] || continue
+            release=${f#/boot/} release=${release#*-}
+            case $release in *.flint-new|*.dpkg-*) continue ;; esac
+            printf '%s\n' "$have" | grep -qxF -- "$release" || echo "$release"
+        done | sort -u)
+    # Nothing starts from these, and the new menu needs a little room.
+    for release in $retired; do rm -f "/boot/System.map-${release:?}" "/boot/config-${release:?}"; done
+    rm -f /boot/initrd.img-*.flint-new /boot/grub/grub.cfg.flint-new*
+
+    ready="" waiting=""
+    for release in $have; do
+        [ -s "/boot/vmlinuz-$release" ] || continue
+        if [ -s "/boot/initrd.img-$release" ]; then ready=$release; else waiting="$waiting $release"; fi
     done
-    for release in $(kernels | cut -d' ' -f1); do
+    if [ -z "$ready" ]; then
+        for release in $waiting; do
+            dracut --force --quiet --kver "$release" "/boot/initrd.img-$release" && ready=$release
+        done
+        [ -n "$ready" ] || { say "/boot has no kernel that fits this system"; return 1; }
+        waiting=""
+        for release in $have; do
+            [ ! -s "/boot/vmlinuz-$release" ] || [ -s "/boot/initrd.img-$release" ] || waiting="$waiting $release"
+        done
+    fi
+
+    # shellcheck disable=SC2086
+    FLINT_WITHOUT="$(echo $retired $waiting)" FLINT_STRICT=1 update-grub >/dev/null \
+        || { say "the start-up menu could not be made"; return 1; }
+    for release in $retired; do
+        ! grep -qF -- "/vmlinuz-$release " /boot/grub/grub.cfg \
+            || { say "the start-up menu still names kernel $release"; return 1; }
+    done
+    test_point after-undo-menu
+    for release in $retired; do
+        say "removing kernel $release, which came with the undone update"
+        rm -f "/boot/vmlinuz-${release:?}"
+        test_point after-undo-removing
+        rm -f "/boot/initrd.img-${release:?}"
+    done
+    sync -f /boot
+
+    for release in $waiting; do
+        dracut --force --quiet --kver "$release" "/boot/initrd.img-$release" && continue
+        # (Not in the menu, and it couldn't start: removed below like one that is gone.)
+        say "no initramfs for $release"
+        rm -f "/boot/vmlinuz-${release:?}"
+    done
+    for release in $have; do
         [ ! -e "/boot/vmlinuz-$release" ] || continue
         # The update had removed this old one from /boot.
         [ "$release" != "$(uname -r)" ] || continue
         say "kernel $release is no longer in /boot"
+        : > "$MARKER"; sync "$MARKER"
         dpkg-query -W -f '${db:Status-Abbrev}|${Package}\n' "linux-*-$release" 2>/dev/null |
             awk -F'|' '$1 !~ /^.n/ {print $2}' |
             DEBIAN_FRONTEND=noninteractive xargs -r dpkg --purge || say "it could not be removed"
+        ! dpkg_clean || rm -f "${MARKER:?}"
     done
-    for release in $(kernels | cut -d' ' -f1); do
-        [ -e "/boot/vmlinuz-$release" ] && [ ! -s "/boot/initrd.img-$release" ] || continue
-        dracut --force --quiet --kver "$release" "/boot/initrd.img-$release" \
-            || say "no initramfs for $release"
-    done
-fi
+}
+ok=yes
+kernels_fit || ok=no
 
-# ---- 4. Old notes, the copies, the menus ------------------------------------------------------------
-rm -f "${TRIGGER:?}" "${PREPARED:?}" "${ACTION:?}" "${RESULTS:?}" "${COPY:?}" "${REARM:?}" \
-      "${MARKER:?}" "${FAST:?}" "${FAST_CONF:?}" "${ONLINE:?}" "${NEED_START:?}"
-notice_clear U-1 U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-15 U-16 U-19
+# ---- 5. The copies and the menus ------------------------------------------------------------------------
 /usr/lib/flint/undo-copies tidy || :
-! boot_is_there || update-grub >/dev/null || say "the start-up menu could not be updated"
+if [ "$ok" = yes ]; then
+    FLINT_STRICT=1 update-grub >/dev/null || { say "the start-up menu could not be updated"; ok=no; }
+fi
 # (Never goes back to older start-up files: PCs may refuse those.)
-/usr/lib/flint/install-bootloader --self --check --quiet || say "the start-up files are not complete"
+/usr/lib/flint/install-bootloader --self --check --quiet || { say "the start-up files are not complete"; ok=no; }
 
-# ---- 5. Tell the user -----------------------------------------------------------------------------------
-day=$(nice_date "$(copy_time "$name")")
-notice U-9 date "${day:-before the last update}"
+# ---- 6. Done? -------------------------------------------------------------------------------------------
 sync
-rm -f "${UNDONE:?}"
+if [ "$ok" = yes ]; then
+    rm -f "${UNDONE:?}" "${UNDONE_SEEN:?}"
+    if [ ! -e "/boot/vmlinuz-$(uname -r)" ]; then
+        # Started with the undone update's kernel, which has no drivers here.
+        splash "Undoing the last update. Flint restarts once more…"
+        sync
+        systemctl --no-block reboot
+        exit 0
+    fi
+else
+    say "not finished; trying again at the next start"
+fi
 splash_mode boot-up
 splash ""
+exit 0

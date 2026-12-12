@@ -118,6 +118,7 @@ Each check is one small file in `checks/`, run in name order:
 | `56-update-at-restart.last.host.py` | a whole update at a restart, with one full start only; then "Undo the last update" from the start-up menu: the old version is back, files in Home and Wi-Fi networks stay (restarts the VM three times) |
 | `57-update-repair.sh` | what a power cut leaves behind is repaired at the next start: a half-installed app, an empty file, an update that never began, a download that is gone |
 | `58-undo-copies.sh` | which undo copies are kept; both Undo menu entries come and go with them; the initramfs can undo; Undo needs the password |
+| `58-after-undo.sh` | after an Undo, the start-up menu changes before the undone kernel is deleted: cut off at any point, with a menu that can't be made or a full `/boot`, every entry still starts and the next start finishes it |
 | `59-update-sources.sh` | made-up app sources: one quiet for 150 days, one with an expired key and one that is gone are each noticed; the update lines in the About page |
 | `60-zram.sh` | swap is zram only |
 | `70-packages-present.sh` | every package in `config/packages/*.list` and `config/apps/vendor.list` is installed |

@@ -18,9 +18,12 @@ REARM=$UPD/rearm                # the updates wait for the next restart
 MARKER=$UPD/dpkg-running        # dpkg is at work (or was, when the power went)
 FAST=$UPD/fast                  # ... without waiting for the stick after every file
 FAST_CONF=/etc/apt/apt.conf.d/95flint-fast
+CHECK_LIST=$UPD/check-list      # the packages whose files must be checked while FAST is there
 ONLINE=$UPD/repair-online       # the repair needs the internet
 NEED_START=$UPD/need-start      # an update changed the start-up files; holds that boot's ID
 UNDONE=$UPD/undone              # written by flint-undo-swap: which copy came back
+UNDONE_SEEN=$UPD/undone-seen    # after-undo began with that one (and it's not finished)
+PENDING_COPY=$UPD/pending-copy  # the undo copy from before everything that still needs a full start
 COPIES=/.snapshots/updates      # the undo copies
 DPKG_INFO=/var/lib/dpkg/info
 
@@ -115,9 +118,9 @@ results_bad() { [ -e "$RESULTS" ] && ! grep -q '^Success=true' "$RESULTS"; }
 
 # Back to dpkg's normal, careful way of writing.
 fast_off() {
-    [ -e "$FAST" ] || [ -e "$FAST_CONF" ] || return 0
+    [ -e "$FAST" ] || [ -e "$FAST_CONF" ] || [ -e "$CHECK_LIST" ] || return 0
     sync
-    rm -f "${FAST_CONF:?}" "${FAST:?}"
+    rm -f "${FAST_CONF:?}" "${FAST:?}" "${CHECK_LIST:?}"
 }
 
 # ---- Kernels --------------------------------------------------------------------------------

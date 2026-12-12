@@ -8,7 +8,13 @@
 # middle of an update), the old menu stays and this still counts as success:
 # the kernel's own installation runs update-grub again at its end.
 #
+# A kernel whose modules (its drivers, in /lib/modules) aren't in the system that
+# is running now gets no entry, although its files are still in /boot: after
+# "Undo the last update" those are the undone update's. So the new menu can be in
+# place before anything is deleted.
+#
 # FLINT_STRICT=1 update-grub     exit status 4 if the old menu was kept
+# FLINT_WITHOUT="X Y" update-grub     leaves these kernels out as well
 set -eu
 
 REAL=/usr/sbin/update-grub.distrib
@@ -20,7 +26,28 @@ NEW=$CFG.flint-new
 
 . /usr/lib/flint/boot-lib.sh
 boot_is_there || { echo "flint-boot: /boot is not mounted; the start-up menu was not updated" >&2; exit 1; }
+
+# Which kernels to leave out? They are hidden from grub-mkconfig and everything it
+# runs, in a private copy of the mount list: it skips what isn't an ordinary file.
+if [ -z "${FLINT_HIDDEN:-}" ] && ! in_chroot; then
+    hide="" good=""
+    for k in /boot/vmlinuz-*; do
+        k=${k#/boot/vmlinuz-}
+        case $k in *.dpkg-*) continue ;; esac
+        [ -f "/boot/vmlinuz-$k" ] || continue
+        case " ${FLINT_WITHOUT:-} " in *" $k "*) hide="$hide $k"; continue ;; esac
+        if [ -d "/lib/modules/$k/kernel" ]; then good=$k; else hide="$hide $k"; fi
+    done
+    if [ -n "$hide" ] && [ -n "$good" ]; then
+        echo "flint-boot: not in the menu:$hide" >&2
+        FLINT_HIDDEN=$hide exec unshare --mount --propagation private -- "$0"
+    fi
+fi
+
 take_boot_lock || { echo "flint-boot: something else is still changing the start-up menu" >&2; exit 1; }
+for k in ${FLINT_HIDDEN:-}; do
+    [ ! -f "/boot/vmlinuz-$k" ] || mount --bind /dev/null "/boot/vmlinuz-$k"
+done
 
 trap 'rm -f "$NEW" "$NEW.new"' EXIT
 trap 'exit 1' HUP INT TERM
