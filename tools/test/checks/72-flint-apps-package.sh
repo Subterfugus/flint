@@ -38,6 +38,24 @@ files=(
     /usr/lib/systemd/user/flint-app-lists.service
     /usr/lib/systemd/system/me.proton.vpn.split_tunneling.service.d/flint.conf
     /usr/share/dbus-1/system.d/zz-flint-proton-vpn.conf
+    # The makers' apps arrive the first time the stick is online (decisions O8).
+    /usr/share/flint/first-apps
+    /usr/lib/flint/first-apps
+    /usr/lib/flint/first-apps-wait
+    /usr/lib/flint/first-apps-notify
+    /usr/lib/flint/flint-web
+    /usr/lib/systemd/system/flint-first-apps.service
+    /usr/lib/systemd/system/flint-first-apps.timer
+    /usr/lib/systemd/system/flint-first-apps-now.service
+    /usr/lib/systemd/user/flint-first-apps-notify.service
+    /usr/lib/NetworkManager/dispatcher.d/90-flint-first-apps
+    /usr/share/polkit-1/rules.d/50-flint-first-apps.rules
+    /usr/share/flint/xdg-waiting/applications/brave-origin.desktop
+    /usr/share/flint/xdg-waiting/applications/signal-desktop.desktop
+    /usr/share/flint/xdg-waiting/applications/element-desktop.desktop
+    /usr/share/flint/xdg-waiting/applications/proton.vpn.app.gtk.desktop
+    /usr/share/flint/xdg-waiting/applications/proton-mail.desktop
+    /usr/share/flint/xdg-waiting/applications/proton-pass.desktop
 )
 for f in "${files[@]}"; do
     owner=$(dpkg-query -S "$f" 2>/dev/null | sed 's/: .*//')
@@ -68,7 +86,9 @@ done
 
 # Helpers are programs (exec bits come from git).
 for f in /usr/lib/flint/kwallet-unlock /usr/lib/flint/proton-apps-update \
-         /usr/lib/flint/vendor-app-permissions /usr/lib/flint/vendor-keys-refresh; do
+         /usr/lib/flint/vendor-app-permissions /usr/lib/flint/vendor-keys-refresh \
+         /usr/lib/flint/first-apps /usr/lib/flint/first-apps-wait /usr/lib/flint/first-apps-notify \
+         /usr/lib/flint/flint-web /usr/lib/NetworkManager/dispatcher.d/90-flint-first-apps; do
     [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || problems+=("$f is not 0755")
 done
 

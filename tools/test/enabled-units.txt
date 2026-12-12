@@ -42,6 +42,10 @@ pcscd.socket
 flint-unplugd.service
 flint-vendor-app-permissions.service
 flint-vendor-refresh.timer
+# flint-apps: installs the makers' apps the first time the stick is online, then
+# never starts again (decisions O8; both have "done" as their condition).
+flint-first-apps.service
+flint-first-apps.timer
 # flint-system: stick health (hourly, cheap), emergency space, unclean-shutdown marker.
 flint-scrub.timer
 flint-space-reserve.service
