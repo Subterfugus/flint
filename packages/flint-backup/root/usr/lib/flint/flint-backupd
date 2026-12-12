@@ -95,6 +95,7 @@ class Service(dbus.service.Object):
         self.known = set()              # callers polkit has allowed
         self.sticks, self.sticks_for, self.sticks_at = [], None, 0
         self.looking = False
+        self.looker = None
         self.inhibitors = []
         # What happens around sleep, strictly one after the other.
         self.sleep_queue = queue.Queue()
@@ -241,6 +242,11 @@ class Service(dbus.service.Object):
             # (In this thread alone: files it makes are for root only, unless the
             # code says otherwise.)
             try:
+                # A look at the sticks opens each of them for itself alone, for a
+                # moment: this work would find its stick "in use", by Flint. (No new
+                # look starts while this thread runs.)
+                if self.looker:
+                    self.looker.join(60)
                 about["result"] = work(job)
             except Cancelled:
                 about["error"] = {"code": "cancelled", "text": ""}
@@ -308,7 +314,8 @@ class Service(dbus.service.Object):
             self.sticks, self.sticks_problem = found, problem
             self.sticks_for, self.sticks_at, self.looking = now, time.monotonic(), False
             return False
-        threading.Thread(target=look, daemon=True).start()
+        self.looker = threading.Thread(target=look, daemon=True)
+        self.looker.start()
 
     sticks_problem = None
 
