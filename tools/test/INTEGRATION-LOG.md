@@ -109,10 +109,22 @@ The clocks written above run about 5 minutes ahead; from here on `date` is used.
 - plymouthd crashes now and then at start (known, Debian's, about 1 in 6 in VMs,
   harmless: info.md); it makes `is-system-running` say "degraded" and can fail check 20.
 
+### 7. Second image, `flint-DEV-20261212-003822.img` (00:46; built from `52eb5ec`)
+Runs: `uefi2` (uefi, all but 28 and 29, which passed in `uefi1`) and `bios2`
+(51, 27, the 39s, 52, 53).
+- `ad4941f` CODE: the setup screens never understood an error from the engine
+  (`Gio.DBusError.strip_remote_error` works on a copy in Python): every wrong
+  name or password showed the general fault. Found by 18.
+- `79af3a7` 27 on bios: the password was typed after 35 s, still at the boot menu.
+  The checks now wait until the password box is in the picture
+  (`unlock_vm.wait_prompt`); stage 2's checks use it as well.
+- Expected failures on this image, fixed in `a833954`: 36-bootloader (/boot/efi
+  stays open), 58 (Undo in the menu), 66 (freespacenotifier).
+- smoke.py has `--skip TEXT`.
+
 ## Not started on purpose (nobody's yet)
 `docs/decisions.md`, "For the integration task to check", items 4, 5, 6, 8.
 
 ## Next
-The dev build running since 00:38 has everything up to `52eb5ec`, NOT `a833954`
-(expect 58 and 66 to fail on it). Run all of `uefi` on it, fix, rebuild, then all
-three modes.
+Read `out/test/uefi2.out` and `out/test/bios2.out`; rebuild from the head; then the
+whole smoke test in all three modes with the test disks.
