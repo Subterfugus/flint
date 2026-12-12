@@ -1,10 +1,12 @@
 # Getting Flint onto a stick: writer, verification, hosting, sticks (milestone 7 design)
 
-> **Status (2026-12-11): the release tools are written, not yet run** (task W4.2:
+> **Status (2026-12-12): the release tools are built and their own test passes**
+> (`tools/release/test-tools.sh`, UC-3: all 43 cases, the Windows checker included;
+> task W4.2:
 > `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`,
 > `Check Flint image.cmd`, `check-flint-image.sh`, the printed card and
 > `docs/how-to-start-flint.md`). No release key exists yet (`config/release-signers`
-> is a placeholder) and `tools/release/test-tools.sh` (UC-3) has not run. It answers
+> is a placeholder), and no release has been made or written to a real stick. It answers
 > SPEC.md "Flint USB Creator", the last "Open questions" item, and the audit items
 > `4-unbuilt-design.md` L1 and M6, `security-sol.md` D7, and `1-encryption-boot.md`
 > M3 and L1. Facts about outside tools were checked on the web on 2026-12-10 (see
