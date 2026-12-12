@@ -9,6 +9,8 @@
 #                 idle     after the first start, before any resume (files were written meanwhile)
 #                 pN       when the data pass reaches N %
 #                 end#K    the K-th header write after the data pass reached 100 %
+#                 wipe     the first write over the saved copy, after the last hotzone (window B);
+#                          then also: ds-finish.py on the host, one more start
 #                 reboot@N not a cut: a normal restart at N %
 # NOPROBE=1, STOP_AT=N (whole runs: stop at N %), BOOTSLOW=1 (profile from power-on).
 # BASE=file: another base than plain.img.
@@ -61,10 +63,12 @@ else
     grun "$N" 'head -c 60M /dev/urandom > /srv/hx-new.bin; sha256sum /srv/hx-new.bin > /srv/hx-new.sha256; sync'
     case $P in
     idle) what="idle"; "$HCTL" "$N" quit >/dev/null 2>&1 ;;
-    *)  resume_start; pct=${P#p}; pct=${pct#reboot@}; case $P in end*) pct=100 ;; esac
+    *)  resume_start; pct=${P#p}; pct=${pct#reboot@}; case $P in end*) pct=100 ;; wipe) pct=90 ;; esac
         while p=$(progress "$N"); awk -v a="${p:-0}" -v b="$pct" 'BEGIN{exit !(a < b)}'; do sleep 0.3; done
         case $P in
         end*) what="after 100 %: $(timeout 100 "$HCTL" "$N" killwhen "$P4-$((P4 + 32768))#${P#*#}")" ;;
+        wipe) "$HCTL" "$N" throttle flash-cheap
+            what="over the saved copy: $(timeout 300 "$HCTL" "$N" killwhen "$((P4E - 16777216))-$P4E")" ;;
         reboot*) what="restart at $p %"; grun "$N" 5 'systemctl reboot' >/dev/null 2>&1
             b0=$(grep -c "BdsDxe: starting" "$EXP/vm/$N-serial.log"); t0=$SECONDS
             while [ "$(grep -c "BdsDxe: starting" "$EXP/vm/$N-serial.log")" -le "$b0" ] && [ $((SECONDS - t0)) -lt 200 ]; do sleep 1; done
@@ -85,6 +89,13 @@ result "$TAG next start: $(state)"
 if grun "$N" 'cryptsetup luksDump $(blkid -t TYPE=crypto_LUKS -o device | head -n1) | grep -q online-reencrypt'; then
     resume_start; wait_done
     result "$TAG resumed: $(grun "$N" 'grep -v "^{" /run/hx/reenc.log | tail -n3 | tr "\n" " "')"
+    if [ "$P" = wipe ]; then
+        vm_kill "$N"; nb=$(nbd_attach "$OV")
+        result "$TAG finisher: $(sudo python3 "$HX/guest/ds-finish.py" finish "${nb}p4"); now $(sudo cryptsetup luksDump --dump-json-metadata "${nb}p4" | python3 "$HX/guest/luks-st.py")"
+        sudo blockdev --flushbufs "${nb}p4"; nbd_detach "$nb"
+        vm_up "$N" "$OV" >/dev/null || { vm_kill "$N"; result "$TAG NO START AFTER THE FINISHER"; exit 1; }
+        gpush "$N" >/dev/null; result "$TAG start after the finisher: $(state)"
+    fi
 fi
 result "$TAG $(grun "$N" 900 'bash /usr/local/lib/hx/verify.sh; [ -f /srv/hx-new.sha256 ] && sha256sum -c /srv/hx-new.sha256' | tr '\n' ' ')"
 vm_kill "$N"; done_disk "$OV" "$EXP/vm/$N.trace"
