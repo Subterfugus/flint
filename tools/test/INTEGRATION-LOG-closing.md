@@ -83,8 +83,22 @@ Question: does 49 pass in bios on an image with `7c66fd7` (its last step, two jo
 row, is where the in-use fault showed)? Stop: run ends. Budget: 20 min (it took about 10
 before).
 
+Result (14:23 to 14:36, 13 min): **49 PASS** in bios ("a spare made with one interruption
+starts with the password, repairs the main stick twice and saves its files; pulling the
+spare never switches the PC off"). So the in-use fix is now shown in a built image too.
+
+### 6. Runs A1 and A2: the App Store's first page by hand, uefi, build 1
+Script `C:\Users\Owner\flint\out\appstore-look.sh MODE online|offline NAME` (kept outside
+the repo): a fresh VM; for offline, QEMU's `set_link net0 off` as soon as QEMU answers,
+before Flint starts; when the desktop is up (plasmashell running, flint signed in), 10 s
+later the App Store (`plasma-discover`) is started as flint with the session's
+environment, as the Start menu would; screenshots 20 s and 45 s after, into
+`C:\Users\Owner\flint\out\screenshots\closing-pass\`; then Discover's output and
+`flint-app-lists.service`'s journal.
+Question: does the first page show applications, A1 with the network, A2 without? Stop:
+both screenshots taken. Budget: 10 min each.
+
 ## Now / Next
-Now: run B49 (stage 2, 49, bios).
-Next: the App Store by hand (network up, then unplugged; script
-`appstore-look.sh`, copied into this log when used); then step 3, the release image from
+Now: run A1 (App Store by hand, network up).
+Next: A2 (network unplugged); then step 3, the release image from
 `14e3451` (the WSL clone is there).
