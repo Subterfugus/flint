@@ -187,10 +187,24 @@ old key refused. Screenshots `f-bios-*`.
 - **14 PASS in `uefi-sb`** (third run, alone, 20 min; the last restart took 10 s).
   So 14 passes in all three modes.
 
+- **49 PASS in `uefi-sb`** (10 min) and **15 PASS in `uefi`** (both on the dev image
+  of 03:14).
+- Release image from head (`8535b70`): the first try failed, and rightly: I had given
+  all of `out/` to the user account, the package cache in it included, and the guard
+  found `/var/cache/apt/archives/lock` in the image owned by a user. **Never
+  `chown -R` `out/`**: `out/cache` and `out/work` stay root's. Second try built
+  `flint-20261212-053248.img` (8.6 GB), which starts in `uefi` into "Choose your
+  language": no failed service, no error in its log. Setup was not gone through
+  again on this very image (`h-release-head.png`).
+
 ## Next
-- Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
-  flint_sticks.py fix).
-- Running since 05:14: 49 in `uefi-sb` (`~/f2dev/e49-uefi-sb.out`) and 15 in `uefi`
-  (`~/f2dev/e15-uefi.out`).
-- Then one release image from head (`ALLOW_EXPIRING_KEYS=1 FLINT_DEV=0`), a short
-  look that it starts into setup, tidy up and report.
+**Stage 2 is done** (05:45). All of its checks pass: 12 uefi; 14 uefi, uefi-sb, bios;
+15 uefi, bios; 19 uefi-sb; 47 uefi; 48 uefi; 49 uefi-sb, bios; 56 uefi.
+
+Never run as a whole: 56 with its new `tidy` part, and 73 (both only by hand).
+48 ran with the fixed `flint_sticks.py` copied into the VM; the release image
+has it built in.
+
+`~/flint-final2` holds only that release image (TESTS ONLY: built with
+`ALLOW_EXPIRING_KEYS=1`, `export-image.sh` refuses it) and the package cache.
+The test disks, overlays and the dev image are deleted; none of my VMs runs.
