@@ -50,9 +50,10 @@ keys = vm.us_keys(PASSWORD.translate(str.maketrans("yz", "zy")) if GERMAN else P
 image = ""
 
 
-def cut(where):
-    """Pull the plug, and start again. Returns the ID of the start that ended."""
-    boot = sv.boot_id()
+def cut(where, boot=None):
+    """Pull the plug, and start again. Returns the ID of the start that ended
+    (`boot`, when the system may be ending by itself and not answer any more)."""
+    boot = boot or sv.boot_id()
     print(f"-- power cut: {where}", flush=True)
     sv.power_cut()
     sv.start(image, keep=True)
@@ -290,7 +291,7 @@ def finish():
     if MODE == "uefi":
         wait_for(lambda p: p["LastProgress"][0] in ("account", "finishing"), 60, "finishing")
         time.sleep(random.uniform(0, 4))
-        sv.type_password("cut-while-finishing", cut("while making the account"), keys)
+        sv.type_password("cut-while-finishing", cut("while making the account", boot), keys)
         boot = sv.boot_id()
         if guest("systemctl is-active flint-setup.target || true") != "active":
             return None             # setup was already over: this is the desktop
