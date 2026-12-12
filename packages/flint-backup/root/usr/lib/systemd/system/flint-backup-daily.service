@@ -1,0 +1,13 @@
+# Flint (flint-backup): notices a backup that was cut short by a power cut, frees
+# the space kept for the next backup when the stick gets full, and refreshes
+# /var/lib/flint/backup-status.json.
+[Unit]
+Description=Flint: look after the backups
+ConditionPathExists=!/var/lib/flint/handover/active
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/flint-backup-boot daily
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=30min

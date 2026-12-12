@@ -1,0 +1,82 @@
+#!/bin/sh
+# flint-backup-boot: what a stick notes about its own starts, for Back up Flint
+# (docs/design/backup.md §7.2, §8.7, and its last section: decisions F8).
+#
+#   start    (each start) adds a line to /var/lib/flint/boots.log. A new copy on a
+#            spare has no such file, so if there is one, the spare was used
+#   stop     (shutting down) adds the time to that line
+#   finish   (first start of a new copy on a spare) makes the spare's own
+#            start-up menu
+#   proven   (flint-boot-ok has finished) notes the first time a spare started
+#            well, in /var/lib/flint/spare-proven. The main stick reads it at the
+#            next backup: "Started OK on ..."
+#   daily    (flint-backup-daily.timer) looks after this stick's side of things
+set -eu
+umask 022
+DIR=${FLINT_VAR:-/var/lib/flint}
+LOG=$DIR/boots.log
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+save() {            # FILE: the new contents come from stdin; in one step
+    cat > "$1.new"
+    chmod 0644 "$1.new"
+    sync "$1.new"
+    mv -f "$1.new" "$1"
+}
+
+# Is Flint running from a spare? The copy names the stick it was made for.
+is_spare() {
+    [ -s "$DIR/backup/origin.json" ] || return 1
+    self=$(sed -n 's/.*"self": *"\([0-9a-f-]*\)".*/\1/p' "$DIR/backup/origin.json" | head -n 1)
+    part=$(/usr/lib/flint/own-disk --part 4 --ignore-boot) || return 1
+    [ -n "$self" ] && [ "$self" = "$(cryptsetup luksUUID "$part")" ]
+}
+
+case "${1:-}" in
+start)
+    mkdir -p "$DIR"
+    { tail -n 49 "$LOG" 2>/dev/null || true; now; } | save "$LOG"
+    # (So that a spare pulled out a moment later still counts as used.)
+    sync -f "$LOG"
+    ;;
+stop)
+    [ -s "$LOG" ] || exit 0
+    end=$(now)
+    sed "\$s/^\([^ ]*\)\$/\1 $end/" "$LOG" | save "$LOG"
+    ;;
+finish)
+    is_spare || { rm -f "$DIR/backup/boot-pending"; exit 0; }
+    mountpoint -q /boot || { echo "flint-backup-boot: /boot is not mounted" >&2; exit 1; }
+    # What an interrupted backup may have left there. First out of the way in one
+    # step: a half-deleted folder must not be taken for a complete one.
+    for d in /boot/.flint-staging-*; do
+        [ -d "$d" ] || continue
+        case "$d" in *-done) ;; *) mv "$d" "$d-done"; d=$d-done ;; esac
+        sync -f /boot
+        rm -rf "$d"
+    done
+    update-grub
+    rm -f "$DIR/backup/boot-pending"
+    ;;
+proven)
+    # Runs when flint-boot-ok ends. That is also at shutdown, or when the sign-in
+    # screen never came up; those don't count.
+    [ ! -s "$DIR/spare-proven" ] || exit 0
+    [ "${SERVICE_RESULT:-success}" = success ] || exit 0
+    [ "$(systemctl is-system-running 2>/dev/null)" != stopping ] || exit 0
+    systemctl -q is-active display-manager.service || exit 0
+    is_spare || exit 0
+    echo "proven=$(now)" | save "$DIR/spare-proven"
+    ;;
+daily)
+    exec /usr/bin/python3 -c '
+import sys
+sys.path.insert(0, "/usr/lib/flint")
+import flint_backup
+flint_backup.daily()'
+    ;;
+*)
+    echo "usage: flint-backup-boot start|stop|finish|proven|daily" >&2
+    exit 2
+    ;;
+esac

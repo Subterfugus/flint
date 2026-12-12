@@ -1,0 +1,24 @@
+#!/bin/sh
+# flint-backup: runs after install/upgrade (also in the image build's chroot).
+set -e
+
+case "$1" in
+    configure)
+        # Enabled on a first install; an upgrade keeps the stick's choice.
+        for unit in flint-backup-boot.service flint-backup-finish-boot.service flint-backup-daily.timer; do
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
+        # On a running stick (an update arrived). A backup that is going on isn't
+        # touched: it ends by itself, and the next one uses the new version.
+        if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot; then
+            systemctl daemon-reload || true
+            udevadm control --reload || true
+        fi
+        ;;
+esac
+
+exit 0

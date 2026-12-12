@@ -1,0 +1,13 @@
+#!/bin/sh
+# flint-backup: after removal. What a stick knows about its spares stays
+# (/.snapshots/flint-backup), so a later install can go on with them.
+set -e
+case "$1" in
+    remove|purge)
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            deb-systemd-helper purge flint-backup-boot.service flint-backup-finish-boot.service \
+                flint-backup-daily.timer >/dev/null || true
+        fi
+        ;;
+esac
+exit 0

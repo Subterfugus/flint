@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Flint</vendor>
+  <!-- No extra password window: erasing a stick needs the Flint password anyway,
+       and updating your own spare can't harm anything (docs/design/backup.md §12). -->
+  <action id="org.flint.backup.run">
+    <description>Back up Flint to a spare stick</description>
+    <message>Writing to a spare stick needs permission</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

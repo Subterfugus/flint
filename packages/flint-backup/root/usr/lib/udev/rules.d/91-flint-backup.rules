@@ -1,0 +1,19 @@
+# Flint (flint-backup): spare sticks and other Flint sticks.
+ACTION=="remove", GOTO="flint_backup_end"
+SUBSYSTEM!="block", GOTO="flint_backup_end"
+
+# What Back up Flint has unlocked is its own business, not something for Files.
+ENV{DM_NAME}=="flint-backup-*", ENV{UDISKS_IGNORE}="1"
+
+# The parts of another Flint stick aren't for Files either: opening or changing
+# them there could break it. Back up Flint shows its files ("Open its files").
+# (90-flint-hostguard.rules has set FLINT_DISK_CLASS; it hides Flint's own stick.)
+ENV{DEVTYPE}=="partition", ENV{FLINT_DISK_CLASS}=="removable", \
+  ENV{ID_FS_LABEL}=="FLINT-EFI|flint-boot|flint-root", ENV{UDISKS_IGNORE}="1"
+
+# A Flint stick was plugged in: let flint-health look whether it's your spare
+# ("Update your backup now?"), without waiting for its next turn.
+ACTION=="add", ENV{DEVTYPE}=="partition", ENV{FLINT_DISK_CLASS}=="removable", \
+  ENV{ID_FS_LABEL}=="flint-root", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="flint-health.service"
+
+LABEL="flint_backup_end"

@@ -1,0 +1,15 @@
+# Flint (flint-backup): notes when Flint was started from this stick, so that
+# Back up Flint can tell whether a spare was used on its own.
+[Unit]
+Description=Flint: note this start
+After=local-fs.target
+RequiresMountsFor=/var/lib
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/flint/flint-backup-boot start
+ExecStop=/usr/lib/flint/flint-backup-boot stop
+
+[Install]
+WantedBy=multi-user.target

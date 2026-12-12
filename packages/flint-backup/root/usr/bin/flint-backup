@@ -1,0 +1,982 @@
+#!/usr/bin/python3
+# =============================================================================
+#  Back up Flint: the window. (docs/design/backup.md §9 and its last section)
+#
+#  It only talks to the person. Everything that touches a stick is done by
+#  /usr/lib/flint/flint-backupd (D-Bus, org.flint.Backup1), as root, and checked
+#  there again: the window can't name a device, only a stick from the list.
+#
+#  Closing the window while a backup runs only hides it; a notice appears when
+#  the backup is finished. Starting the app again brings the window back.
+# =============================================================================
+import datetime
+import glob
+import html
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+
+import dbus
+from PySide6.QtCore import QEvent, QSocketNotifier, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMessageBox, QProgressBar, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+
+NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
+SIGNATURES = {"Inspect": "sayb", "Start": "ssay", "Forget": "s", "Dismiss": "i",
+              **dict.fromkeys(("CheckStick", "RepairStick", "RepairLock", "CopyFiles", "OpenFiles"), "say")}
+KEYPAD = "Use the number keys above the letters, as when Flint starts."
+APART = "Keep your spare somewhere else than your main stick, not in the same bag."
+STICK_ICON = "drive-removable-media-usb"
+
+
+# --- Talking to the service ---------------------------------------------------------------
+
+class Call(QThread):
+    """One question to the service, off the window's own thread."""
+    answered = Signal(object)
+    failed = Signal(str, str)           # error code, text to show
+
+    def __init__(self, parent, method, *args):
+        super().__init__(parent)
+        self.method, self.args = method, args
+        self.finished.connect(self.deleteLater)
+
+    def run(self):
+        bus = None
+        try:
+            # Its own connection: dbus-python connections don't like two threads.
+            bus = dbus.SystemBus(private=True)
+            service = dbus.Interface(bus.get_object(NAME, PATH, introspect=False), NAME)
+            self.answered.emit(getattr(service, self.method)(
+                *self.args, signature=SIGNATURES.get(self.method, ""), timeout=90))
+        except dbus.DBusException as e:
+            ours = (e.get_dbus_name() or "").startswith(NAME + ".Error.")
+            code = e.get_dbus_name().rpartition(".")[2] if ours else "Failed"
+            self.failed.emit(code, e.get_dbus_message() if ours else "Back up Flint isn't answering. Close this "
+                             "window and open it again.")
+        finally:
+            if bus is not None:
+                bus.close()
+
+
+# --- Words -------------------------------------------------------------------------------------
+
+def when(value):
+    """A time from the service as local time, or None."""
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return None
+
+
+def day(value):
+    t = when(value)
+    if t is None:
+        return "an unknown day"
+    year = f" {t.year}" if t.year != datetime.date.today().year else ""
+    return f"{t:%A} {t.day} {t:%B}{year}"
+
+
+def ago(value):
+    t = when(value)
+    if t is None:
+        return "some time ago"
+    days = (datetime.date.today() - t.date()).days
+    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago"
+
+
+def size(n):
+    gb = n / 1e9
+    return f"{gb:.0f} GB" if gb >= 10 else f"{gb:.1f} GB" if gb >= 1 else f"{max(1, round(n / 1e6))} MB"
+
+
+def time_left(seconds):
+    if seconds < 90:
+        return "About a minute left."
+    if seconds < 5400:
+        return f"About {round(seconds / 60)} minutes left."
+    return f"About {round(seconds / 1800) / 2:g} hours left."
+
+
+# --- Small building blocks ------------------------------------------------------------------------
+
+def text(words, big=False, rich=False):
+    """rich: the words contain HTML; names in them must be escaped."""
+    label = QLabel(words)
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
+    if big:
+        font = label.font()
+        font.setPointSizeF(font.pointSizeF() * 1.5)
+        font.setWeight(QFont.Weight.DemiBold)
+        label.setFont(font)
+    return label
+
+
+def button(words, action, default=False):
+    b = QPushButton(words)
+    b.clicked.connect(lambda: action())
+    b.setAutoDefault(default)
+    b.setDefault(default)
+    return b
+
+
+def row(*widgets, right=True):
+    box = QHBoxLayout()
+    if right:
+        box.addStretch(1)
+    for w in widgets:
+        box.addWidget(w)
+    if not right:
+        box.addStretch(1)
+    return box
+
+
+def line():
+    frame = QFrame()
+    frame.setFrameShape(QFrame.Shape.HLine)
+    frame.setFrameShadow(QFrame.Shadow.Sunken)
+    return frame
+
+
+def run_quietly(*command):
+    try:
+        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def caps_lock_on():
+    for path in glob.glob("/sys/class/leds/*::capslock/brightness"):
+        try:
+            with open(path, encoding="ascii") as f:
+                if f.read().strip() not in ("", "0"):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+class PasswordField(QWidget):
+    """A password box with a "show" button. Refuses the number pad, because its
+    digits are lost at the start-up prompt."""
+    keypad_used = Signal()
+    entered = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.edit = QLineEdit()
+        self.edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edit.setAccessibleName("Password")
+        self.edit.setMaxLength(512)
+        self.edit.setInputMethodHints(Qt.InputMethodHint.ImhHiddenText | Qt.InputMethodHint.ImhNoPredictiveText)
+        self.edit.returnPressed.connect(self.entered)
+        self.edit.installEventFilter(self)
+        show = QToolButton()
+        show.setIcon(QIcon.fromTheme("view-visible"))
+        show.setCheckable(True)
+        show.setToolTip("Show the password")
+        show.setAccessibleName("Show the password")
+        show.toggled.connect(lambda on: self.edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        box = QHBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.edit, 1)
+        box.addWidget(show)
+        self.setFocusProxy(self.edit)
+
+    def eventFilter(self, _watched, event):
+        if (event.type() == QEvent.Type.KeyPress and event.text()
+                and event.modifiers() & Qt.KeyboardModifier.KeypadModifier
+                and event.key() not in (Qt.Key.Key_Enter, Qt.Key.Key_Return)):
+            self.keypad_used.emit()
+            return True
+        return False
+
+
+# --- Pages ----------------------------------------------------------------------------------------------
+
+class Page(QWidget):
+    def __init__(self, window):
+        super().__init__()
+        self.main = window
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(24, 24, 24, 24)
+        self.box.setSpacing(12)
+
+    def add(self, *items):
+        for item in items:
+            if isinstance(item, QWidget):
+                self.box.addWidget(item)
+            else:
+                self.box.addLayout(item)
+
+    def update_state(self, state):
+        """Called about once a second."""
+
+
+class MessagePage(Page):
+    """A headline, an explanation and some buttons."""
+
+    def __init__(self, window, headline, words, *buttons, more=()):
+        super().__init__(window)
+        self.add(text(headline, big=True), text(words), *(text(w) for w in more))
+        self.box.addStretch(1)
+        self.add(row(*buttons))
+
+
+class WaitPage(Page):
+    def __init__(self, window, words="Looking at the stick…"):
+        super().__init__(window)
+        bar = QProgressBar()
+        bar.setRange(0, 0)
+        bar.setAccessibleName(words)
+        self.box.addStretch(1)
+        self.add(text(words), bar)
+        self.box.addStretch(1)
+
+
+class StickList(QListWidget):
+    """The sticks that are plugged in. Keeps what is chosen while it changes."""
+
+    def __init__(self, kinds=None, words=None, empty="No other USB stick is plugged in."):
+        super().__init__()
+        self.kinds, self.words, self.empty, self.shown = kinds, words or self.describe, empty, None
+        self.setAccessibleName("USB sticks")
+        self.setWordWrap(True)
+        self.setSpacing(2)
+
+    @staticmethod
+    def describe(s):
+        if s["note"]:
+            return s["note"]
+        if s["kind"] == "spare":
+            tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
+                     else "Not yet tried: start your PC from it once.")
+            return f"Your spare stick. Last backup {ago(s['last_ok'])}. {tried}"
+        return {"flint": "It has a Flint system on it.", "lock": "A Flint stick whose lock is damaged."
+                }.get(s["kind"], "It can become your spare stick. Everything on it will be erased.")
+
+    def stick_at(self, i):
+        """The stick in this row, if it can be chosen."""
+        item = self.item(i)
+        if item is None or not item.flags() & Qt.ItemFlag.ItemIsSelectable:
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def chosen(self):
+        return self.stick_at(self.currentRow())
+
+    def fill(self, sticks):
+        if self.kinds:
+            sticks = [s for s in sticks if s["kind"] in self.kinds]
+        now = [(s["id"], s["title"], self.words(s), s["usable"], s["kind"]) for s in sticks]
+        if now == self.shown:
+            return
+        chosen, self.shown = self.chosen(), now
+        self.clear()
+        for s in sticks:
+            item = QListWidgetItem(QIcon.fromTheme(STICK_ICON), f"{s['title']}\n{self.words(s)}")
+            item.setData(Qt.ItemDataRole.UserRole, s)
+            if not s["usable"] or (not self.kinds and not s["fits"] and s["kind"] != "spare"):
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(item)
+            if chosen and chosen["id"] == s["id"]:
+                self.setCurrentItem(item)
+        if not sticks:
+            item = QListWidgetItem(self.empty)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(item)
+        if not self.chosen():           # your own spare is the likely choice
+            for i in range(self.count()):
+                s = self.stick_at(i)
+                if s and (s["kind"] == "spare" or self.kinds):
+                    self.setCurrentRow(i)
+                    break
+
+
+class HomePage(Page):
+    def __init__(self, window):
+        super().__init__(window)
+        self.status, self.here = text(""), text("")
+        self.sticks = StickList()
+        self.sticks.itemSelectionChanged.connect(self.choose)
+        self.sticks.itemDoubleClicked.connect(lambda _: self.go())
+        self.hint = text("")
+        self.go_button = button("Back up", self.go, default=True)
+        self.add(text("Back up Flint", big=True), self.status, self.here, line(),
+                 text("Plug in a USB stick to back up to:"), self.sticks, self.hint, row(self.go_button), line(),
+                 row(button("Check or repair another Flint stick…", window.show_rescue),
+                     button("My spare…", window.show_spares), right=False))
+
+    def update_state(self, state):
+        self.sticks.fill(state["sticks"])
+        status, here = state["status"], state["here"]
+        words = "You haven't made a backup yet. If this stick is lost or stops working, everything on it is gone."
+        if status.get("last_success"):
+            t = when(status["last_success"])
+            words = f"Last backup: {ago(status['last_success'])}" + (
+                f" ({day(status['last_success'])}, {t:%H:%M})." if t else ".")
+        if status.get("last_failure"):
+            words = f"Your last backup didn't finish ({day(status['last_failure'])}). " + (
+                f"Your previous backup from {day(status['last_success'])} is still fine. "
+                if status.get("last_success") else "") + "Plug in the stick and try again."
+        if status.get("old_password"):
+            words += " Your spare still opens with your old password until the next backup."
+        self.status.setText(words)
+        note = state.get("problem") or ""
+        if here:
+            note = f"You are using your spare stick (a copy from {day(here['made'])}). " + note
+        self.here.setText(note)
+        self.here.setVisible(bool(note))
+        self.choose()
+
+    def choose(self):
+        s = self.sticks.chosen()
+        self.go_button.setEnabled(bool(s))
+        if s and s["kind"] == "spare":
+            self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile.")
+        else:
+            self.hint.setText("The first backup copies everything. On an ordinary USB stick that can take an hour or "
+                              "more, but you can keep working meanwhile. Later backups are much quicker. " + APART)
+
+    def go(self):
+        s = self.sticks.chosen()
+        if s:
+            self.main.inspect(s)
+
+
+class PasswordPage(Page):
+    """Asks for a password, then calls `then(password)`."""
+
+    def __init__(self, window, headline, words, then, wrong=""):
+        super().__init__(window)
+        self.then = then
+        self.field = PasswordField()
+        self.note = text(wrong)
+        self.note.setMinimumHeight(self.note.fontMetrics().lineSpacing() * 2)
+        self.field.entered.connect(self.go)
+        self.field.keypad_used.connect(lambda: self.note.setText(KEYPAD))
+        self.field.edit.textEdited.connect(lambda _: self.warn())
+        self.add(text(headline, big=True), text(words), self.field, self.note)
+        self.box.addStretch(1)
+        self.add(row(button("Cancel", window.home), button("Continue", self.go, default=True)))
+        QTimer.singleShot(0, self.field.setFocus)
+
+    def warn(self):
+        self.note.setText("Caps Lock is on." if caps_lock_on() else "")
+
+    def go(self):
+        typed = self.field.edit.text()
+        if typed:
+            self.field.edit.clear()
+            self.then(typed.encode("utf-8"))
+
+
+class ConfirmPage(Page):
+    """A question whose dangerous button needs a tick first. Cancel is the default."""
+
+    def __init__(self, window, headline, words, tick, go_words, go, *extra):
+        super().__init__(window)
+        box, go_button = QCheckBox(tick), button(go_words, go)
+        go_button.setEnabled(False)
+        box.toggled.connect(go_button.setEnabled)
+        stop = button("Cancel", window.home, default=True)
+        self.add(text(headline, big=True), *(text(w, rich=True) for w in words), box)
+        self.box.addStretch(1)
+        self.add(row(stop, *extra, go_button))
+        QTimer.singleShot(0, stop.setFocus)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.main.home()
+        else:
+            super().keyPressEvent(event)
+
+
+STAGES = {
+    "": "Starting…",
+    "inspect": "Looking at the stick…",
+    "probe": "Checking the stick… Making sure it's genuine and really has the space it says.",
+    "format": "Preparing the stick…",
+    "waiting": "Waiting for updates to finish…",
+    "snapshot": "Preparing the copy…",
+    "estimate": "Finding out what changed since the last backup…",
+    "copy": "Copying your Flint…",
+    "verify": "Checking the copy… Everything on the spare is read back once.",
+    "boot": "Making the spare stick start on its own…",
+    "finish": "Finishing… Please don't unplug anything now.",
+    "rescue-open": "Opening the stick…",
+    "rescue-check": "Checking the start-up files…",
+    "rescue-disks": "Checking the start-up parts of the stick…",
+    "rescue-image": "Making the start-up files again… This can take some minutes.",
+    "rescue-menu": "Making the start-up menu again…",
+    "rescue-lock": "Repairing the lock…",
+    "rescue-count": "Looking at what's there…",
+    "rescue-copy": "Copying your files…",
+}
+
+
+class ProgressPage(Page):
+    HEADS = {"backup": "Backing up Flint", "check": "Checking the stick", "repair": "Repairing the stick",
+             "lock": "Repairing the lock", "copy": "Copying your files"}
+
+    def __init__(self, window, kind):
+        super().__init__(window)
+        self.what, self.bar = text(STAGES[""]), QProgressBar()
+        self.bar.setRange(0, 0)
+        self.bar.setAccessibleName("Progress")
+        self.add(text(self.HEADS[kind], big=True), self.what, self.bar)
+        if kind == "backup":
+            self.add(text("Keep both sticks plugged in. If something interrupts the backup, your previous backup stays "
+                          "as it was."),
+                     text("You can keep working, and close this window: you'll get a notice when it's done. Flint won't "
+                          "go to sleep on its own until then."))
+        elif kind != "check":
+            self.add(text("Keep both sticks plugged in."))
+        self.box.addStretch(1)
+        self.stop = button("Cancel", self.cancel)
+        self.stopping = False
+        self.add(row(self.stop))
+
+    def update_state(self, state):
+        job = state["job"]
+        if not job or self.stopping:
+            return
+        words, total, done = STAGES.get(job["stage"], "Working…"), job["total"], job["done"]
+        if job["stage"] in ("copy", "rescue-copy"):
+            words += f" {size(done)}" + (f" of about {size(max(total, done))}." if total else ".")
+            if job["eta"] is not None:
+                words += " " + time_left(job["eta"])
+        self.what.setText(words)
+        if total:
+            self.bar.setRange(0, 1000)
+            # (The size is an estimate: never claim to be done too early.)
+            self.bar.setValue(min(990, int(done * 1000 / total)))
+        else:
+            self.bar.setRange(0, 0)
+        self.stop.setEnabled(job["can_cancel"])
+
+    def cancel(self):
+        def answered(stopping):
+            self.stopping = bool(stopping)
+            if not stopping:
+                self.what.setText(STAGES["finish"])
+        self.stop.setEnabled(False)
+        self.what.setText("Stopping…")
+        self.main.ask("Cancel", then=answered)
+
+
+class RescuePage(Page):
+    def __init__(self, window):
+        super().__init__(window)
+        self.sticks = StickList(
+            kinds=("flint", "spare", "lock"), empty="No other Flint stick is plugged in.",
+            words=lambda s: s["note"] or {"spare": "Your spare stick.", "lock": "A Flint stick whose lock is damaged."
+                                          }.get(s["kind"], "A Flint stick."))
+        self.go_button = button("Check it", self.go, default=True)
+        self.save_button = button("Copy its files to this stick…", self.save)
+        self.sticks.itemSelectionChanged.connect(self.choose)
+        self.add(text("Check or repair another Flint stick", big=True),
+                 text("Does your main stick not start any more? Start your PC from your spare, plug the main stick in, and "
+                      "Flint can check it, repair what it starts with, or save your files from it."),
+                 self.sticks, row(button("Back", window.home), self.save_button, self.go_button))
+        self.choose()
+
+    def update_state(self, state):
+        self.sticks.fill(state["sticks"])
+        self.choose()
+
+    def choose(self):
+        s = self.sticks.chosen()
+        self.go_button.setEnabled(bool(s))
+        self.save_button.setEnabled(bool(s) and s["kind"] != "lock")
+
+    def go(self):
+        if self.sticks.chosen():
+            self.main.rescue("CheckStick", self.sticks.chosen())
+
+    def save(self):
+        if self.sticks.chosen():
+            self.main.rescue("CopyFiles", self.sticks.chosen())
+
+
+class ErasePage(Page):
+    """Any stick of the list, but as one to be erased completely."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.sticks = StickList()
+        self.add(text("Erase a spare and start again", big=True),
+                 text("Choose the stick. Flint asks once more before anything is erased."), self.sticks,
+                 row(button("Back", window.home), button("Continue", self.go, default=True)))
+
+    def update_state(self, state):
+        self.sticks.fill(state["sticks"])
+
+    def go(self):
+        if self.sticks.chosen():
+            self.main.inspect(self.sticks.chosen(), erase=True)
+
+
+class SparesPage(Page):
+    """The spares this stick knows, and what to do when one is lost."""
+
+    def __init__(self, window, state):
+        super().__init__(window)
+        self.add(text("My spare", big=True))
+        spares = state["status"].get("spares") or []
+        if not spares:
+            self.add(text("This stick doesn't have a spare yet."))
+        for s in spares:
+            tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
+                     else "Not yet tried: start your PC from it once, so you know it works when you need it.")
+            self.add(text(s["name"]), text(f"Last backup {ago(s['last_ok'])} ({day(s['last_ok'])}). {tried}"),
+                     row(button("I don't have this spare any more…", lambda s=s: self.forget(s)), right=False), line())
+        self.add(text("Is your spare damaged, or too full? Plug it in and erase it: you get a new, complete copy."),
+                 row(button("Erase a spare and start again…", window.erase_spare), right=False))
+        self.box.addStretch(1)
+        self.add(row(button("Back", window.home, default=True)))
+
+    def forget(self, spare):
+        ask = QMessageBox(self)
+        ask.setWindowTitle("Back up Flint")
+        ask.setTextFormat(Qt.TextFormat.PlainText)
+        ask.setText(f"Forget the spare stick {spare['name']}?")
+        ask.setInformativeText(
+            "Flint stops asking about it, and frees the space it keeps for its next backup. Nothing on the spare itself "
+            "changes.\n\nA lost spare is protected by the password it had at its last backup. If someone might know that "
+            "password, make a new spare, and erase the lost one if you find it.")
+        yes = ask.addButton("Forget it", QMessageBox.ButtonRole.AcceptRole)
+        ask.setDefaultButton(ask.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
+        ask.exec()
+        if ask.clickedButton() is yes:
+            self.main.start_job("Forget", spare["uuid"], then=lambda _: self.main.home(),
+                                page=WaitPage(self.main, "One moment…"))
+
+
+# --- The window ---------------------------------------------------------------------------------------------
+
+class Window(QStackedWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Back up Flint")
+        self.setWindowIcon(QIcon.fromTheme(STICK_ICON))
+        self.resize(640, 640)
+        self.state, self.asking = None, False
+        self.waiting = None             # (job number, then, failed)
+        self.missed = 0                 # answers in a row that didn't know that job
+        self.password, self.erase = b"", False
+        self.stick = None               # the stick this is about
+        self.kind = ""                  # kind of the job on screen
+        self.leave = None
+        self.show_page(WaitPage(self, "One moment…"))
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(1000)
+        self.poll()
+
+    # Pages
+
+    def show_page(self, page):
+        old = self.currentWidget()
+        self.addWidget(page)
+        self.setCurrentWidget(page)
+        if old is not None:
+            self.removeWidget(old)
+            old.deleteLater()
+        if self.state is not None:
+            page.update_state(dict(self.state, job=None))
+
+    def home(self):
+        self.password, self.stick, self.waiting = b"", None, None
+        self.show_page(HomePage(self))
+
+    def show_rescue(self):
+        self.show_page(RescuePage(self))
+
+    def show_spares(self):
+        self.show_page(SparesPage(self, self.state))
+
+    def erase_spare(self):
+        self.show_page(ErasePage(self))
+
+    # The service
+
+    def ask(self, method, *args, then=None, failed=None):
+        call = Call(self, method, *args)
+        if then:
+            call.answered.connect(then)
+        call.failed.connect(failed or (lambda _code, words: self.trouble(words)))
+        call.start()
+
+    def poll(self):
+        if not self.asking:
+            self.asking = True
+            self.ask("GetState", then=self.got_state, failed=self.no_state)
+
+    def no_state(self, code, words):
+        self.asking = False
+        if self.state is None or code == "NotAllowed":
+            self.timer.stop()
+            self.show_page(MessagePage(self, "Back up Flint", words, button("Close", self.close, default=True)))
+
+    def got_state(self, answer):
+        self.asking = False
+        first, self.state = self.state is None, json.loads(str(answer))
+        job = self.state["job"]
+        if self.waiting:
+            number, then, failed = self.waiting
+            if not job or job["number"] != number:
+                # An answer from just before the job began; or the service was stopped
+                # in the middle (an update of Flint, for example).
+                self.missed += 1
+                if self.missed > 4:
+                    self.waiting = None
+                    failed("failed", "Back up Flint was interrupted.")
+                return
+            self.missed = 0
+            if not job["running"]:
+                self.waiting = None
+                self.ask("Dismiss", number, failed=lambda *_: None)
+                if job["error"]:
+                    failed(job["error"]["code"], job["error"]["text"])
+                else:
+                    then(job["result"])
+                return
+        elif first:
+            if job and job["running"] and job["kind"] in ProgressPage.HEADS:
+                self.follow(job["number"], job["kind"])     # started from an earlier window
+            else:
+                self.home()
+            return
+        self.currentWidget().update_state(self.state)
+
+    def start_job(self, method, *args, then, failed=None, page=None):
+        failed = failed or self.job_failed
+        if page is not None:
+            self.show_page(page)
+
+        def started(number):
+            self.waiting, self.missed = (int(number), then, failed), 0
+        self.ask(method, *args, then=started, failed=lambda code, words: failed(code.lower(), words))
+
+    def follow(self, number, kind):
+        self.kind = kind
+        self.waiting = (number, {"backup": self.backup_done, "copy": self.copied, "repair": self.repaired,
+                                 "lock": self.lock_repaired}.get(kind, self.checked),
+                        self.backup_failed if kind == "backup" else self.job_failed)
+        self.show_page(ProgressPage(self, kind))
+
+    def trouble(self, words):
+        QMessageBox.information(self, "Back up Flint", words)
+
+    def job_failed(self, code, words):
+        if code == "cancelled":
+            self.home()
+            return
+        self.show_page(MessagePage(self, "That didn't work", words, button("OK", self.home, default=True)))
+        self.tell("Back up Flint", words)
+
+    # Backing up
+
+    def inspect(self, stick, password=b"", erase=False):
+        self.stick, self.password, self.erase, self.kind = stick, password, erase, "inspect"
+        self.start_job("Inspect", stick["id"], dbus.ByteArray(password), erase, then=self.inspected,
+                       failed=self.inspect_failed, page=WaitPage(self))
+
+    def inspect_failed(self, code, words):
+        if code == "wrong-password":
+            self.ask_password(words)
+        else:
+            self.job_failed(code, words)
+
+    def ask_password(self, wrong=""):
+        stick, erase = self.stick, self.erase
+        self.show_page(PasswordPage(
+            self, "Type your Flint password", "Your spare stick will open with this same password.",
+            lambda typed: self.inspect(stick, typed, erase), wrong))
+
+    def inspected(self, facts):
+        if facts["password"] and not self.password:
+            self.ask_password()
+            return
+
+        def go():
+            self.kind = "backup"
+            password, self.password = self.password, b""
+            self.start_job("Start", self.stick["id"], facts["token"], dbus.ByteArray(password), then=self.backup_done,
+                           failed=self.backup_failed, page=ProgressPage(self, "backup"))
+        if facts["plan"] == "format" and facts["kind"] != "unfinished":
+            self.show_page(ConfirmPage(
+                self, "Erase this stick?",
+                [f"Everything on <b>{html.escape(facts['title'])}</b> will be erased and replaced by a copy of your Flint.",
+                 self.whats_on_it(facts)],
+                "I understand that everything on this stick will be erased.", "Erase and back up", go))
+        elif facts["plan"] == "replace":
+            self.confirm_replace(facts, go)
+        else:
+            go()
+
+    @staticmethod
+    def whats_on_it(facts):
+        made, kind = day(facts["made"]) if facts["made"] else "an unknown day", facts["kind"]
+        here_made = day(facts["here_made"]) if facts["here_made"] else "an unknown day"
+        if kind == "files":
+            things = [(f"<b>\"{html.escape(name)}\"</b> " if name else "") + f"({html.escape(what)}, {size(n)})"
+                      for name, what, n in facts["contents"][:6]]
+            return "It now contains: " + ", ".join(things) + "."
+        return {
+            "empty": "It doesn't seem to contain any files.",
+            "damaged": "It has a Flint system on it that is damaged.",
+            "foreign": "It has a Flint system on it that your password does not open. It may belong to someone else. If "
+                       "it does, stop here.",
+            "clone": "It is an exact copy of the stick you are using now, made outside Flint.",
+            "mine": "It has a Flint system on it that opens with your password, but it isn't a spare of this stick. Files "
+                    "that are only on it will be lost.",
+            "source": f"This is the stick this spare was copied from on {here_made}. <b>Anything done on it since then "
+                      "will be lost.</b>",
+            "copy": f"It has another copy of your Flint, made on {made}. Anything done on it since then will be lost.",
+            "newer": f"<b><span style='color:#c0392b'>It has a newer copy of your Flint ({made}) than the one you are "
+                     f"using now ({here_made}).</span></b> To keep your newest files, restart your PC from that stick "
+                     "instead.",
+            "spare": f"It is your spare stick, with your backup from {made}. Until the new copy is finished, you have no "
+                     "spare.",
+            "used": f"It is your spare stick, with your backup from {made}, and it was used on its own since then. "
+                    "Anything done on it since then will be lost.",
+        }.get(kind, "")
+
+    def confirm_replace(self, facts, go):
+        times, starts = "", facts["used"]
+        if starts and when(starts[-1][0]):
+            begin, end = when(starts[-1][0]), when(starts[-1][1]) if len(starts[-1]) > 1 else None
+            times = f" on {begin:%A} {begin.day} {begin:%B} ({begin:%H:%M}" + (f"–{end:%H:%M}" if end else "") + ")"
+        made = day(facts["made"]) if facts["made"] else "the last backup"
+        self.show_page(ConfirmPage(
+            self, "Your spare stick has been used on its own",
+            [f"Flint was started from <b>{html.escape(facts['title'])}</b>{times}. Anything done on it since your last "
+             f"backup ({made}) is only on that stick.",
+             "If you back up now, it will be replaced by what's on this stick.",
+             "Did you only start it to see whether it works? Then just go on."],
+            f"I don't need anything done on the spare stick since {made}.", "Replace it", go,
+            button("Open its files", lambda: self.open_files(self.stick))))
+
+    def open_files(self, stick):
+        def opened(result):
+            run_quietly("xdg-open", result["folder"])
+            self.show_page(MessagePage(
+                self, "The spare stick's files are open in Files",
+                "You can look at them and copy what you need to this stick. Nothing can be changed or deleted there.\n\n"
+                "When you are done, close those windows and come back here.", button("I'm done", done, default=True)))
+
+        def done():
+            self.ask("CloseFiles", then=lambda _: self.home())
+        self.start_job("OpenFiles", stick["id"], dbus.ByteArray(b""), then=opened,
+                       page=WaitPage(self, "Opening the stick…"))
+
+    def backup_done(self, result):
+        words = (f"Your spare stick now has everything as of {datetime.datetime.now():%H:%M} today. " + (
+            "It's safe to unplug it." if result["switched_off"] else
+            "You can unplug it when its light stops blinking.") + " " + APART)
+        more = []
+        if result["first"]:
+            more.append("Start your PC from it once, so you know it works when you need it. Your password is the same.")
+        if result["slow"]:
+            more.append(f"This stick is slow ({result['slow']:g} MB/s). A faster USB 3 stick would make backups much "
+                        "quicker.")
+        self.show_page(MessagePage(self, "Backup finished", words, button("Back", self.home),
+                                   button("Close", self.close, default=True), more=more))
+        self.tell("Backup finished", "It's safe to unplug your spare stick." if result["switched_off"] else
+                  "Your spare stick is up to date.")
+
+    def backup_failed(self, code, words):
+        if code in ("need-password", "wrong-password") and self.stick:
+            self.ask_password(words if code == "wrong-password" else "")
+            return
+        before = (self.state or {}).get("status", {}).get("last_success")
+        more = []
+        if code not in ("fake", "too-small", "changed", "busy", "setup", "keys", "password-pending", "own-stick",
+                        "not-allowed", "in-use", "read-only"):
+            more.append(f"Your previous backup from {day(before)} is still there." if before else
+                        "The stick doesn't have a working backup yet.")
+        head = "The backup was stopped" if code == "cancelled" else "This backup didn't finish"
+        buttons = [button("OK", self.home, default=True)]
+        if code in ("too-full-erase", "damaged"):
+            buttons.insert(0, button("Erase the spare and start again…", self.erase_spare))
+        self.show_page(MessagePage(self, head, words or "You can start it again at any time.", *buttons, more=more))
+        if code != "cancelled":
+            self.tell(head, words)
+
+    # Another Flint stick
+
+    def rescue(self, method, stick, password=b""):
+        then, kind = {"CheckStick": (self.checked, "check"), "RepairStick": (self.repaired, "repair"),
+                      "RepairLock": (self.lock_repaired, "lock"), "CopyFiles": (self.copied, "copy")}[method]
+
+        def failed(code, words):
+            if code in ("need-password", "wrong-password"):
+                self.password = b""
+                self.show_page(PasswordPage(self, "Type the password of that stick",
+                                            f"{stick['title']}. Usually that's your Flint password.",
+                                            lambda typed: self.rescue(method, stick, typed),
+                                            words if code == "wrong-password" else ""))
+            else:
+                self.job_failed(code, words)
+        self.stick, self.password, self.kind = stick, password, kind
+        self.start_job(method, stick["id"], dbus.ByteArray(password), then=then, failed=failed,
+                       page=ProgressPage(self, kind))
+
+    def next_step(self, method):
+        """With the password that just worked."""
+        stick, password = self.stick, self.password
+        return lambda: self.rescue(method, stick, password)
+
+    def checked(self, report):
+        if self.stick is None:          # started from an earlier window
+            self.show_rescue()
+            return
+        kind, found = report["result"], [f"• {w}" for w in report["found"]]
+        back = button("Done", self.home, default=kind == "ok" and not report["bad_reads"])
+        save = button("Copy its files to this stick", self.next_step("CopyFiles"),
+                      default=kind == "files" or report["bad_reads"])
+        if kind == "ok":
+            page = MessagePage(self, "Its start-up files are fine",
+                               "If that stick still doesn't start on a PC, the cause is probably that PC's settings. See "
+                               "\"When a computer won't start Flint\" in Help.", back, save, more=found)
+        elif kind == "lock":
+            page = MessagePage(self, "The lock of this stick is damaged", "\n".join(report["found"]), back,
+                               button("Repair the lock", self.next_step("RepairLock"), default=True))
+        elif kind == "files":
+            page = MessagePage(self, "Flint can't repair this stick", "\n".join(report["found"]), back, save)
+        else:
+            page = MessagePage(
+                self, "This stick needs a repair", "\n".join(found), back, save,
+                button("Repair it", self.next_step("RepairStick"), default=not report["bad_reads"]),
+                more=["Repairing makes the files the stick starts with again. Your own files on it aren't touched."])
+        self.show_page(page)
+
+    def repaired(self, result):
+        more = ["An older version of Flint's core on that stick couldn't be repaired and was taken out. That's "
+                "harmless."] if result["lost"] else []
+        self.show_page(MessagePage(
+            self, "The stick is repaired", "Shut down, unplug this stick, and start your PC from the repaired one.\n\n"
+            "If you can't explain why its start-up files were damaged, don't use it on computers you don't know.",
+            button("Done", self.home, default=True), more=more))
+        self.tell("The stick is repaired", "You can start your PC from it again.")
+
+    def lock_repaired(self, result):
+        head, words = "Nothing to repair", "The lock of this stick is fine."
+        if result["needed"]:
+            head, words = "The lock is repaired", "Your password opens this stick again."
+            if result["old_password"]:
+                words += (" It's the password you had when the copy of the lock was made. If you changed your password "
+                          "since then, change it on that stick again.")
+        buttons = [button("Done", self.home, default=self.stick is None)]
+        if self.stick:
+            buttons.append(button("Check the rest of the stick", self.next_step("CheckStick"), default=True))
+        self.show_page(MessagePage(self, head, words, *buttons))
+
+    def copied(self, result):
+        words = f"{result['copied']} files ({size(result['bytes'])}) were copied to \"Rescued files\" in your Home folder."
+        more = []
+        if result["skipped"]:
+            more.append(f"{result['skipped']} could not be read. Their names are in \"Files that could not be read\" in "
+                        "that folder.")
+        folder = result["folder"]
+        self.show_page(MessagePage(
+            self, "Your files are copied", words, button("Done", self.home),
+            button("Open the folder", lambda: run_quietly("xdg-open", folder), default=True), more=more))
+        self.tell("Your files are copied", words)
+
+    # Closing
+
+    def tell(self, headline, words):
+        """A notice, if the window isn't there to be seen."""
+        if not self.isVisible() or self.isMinimized():
+            run_quietly("notify-send", "--app-name=Flint", f"--icon={STICK_ICON}",
+                        "--hint=string:desktop-entry:flint-backup", headline, words)
+
+    def come_back(self):
+        self.show()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        if self.waiting and self.kind in ("backup", "repair", "copy", "lock"):
+            event.ignore()
+            self.hide()
+            self.tell("Flint goes on in the background", "You'll get a notice when it's done. Open Back up Flint again to "
+                      "see how far it is.")
+            if self.leave is None:
+                self.leave = QTimer(self)
+                self.leave.timeout.connect(self.leave_when_done)
+            self.leave.start(2000)
+            return
+        if self.state and self.state.get("files"):
+            event.ignore()
+            self.hide()
+            self.ask("CloseFiles", then=lambda _: QApplication.quit(), failed=lambda *_: QApplication.quit())
+            return
+        event.accept()
+        QApplication.quit()
+
+    def leave_when_done(self):
+        if self.isVisible():
+            self.leave.stop()
+        elif not self.waiting:
+            # The result stays ready for a while, for whoever opens the app again.
+            self.leave.stop()
+            QTimer.singleShot(600_000, lambda: None if self.isVisible() or self.waiting else QApplication.quit())
+
+
+# --- One window at a time -------------------------------------------------------------------------------------
+
+def only_one():
+    """The socket that says "here I am", or None after calling the window that's
+    there already."""
+    name = f"\0flint-backup-{os.getuid()}"
+    here = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC | socket.SOCK_NONBLOCK)
+    try:
+        here.bind(name)
+        return here
+    except OSError:
+        pass
+    try:
+        here.sendto(b"show", name)
+    except OSError:
+        pass
+    here.close()
+    return None
+
+
+def main():
+    here = only_one()
+    if here is None:
+        return 0
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    app = QApplication(sys.argv)
+    app.setApplicationName("flint-backup")
+    app.setDesktopFileName("flint-backup")
+    app.setQuitOnLastWindowClosed(False)
+    window = Window()
+
+    def called():
+        try:
+            here.recv(16)
+        except OSError:
+            return
+        window.come_back()
+    notifier = QSocketNotifier(here.fileno(), QSocketNotifier.Type.Read)
+    notifier.activated.connect(called)
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

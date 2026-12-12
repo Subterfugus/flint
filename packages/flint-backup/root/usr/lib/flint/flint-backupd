@@ -1,0 +1,453 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint-backupd: the part of Back up Flint that runs as root.
+#  (docs/design/backup.md §12)
+#
+#  D-Bus system service org.flint.Backup1, object /org/flint/Backup1, started
+#  when the window calls it. It ends by itself after five quiet minutes.
+#
+#  One job at a time. Every method that starts one returns its number at once;
+#  the window asks for GetState() about once a second and sees how far it is.
+#
+#    GetState() -> s      JSON:
+#        sticks   the sticks that may be shown: id, title, note, usable, kind
+#                 ("spare", "flint", "lock", "other"), fits, spare, last_ok, proven
+#        job      null or: number, kind, stage, done, total, eta (seconds or
+#                 null), running, can_cancel, result, error {code, text}
+#        here     null or {"made"}: Flint is running from a spare
+#        status   last_success, last_failure; spares: those this stick knows
+#        needed   the smallest stick that can be a spare, in bytes
+#        files    where another stick's files are open to look at, or ""
+#    Inspect(s id, ay password, b erase) -> i
+#        What is this stick? Result: see flint_backup.inspect(), and "token".
+#        erase: treat it as a stick to be erased, whatever it is
+#    Start(s id, s token, ay password) -> i     the backup. `token` is from
+#        Inspect: it proves that the window asked the question that belongs to
+#        exactly this stick in this state
+#    CheckStick(s id, ay password) -> i         another Flint stick (rescue)
+#    RepairStick(s id, ay password) -> i
+#    RepairLock(s id, ay password) -> i
+#    CopyFiles(s id, ay password) -> i
+#    OpenFiles(s id, ay password) -> i          result: {"folder"}
+#    CloseFiles()
+#    Cancel() -> b        false: it's finishing, which takes only a moment
+#    Dismiss(i number)    the result of that job has been seen
+#    Forget(s spare)      a spare was lost: stop asking about it
+#
+#  The window never names a device: `id` is the number the kernel gave a stick
+#  when it was plugged in, and everything about it is checked again here.
+#  Passwords arrive as bytes, go to cryptsetup through pipes, and never appear
+#  in a command line, a file, a log or an error. An empty one means "none".
+# =============================================================================
+import contextlib
+import hashlib
+import hmac
+import json
+import os
+import queue
+import signal
+import sys
+import threading
+import time
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_backup as fb
+import flint_luks as fl
+import flint_rescue as rescue
+import flint_sticks as fs
+from flint_luks import log
+from flint_sticks import Cancelled
+
+NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
+ACTION = "org.flint.backup.run"
+IDLE_SECONDS, TOKEN_SECONDS = 300, 600
+
+
+class Refused(dbus.DBusException):
+    def __init__(self, code, text):
+        super().__init__(text)
+        self._dbus_error_name = f"{NAME}.Error.{code}"
+
+
+class Service(dbus.service.Object):
+    def __init__(self, bus, loop):
+        super().__init__(dbus.service.BusName(NAME, bus, do_not_queue=True), PATH)
+        self.bus, self.loop = bus, loop
+        self.secret = os.urandom(32)
+        self.number, self.job, self.about, self.thread = 0, None, None, None
+        self.files = None
+        self.last_use = time.monotonic()
+        self.known = set()              # callers polkit has allowed
+        self.sticks, self.sticks_for, self.sticks_at = [], None, 0
+        self.looking = False
+        self.inhibitors = []
+        # What happens around sleep, strictly one after the other.
+        self.sleep_queue = queue.Queue()
+        threading.Thread(target=self.sleep_worker, daemon=True).start()
+        self.bus.add_signal_receiver(lambda asleep: self.sleep_queue.put(bool(asleep)), "PrepareForSleep",
+                                     "org.freedesktop.login1.Manager", "org.freedesktop.login1")
+        GLib.timeout_add_seconds(30, self.maybe_stop)
+
+    def maybe_stop(self):
+        if self.files and not self.files.stick.disk.same_disk():
+            self.let_go_of_files()      # it was unplugged
+        if not self.running() and not self.files and time.monotonic() - self.last_use > IDLE_SECONDS:
+            self.loop.quit()
+        return True
+
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    # --- Who is asking --------------------------------------------------------------------
+
+    def allowed(self, sender):
+        """polkit: only someone sitting at this PC (and root)."""
+        authority = dbus.Interface(
+            self.bus.get_object("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority"),
+            "org.freedesktop.PolicyKit1.Authority")
+        subject = ("system-bus-name", {"name": dbus.String(sender, variant_level=1)})
+        ok, _, _ = authority.CheckAuthorization(
+            subject, ACTION, dbus.Dictionary({}, signature="ss"), dbus.UInt32(0), "",
+            signature="(sa{sv})sa{ss}us", timeout=30)
+        if not ok:
+            raise Refused("NotAllowed", "Only the person using this PC can do that.")
+        self.known.add(sender)
+
+    # --- Sleep and shutdown ------------------------------------------------------------------
+
+    def inhibit(self):
+        """No sleep just because nobody touches the PC; and when it does sleep (the
+        lid was closed), a moment to stop writing first (decisions G3)."""
+        manager = dbus.Interface(self.bus.get_object("org.freedesktop.login1", "/org/freedesktop/login1"),
+                                 "org.freedesktop.login1.Manager")
+        for what, how in (("idle", "block"), ("sleep", "delay")):
+            try:
+                self.inhibitors.append((what, manager.Inhibit(what, "Flint", "Back up Flint is working", how).take()))
+            except dbus.DBusException as e:
+                log(f"backupd: can't hold off {what}: {e.get_dbus_message()}")
+
+    def uninhibit(self, only=None):
+        for item in [i for i in self.inhibitors if only in (None, i[0])]:
+            self.inhibitors.remove(item)
+            with contextlib.suppress(OSError):
+                os.close(item[1])
+
+    def sleep_worker(self):
+        held = None
+        while True:
+            asleep = self.sleep_queue.get()
+            try:
+                if asleep:
+                    held = self.job if self.running() else None
+                    if held:
+                        held.before_sleep()
+                    self.uninhibit("sleep")     # now it may sleep
+                elif held:
+                    job, held = held, None
+                    job.after_wake()
+                    GLib.idle_add(self.inhibit_again)
+            except Exception as e:      # this thread must go on
+                log(f"backupd: around sleep: {type(e).__name__}: {e}")
+                if held:
+                    held.failure = held.failure or fs.Problem("slept", fs.SLEPT)
+                    held.awake.set()
+
+    def inhibit_again(self):
+        if self.running():
+            self.uninhibit()
+            self.inhibit()
+        return False
+
+    def shut_down(self):
+        """The PC is switched off, or the service stopped. Stop cleanly."""
+        job = self.job
+        if self.running():
+            log("backupd: stopping")
+            while self.running():
+                job.cancel()            # (refused for the few seconds that must not be cut)
+                self.thread.join(1)
+        self.let_go_of_files()
+        self.loop.quit()
+        return False
+
+    # --- Jobs ------------------------------------------------------------------------------------
+
+    def begin(self, sender, kind, work):
+        """Run `work(job)` in the background. Returns its number."""
+        self.last_use = time.monotonic()
+        self.allowed(sender)
+        if self.running():
+            raise Refused("Busy", "Flint is still working on something else.")
+        self.number += 1
+        job = self.job = fs.Job()
+        about = self.about = {"number": self.number, "kind": kind, "result": None, "error": None}
+        self.inhibit()
+
+        def run():
+            # (In this thread alone: files it makes are for root only, unless the
+            # code says otherwise.)
+            try:
+                about["result"] = work(job)
+            except Cancelled:
+                about["error"] = {"code": "cancelled", "text": ""}
+            except fs.Problem as e:
+                about["error"] = {"code": e.code, "text": str(e)}
+            except fl.Busy:
+                about["error"] = {"code": "busy", "text": "Flint is changing your password or making another backup. "
+                                  "Try again in a moment."}
+            except Exception as e:      # whatever it is, the window must get an answer
+                log(f"backupd: {kind}: {type(e).__name__}: {e}")
+                about["error"] = {"code": "failed", "text": "Something went wrong."}
+            GLib.idle_add(done)
+
+        def done():
+            self.uninhibit()
+            self.last_use = time.monotonic()
+            self.sticks_at = 0
+            return False
+        self.thread = threading.Thread(target=run, daemon=False)
+        self.thread.start()
+        return self.number
+
+    def seal(self, disk, plan, erase, until):
+        """Proof that this stick, in this state, was looked at: see Start()."""
+        text = json.dumps([disk.identity, plan, erase, until])
+        return f"{plan}:{int(erase)}:{until}:" + hmac.new(self.secret, text.encode(), hashlib.sha256).hexdigest()
+
+    def open_seal(self, disk, token):
+        try:
+            plan, erase, until, _ = token.split(":")
+            good = (int(until) > time.monotonic() and plan in ("format", "resume", "update", "replace")
+                    and hmac.compare_digest(token, self.seal(disk, plan, erase == "1", int(until))))
+        except ValueError:
+            good = False
+        if not good:
+            raise fs.Problem("changed", "Something about the stick changed in the meantime. Please choose it again.")
+        return plan
+
+    # --- The sticks ---------------------------------------------------------------------------------
+
+    def refresh(self):
+        """Look at what is plugged in, in the background, when something changed."""
+        if self.looking or self.running():
+            return
+        now = [sorted(os.listdir("/sys/block")), fs.read_text("/proc/1/mountinfo"),
+               [fs.read_text(f"/sys/block/{n}/diskseq") + fs.read_text(f"/sys/block/{n}/size")
+                for n in sorted(os.listdir("/sys/block"))]]
+        if now == self.sticks_for and time.monotonic() - self.sticks_at < 15:
+            return
+        self.looking = True
+
+        def look():
+            found, problem = [], None
+            try:
+                needed = fb.space_needed()
+                for disk, why in fs.candidates():
+                    found.append(self.describe(disk, why, needed))
+            except fs.Problem as e:
+                problem = str(e)
+            except Exception as e:
+                log(f"backupd: looking at the sticks: {type(e).__name__}: {e}")
+            GLib.idle_add(ready, found, problem)
+
+        def ready(found, problem):
+            self.sticks, self.sticks_problem = found, problem
+            self.sticks_for, self.sticks_at, self.looking = now, time.monotonic(), False
+            return False
+        threading.Thread(target=look, daemon=True).start()
+
+    sticks_problem = None
+
+    @staticmethod
+    def describe(disk, why, needed):
+        item = {"id": disk.seq, "title": disk.title, "size": disk.size, "note": why[1] if why else "",
+                "usable": why is None, "kind": "other", "fits": disk.size >= needed, "spare": "", "last_ok": "",
+                "proven": ""}
+        if why and why[0] != "in-use":
+            return item
+        if disk.layout:
+            ident = fb.locked_part(disk)
+            pair = fb.Pair.load(ident)
+            item["kind"] = "flint" if ident else "lock" if rescue.find_header(disk) else "other"
+            if pair and pair["state"] == "ready":
+                item.update(kind="spare", spare=ident, last_ok=pair.last_ok, proven=pair["proven"] or "")
+        if not item["fits"] and item["kind"] != "spare" and not why:
+            item["note"] = (f"Too small. Your Flint needs at least {fs.nice_size(needed)}; this stick holds "
+                            f"{fs.nice_size(disk.size)}.")
+        return item
+
+    def let_go_of_files(self):
+        """Close the other stick's files. False if a program still uses them."""
+        if not self.files:
+            return True
+        try:
+            self.files.close()
+        except fs.Problem:
+            return False
+        except (fl.LuksError, OSError) as e:
+            log(f"backupd: {e}")
+        self.files = None
+        self.sticks_at = 0
+        return True
+
+    def need_files_closed(self):
+        if not self.let_go_of_files():
+            raise fs.Problem("in-use", "Close the files you opened from that stick first.")
+
+    # --- Methods --------------------------------------------------------------------------------------
+
+    @dbus.service.method(NAME, in_signature="", out_signature="s", sender_keyword="sender")
+    def GetState(self, sender):
+        if sender not in self.known:
+            self.allowed(sender)
+        self.last_use = time.monotonic()
+        self.refresh()
+        job = None
+        if self.about:
+            job = dict(self.about, stage=self.job.stage_name, done=self.job.done, total=self.job.total,
+                       eta=self.job.eta, running=self.running(), can_cancel=not self.job.no_cancel)
+        status = fl.read_json(fb.state_file("backup-status.json")) or {}
+        here = status.get("this_is_spare")
+        return json.dumps({"sticks": self.sticks, "problem": self.sticks_problem, "job": job, "here": here,
+                           "looked": self.sticks_for is not None, "needed": fb.space_needed(),
+                           "status": {k: status.get(k) for k in ("last_success", "last_failure", "spares",
+                                                                 "old_password", "spare_errors")},
+                           "files": self.files.folder() if self.files else ""})
+
+    @dbus.service.method(NAME, in_signature="sayb", out_signature="i", sender_keyword="sender")
+    def Inspect(self, ident, password, erase, sender):
+        ident, password, erase = str(ident), bytes(password) or None, bool(erase)
+
+        def work(job):
+            self.need_files_closed()
+            fb.ready_to_back_up()
+            job.stage("inspect")
+            disk = fs.by_seq(ident)
+            if password is not None and not fb.check_password(password):
+                raise fs.Problem("wrong-password", "That's not your Flint password. Try again.")
+            facts = fb.inspect(job, disk, password)
+            if erase:
+                facts.update(plan="format", password=True)
+            if facts["plan"] == "format" and disk.size < fb.space_needed():
+                raise fs.Problem("too-small", f"Your Flint needs a stick of at least {fs.nice_size(fb.space_needed())}; "
+                                 f"this one holds {fs.nice_size(disk.size)}.")
+            facts["token"] = self.seal(disk, facts["plan"], erase, int(time.monotonic()) + TOKEN_SECONDS)
+            return facts
+        return self.begin(sender, "inspect", work)
+
+    @dbus.service.method(NAME, in_signature="ssay", out_signature="i", sender_keyword="sender")
+    def Start(self, ident, token, password, sender):
+        ident, token, password = str(ident), str(token), bytes(password) or None
+
+        def work(job):
+            self.need_files_closed()
+            disk = fs.by_seq(ident)
+            return fb.Backup(job, disk, self.open_seal(disk, token), password).run()
+        return self.begin(sender, "backup", work)
+
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
+    def CheckStick(self, ident, password, sender):
+        return self.rescue(sender, "check", rescue.check, ident, password)
+
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
+    def RepairStick(self, ident, password, sender):
+        return self.rescue(sender, "repair", rescue.repair, ident, password)
+
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
+    def RepairLock(self, ident, password, sender):
+        return self.rescue(sender, "lock", rescue.repair_lock, ident, password)
+
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
+    def CopyFiles(self, ident, password, sender):
+        person = int(self.bus.get_unix_user(sender))
+        return self.rescue(sender, "copy", lambda job, disk, key: rescue.copy_files(job, disk, key, person),
+                           ident, password)
+
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
+    def OpenFiles(self, ident, password, sender):
+        def work(job, disk, key):
+            self.files = rescue.OpenFiles(job, disk, key)
+            return {"folder": self.files.folder()}
+        return self.rescue(sender, "open", work, ident, password)
+
+    def rescue(self, sender, kind, what, ident, password):
+        ident, password = str(ident), bytes(password) or None
+
+        def work(job):
+            self.need_files_closed()
+            fs.clean_up_leftovers()
+            disk = fs.by_seq(ident)
+            try:
+                return what(job, disk, password)
+            except (fl.LuksError, OSError) as e:
+                log(f"backupd: {kind}: {e}")
+                job.check()
+                if not disk.same_disk():
+                    raise fs.Problem("gone", "The stick was unplugged.") from e
+                raise fs.Problem("failed", "That didn't work. The stick may be damaged or worn out.") from e
+        return self.begin(sender, kind, work)
+
+    @dbus.service.method(NAME, in_signature="", out_signature="", sender_keyword="sender")
+    def CloseFiles(self, sender):
+        self.allowed(sender)
+        if self.running():
+            raise Refused("Busy", "Flint is still working on something else.")
+        if not self.let_go_of_files():
+            raise Refused("InUse", "Close the files you opened from that stick first.")
+
+    @dbus.service.method(NAME, in_signature="", out_signature="b", sender_keyword="sender")
+    def Cancel(self, sender):
+        self.allowed(sender)
+        return self.job.cancel() if self.running() else True
+
+    @dbus.service.method(NAME, in_signature="i", out_signature="", sender_keyword="sender")
+    def Dismiss(self, number, sender):
+        self.allowed(sender)
+        if self.about and self.about["number"] == int(number) and not self.running():
+            self.about = None
+
+    @dbus.service.method(NAME, in_signature="s", out_signature="i", sender_keyword="sender")
+    def Forget(self, spare, sender):
+        spare = str(spare)
+
+        def work(job):
+            with fl.no_backup_running():
+                pair = fb.Pair.load(spare)
+                if pair:
+                    pair.forget(job)
+                fb.write_status()
+            return {}
+        return self.begin(sender, "forget", work)
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("flint-backupd: started by the system when Back up Flint needs it")
+    os.umask(0o022)
+    for folder in ("/run/flint", "/run/flint/backup"):
+        os.makedirs(folder, mode=0o755, exist_ok=True)
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    loop = GLib.MainLoop()
+    try:
+        service = Service(dbus.SystemBus(), loop)
+    except dbus.exceptions.NameExistsException:
+        sys.exit("flint-backupd: already running")
+    # What an earlier, killed service may have left.
+    with contextlib.suppress(OSError, fl.LuksError, fl.Busy), fl.no_backup_running():
+        fs.clean_up_leftovers()
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink("/run/flint/backup/running")
+        if os.path.exists(os.path.join(fb.Places.store, "run.json")):
+            GLib.idle_add(lambda: threading.Thread(target=fb.daily).start() and False)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, number, service.shut_down)
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

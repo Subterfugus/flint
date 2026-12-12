@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Start > Back up Flint: makes a spare stick that starts on its own, brings it up
+# to date, and (started from the spare) repairs the main stick.
+Type=Application
+Name=Back up Flint
+GenericName=Backup
+Comment=Make a spare stick with everything on it, or repair a Flint stick
+Icon=drive-removable-media-usb
+Exec=/usr/bin/flint-backup
+Terminal=false
+Categories=System;Utility;
+Keywords=Backup;Back up;Spare;Copy;Restore;Rescue;Repair;Clone;USB;Stick;Lost;Broken;
+StartupWMClass=flint-backup
+StartupNotify=true

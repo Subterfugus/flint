@@ -1,0 +1,25 @@
+[Unit]
+Description=Flint: Back up Flint
+Documentation=file:///usr/lib/flint/flint-backupd
+After=boot.mount
+
+[Service]
+Type=dbus
+BusName=org.flint.Backup1
+ExecStart=/usr/lib/flint/flint-backupd
+# Its own list of mounts: whatever it has mounted is gone when it ends, however
+# it ends, and nobody else sees it.
+PrivateMounts=yes
+PrivateTmp=yes
+# It handles passwords: no crash files of its memory.
+LimitCORE=0
+LockPersonality=yes
+# You keep working while it copies.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# Shutting down: only the service itself is told, and it stops its programs in
+# the right order. Going back to the spare's old copy takes a few seconds, and
+# more on a slow stick.
+KillMode=mixed
+TimeoutStopSec=90

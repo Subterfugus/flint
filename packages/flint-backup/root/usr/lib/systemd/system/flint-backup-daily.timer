@@ -1,0 +1,11 @@
+[Unit]
+Description=Flint: look after the backups, shortly after each start and then daily
+
+[Timer]
+# (Before flint-health's first look, 2 minutes after sign-in.)
+OnBootSec=90s
+OnUnitActiveSec=1d
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

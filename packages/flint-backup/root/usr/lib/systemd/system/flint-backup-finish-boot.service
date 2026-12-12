@@ -1,0 +1,16 @@
+# Flint (flint-backup): the first start of a new copy on a spare stick. The copy's
+# start-up menu works already; this makes the spare's own.
+[Unit]
+Description=Flint: make the spare stick's start-up menu
+After=local-fs.target boot.mount
+ConditionPathExists=/var/lib/flint/backup/boot-pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/flint-backup-boot finish
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target
