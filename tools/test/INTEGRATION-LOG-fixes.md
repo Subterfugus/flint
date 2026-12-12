@@ -13,9 +13,12 @@ origin/m2-integration`); dev build `nice -n 10` with
 scratchpad, run with `wsl.exe -d Debian --cd '~' -e bash -l FILE`.
 Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
-Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
+Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds; raised at
+07:24 to 7 hours and 8 builds.
 
-Counts: builds 3, smoke runs 12, other VM starts 2.
+Counts: builds 3, smoke runs 12 (one of them, run 5, invalid), other VM
+starts 5 (plymouth bios, exclusive-open uefi-sb, three by hand). Time: 06:20
+to 09:50, about 3.5 hours.
 
 ## Steps
 
@@ -269,9 +272,52 @@ running VM); windows looked at and clicked through `vm-ctl.py`.
 Question: do the six looks of section 9 show what the reports say?
 Stop: all six done or 90 min. Budget: 90 min.
 
+Result (09:15 to 09:45, three VM starts: main, spare, main): **all six shown**.
+Screenshots `out\screenshots\integration-fixes\hand-NN-*.png`.
+- Findings 14/15 (agent A): the first backup ends with "everything that was
+  saved up to 14:21 today, when this backup began" (`hand-04`). With a
+  `~/Projects` subvolume, the next one says "what was saved up to 14:32 ...
+  except the folders below" and lists "• flint/Projects" (`hand-07`); the word
+  "everything" is gone. (Cosmetic: the list shows "flint/" before the folder.)
+- Finding 10 (agent A), the spare made write-protected (`blockdev --setro`):
+  Rescue lists it as "It is write-protected: Flint can check it and copy its
+  files, but can't repair it" (`hand-08`); the backup list greys it out with the
+  same reason. "Check it" works (`hand-09`). With its start-up files damaged
+  (as check 49 does), the check names the damage and Repair is greyed out with
+  "That stick is write-protected, so Flint can't repair it ..." (`hand-10`).
+  "Copy its files" works: 83 files to "Rescued files" (`hand-11`).
+- Repair a stick (security): with the stick writable again, Repair opens the
+  password window "Type your Flint password to repair the other stick"
+  (`hand-12`); with the password typed, "The stick is repaired" (`hand-13`).
+- Forget a spare (security): "I don't have this spare any more", then "Forget
+  it", opens the password window (`hand-14`); Cancel gives "That didn't work.
+  Flint needs your password for that. Nothing was changed." (`hand-15`) and the
+  spare is still listed as the spare (`hand-16`). Cosmetic: "That didn't work"
+  is a harsh title for a Cancel the person chose.
+- Finding 3 (agent A): the main stick's password changed (helper
+  ChangePassword, restart, the new one typed once; "the new password is now the
+  only one"); started from the spare with the old password, the main stick
+  plugged in, Check, the old password typed: "The password of that stick was
+  changed" with three choices: "Copy its files to this stick", "Go back to the
+  password from 12 December 2026", "Type its newer password" (`hand-18`).
+  Cosmetic: the Rescue list showed the main stick with the backup text "Too
+  small. Your Flint needs at least 13 GB; this stick holds 13 GB." (`hand-17`),
+  which says nothing useful there.
+- Backup to a spare used on its own (security): from the main stick, Back up
+  asks "Type your Flint password" first (`hand-19`), then "Your spare stick has
+  been used on its own" (started 14:40 to 14:41), with "Replace it" greyed until
+  the box is ticked (`hand-20`); ticked, the backup finished (`hand-21`).
+  Before the password, the list still said "Not yet tried" for that spare: the
+  main stick learns of the start only when it opens the spare.
+Slip, no harm: one `blockdev --setro` hit the running main stick (sda) instead
+of the spare; set back at once, one kernel warning, `/` stayed read-write.
+Deleted after: the by-hand qcow2 disks, `out/vm/uefi-sb.*`,
+`out/test-disks/spare.img`. WSL 57 GB free, C: 102 GB.
+
 ## Now / Next
-Now: the by-hand looks (section 18).
-Next: the final report.
+Now: nothing running. All of the plan is done; the final report is written.
+Next (whoever takes over): the bios and plain uefi full runs on build 3 (not
+this agent's); the two items under "Open".
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
@@ -287,3 +333,7 @@ Next: the final report.
   passed (run 9). Not caused by udev rereading partitions (forced, section 14).
   If a user ever sees it, trying again works; worth a look by whoever next
   touches `flint_sticks.refused()`.
+- Cosmetic, seen by hand (section 18): the left-out folder list says
+  "flint/Projects", not "Projects"; Cancel in a password window is reported as
+  "That didn't work"; the Rescue list shows backup-only reasons ("Too small")
+  for a stick being rescued.
