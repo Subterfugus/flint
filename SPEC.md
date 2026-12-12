@@ -837,7 +837,8 @@ Decisions G1–G9.
   - The disk key stays in memory while asleep. Help says to shut down when
     leaving the PC somewhere.
 - **What a pull loses.**
-  - Up to about 30 s of saved data (`commit=10` plus a cap on unsaved data), on
+  - Up to about 30 s of saved data (`commit=10` plus at most 64 MiB of unsaved
+    data in memory, sized for a cheap flash drive), on
     a stick that writes in order. No stronger promise is made.
   - btrfs usually survives. Cheap sticks that reorder writes can lose the
     filesystem.

@@ -1029,7 +1029,8 @@ is decided. If you disagree with one, say which, by number.
       not yet saved in an app, on a stick that writes in order. No stronger
       promise is made anywhere: a cheap stick may not really finish writing
       when asked (R22).
-    - Settings: `commit=10`, and a cap on unsaved data in memory.
+    - Settings: `commit=10`, and at most 64 MiB of unsaved data in memory
+      (G10; sized for a cheap flash drive).
     - Cheap sticks can still lose the filesystem, hence backups and health
       warnings.
     - A plain note after an unclean shutdown is shown the first three times.
@@ -1787,44 +1788,35 @@ here. **Adopt** means it's in the design now; **Later** names the milestone;
 
 ## For the coordinator: choices that only made sense at SSD speed
 
-Flint's target is now an ordinary USB flash drive (O5): about 60 MB/s
-sustained writes on a good USB 3 stick, 12–15 MB/s with pauses on a cheap one,
-5 MB/s in a USB 2 port, and only 20–150 small (4 KiB) writes a second on cheap
-sticks. These decisions were made with faster drives in mind and should be
-looked at again. None is changed yet.
+Flint's target is an ordinary USB flash drive (O5): about 60 MB/s sustained
+writes on a good USB 3 stick, 12–15 MB/s with pauses on a cheap one, 5 MB/s in
+a USB 2 port, and only 20–150 small (4 KiB) writes a second on cheap sticks.
+The previous fold-in flagged five decisions made with faster drives in mind.
+What the builders did:
 
-1. **Updates at restart (E1; UP §8.3).** UP sizes "a typical kernel-plus-desktop
-   update" at 5–15 minutes on USB 3. dpkg syncs every unpacked file, and a
-   cheap stick manages 20–150 small writes a second, so a large update (a
-   kernel, LibreOffice, Plasma) can take far longer on the "Don't unplug"
-   screen. Measure it on `flash-cheap` (W0.4, W3.2) and consider dpkg's
-   `force-unsafe-io` during the offline update, which is safe only because
-   the pre-update snapshot and `flint-update-repair` already cover a cut.
-2. **Writes waiting in memory (G4; CK §3.2).** `vm.dirty_bytes` = 256 MB was
-   sized as "about 13 s on a 20 MB/s stick". On a cheap stick that is about
-   20 s, and about 50 s in a USB 2 port, on top of the 25 s commit window, so a
-   pull after a big copy can lose more than the "about 30 seconds" SPEC
-   states. Consider a cap scaled to the measured stick speed (64 MB is about
-   5 s at 12 MB/s), and re-check the SPEC sentence.
-3. **Browser profile writes (G7).** Only Brave's cache is in memory. Its
-   profile databases (history, cookies, sessions) still `fsync` constantly,
-   which on 0.1–0.6 MB/s of small writes is what makes a desktop feel stuck.
-   Measure the desktop on `flash-cheap` (W1.9's smoke test could add a
-   latency probe like W0.3's) and decide whether to keep the profile in memory
-   with a periodic copy to the stick (less wear, more lost on a pull).
-4. **4 KiB encryption sectors (M1 spec deviation; gap R2).** LUKS uses 4 KiB
-   sectors for speed. Most flash drives report 512-byte sectors, and a torn
-   write then loses a whole 4 KiB sector. btrfs's copy-on-write protects file
-   data, but not files written in place (the system log) or the superblock
-   area. Journal mode covers setup's re-encryption; daily use is not covered.
-   W5.2's pull tests should include a 512-byte-sector comparison before this
-   is kept.
-5. **The background cleaner (B8, HO §4.8).** On a reused stick it writes the
-   whole new space once: 128 GB takes 2.5 hours at 15 MB/s and 7 hours in a
-   USB 2 port, and costs one full write cycle of a stick that may not have
-   many. It runs at idle priority but still competes with every small write
-   the desktop makes. Consider pausing it while the desktop is busy, and
-   saying in setup how long it will take on this stick.
+| # | Assumption | Outcome | Where |
+|---|---|---|---|
+| 1 | Updates at restart take 5–15 minutes (E1) | **Built:** during the start-up update only, and only when an undo copy exists, dpkg skips flushing each file (`force-unsafe-io`); one full flush follows. After a cut every package of that update is checked and damaged ones are reinstalled. The time on a cheap stick is **not measured** | UP §3.8, E11 |
+| 2 | 256 MB of saved data may wait in memory (G4) | **Settled:** `vm.dirty_bytes` = 64 MiB (about 4–13 s on a cheap stick), so the "about 30 seconds" statement holds. W1.2's smoke test ran with it | CK §3.2, G10 |
+| 3 | Brave's profile databases flush constantly (G7) | **Nothing built.** Only Brave's cache is in memory | below |
+| 4 | 4 KiB encryption sectors (M1 deviation; R2) | **Unchanged:** `build.sh` and Back up Flint still use `--sector-size 4096` | below |
+| 5 | The background cleaner competes with the desktop (B8, HO §4.8) | **Partly built:** it rests as long as each write took (half speed at most), waits while on battery, and low-space notices wait for it. It doesn't watch whether the desktop is busy, and no screen says how long it will take | HO §4.8, B12 |
+
+**Still open** (decide with W5.2's measurements on a cheap stick):
+
+- **Update time (1).** Measure a large update (kernel, LibreOffice, Plasma) on
+  `flash-cheap` and on a real cheap stick; if it is far over 15 minutes, say so on
+  the "Installing updates" screen.
+- **Browser profile writes (3).** Measure the desktop on `flash-cheap` with a
+  latency probe like W0.3's, then decide whether to keep Brave's profile in memory
+  with a periodic copy to the stick (less wear and lag, more lost on a pull).
+- **512-byte or 4 KiB sectors (4).** Most flash drives report 512-byte sectors, and
+  a torn write then loses a whole 4 KiB sector. btrfs's copy-on-write protects file
+  data, but not files written in place (the system log) or the superblock area.
+  W5.2's pull tests should compare the two before this is kept.
+- **The cleaner on a busy desktop (5).** Measure how much it slows the desktop on a
+  large cheap stick; if it does, pause it while the desktop is busy, and add an
+  estimate to its first notice.
 
 ---
 

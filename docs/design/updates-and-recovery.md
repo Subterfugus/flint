@@ -978,7 +978,9 @@ counts as used space, so it remains for the user.
 ### 8.3 Battery
 
 See §3.5 step 4. The threshold of 30 % covers a typical kernel-plus-desktop
-update of 5–15 minutes on USB 3 with plenty of margin, and the check happens
+update of 5–15 minutes on a good USB 3 stick with plenty of margin. On a cheap stick
+the time is not yet measured (§3.8; it may be several times longer, which 30 % of a
+laptop battery still usually covers). The check happens
 only once, before installing. If the battery dies during the install anyway, it
 is a power loss and is repaired at the next start (§6). Lid-close suspend
 during the install pauses it and is harmless. During `system-update.target`
