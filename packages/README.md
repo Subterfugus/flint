@@ -15,6 +15,7 @@ rebuild or rewrite the stick.
 | `flint-hostguard` | Hands off the host PC: its own disks are hidden, refused by udisks/polkit and set read-only; host RAID/LVM/bcache/ZFS never assembled; firmware variables read-only; no resume from a host's hibernation (tests: `flint-hostguard/TESTS.md`) | systemd, udev, polkitd |
 | `flint-privacy` | Invisible network and privacy defaults: per-network identity, firewall, sign-in page detection, Brave encrypted DNS, quiet logs, no crash reports or feedback (tests: `flint-privacy/TESTS.md`) | NetworkManager, firewalld, systemd-resolved, systemd-timesyncd |
 | `flint-unplugd` | Pull-to-shutdown: powers the PC off the moment the Flint stick is pulled out (a small static C program, `Architecture: amd64`; compiled with the build PC's `gcc` for now) | systemd |
+| `flint-updates` | Updates that survive a USB stick: checks and an undo copy before they're installed at start-up, a soft restart after them (no second password), a repair after a power cut, "Undo the last update" (Start menu, start-up menu, dracut module `91flint-undo`), a daily look at app makers that stopped updating and at the end of Debian's support, the update lines in Settings' About page | `flint-boot`, PackageKit, dracut, Plymouth, btrfs-progs |
 
 They are split because they change at different rates. `flint-desktop` is tiny
 and will change often (a different pinned app, a new shortcut). `flint-theme`

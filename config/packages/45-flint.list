@@ -91,3 +91,13 @@ python3-pyside6.qtcore
 python3-pyside6.qtgui
 python3-pyside6.qtwidgets
 python3-pyside6.qtprintsupport
+
+# flint-updates (packages/flint-updates): installs updates at start-up
+# (packagekit), undoes one (exch in util-linux-extra), reads when app makers'
+# keys (gpg) and Debian's support (distro-info-data) run out, and asks before
+# Undo (pkexec, kdialog). The rest is in 20-boot.list and above.
+packagekit
+util-linux-extra
+gpg
+distro-info-data
+pkexec

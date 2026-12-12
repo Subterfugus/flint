@@ -49,6 +49,15 @@ flint-space-reserve.service
 flint-session-marker.service
 # flint-unlock: the account follows the password typed at start-up (decision C7).
 flint-unlock-sync.service
+# flint-updates: each of the four services only runs when its note is there (an
+# update was cut off, postponed or undone); the timer looks for app makers that
+# stopped updating (10 minutes after the start, then every 4 hours; it asks the
+# internet once a day).
+flint-update-repair.service
+flint-update-repair-online.service
+flint-update-rearm.service
+flint-after-undo.service
+flint-updates-daily.timer
 # Closes the biggest app before memory runs out (flint-system, decisions G8).
 systemd-oomd.service
 systemd-oomd.socket

@@ -96,6 +96,11 @@ Each check is one small file in `checks/`, run in name order:
 | `52-unplugd-sleep.last.host.py` | another USB stick is ignored; sleep and wake is harmless; after waking without the stick, or with another one in its place, the VM powers off within 8 s (restarts it twice) |
 | `53-unplugd-dead-stick.last.host.py` | a stick the kernel gave up on: power-off after about 10 s (restarts the VM) |
 | `54-unplugd-not-usb.host.py` | started from a virtio disk instead of USB, `flint-unplugd` has nothing to watch and ends without an error (its own short VM, `uefi` only) |
+| `55-update-preflight.sh` | before an update is installed: a low battery or a full start-up area postpones it, with a notice, and it is offered again; on the charger an undo copy is made first |
+| `56-update-at-restart.last.host.py` | a whole update at a restart, with one full start only; then "Undo the last update" from the start-up menu: the old version is back, files in Home and Wi-Fi networks stay (restarts the VM three times) |
+| `57-update-repair.sh` | what a power cut leaves behind is repaired at the next start: a half-installed app, an empty file, an update that never began, a download that is gone |
+| `58-undo-copies.sh` | which undo copies are kept; both Undo menu entries come and go with them; the initramfs can undo; Undo needs the password |
+| `59-update-sources.sh` | made-up app sources: one quiet for 150 days, one with an expired key and one that is gone are each noticed; the update lines in the About page |
 | `60-zram.sh` | swap is zram only |
 | `70-packages-present.sh` | every package in `config/packages/*.list` and `config/apps/vendor.list` is installed |
 | `75-packages-blocked.py` | nothing blocked in `config/apt/*.pref` is installed |
