@@ -59,7 +59,24 @@ host-md-b:sata, usb-stick:usb), 2560 MB, `nice`. Stop: the run ends by itself; o
 min: stop and think. Budget: 50 min. Output `~/flint-closing-smoke.out`, results
 `out/test/closing-uefi-sb`.
 
+Result (13:35 to 14:20, 45 min): **everything passed**: 88 passed, 0 failed, 9 skipped
+(the 8 stage-2 checks, and 54, which is for uefi only), as in the final round. New parts:
+72 (24 files of flint-apps, the two new among them), 73 ("Debian's and Flathub's app lists
+are on the stick"), 94 ("grub-common.service masked"); 39-failed-starts passes without
+`grub-common` (GRUB counts, two failed starts lead to the previous kernel).
+
+Why `uefi` and `bios` aren't run whole again: neither change touches what differs between
+the modes. The lists are files in the root filesystem and a user service after sign-in;
+`grub-common.service` ran only after the start, in the running system, the same in all
+three modes, and the GRUB menu and `grubenv` (what does differ) are unchanged. The start
+counter is exercised in uefi-sb (39) and in bios by 49's starts below.
+
+### 4. Run B48: stage 2 check 48 (backup to a real-size stick), uefi-sb, build 1
+Question: does 48 pass on an image that contains the in-use fix `7c66fd7`? Disks: a new
+sparse 40 GB `spare.img:usb`, `host-ext4.img:nvme`. Stop: run ends. Budget: 15 min.
+
 ## Now / Next
-Now: run S (smoke, uefi-sb) on build 1.
-Next: stage 2 checks 48 (uefi-sb) and 49 (bios); the App Store by hand (network up, then
-unplugged); then step 3, the release image from `14e3451` (the WSL clone is there).
+Now: run B48 (stage 2, 48, uefi-sb).
+Next: 49 in bios; the App Store by hand (network up, then unplugged; script
+`appstore-look.sh`, copied into this log when used); then step 3, the release image from
+`14e3451` (the WSL clone is there).
