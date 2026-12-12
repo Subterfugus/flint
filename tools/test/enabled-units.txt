@@ -64,6 +64,12 @@ flint-update-repair-online.service
 flint-update-rearm.service
 flint-after-undo.service
 flint-updates-daily.timer
+# flint-backup: one line per start (tells whether a spare was used on its own);
+# the first start of a new copy on a spare makes that spare's start-up menu (else
+# skipped); once a day, a look whether kept snapshots should make room.
+flint-backup-boot.service
+flint-backup-finish-boot.service
+flint-backup-daily.timer
 # Closes the biggest app before memory runs out (flint-system, decisions G8).
 systemd-oomd.service
 systemd-oomd.socket
