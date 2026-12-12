@@ -97,7 +97,8 @@ FLINT_TEST_ONLY? Stop: build ends. Budget: 15 min. WSL 57 GB free.
 
 Result (12:17 to 12:23): built, `~/flint-final/out/flint-20261212-121716.img`
 from `bbac5f2` (8.6 GB, 5.1 GB used). The same warning for the two keys, then it
-went on, without ALLOW_EXPIRING_KEYS. build-info: see section 10.
+went on, without ALLOW_EXPIRING_KEYS. build-info, read on the
+running stick: `FLINT_DEV=0`, commit `bbac5f2`, no `FLINT_TEST_ONLY`.
 
 ### 9. By hand, release image as it is, uefi, one VM (from 12:24)
 Question: does it go from "Choose your language" to the desktop, does an app from
@@ -105,11 +106,85 @@ the App Store install, and does it start again with one password?
 Stick: `out/vm/rel-stick.qcow2` (32 GB on top of the image). Screenshots
 `out\screenshots\final-pass\r-*`. Stop: signed in after the restart. Budget: 40 min.
 
+Result (12:24 to 12:45), **all seen**: from "Choose your language" to the desktop in
+about 6 1/2 minutes; the space check says "All space is available" (`/` is 30 GB).
+KMines installed from the App Store (with the password) and runs. Restart from the
+Start menu, one password, the desktop again, KMines still there and runs. Signal
+opens. No failed unit in the first start on the desktop. Not done by hand here: Wi-Fi,
+sound, Back up Flint, the rescue, updates (the dev image's checks cover those that a VM can).
+
+Found, and not fixed (a fix would change the image):
+- **App Store, first opening on a new stick:** the first page says "Unable to load
+  applications. Please verify Internet connectivity", though the internet works,
+  and stays so until the store is closed and opened again; search works meanwhile.
+  Opened at 12:31:07, about 95 s after the desktop came; the lists arrived only then
+  (Flathub's 12:31:13 to 12:31:15, Debian's 12:31:40) and the open page doesn't look
+  again. Not the clock fault of before: `flint-app-catalog` ran properly at 12:29:51.
+- **The plain text password prompt** (known from some BIOS starts) came once in
+  uefi too, at the restart that tries the new password. It took the password
+  (`r-08-prompt-b.png`). The later starts had the picture.
+- **The boot-splash fault, with its journal**, see section 10.
+
+### 10. The boot-splash fault: answered (12:41, then the checks)
+It came by itself in the restart of section 9 (`r-33` to `r-36`):
+`plymouth-start.service` failed with `Result=core-dump`, plymouthd (pid 397) ended by
+signal 11 (SEGV) at 37.6 s of the start. That is 0.5 s after the main system took
+over and 2.4 s before anything told it to quit. The sign-in went on as usual.
+**The same crash as in `tools/exp/session-flake/RESULTS.md`**: same signal, same place
+(main system, before `plymouth quit`), there in 14 of 90 starts of an image that had
+no flint-unlock, flint-boot, flint-updates or flint-backup yet. So those don't cause it.
+What isn't shown: there is no stack trace, and the three earlier failed starts left
+no journal, so for those three it is the best reading, not proof.
+
+So it no longer counts in checks 20, 49 and 56 (`lib/failed-units.sh`, reason written
+there): only `plymouth-start`, and only when it ended by signal 11 or 6 with a core
+dump. 14 only prints failed units. `boot-ok` never looked at it: no code changed.
+
+Proof (dev image, `lib/failed-units.sh` as committed, real plymouthd started and ended by
+hand in the VM): ended by SEGV and by ABRT: check 20 passes and says why; ended by KILL:
+check 20 **fails**; the SEGV crash plus another failed service: check 20 **fails**.
+- Run `prove` (uefi, stage 2, 12:47 to 12:50): 20 and **56 PASS** with the new text; my
+  own proof script was wrong (it started a unit that was still "active") and ran again in
+- Run `prove2` (uefi-sb, stage 2, 12:50 to 13:00): 20 PASS, the proof as above, and
+  **49 FAIL**, for another reason: section 11.
+
+### 11. Check 49: "In use by another program", a fault in the code (13:00 to 13:06)
+49 stopped in its last step, when the second of two jobs in a row was refused with
+`in-use`. It is the open point of the round before (48, run 8). **Cause found:** the
+service opens each stick exclusively for a moment both when it lists the sticks (its
+background look) and when a job begins. The end of a job makes the next status question
+start a look, so a job that begins at once can collide with Flint's own look.
+Measured (two VMs, empty spare; first a try of 60 jobs whose pause kept the two
+opens 100 ms apart and so showed nothing): one look holds the stick about 0.7 ms;
+150 jobs one right after the other: **6 refused with the old file, 0 with the new**.
+Fixed in `flint-backupd` (`7c66fd7`): a job waits for a look that is under way.
+A person could meet it too, rarely; trying again worked.
+
+**The fix is NOT in build 1 or build 2.** It is tested on build 1 with that one file
+copied in (below), not in a built image.
+
+Run `fix49` (uefi-sb, stage 2; that patched stick; from 13:08): question: do
+47-backup-window, 48 and 49 pass with the fixed file? Stop: run ends. Budget: 20 min.
+@@FIX49@@
+
+### 12. Release tools (13:06 to 13:08)
+- `tools/release/test-tools.sh`: "Everything as it should be."
+- `tools/export-image.sh` on build 2 as it was built: stops at once, "... .img.zst is
+  missing. Build again without SKIP_COMPRESS=1." Expected: step 5 builds without it.
+- So the image was compressed by hand with build.sh's own settings (`zstd -T0 -9`, 5.3 GB)
+  and export ran to its end: `out/release/flint-20261212-121716/` has three parts,
+  the list, the bill of materials, the checkers and the card. It ends with "there is no release key
+  yet, so this can't be signed" and "Next: tools/sign-release.sh". **That is the
+  expected place to stop**: the key is the owner's. Nothing was signed or published.
+  It also reminds of decision O8 before a public page.
+
 ## Now / Next
-Now: section 9.
-Next: test-tools.sh and export-image.sh, then the report.
+Now: run `fix49` (section 11).
+Next: clean up, report.
 
 ## Open
+- App Store's first page on a new stick (section 9). Idea: fetch the lists right
+  after the first sign-in, or ship them in the image.
 - `grub-common.service` (Debian's) does nothing Flint needs (`recordfail` isn't
   used), but empties and rewrites `grubenv` at every start. A power cut in that
   moment could leave it empty; GRUB then can't count failed starts until

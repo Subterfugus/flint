@@ -1538,19 +1538,22 @@ switch to the new copy with power cuts, R13.)
   waiting can still reach a swapped-in stick before the check, and a swap can go
   unnoticed if both blocks it reads were waiting (decisions G11).
 - Basic graphics on a real old PC (the virtual one offers only 640×480).
-- `plymouth-start.service` fails in some starts in a VM; the cause isn't known yet
-  (`tools/test/INTEGRATION-LOG-final.md`). It is harmless for Flint: a start
-  counts as good by its desktop or sign-in screen, not by this unit.
+- App Store's first page on a new stick says it can't load applications when it is
+  opened before the app lists have arrived (about 2 minutes after the first
+  desktop); closing and opening it again helps
+  (`tools/test/INTEGRATION-LOG-final.md`, section 9).
 - Three points at the end of `decisions.md`: how many notices per sign-in (5), the
   cleaner's own notices (6), and the day Debian ships a 2023-only shim (8).
 - How long an update and the background cleaner take on a cheap stick, and
   whether Brave's profile writes make a cheap stick feel slow (decisions, "SSD
   speed" section).
-- Plymouth's plain text prompt in some BIOS starts: two untested ideas,
+- Plymouth's plain text prompt in some BIOS starts (seen once in UEFI too): two untested ideas,
   `ShowDelay=` or a Plymouth patch (D9). The kill of a frozen `plymouthd`
   before the sign-in screen is proven only with injected faults.
 - Whether Debian's `plymouthd` crash is Plymouth issue 288 (no stack trace
-  yet).
+  yet). It shows as a failed `plymouth-start.service`. It is harmless for Flint:
+  a start counts as good by its desktop or sign-in screen, and the tests leave
+  out this one crash (`tools/test/lib/failed-units.sh`).
 - Secure Boot on firmware that trusts only the 2023 CA, and the exact shim in
   the image (VM: works, W0.7; real firmware: W5.1). The smoke test's `uefi-sb`
   mode is a 2011-only PC; a 2023-only mode is still to add.
