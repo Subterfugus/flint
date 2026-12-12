@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 1, smoke runs 3 (each one VM start, plus the VMs of 14).
+Counts: builds 1, smoke runs 4 (each one VM start, plus the VMs of 14).
 
 ## Steps
 
@@ -84,7 +84,7 @@ both faults of the checks (`2d1bb12`):
 Question: do 41 and 83 pass with their fixed checks? Stop: run ends.
 Budget: 20 min.
 
-Result (07:13 to 07:18): **PASS** 41 and 83. In 83 the other stick got the
+Result (06:54 to 06:58): **PASS** 41 and 83. In 83 the other stick got the
 chosen one's name both times (`sdc`), and Format drive stopped with "was
 unplugged or swapped for another drive, so Flint stopped. Nothing was erased"
 (screenshots `run2-83-*.png`), so finding 1 is shown on the image.
@@ -97,8 +97,22 @@ cleaner, waiting for the whole 32 GiB stick to be added (14)?
 (one at a time). Stop: run ends. Budget: 70 min (56 up to 25, 14 20 to 40).
 Disk before: WSL 57 GB free.
 
+Result (06:59 to 07:15): **14 PASS** (12 min: power cuts at every part,
+setup 8 min, growing 31 s; finding 16's cleaner reached "clean" in time on the
+32 GiB stick). **56 FAIL**: everything right (old version back, Home and
+Wi-Fi kept, U-9 notice, nothing left, no orphan kernel, after-undo ran: new
+menu first, then the undone copy deleted), except `plymouth-start.service`
+failed in the start after Undo. The same unit is also listed failed at the
+end of 14 (14 doesn't count failed units). Not seen in the earlier logs.
+Journal of that start not saved. `92fd95c` CHECK (diagnostics only): 56 now
+prints the journal of any failed unit.
+
+### 7. Run 4: uefi, stage 2, check 56 again
+Question: why does plymouth-start fail after Undo (and does it every time)?
+Stop: run ends. Budget: 15 min.
+
 ## Now / Next
-Now: run 3 (section 6): 56 and 14 in uefi (`~/flint-fixes-run3.out`).
+Now: run 4 (section 7): 56 alone in uefi, to see why plymouth-start fails.
 Next: agent A's list: 47 (stage 2, one mode, long), 49 in uefi-sb and bios,
 then the three by-hand looks; then a rebuild with the security agent's commits
 and the final uefi-sb run.
