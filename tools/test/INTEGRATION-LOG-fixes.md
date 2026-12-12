@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 3, smoke runs 11, other VM starts 2.
+Counts: builds 3, smoke runs 12, other VM starts 2.
 
 ## Steps
 
@@ -225,7 +225,7 @@ security agent's checks pass (23, 26, 27, 35, 36-bootloader,
 host-lvm:nvme, host-md-a:sata, host-md-b:sata, usb-stick:usb.
 Stop: run ends; a check that fails is read at once. Budget: 75 min.
 
-Result (08:20 to 09:04, 43 min): **5 FAIL, 77 PASS, 11 SKIP** (stage 2).
+Result (08:20 to 09:04, 43 min): **82 PASS, 5 FAIL, 9 SKIP** (the stage-2 checks).
 All five failures were the checks (each fixed, reasons in the commits):
 - 35-boot-files-atomic and 39-failed-starts: their pretend kernels had no
   drivers folder, and since `c1f65fc` (finding 5) update-grub leaves such a
@@ -247,8 +247,18 @@ Question: do 35, 36-locks, 39-failed-starts, 58-undo-copies and 83 pass with
 their fixed checks? 52 runs before 83, as in a whole run. Disk: usb-stick:usb.
 Stop: run ends. Budget: 35 min.
 
+Result (09:06 to 09:13): **PASS** 35, 36-locks, 39-failed-starts, 52,
+58-undo-copies. **83 FAIL** again, now with the port list in its log: port 4
+holds a "QEMU USB Hub". When 52 plugs a stick into the last free port, QEMU
+adds a hub there by itself, and it stays; there was no port 5. `d728f81`
+CHECK: 83 uses a port of such a hub when no plain port is free.
+
+### 17. Run 12: uefi-sb, 52 then 83 (build 3)
+Question: does 83 pass after 52, as in a whole run? Stop: run ends.
+Budget: 15 min.
+
 ## Now / Next
-Now: run 11 (section 16): the five failed checks again.
+Now: run 12 (section 17): 52 then 83.
 Next: the six by-hand looks on build 3 (section 9, item 3).
 
 ## Open
