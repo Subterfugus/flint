@@ -25,7 +25,8 @@ entry() { awk -v p="$2" '/^menuentry / {on = index($0, p) > 0} on {print} /^}/ {
 options_of() { sed -n 's/^\tlinux\t[^ ]* //p' <<< "$1" | tr ' ' '\n' | grep -v '^$' | sort; }
 
 # ---- The menu of a finished stick ------------------------------------------------------
-grep -q 'smbios --type 1 --get-uuid 8 --set flint_pc' $cfg || note "GRUB doesn't look which PC this is"
+grep -q 'smbios --type 1 --get-string 5 --set flint_model' $cfg || note "GRUB doesn't look which model of PC this is"
+grep -q 'get-uuid' $cfg && note "GRUB still reads the PC's own ID"
 grep -q 'save_env flint_tries' $cfg || note "GRUB doesn't count the starts"
 [ "$(grep -n 'save_env flint_tries' $cfg | cut -d: -f1)" -gt "$(grep -n 'set default="${saved_entry}"' $cfg | cut -d: -f1)" ] \
     || note "the counter comes before GRUB's default is set"
@@ -85,17 +86,20 @@ FLINT_BOOT_OK_AFTER=10 /usr/lib/flint/boot-ok
 
 # ---- Remembering this PC ------------------------------------------------------------------------------
 gfx=/usr/lib/flint/pc-graphics
-echo "this PC: $(cat /sys/class/dmi/id/product_uuid 2>&1), would try $($gfx suggest) first"
+echo "this PC: $(cat /sys/class/dmi/id/sys_vendor 2>&1) / $(cat /sys/class/dmi/id/product_name 2>&1), would try $($gfx suggest) first"
 $gfx remember hybrid picture; status=$?
 case $status in
     0)  [ "$($gfx show)" = hybrid ] || note "pc-graphics doesn't remember"
+        id=$(cat /sys/class/dmi/id/product_uuid 2>/dev/null | tr A-F a-f)
+        [ -z "$id" ] || ! find /boot/grub/flint-graphics | tr A-F a-f | grep -qF "${id:0:8}" \
+            || note "the PC's own ID is written in /boot"
         $gfx remember basic starts; $gfx new-kernel
         [ "$($gfx show)" = basic ] || note "a new kernel made Flint forget a PC on which it didn't start"
         $gfx remember basic picture; $gfx new-kernel
         [ -z "$($gfx show)" ] || note "a new kernel doesn't get a fresh try with this PC's graphics"
         $gfx remember basic picture; $gfx forget
         [ -z "$($gfx show)" ] || note "pc-graphics doesn't forget" ;;
-    3)  echo "(the VM has no ID of its own)" ;;
+    3)  echo "(the VM doesn't say which model it is)" ;;
     *)  note "pc-graphics remember ended with $status" ;;
 esac
 pkaction --action-id org.flint.graphics --verbose | grep -q 'implicit active: *yes' || note "no permission rule for trying normal graphics again"

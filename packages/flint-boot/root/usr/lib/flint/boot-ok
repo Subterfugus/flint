@@ -76,7 +76,7 @@ say "this start worked (kernel $kernel)"
 if has flint.safegfx=1 && [ -z "$(/usr/lib/flint/pc-graphics show)" ]; then
     case "$tries" in
         3|4) /usr/lib/flint/pc-graphics remember basic starts \
-                || say "this PC can't be told apart from others; the next start tries normal graphics" ;;
+                || say "this PC doesn't say which model it is; the next start tries normal graphics" ;;
     esac
 fi
 if has flint.safegfx=1 && [ -n "$(/usr/lib/flint/pc-graphics show)" ]; then

@@ -3,7 +3,9 @@
 # docs/design/updates-and-recovery.md §7.3, decisions D5 and M3):
 #
 #  1. Does this PC need basic graphics? /usr/lib/flint/pc-graphics has put a
-#     file named after the PC's ID into /boot/grub/flint-graphics then.
+#     file named after the PC's maker and model (SMBIOS "System Information",
+#     strings 4 and 5; never the PC's own ID) into /boot/grub/flint-graphics
+#     then: MAKER/MODEL.basic or MAKER/MODEL.hybrid.
 #  2. How many starts in a row didn't work? Each start counts one up in
 #     /boot/grub/grubenv; flint-boot-ok.service sets it back to nothing once a
 #     start has worked. The third start in a row shows the menu for 10
@@ -19,11 +21,15 @@ set -e
 
 cat << 'GRUB'
 set flint_gfx=
-if smbios --type 1 --get-uuid 8 --set flint_pc; then
-	if [ -f $prefix/flint-graphics/${flint_pc}.basic ]; then
-		set flint_gfx="nomodeset flint.safegfx=1"
-	elif [ -f $prefix/flint-graphics/${flint_pc}.hybrid ]; then
-		set flint_gfx="module_blacklist=nouveau flint.safegfx=1"
+set flint_maker=
+set flint_model=
+if smbios --type 1 --get-string 4 --set flint_maker; then
+	if smbios --type 1 --get-string 5 --set flint_model; then
+		if [ -f "$prefix/flint-graphics/${flint_maker}/${flint_model}.basic" ]; then
+			set flint_gfx="nomodeset flint.safegfx=1"
+		elif [ -f "$prefix/flint-graphics/${flint_maker}/${flint_model}.hybrid" ]; then
+			set flint_gfx="module_blacklist=nouveau flint.safegfx=1"
+		fi
 	fi
 fi
 if [ -z "${boot_once}" ]; then

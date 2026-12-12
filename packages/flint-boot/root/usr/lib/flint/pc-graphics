@@ -3,14 +3,14 @@
 # and M3; docs/research/hardware-compatibility.md §1.5).
 #
 #   pc-graphics remember basic|hybrid REASON
-#                   from the next start on, this PC gets
+#                   from the next start on, PCs of this model get
 #                     basic   a plain picture from the PC's firmware (nomodeset)
 #                     hybrid  its graphics without the NVIDIA card
 #                             (module_blacklist=nouveau), for laptops with two
 #                   REASON: "picture" (it failed while Flint was running) or
 #                   "starts" (several starts in a row didn't work).
-#                   Exit status 3: this PC has no ID of its own
-#   pc-graphics forget       this PC gets its normal graphics again
+#                   Exit status 3: this PC doesn't say which model it is
+#   pc-graphics forget       this PC's model gets its normal graphics again
 #   pc-graphics show         prints basic, hybrid, or nothing
 #   pc-graphics suggest      prints what to try first on this PC
 #   pc-graphics new-kernel   a new kernel gets a fresh try where only the picture
@@ -18,9 +18,14 @@
 #                            fresh try costs the user two failed starts.)
 #
 # GRUB has to know before Linux runs, so this is a file in /boot, named after
-# the PC's ID: /boot/grub/flint-graphics/ID.basic or ID.hybrid
-# (/etc/grub.d/01_flint_tries looks for it). Only PCs with a graphics problem
-# are ever written down.
+# the PC's maker and model as its firmware gives them (SMBIOS "System
+# Information", what GRUB's smbios command reads):
+# /boot/grub/flint-graphics/MAKER/MODEL.basic or MODEL.hybrid
+# (/etc/grub.d/01_flint_tries looks for it). /boot isn't encrypted, so the
+# PC's own ID (its UUID) is never used: whoever finds the stick learns only
+# that some PC of this model needed basic graphics. Every PC of that model gets
+# them too, which nearly always is right: the same model has the same graphics.
+# Only models with a graphics problem are ever written down.
 set -euo pipefail
 umask 022
 
@@ -28,36 +33,46 @@ DIR=/boot/grub/flint-graphics
 die() { echo "pc-graphics: $*" >&2; exit 1; }
 . /usr/lib/flint/boot-lib.sh
 
-# The PC's ID (SMBIOS system UUID), in the ways GRUB may write it: old PCs store
-# the first three parts the other way round, and GRUB and Linux don't agree on
-# which PCs are old. Prints nothing for an ID that many PCs share.
-ids() {
-    local id
-    [ -r /sys/class/dmi/id/product_uuid ] || return 0
-    id=$(tr 'A-F' 'a-f' < /sys/class/dmi/id/product_uuid) || return 0
-    [[ $id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 0
-    case "$id" in
-        00000000-0000-0000-*|ffffffff-ffff-ffff-*|03000200-0400-0500-0006-*|00020003-0004-0005-0006-*) return 0 ;;
+# What the firmware says, exactly as GRUB will read it (Linux doesn't trim it).
+# Fails for a value GRUB can't look up as a file name, or that many different
+# PCs share (boards for self-built PCs often leave the maker's placeholder).
+firmware_value() {
+    local value lower
+    [ -r "/sys/class/dmi/id/$1" ] || return 1
+    value=$(cat "/sys/class/dmi/id/$1") || return 1
+    [ -n "${value// /}" ] && [ ${#value} -le 100 ] || return 1
+    case "$value" in
+        */*|.|..|*[[:cntrl:]]*) return 1 ;;
     esac
-    echo "$id"
-    echo "${id:6:2}${id:4:2}${id:2:2}${id:0:2}-${id:11:2}${id:9:2}-${id:16:2}${id:14:2}-${id:19}"
+    lower=$(printf '%s' "$value" | tr 'A-Z' 'a-z' | sed 's/^ *//; s/ *$//')
+    case "$lower" in
+        "to be filled by o.e.m."|"to be filled by oem"|"system manufacturer"|"system product name"|\
+        "default string"|"o.e.m."|oem|"not applicable"|"not specified"|none|unknown|n/a|x.x|\
+        "all series"|"type1productconfigid"|123456789|0123456789) return 1 ;;
+    esac
+    printf '%s' "$value"
 }
-mapfile -t IDS < <(ids)
+MODEL_DIR="" MODEL=""
+if maker=$(firmware_value sys_vendor) && model=$(firmware_value product_name); then
+    MODEL_DIR="$DIR/$maker" MODEL="$DIR/$maker/$model"
+fi
 
 forget() {
-    local id
-    for id in "${IDS[@]}"; do rm -f "${DIR:?}/${id:?}.basic" "${DIR:?}/${id:?}.hybrid"; done
+    [ -z "$MODEL" ] || rm -f "$MODEL.basic" "$MODEL.hybrid"
+    [ -z "$MODEL_DIR" ] || rmdir "$MODEL_DIR" 2>/dev/null || true
+    # Files named after a PC's own ID, from before 2026-12-12: never used any more.
+    rm -f "$DIR"/*.basic "$DIR"/*.hybrid
 }
 
 case "${1:-}" in
 remember)
     case "${2:-}:${3:-}" in basic:picture|basic:starts|hybrid:picture|hybrid:starts) ;; *) die "usage: remember basic|hybrid picture|starts" ;; esac
     boot_is_there || die "/boot is not mounted"
-    [ ${#IDS[@]} -gt 0 ] || exit 3
-    mkdir -p "$DIR"
+    [ -n "$MODEL" ] || exit 3
     forget
-    for id in "${IDS[@]}"; do echo "$3" > "$DIR/$id.$2"; done
-    sync -f "$DIR"
+    mkdir -p "$MODEL_DIR"
+    echo "$3" > "$MODEL.$2"
+    sync -f "$MODEL_DIR"
     ;;
 forget)
     boot_is_there || die "/boot is not mounted"
@@ -66,11 +81,11 @@ forget)
     sync -f /boot/grub
     ;;
 show)
-    for id in "${IDS[@]}"; do
+    if [ -n "$MODEL" ]; then
         for kind in basic hybrid; do
-            if [ -e "$DIR/$id.$kind" ]; then echo $kind; exit 0; fi
+            if [ -e "$MODEL.$kind" ]; then echo $kind; exit 0; fi
         done
-    done
+    fi
     ;;
 suggest)
     # Two graphics chips, one of them NVIDIA's? Then it's enough to leave that
@@ -84,9 +99,11 @@ suggest)
     ;;
 new-kernel)
     boot_is_there || die "/boot is not mounted"
-    for f in "$DIR"/*.basic "$DIR"/*.hybrid; do
+    shopt -s nullglob
+    for f in "$DIR"/*/*.basic "$DIR"/*/*.hybrid; do
         [ "$(cat "$f" 2>/dev/null)" != picture ] || rm -f "${f:?}"
     done
+    for d in "$DIR"/*/; do rmdir "$d" 2>/dev/null || true; done
     ;;
-*) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+*) sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac
