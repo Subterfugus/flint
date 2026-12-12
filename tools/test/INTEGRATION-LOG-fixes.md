@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 1, smoke runs 2 (each one VM start).
+Counts: builds 1, smoke runs 3 (each one VM start, plus the VMs of 14).
 
 ## Steps
 
@@ -84,6 +84,21 @@ both faults of the checks (`2d1bb12`):
 Question: do 41 and 83 pass with their fixed checks? Stop: run ends.
 Budget: 20 min.
 
+Result (07:13 to 07:18): **PASS** 41 and 83. In 83 the other stick got the
+chosen one's name both times (`sdc`), and Format drive stopped with "was
+unplugged or swapped for another drive, so Flint stopped. Nothing was erased"
+(screenshots `run2-83-*.png`), so finding 1 is shown on the image.
+
+### 6. Run 3: uefi, stage 2, checks 56 and 14
+Question: does a real update + Undo at real restarts work with finding 5's
+new after-undo (56), and does first setup go through with finding 16's slow
+cleaner, waiting for the whole 32 GiB stick to be added (14)?
+56 runs while the smoke VM runs; 14 runs after it stopped, with its own VMs
+(one at a time). Stop: run ends. Budget: 70 min (56 up to 25, 14 20 to 40).
+Disk before: WSL 57 GB free.
+
 ## Now / Next
-Now: run 2 (section 5) in uefi.
-Next: stage-2 check 56 in uefi; then 14 in uefi; then agent A's list.
+Now: run 3 (section 6): 56 and 14 in uefi (`~/flint-fixes-run3.out`).
+Next: agent A's list: 47 (stage 2, one mode, long), 49 in uefi-sb and bios,
+then the three by-hand looks; then a rebuild with the security agent's commits
+and the final uefi-sb run.
