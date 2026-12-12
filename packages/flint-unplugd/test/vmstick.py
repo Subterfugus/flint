@@ -115,6 +115,14 @@ class VM:
         return "[deep]" in self.run("cat /sys/power/mem_sleep 2>/dev/null || true")
 
     def sleep(self, seconds=90):
+        # Let the desktop finish loading first. QEMU's graphics card loses what it
+        # is doing when the VM falls asleep (its driver can't handle sleep), and
+        # Linux then waits for that for ever, with the screen locked: it never
+        # gets to sleep, or can't restart afterwards. The turning pointer of a
+        # desktop that is loading is enough for that (seen in "uefi": kwin, logind
+        # and virtio_gpu_cursor_plane_update stuck). Real graphics cards can sleep.
+        self.run("for i in {1..60}; do pgrep -x plasmashell > /dev/null && break; sleep 1; done; sleep 20",
+                 timeout=100)
         # One second later, so that the test agent can still answer.
         self.run("systemd-run --quiet --on-active=1 systemctl suspend")
         took = self.wait_state("suspended", seconds)
