@@ -105,7 +105,8 @@ The clocks written above run about 5 minutes ahead; from here on `date` is used.
     newest copy itself; it now compares with the menu (CODE).
   - /boot/efi never closed again (CODE): kded's `freespacenotifier` looks at every
     mounted disk each minute, also with its warning off. Not loaded any more
-    (`/etc/xdg/kded6rc`); measured: closes after 69 s. Check 66 asserts it.
+    (`/etc/xdg/kded5rc`: kded6 still reads the file by its old name; the first
+    try, `kded6rc`, did nothing); measured: closes after 69 s. Check 66 asserts it.
 - plymouthd crashes now and then at start (known, Debian's, about 1 in 6 in VMs,
   harmless: info.md); it makes `is-system-running` say "degraded" and can fail check 20.
 
