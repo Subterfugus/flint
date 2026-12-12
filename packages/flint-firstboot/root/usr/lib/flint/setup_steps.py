@@ -587,12 +587,14 @@ def remove_factory_key(state, password, progress):
 
 @contextlib.contextmanager
 def stay_awake():
-    """No sleep while this lasts, also not when the lid is closed."""
+    """The PC doesn't fall asleep on its own while this lasts. Closing the lid
+    still sleeps it (G3): every step is frozen and carries on after waking.
+    cryptsetup keeps its place in the header, and every timeout here counts
+    time awake only (Python's and subprocess's monotonic clock)."""
     holder = None
     try:
         holder = subprocess.Popen(
-            ["systemd-inhibit", "--what=sleep:idle:handle-lid-switch", "--who=Flint",
-             "--why=Setting up the stick", "--mode=block", "sleep", "infinity"],
+            ["/usr/lib/flint/no-idle-sleep", "Setting up the stick", "sleep", "infinity"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, env=fl.clean_env())
     except OSError as e:
         log(f"setup: can't keep the PC awake: {e}")

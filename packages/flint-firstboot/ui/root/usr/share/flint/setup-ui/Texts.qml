@@ -165,7 +165,7 @@ QtObject {
 
     // ---- 6 About you: all answered, still securing ----
     readonly property string waitingTitle: qsTr("Almost there")
-    readonly property string waitingBody: qsTr("That's all Flint needs to know. You can leave it alone now: securing goes on by itself. Keep the stick plugged in and your laptop charging.")
+    readonly property string waitingBody: qsTr("That's all Flint needs to know. You can leave it alone now: securing goes on by itself, and Flint won't go to sleep on its own until it's done. Keep the stick plugged in and your laptop charging. If you close the lid, securing pauses and carries on when you open it again.")
     readonly property string waitingSlow: qsTr("The stick is in a slow USB port, so this takes a while. You can still move it: shut down, plug it into a faster port (usually blue inside, or marked SS), and start Flint again. It carries on where it stopped, and asks these few questions again.")
     readonly property string waitingSlowly: qsTr("These screens may answer more slowly than usual while this runs.")
     readonly property string waitingChange: qsTr("Change my answers")
