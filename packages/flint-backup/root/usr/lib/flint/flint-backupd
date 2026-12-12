@@ -26,7 +26,9 @@
 #        exactly this stick in this state
 #    CheckStick(s id, ay password) -> i         another Flint stick (rescue)
 #    RepairStick(s id, ay password) -> i
-#    RepairLock(s id, ay password) -> i
+#    RepairLock(s id, ay password) -> i         refused ("older-password") if the
+#        copy of the lock has an older password than the stick: then only
+#    RepairLockOlder(s id, ay password) -> i    the person chose to go back to it
 #    CopyFiles(s id, ay password) -> i
 #    OpenFiles(s id, ay password) -> i          result: {"folder"}
 #    CloseFiles()
@@ -361,6 +363,11 @@ class Service(dbus.service.Object):
     @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
     def RepairLock(self, ident, password, sender):
         return self.rescue(sender, "lock", rescue.repair_lock, ident, password)
+
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
+    def RepairLockOlder(self, ident, password, sender):
+        return self.rescue(sender, "lock", lambda job, disk, key: rescue.repair_lock(job, disk, key, older=True),
+                           ident, password)
 
     @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
     def CopyFiles(self, ident, password, sender):

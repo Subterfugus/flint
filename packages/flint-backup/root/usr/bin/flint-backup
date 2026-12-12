@@ -14,6 +14,7 @@ import glob
 import html
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -28,7 +29,8 @@ from PySide6.QtWidgets import (
 
 NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
 SIGNATURES = {"Inspect": "sayb", "Start": "ssay", "Forget": "s", "Dismiss": "i",
-              **dict.fromkeys(("CheckStick", "RepairStick", "RepairLock", "CopyFiles", "OpenFiles"), "say")}
+              **dict.fromkeys(("CheckStick", "RepairStick", "RepairLock", "RepairLockOlder", "CopyFiles", "OpenFiles"),
+                              "say")}
 KEYPAD = "Use the number keys above the letters, as when Flint starts."
 APART = "Keep your spare somewhere else than your main stick, not in the same bag."
 STICK_ICON = "drive-removable-media-usb"
@@ -816,7 +818,8 @@ class Window(QStackedWidget):
 
     def rescue(self, method, stick, password=b""):
         then, kind = {"CheckStick": (self.checked, "check"), "RepairStick": (self.repaired, "repair"),
-                      "RepairLock": (self.lock_repaired, "lock"), "CopyFiles": (self.copied, "copy")}[method]
+                      "RepairLock": (self.lock_repaired, "lock"), "RepairLockOlder": (self.lock_repaired, "lock"),
+                      "CopyFiles": (self.copied, "copy")}[method]
 
         def failed(code, words):
             if code in ("need-password", "wrong-password"):
@@ -825,6 +828,9 @@ class Window(QStackedWidget):
                                             f"{stick['title']}. Usually that's your Flint password.",
                                             lambda typed: self.rescue(method, stick, typed),
                                             words if code == "wrong-password" else ""))
+            elif code == "older-password":
+                found = re.search(r"after (\d{1,2} \w+ \d{4})", words)
+                self.show_older(words, found.group(1) if found else "")
             else:
                 self.job_failed(code, words)
         self.stick, self.password, self.kind = stick, password, kind
@@ -851,6 +857,9 @@ class Window(QStackedWidget):
         elif kind == "lock":
             page = MessagePage(self, "The lock of this stick is damaged", "\n".join(report["found"]), back,
                                button("Repair the lock", self.next_step("RepairLock"), default=True))
+        elif kind == "older":
+            self.show_older("\n".join(report["found"]), report["made"])
+            return
         elif kind == "files":
             page = MessagePage(self, "Flint can't repair this stick", "\n".join(report["found"]), back, save)
         else:
@@ -859,6 +868,20 @@ class Window(QStackedWidget):
                 button("Repair it", self.next_step("RepairStick"), default=not report["bad_reads"]),
                 more=["Repairing makes the files the stick starts with again. Your own files on it aren't touched."])
         self.show_page(page)
+
+    def show_older(self, words, made):
+        """The password typed is one from before a change on that stick: say so,
+        and let the person choose. Going back is never done unasked."""
+        stick = self.stick
+        when = f"from {made}" if made else "from before"
+        self.show_page(MessagePage(
+            self, "The password of that stick was changed", words,
+            button("Copy its files to this stick", self.next_step("CopyFiles")),
+            button(f"Go back to the password {when}", self.next_step("RepairLockOlder")),
+            button("Type its newer password", lambda: self.rescue("CheckStick", stick), default=True),
+            more=[f"Going back puts that stick's lock back as it was {when.replace('from ', 'on ')}. It then opens with "
+                  "the password you just typed, and its newer password stops working. Copying its files changes "
+                  "nothing on it."]))
 
     def repaired(self, result):
         more = ["An older version of Flint's core on that stick couldn't be repaired and was taken out. That's "
@@ -873,9 +896,15 @@ class Window(QStackedWidget):
         head, words = "Nothing to repair", "The lock of this stick is fine."
         if result["needed"]:
             head, words = "The lock is repaired", "Your password opens this stick again."
-            if result["old_password"]:
-                words += (" It's the password you had when the copy of the lock was made. If you changed your password "
-                          "since then, change it on that stick again.")
+            if result.get("older"):
+                words = (f"That stick opens again with the password you had on {result['made']}: the one you just "
+                         "typed. Type it when you start from that stick. You can change it again in the Password app "
+                         "there.")
+                if result.get("keyboard"):
+                    words += " Type it with the keyboard layout you used then."
+            if result.get("recovery_lost"):
+                words += (" A recovery key you made after the spare was made doesn't open it any more: make a new one "
+                          "in the Password app there.")
         buttons = [button("Done", self.home, default=self.stick is None)]
         if self.stick:
             buttons.append(button("Check the rest of the stick", self.next_step("CheckStick"), default=True))

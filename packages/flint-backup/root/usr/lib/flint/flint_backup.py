@@ -1290,7 +1290,8 @@ class Backup:
         self.write_menus()
         self.forget_this_stick(new)
         self.sync_keys(new)
-        self.keep_header(mine, fl.device(), old_ids["luks"], f"{new}/var/lib/flint/sticks", own_fs)
+        self.keep_header(mine, fl.device(), old_ids["luks"], f"{new}/var/lib/flint/sticks", own_fs,
+                         fl.read_keyslots(), read_text(os.path.join(Places.root, "etc/flint/boot-keyboard")))
         folder = f"{new}/var/lib/flint/backup"
         with job.step():
             os.makedirs(folder, mode=0o755, exist_ok=True)
@@ -1471,9 +1472,12 @@ class Backup:
         for slot in numbers:
             self.job.quick(fl.kill_slot, self.disk.part(4), slot, PAIRING_SLOT, self.pair.key())
 
-    def keep_header(self, disk, dev, ident, folder, filesystem):
+    def keep_header(self, disk, dev, ident, folder, filesystem, keyslots, keyboard):
         """A copy of one stick's encryption header inside the other one's encrypted
-        space, for "Repair the lock" (backup.md §14.1)."""
+        space, for "Repair the lock" (backup.md §14.1). With what that stick's
+        own records said about it then (its keyslots.json and start-up keyboard),
+        so that a repair can tell a damaged lock from a later password change,
+        and put those records right."""
         hdr = fl.header(dev)
         wanted = hdr.get("config", {}).get("requirements", {}).get("mandatory", [])
         if wanted or len(hdr.get("segments", {})) != 1:
@@ -1496,7 +1500,8 @@ class Backup:
             fl.write_json(f"{folder}/{ident}.geometry", {
                 "start": part.start, "size": part.size, "sector": disk.sector, "luks": ident, "partition": part.guid,
                 "disk": disk.guid, "serial": disk.serial, "name": disk.model, "filesystem": filesystem,
-                "generation": (fl.read_keyslots() or {}).get("generation", 0), "made": now_text()})
+                "generation": (keyslots or {}).get("generation", 0), "keyslots": keyslots,
+                "keyboard": keyboard, "made": now_text()})
 
     def list_boot_files(self, new):
         """The spare's own list of right start-up files (boot-files compare)."""
@@ -1645,7 +1650,8 @@ class Backup:
             if not path.endswith(f"-{n}"):
                 fs.delete_subvolume(job, path)
         try:
-            self.keep_header(self.disk, self.disk.part(4), pair.id, state_file("sticks"), self.stick.fsid())
+            self.keep_header(self.disk, self.disk.part(4), pair.id, state_file("sticks"), self.stick.fsid(),
+                             self.keyslots, read_text(os.path.join(Places.root, "etc/flint/boot-keyboard")))
             pair.save(header_stale=False)
         except (fl.LuksError, OSError) as e:
             log(f"backup: no copy of the spare's lock this time: {e}")      # the backup itself is complete

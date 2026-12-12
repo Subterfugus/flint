@@ -1113,7 +1113,9 @@ reasoning).
   to the spare's `/var/lib/flint/sticks/<main LUKS UUID>.luksheader`; the
   spare's header goes to the main stick's
   `/var/lib/flint/sticks/<spare LUKS UUID>.luksheader`. Each comes with a
-  `.geometry` file: partition start, size, sector size and LUKS UUID.
+  `.geometry` file: partition start, size, sector size and LUKS UUID, and
+  what that stick's own records said then (its `keyslots.json`, generation and
+  start-up keyboard).
   `cryptsetup luksHeaderBackup` writes to a temporary name, then it is
   renamed.
 - **Stale after a password change.** `password-and-unlock.md`'s
@@ -1123,8 +1125,24 @@ reasoning).
   stick's LUKS header unreadable, and the geometry matches, it offers "Repair
   the lock of your other Flint stick". It runs `luksHeaderRestore` from the
   copy after a typed password opens the copy (`cryptsetup open --test-passphrase
-  --header <copy>`). If the password changed since the copy, it says which
-  password the repaired stick will take.
+  --header <copy>`).
+- **A password changed after the copy (review finding 3, 2026-12-12).** Then
+  the old password opens the copy but not the stick, which looks like damage.
+  Before offering anything, Flint opens the stick read-only with the copy and
+  compares: the keyslots of the copy and of the stick's own header (if it can
+  be read), and the stick's `keyslots.json` (generation, password slot) with
+  the record kept with the copy. Same keys: the lock is damaged, and putting
+  the copy back changes no password. Different: it says, in plain words, that
+  the password was changed after the spare was made, and offers "Copy its
+  files to this stick" (read-only, through the copy), "Type its newer
+  password", and "Go back to the password from <date>" (`RepairLockOlder`).
+  `repair_lock` refuses to go back unless that was chosen. After any repair,
+  the stick's `keyslots.json`, recovery key file and password-change journal
+  are made to describe the lock that was put back (new generation if the
+  password went back), so its start-up and the Password app recognise it; the
+  account password follows at its next start (unlock-sync). A recovery key
+  made after the copy no longer works, and the result says so. Check 47
+  (`older_lock`) covers a healthy and a damaged lock after a password change.
 - **Test BK-24** (added in reconciliation): corrupt both LUKS2 header copies
   of a virtual main stick, start from the spare, repair, and start from the
   main stick again.

@@ -44,6 +44,7 @@ import flint_sticks as fs
 import password_change as pc
 
 PASSWORD, OTHER = b"old horse 81 tusk", b"new kettle 47 parade"
+NEWER = b"third lantern 12 moss"
 CHEAP = "--pbkdf pbkdf2 --pbkdf-force-iterations 1000"
 MiB, GiB = 1 << 20, 1 << 30
 problems = []
@@ -634,6 +635,87 @@ def lock_repair():
         note("the spare doesn't open after its lock was repaired")
 
 
+def change_spare_password(disk, new):
+    """As the Password app on the spare would do it: a new keyslot, the old one
+    gone, its own records updated. Our copy of its lock stays as it was."""
+    pair = fb.Pair.load(fb.locked_part(disk))
+    dev = disk.part(4)
+    with fs.Stick(disk, fs.Job(), "change") as s:
+        s.unlock(pair.key(), fb.PAIRING_SLOT)
+        s.mount_top()
+        path = s.top + "/@/var/lib/flint/keyslots.json"
+        ks = fl.read_json(path)
+        slot = fl.free_slot(fl.header(dev))
+        fl.add_slot(dev, slot, new, pair.key(), fb.PAIRING_SLOT)
+        fl.kill_slot(dev, ks["password"], fb.PAIRING_SLOT, pair.key())
+        ks.update(password=slot, generation=ks["generation"] + 1)
+        fl.write_json(path, ks)
+    return ks
+
+
+def spare_records(disk, password):
+    """(its keyslots.json, what's wrong with it, password-change journal there?)"""
+    with fs.Stick(disk, fs.Job(), "records", readonly=True) as s:
+        if not s.unlock(password):
+            return None, "the password doesn't open it", False
+        s.mount_top("ro,nodev,nosuid,noexec")
+        ks = fl.read_json(s.top + "/@/var/lib/flint/keyslots.json")
+        dev = disk.part(4)
+        wrong = fl.keyslots_match(ks, dev, fl.header(dev)) if ks else "no keyslots.json"
+        if ks and not wrong and not fl.opens(dev, ks["password"], password):
+            wrong = "its password slot isn't the one the password opens"
+        return ks, wrong, os.path.exists(s.top + "/@/var/lib/flint/password-change.json")
+
+
+def older_lock():
+    """Review finding 3: the password was changed on the other stick after our copy
+    of its lock was made. Repair must never quietly go back to the older one, and
+    when asked to, its records must fit the lock that was put back."""
+    me = pwd.getpwnam(os.environ.get("FLINT_USER", "flint"))
+    with Plugged() as disk:
+        before = change_spare_password(disk, NEWER)
+        header = content(disk.part(4), 16 * MiB)
+        # As from a stick that has no pairing key for it (the main stick, checked
+        # from its spare): only the password.
+        load, fb.Pair.load = fb.Pair.load, lambda ident: None
+        try:
+            # A healthy lock: the old password is no reason to repair anything.
+            found = rescue.check(fs.Job(), disk, OTHER)
+            if found["result"] != "older" or "changed" not in found["found"][0]:
+                note(f"a later password change looks like this to the check: {found}")
+            expect("older-password", lambda: rescue.repair_lock(fs.Job(), disk, OTHER), "repair with an older password")
+            # Its files can still be copied with the old password, read-only.
+            result = rescue.copy_files(fs.Job(), disk, OTHER, me.pw_uid)
+            if not result["copied"]:
+                note(f"nothing was copied with the old password: {result}")
+            shutil.rmtree(os.path.dirname(result["folder"]))
+        finally:
+            fb.Pair.load = load
+        if content(disk.part(4), 16 * MiB) != header:
+            note("looking with the old password changed the lock")
+        # Going back, because the person chose it.
+        result = rescue.repair_lock(fs.Job(), disk, OTHER, older=True)
+        if not result.get("older") or not result.get("made"):
+            note(f"going back to the older password isn't said: {result}")
+        ks, wrong, journal = spare_records(disk, OTHER)
+        if wrong or journal or ks["generation"] <= before["generation"]:
+            note(f"after going back, its records don't fit its lock: {wrong}, {ks}, journal {journal}")
+        # A damaged lock after a password change: the same choice, not a quiet repair.
+        before = change_spare_password(disk, NEWER)
+        with open(disk.part(4), "r+b") as f:
+            f.write(os.urandom(MiB))
+            os.fsync(f.fileno())
+    with Plugged() as disk:
+        expect("older-password", lambda: rescue.repair_lock(fs.Job(), disk, OTHER), "repair of a damaged lock with an "
+               "older password")
+        if fb.locked_part(disk):
+            note("refusing to go back still changed the lock")
+        rescue.repair_lock(fs.Job(), disk, OTHER, older=True)
+        ks, wrong, journal = spare_records(disk, OTHER)
+        if wrong or ks["generation"] <= before["generation"]:
+            note(f"after repairing a damaged lock with an older password, its records don't fit: {wrong}, {ks}")
+
+
 def damage_file(disk, known):
     """Overwrite the place on the spare where these 4096 bytes are."""
     with fs.Stick(disk, fs.Job(), "harm") as s:
@@ -701,7 +783,7 @@ def put_away():
 began = time.monotonic()
 try:
     set_up()
-    for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, bad_blocks):
+    for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, bad_blocks, older_lock):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()

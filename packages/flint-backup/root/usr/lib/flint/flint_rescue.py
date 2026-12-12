@@ -10,7 +10,9 @@ stick, never for the one Flint is running from:
   repair        makes its start-up files again, with its own programs, inside its
                 own system. Its files and programs aren't touched.
   repair_lock   puts the encryption header back from the copy that Back up Flint
-                keeps on the other stick of the pair, if it was damaged.
+                keeps on the other stick of the pair, if it was damaged. If the
+                password was changed after that copy was made, it says so, and
+                goes back to the password from then only when asked to.
   copy_files    copies what can still be read of its files to this stick, for a
                 stick that is dying. Reads only (from that stick).
 """
@@ -30,6 +32,7 @@ sys.path.insert(0, "/usr/lib/flint")
 import flint_backup as fb
 import flint_luks as fl
 import flint_sticks as fs
+import password_change as pc
 from flint_luks import log
 from flint_sticks import GiB, MiB, Problem, Stick, read_text
 
@@ -53,15 +56,25 @@ def other_stick(disk):
     return ident
 
 
-def open_stick(stick, ident, password):
-    """With the key this stick has for it, or else with a password."""
+def open_stick(stick, ident, password, old_lock=False):
+    """With the key this stick has for it, or else with a password. old_lock (only
+    to read): if the password doesn't open its lock but opens our copy of the
+    lock, and the copy fits what is on it, open it with that copy. That is the
+    password from before a change, so the stick itself isn't touched."""
     pair = fb.Pair.load(ident)
     if pair and stick.unlock(pair.key(), fb.PAIRING_SLOT):
         return
     if password is None:
         raise Problem("need-password", "Type the password of that stick.")
-    if not stick.unlock(password):
-        raise Problem("wrong-password", WRONG)
+    if stick.unlock(password):
+        return
+    found = find_header(stick.disk) if old_lock and stick.readonly else None
+    if found and stick.unlock(password, header=found[0]):
+        if stick.fsid() == found[1]["filesystem"]:
+            log("rescue: opened with the copy of its lock (a password from before a change)")
+            return
+        stick.close()
+    raise Problem("wrong-password", WRONG)
 
 
 def look_inside(stick, ways=("ro", "ro,rescue=nologreplay", "ro,rescue=usebackuproot:nologreplay",
@@ -156,12 +169,19 @@ def check(job, disk, password):
         try:
             open_stick(stick, ident, password)
         except Problem as e:
-            # The header can be readable while the key in it is damaged.
+            # The header can be readable while the key in it is damaged. Or the
+            # password was changed on that stick after our copy was made.
             copy = find_header(disk)
             if e.code == "wrong-password" and copy and header_opens(disk, copy[0], password):
+                story = lock_story(job, disk, password, *copy)
+                if story["older"]:
+                    return {"result": "older", "bad_reads": False, "made": story["made"], "found": [older_words(story)]}
                 return {"result": "lock", "bad_reads": False, "found": [
                     "The lock of this stick is damaged. Flint has a copy of it that opens with this password, and can "
-                    "put it back."]}
+                    "put it back. Your password stays the same."]}
+            if e.code == "wrong-password" and copy:
+                raise Problem("wrong-password", WRONG + f" If you changed your password after {day(copy[1])}, the "
+                              "one from before may work too.") from None
             raise
         try:
             top = look_inside(stick)
@@ -427,9 +447,122 @@ def header_opens(disk, copy, password):
     return done.returncode == 0
 
 
-def repair_lock(job, disk, password):
+def day(known):
+    """When the copy of a lock was made, in words ("10 December 2026")."""
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        made = datetime.datetime.fromisoformat(known.get("made").replace("Z", "+00:00")).astimezone()
+        return f"{made.day} {made:%B %Y}"
+    return "the day this spare was made"
+
+
+def older_words(story):
+    words = (f"The password of that stick was changed after {story['made']}, when this spare was made. The password "
+             "you typed is the one from before, and it doesn't open that stick any more.")
+    if story["lock_fine"]:
+        words += " Its lock itself looks fine: if you know its newer password, type that one."
+    return words
+
+
+def lock_story(job, disk, password, copy, known):
+    """The password opens our copy of this stick's lock, but not the lock on it.
+    Was the lock damaged, or was the password changed there after the copy was
+    made? Looks with the copy, read-only. Returns {"older": the copy has an
+    older password (putting it back goes back to that one), "lock_fine": the
+    lock on the stick can be read, "made", "keyboard": the start-up keyboard
+    was changed since, "recovery_lost": a recovery key made since would stop
+    working}."""
+    saved = fl.header(copy)
+    try:
+        there = fl.header(disk.part(4))
+    except fl.LuksError:
+        there = None
+    story = {"older": False, "lock_fine": bool(there and fl.slots(there)), "made": day(known),
+             "keyboard": False, "recovery_lost": False}
+    if there and fl.slots(there):
+        # The same keyslots, but the password that opens one of the copy's doesn't
+        # open the stick's: what's damaged is the key in it. Other keyslots: the
+        # keys were changed there since.
+        story["older"] = there.get("keyslots") != saved.get("keyslots")
+    with Stick(disk, job, "look", readonly=True) as look:
+        if not look.unlock(password, header=copy) or look.fsid() != known["filesystem"]:
+            raise Problem("lock-lost", "The copy of the lock doesn't fit what is on this stick, so Flint left it alone.")
+        try:
+            state = fb.inside(look_inside(look), "@/var/lib/flint")
+        except Problem:
+            state = None
+        ks = fl.read_json(state + "/keyslots.json") if state else None
+        if ks:
+            if isinstance(known.get("generation"), int) and ks.get("generation") != known["generation"]:
+                story["older"] = True
+            if ks.get("password") not in fl.slots(saved):
+                story["older"] = True
+            recovery = ks.get("recovery")
+            if isinstance(recovery, int):
+                text = fs.read_text(state + "/recovery-key").strip().encode()
+                story["recovery_lost"] = recovery not in fl.slots(saved) or not text or fl.run(
+                    ["cryptsetup", "open", "--test-passphrase", "--header", copy, "--key-slot", str(recovery),
+                     "--key-file", fl.Secret(text), disk.part(4)], timeout=300, ok=ANY).returncode != 0
+        if state and "keyboard" in known:
+            etc = fb.inside(look.top, "@/etc/flint/boot-keyboard")
+            story["keyboard"] = bool(etc) and fs.read_text(etc).strip() != known["keyboard"].strip()
+    return story
+
+
+def records_in_line(job, disk, password, known, older):
+    """After the lock was put back: the stick's own list of keyslots, its recovery
+    key and its password change must describe that lock, or its start-up and the
+    Password app would find a lock they don't know. Its account password follows
+    at its next start (unlock-sync gives it the password typed there). Returns
+    True if it had a recovery key that this lock doesn't know."""
+    dev = disk.part(4)
+    present = fl.slots(fl.header(dev))
+    with Stick(disk, job, "lock-records") as stick:
+        if not stick.unlock(password):
+            raise Problem("not-repaired", "The lock couldn't be put back. The stick may be worn out.")
+        state = fb.inside(stick.mount_top(), "@/var/lib/flint")
+        if not state or not os.path.isdir(state):
+            return False    # no system on it to put right
+        path, key_file = state + "/keyslots.json", state + "/recovery-key"
+        ks, saved = fl.read_json(path) or {}, known.get("keyslots") or {}
+        password_slot = fl.which_slot(dev, password, present)
+        if password_slot is None:
+            raise Problem("not-repaired", "The lock couldn't be put back. The stick may be worn out.")
+        # The recovery key: one whose text we have and that opens its keyslot.
+        recovery, text = None, b""
+        texts = [fs.read_text(key_file).strip().encode(), fs.read_text(pc.RECOVERY_FILE).strip().encode()]
+        for slot in dict.fromkeys(s for s in (ks.get("recovery"), saved.get("recovery")) if isinstance(s, int)):
+            found = next((t for t in texts if t and slot in present and slot != password_slot
+                          and fl.opens(dev, slot, t)), None)
+            if found:
+                recovery, text = slot, found
+                break
+        pairing = [s for s in present if s not in (password_slot, recovery)
+                   and (s == fb.PAIRING_SLOT or s in (ks.get("pairing") or []) or s in (saved.get("pairing") or []))]
+        record = fl.new_keyslots(known["luks"], password_slot)
+        generation = max(int(ks.get("generation") or 1), int(known.get("generation") or 1))
+        record.update(recovery=recovery, pairing=pairing,
+                      discard=[s for s in present if s not in (password_slot, recovery, *pairing)],
+                      generation=generation + 1 if older else int(ks.get("generation") or generation),
+                      recovery_confirmed=bool(ks.get("recovery_confirmed", True)) if recovery is not None else True)
+        with job.step():
+            if record != {k: ks.get(k) for k in record}:
+                fl.write_json(path, record)
+                log(f"rescue: keyslots.json now describes the lock that was put back: {record}")
+            if recovery is None:
+                fl.remove_file(key_file)
+            elif fs.read_text(key_file).strip().encode() != text:
+                fl.write_file(key_file, text, 0o600)
+            # A password change that was going on belongs to the lock that is gone.
+            fl.remove_file(state + "/" + os.path.basename(pc.JOURNAL))
+        fs.sync_fs(job, stick.top)
+        return isinstance(ks.get("recovery"), int) and recovery is None
+
+
+def repair_lock(job, disk, password, older=False):
     """Put a damaged encryption header back from its copy. Only after the password
-    opens the copy AND the data behind it turns out to be this stick's."""
+    opens the copy AND the data behind it turns out to be this stick's. If the
+    copy is from before a password change on that stick, only with older=True
+    (the person chose to go back to the password from then)."""
     with fl.no_backup_running(), fl.luks_lock():
         job.stage("rescue-lock")
         other_stick(disk)
@@ -444,16 +577,14 @@ def repair_lock(job, disk, password):
         if password is None:
             raise Problem("need-password", "Type the password of that stick.")
         if not header_opens(disk, copy, password):
-            made = known.get("made", "")[:10]
             raise Problem("wrong-password", "That password doesn't open this stick. If you changed your password after "
-                          f"{made}, type the one from before.")
+                          f"{day(known)}, type the one from before.")
         if ident and fl.run(["cryptsetup", "open", "--test-passphrase", "--key-file", fl.Secret(password),
                              disk.part(4)], timeout=300, ok=ANY).returncode == 0:
             return {"needed": False}    # it opens already: nothing to repair
-        with Stick(disk, job, "look", readonly=True) as look:
-            if not look.unlock(password, header=copy) or look.fsid() != known["filesystem"]:
-                raise Problem("lock-lost", "The copy of the lock doesn't fit what is on this stick, so Flint left it "
-                              "alone.")
+        story = lock_story(job, disk, password, copy, known)
+        if story["older"] and not older:
+            raise Problem("older-password", older_words(story))
         # Keep what is there now: this can be undone.
         part, kept = disk.parts[4], fb.state_file("sticks", known["luks"] + ".damaged-header")
         with job.step():
@@ -479,9 +610,12 @@ def repair_lock(job, disk, password):
         if fl.run(["cryptsetup", "open", "--test-passphrase", "--key-file", fl.Secret(password), disk.part(4)],
                   timeout=300, ok=ANY).returncode != 0:
             raise Problem("not-repaired", "The lock couldn't be put back. The stick may be worn out.")
-        log(f"rescue: put back the encryption header of {known['luks']}")
-        return {"needed": True, "old_password": known.get("generation", 0) != (
-            fl.read_keyslots() or {}).get("generation", 0)}
+        log(f"rescue: put back the encryption header of {known['luks']}" + (" (an older password)" if story["older"]
+                                                                            else ""))
+        fb.point("lock-restored")
+        lost = records_in_line(job, disk, password, known, story["older"])
+        return {"needed": True, "older": story["older"], "made": story["made"], "keyboard": story["keyboard"],
+                "recovery_lost": story["recovery_lost"] or lost}
 
 
 # --- Copy my files ----------------------------------------------------------------------------------------------
@@ -644,7 +778,7 @@ def copy_files(job, disk, password, uid):
         if not ident:
             raise Problem("lock", "The lock of this stick has to be repaired first.")
         with Stick(disk, job, "rescue", readonly=True) as stick:
-            open_stick(stick, ident, password)
+            open_stick(stick, ident, password, old_lock=True)
             homes = look_inside(stick) + "/@home"
             try:
                 people = sorted(n for n in os.listdir(homes)
@@ -709,7 +843,7 @@ class OpenFiles:
     def __init__(self, job, disk, password):
         self.stick = Stick(disk, job, "files", readonly=True)
         try:
-            open_stick(self.stick, other_stick(disk), password)
+            open_stick(self.stick, other_stick(disk), password, old_lock=True)
             inside = self.stick.fsid()
             if not inside or inside in fs.own_filesystems():
                 raise Problem("unreadable", "That stick's contents can't be read.")
