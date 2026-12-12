@@ -8,14 +8,15 @@
 #   - stick health and space (H-1 to H-5, H-9): btrfs error counters, the
 #     monthly check's result, free space, the emergency space, USB resets
 #     (written by /usr/lib/flint/stick-check, as root, to /var/lib/flint/health)
-#   - backups (H-6, H-7, B-1, B-2): /var/lib/flint/backup-status.json
+#   - backups (H-6, H-7, B-1 to B-6): /var/lib/flint/backup-status.json
 #   - "not shut down properly" (H-8): /var/lib/flint/last-unclean
-#   - updates (U-1 to U-19): /var/lib/flint/updates/notices/*.json and
+#   - updates (U-1 to U-20): /var/lib/flint/updates/notices/*.json and
 #     /var/lib/flint/update-status.json
 #   - time zone (T-1, T-2), little memory (L-1), slow USB port (S-1, S-2)
 # Every text the user can see is in NOTICES below.
 #
-# Rules: at most ONE non-urgent notice per sign-in, the most important first.
+# Rules: at most ONE non-urgent notice per sign-in, the most important first
+# (B-3 and B-5, about the spare stick, are about this moment and come anyway).
 # Urgent ones may appear at any time and come back at each sign-in until the
 # cause is gone. Each notice has its own repeat rule (see decide()).
 #
@@ -157,6 +158,24 @@ def notice_text(nid, f, args):
         "B-2": ("Your spare stick hasn't been tried yet",
                 "Start your PC from it once, so you know it works when you "
                 "need it.", [("ok", "OK"), ("snooze30", "Remind me next month")]),
+        "B-3": ("You're using your spare stick",
+                "It has a copy of your Flint" +
+                (f" from {a['date']}" if a.get("date") else "") +
+                ". If your main stick is lost or broken, keep using this one, "
+                "and back it up to a new stick when you can.",
+                [("ok", "OK"), ("backup", "Open Back up Flint")]),
+        "B-4": ("Your spare stick still opens with your old password",
+                f"Plug in {a.get('name') or 'your spare stick'} and back up to "
+                "give it your new one.",
+                [("backup", "Open Back up Flint"), ("snooze7", "Remind me in a week")]),
+        "B-5": ("Your spare stick is plugged in",
+                "Update your backup now? You can keep working while it copies.",
+                [("backup", "Open Back up Flint"), ("ok", "Not now")]),
+        "B-6": ("Your spare stick has errors",
+                f"{a.get('name') or 'It'} made mistakes the last time Flint "
+                "checked it. It may be worn out. Please back up to a different "
+                "stick.", [("backup", "Open Back up Flint"),
+                           ("snooze7", "Remind me in a week")]),
         # Updates (docs/design/updates-and-recovery.md §10.2). "Discover" is
         # called the App Store in Flint (flint-desktop renames it).
         "U-1": ("Flint finished installing an update that was interrupted",
@@ -229,6 +248,9 @@ def notice_text(nid, f, args):
                  "The newest one didn't start properly on this computer. "
                  "Everything works as before. Flint will try the newest one "
                  "again after the next update.", [("ok", "OK")]),
+        "U-20": ("This PC is using basic graphics",
+                 "Its normal graphics didn't work with Flint. Everything works, but it may be slower.",
+                 [("ok", "OK"), ("gfx", "Try normal graphics next time")]),
         "U-16": ("Restart your PC to finish the update",
                  "Your Flint stick is getting full. After a restart, Flint can "
                  "delete what it kept in case the update went wrong.",
@@ -255,9 +277,11 @@ def notice_text(nid, f, args):
 URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
           "U-17"}
 # Non-urgent notices, most important first (one per sign-in).
+# (B-3 and B-5 are not in this list: they say what is going on right now, so
+# they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
-         "U-12b", "B-1", "H-7", "H-6",
+         "U-20", "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
+         "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
 
@@ -317,6 +341,11 @@ def root_disk():
         return node
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+
+
+def backup_running():
+    """Is Back up Flint copying right now? (It keeps this file until it ends.)"""
+    return os.path.exists("/run/flint/backup/running")
 
 
 def usb_device_of(disk):
@@ -392,6 +421,17 @@ def gather():
         read(f"{LIB}/backup/last-success"))
     f["backup_last_failure"] = parse_time(bs.get("last_failure"))
     f["spare_untried"] = bool(bs.get("spare_untried"))
+    f["spare_old_password"] = bs.get("old_password") or ""   # the spare's name
+    f["spare_errors"] = bs.get("spare_errors") or ""         # the spare's name
+    f["this_is_spare"] = bs.get("this_is_spare") or None     # {"made": time}
+    f["spare_plugged"] = None
+    for spare in bs.get("spares") or []:
+        # (The ID of its encrypted part; udev makes this link when it's plugged in.)
+        if spare.get("uuid") and os.path.exists(f"/dev/disk/by-uuid/{spare['uuid']}"):
+            f["spare_plugged"] = {"uuid": spare["uuid"],
+                                  "last_ok": parse_time(spare.get("last_ok"))}
+            break
+    f["backup_running"] = backup_running()
     f["backup_tool"] = os.path.exists(BACKUP_TOOL)
     f["unclean"] = parse_time(read(f"{LIB}/last-unclean"))
     f["usb_reset_days"] = (read_json(f"{LIB}/health/usb-resets.json", {}) or {}
@@ -486,6 +526,7 @@ def decide(f, s):
         return snooze.get(i, 0) > now
 
     urgent, normal = [], {}
+    current = []                # about this moment; doesn't wait for its turn
 
     # ---- Stick errors (H-1, H-2) ----
     err = f.get("errors")
@@ -550,9 +591,13 @@ def decide(f, s):
     if free >= 1 * GiB:
         s.pop("h3_free", None)
 
-    # ---- Backups (H-6, H-7, B-1, B-2) ----
+    # ---- Backups (H-6, H-7, B-1 to B-6) ----
+    spare_now = f.get("this_is_spare")
+    if spare_now and not shown_this_session("B-3"):
+        made = parse_time(spare_now.get("made"))
+        current.append(("B-3", {"date": nice_date(made) if made else ""}))
     if not last_ok:
-        if len(s["days"]) >= 3 and since("H-6") >= 7 * DAY and not snoozed("H-6"):
+        if not spare_now and len(s["days"]) >= 3 and since("H-6") >= 7 * DAY and not snoozed("H-6"):
             normal["H-6"] = {}
     else:
         days = int((now - last_ok) // DAY)
@@ -563,6 +608,17 @@ def decide(f, s):
         normal["B-1"] = {"date": nice_date(last_ok) if last_ok else ""}
     if f.get("spare_untried") and since("B-2") >= 30 * DAY and not snoozed("B-2"):
         normal["B-2"] = {}
+    for i, key in (("B-4", "spare_old_password"), ("B-6", "spare_errors")):
+        if f.get(key) and since(i) >= 7 * DAY and not snoozed(i):
+            normal[i] = {"name": str(f[key])}
+    # The spare was plugged in, and the backup on it is not from today.
+    plugged = f.get("spare_plugged")
+    if not plugged:
+        s.pop("spare_seen", None)
+    elif s.get("spare_seen") != plugged.get("uuid"):
+        s["spare_seen"] = plugged.get("uuid")
+        if not f.get("backup_running") and now - (plugged.get("last_ok") or 0) >= DAY / 2:
+            current.append(("B-5", {}))
 
     # ---- Not shut down properly (H-8): first three times ever ----
     unclean = f.get("unclean")
@@ -608,7 +664,7 @@ def decide(f, s):
         elif (f.get("stick_version") or 0) >= 3.0 and kind not in s["told"].get("S-1", []):
             normal["S-1"] = {"kind": kind}
 
-    # ---- Updates (U-1 ... U-19), written by root ----
+    # ---- Updates (U-1 ... U-20), written by root ----
     for n in f.get("updates", []):
         i = str(n.get("id"))
         try:
@@ -631,7 +687,7 @@ def decide(f, s):
                 s["normal_sess"] = sess
                 break
 
-    out = urgent + picked
+    out = urgent + current + picked
     for i, args in out:
         rec = {"t": now, "sess": sess}
         shown[i] = rec
@@ -653,6 +709,8 @@ def list_all():
                 "H-4": {"free": 2.8e9}, "H-7": {"days": 15},
                 "T-2": {"pc": 3600, "flint": "New York (UTC−05:00)"},
                 "L-1": {"gb": 4}, "B-1": {"date": "3 December 2026"},
+                "B-3": {"date": "3 December 2026"}, "B-4": {"name": "SanDisk Ultra"},
+                "B-6": {"name": "SanDisk Ultra"},
                 "U-3": {"date": "3 December 2026"}, "U-5": {"n": 2},
                 "U-9": {"date": "3 December 2026"}, "U-10": {"n": 9},
                 "U-11": {"app": "Signal"}, "U-12": {"app": "Signal", "n": 31},
@@ -661,7 +719,7 @@ def list_all():
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
-        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + sorted(
+        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + ["B-3", "B-5"] + sorted(
                 i for i in URGENT if i.startswith("U-")):
             title, body, buttons = notice_text(nid, f, examples.get(nid, {}))
             print(f"{nid}{' (urgent)' if nid in URGENT else ''}: {title}. {body} "
@@ -737,6 +795,8 @@ def act(chosen, p):
         spawn("systemsettings", "kcm_clock")
     elif chosen == "help":
         spawn("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
+    elif chosen == "gfx":
+        spawn("pkexec", "/usr/lib/flint/pc-graphics", "forget")
     elif chosen == "undo":
         spawn("pkexec", "/usr/lib/flint/undo-request")
     elif chosen == "restart":
