@@ -125,26 +125,35 @@ Release image `flint-20261212-010752.img` as it is, no file pushed. Power cut at
 the files, and went on to the desktop. `check_finished`: no problems; own key,
 old key refused. Screenshots `f-bios-*`.
 
-## 8. G by hand (bios, release image 010752 as a 32 GB stick), 02:35 to 03:00
-
+### 9. G by hand (bios, release image 010752 as a 32 GB stick), 02:35 to 02:55: works
 - Update through the App Store: Update All, "Restart to Install Updates Now",
-  one password, desktop with the same windows. Works (g-14 to g-18).
+  one password, desktop with the same windows (g-14 to g-18).
 - Start menu, "Undo the last update": password, a plain question, restart, one
-  password, the old version is back and the update is offered again (g-19 to g-22).
+  password, the old version is back, the update is offered again (g-19 to g-22).
+- "Back up Flint" to a 33 GB stick with a FAT partition (g-24 to g-27, 90 s), and
+  that spare, made on a bios PC, starts in uefi-sb with the files (g-28, g-29).
 - `25b457b` **CODE**: the App Store's first page said "Unable to load applications.
   Please verify Internet connectivity" for hours after a first sign-in with the
   clock ahead (its empty copy of the app list counted as new). New user timer
   flint-app-catalog in flint-apps; check 73 tests it.
-- Start-up menu, CODE, cosmetic: "Flint" and "More ways to start Flint" instead of
-  "Flint GNU/Linux"; at 640x480 the hint lay behind the third entry.
-- Check 14 in uefi had failed at its last power cut only: `ca4092c` CHECK (it asked
-  a PC that was already restarting for its boot ID).
-- "Back up Flint" to a 33 GB stick with a FAT partition: running (g-24 to g-26).
+- `5c70dcb` Start-up menu, CODE, cosmetic: "Flint" and "More ways to start Flint"
+  instead of "Flint GNU/Linux"; at 640x480 the hint lay behind the third entry.
+
+### 10. E and F, checks with their own VMs
+- 15 PASS in `bios` (19 min).
+- 14 in `uefi`, first run: all power cuts fine except that the check asked a PC
+  that was already restarting for its boot ID: `ca4092c` CHECK.
+- 14 in `uefi`, second run: **`7c150b8` CODE + DESIGN, serious: a power cut while
+  the stick gets its own IDs left a stick that never starts.** It was the "one
+  known gap" of first-boot-handover.md 4.2 step 3a ("a few thousandths of a
+  second"); the second random cut hit it. The menu now tries both IDs in turns
+  until the swap. 12 passes without its exception (uefi); 14 now cuts exactly
+  there in bios and uefi-sb (not run yet). For the documents: step 3a and the
+  table in 4.x no longer need "write Flint to the stick again".
 
 ## Next
-- Dev image `out/flint-DEV-20261212-023935.img` (head ca4092c). 14 in `uefi`
-  runs since 02:47 (`~/f2dev/e14-uefi.out`).
-- G on VM `bios`: let the backup end, then start a VM from `out/spare.img`.
-- Then 15 and 48 in `uefi`, 19 and 49 in `uefi-sb`, then 14, 15, 49 in `bios`
-  and 14 in `uefi-sb`: each alone, e.g. `tools/test/smoke.py --modes uefi
+- Dev image from `7c150b8` is being built (`/tmp/f2bdev.txt`); 19 runs in uefi-sb
+  (`~/f2dev/e19.out`) with the older one.
+- Then with the new image: 14 in `bios`, `uefi`, `uefi-sb`; 15 and 48 in `uefi`;
+  49 in `uefi-sb` and `bios`: each alone, e.g. `tools/test/smoke.py --modes uefi
   --stage 2 --only 15- --image IMAGE` with `FLINT_IMAGE` set to the same image.
