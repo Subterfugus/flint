@@ -30,7 +30,8 @@
 #  Never applies to: other USB drives (including a second Flint stick, and a
 #  hard disk in a USB case plugged into an outside port), SD cards, CD/DVD
 #  drives. The Flint stick itself is only hidden (see "Flint's own stick"
-#  below), never made read-only.
+#  below), never made read-only. One exception for plugged-in drives: a Windows
+#  disk that Windows hasn't let go of opens read-only (last part of this file).
 #
 #  How to test in a VM (details: packages/flint-hostguard/TESTS.md, T1-T6):
 #     qemu ... -drive file=ntfs.img,if=none,id=nv0 -device nvme,serial=h1,drive=nv0
@@ -88,6 +89,7 @@ ENV{FLINT_DISK_CLASS}=="flint", OPTIONS+="link_priority=10"
 ENV{FLINT_DISK_CLASS}=="flint", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_SYSTEM}="1", \
     ENV{UDISKS_AUTO}="0", GOTO="flint_hostguard_end"
 
+ENV{FLINT_DISK_CLASS}=="removable", GOTO="flint_hostguard_removable"
 ENV{FLINT_DISK_CLASS}!="host", GOTO="flint_hostguard_end"
 
 ENV{UDISKS_IGNORE}="1"
@@ -97,5 +99,31 @@ ENV{UDISKS_AUTO}="0"
 # RUN happens after all rules have been processed for this device, and before
 # udisks or anything else is told the device exists.
 ENV{FLINT_SETRO}=="1", ENV{DEVNAME}=="?*", RUN+="/usr/sbin/blockdev --setro $env{DEVNAME}"
+GOTO="flint_hostguard_end"
+
+# A drive the user plugged in that holds a Windows (NTFS) volume Windows
+# hasn't let go of (decision H5): hibernated, shut down with Fast Startup, or a
+# data drive unplugged without "Eject". Windows carries on from what it
+# remembers of the disk, so writing to it here can destroy files. It opens
+# read-only instead, and a notice says why. Reading is safe.
+# (A drive that is still mounted keeps the answer from before: IMPORT{db}.)
+#
+# How: udisks takes mount options for one disk from its udev properties
+# (udisks(8); udiskslinuxmountoptions.c). DEFAULTS=ro opens it read-only. ALLOW
+# replaces udisks' built-in list of options anyone may ask for; this is the
+# same list as in udisks 2.10 without "rw", so asking for a read-write mount is
+# refused ("Mount option `rw' is not allowed"). The options that belong to
+# NTFS itself (owner, character set...) come from a separate list and stay.
+# The disk is not made read-only in the kernel: "Format drive..." must still
+# work on it. Test: TESTS.md T18, smoke check 41.
+LABEL="flint_hostguard_removable"
+ENV{ID_FS_TYPE}!="ntfs", GOTO="flint_hostguard_end"
+IMPORT{db}="FLINT_WINDOWS_DISK"
+IMPORT{program}="/usr/lib/flint/hostguard-ntfs"
+ENV{FLINT_WINDOWS_DISK}!="hibernated|in-use", GOTO="flint_hostguard_end"
+ENV{UDISKS_MOUNT_OPTIONS_DEFAULTS}="ro"
+ENV{UDISKS_MOUNT_OPTIONS_ALLOW}="exec,noexec,nodev,nosuid,atime,noatime,nodiratime,relatime,strictatime,lazytime,ro,sync,dirsync,noload,acl,nosymfollow"
+# The notice, in the session of whoever is signed in.
+ENV{SYSTEMD_USER_WANTS}+="flint-windows-disk@.service"
 
 LABEL="flint_hostguard_end"

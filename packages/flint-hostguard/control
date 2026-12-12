@@ -11,7 +11,7 @@ Section: admin
 Priority: important
 Protected: yes
 Maintainer: Flint <flint@localhost>
-Depends: systemd, udev, polkitd, util-linux, mount
+Depends: systemd, udev, polkitd, util-linux, mount, udisks2, ntfs-3g, libnotify-bin
 Description: Keeps Flint's hands off the host PC's disks and firmware
  Flint runs from a USB stick on other people's computers. This package makes
  sure it never changes anything on that computer:
@@ -24,6 +24,8 @@ Description: Keeps Flint's hands off the host PC's disks and firmware
     stick), SD cards and CD/DVDs keep working normally
   * the Flint stick itself is hidden from Files, the file dialogs and the
     tray, so it can't be ejected or formatted while Flint runs from it
+  * a plugged-in Windows disk opens read-only, with a notice saying why, when
+    Windows was hibernated or shut down with Fast Startup
   * ntfs-3g runs without root rights (no setuid bit)
   * host RAID, LVM, bcache and ZFS sets are never assembled, host swap and
     hibernated systems are never used or resumed

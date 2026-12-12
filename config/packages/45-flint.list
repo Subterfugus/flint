@@ -62,3 +62,7 @@ libnotify-bin
 systemd-oomd
 systemd-zram-generator
 btrfs-progs
+
+# flint-hostguard (packages/flint-hostguard): its test for a hibernated Windows
+# disk (ntfs-3g.probe) and the notice about it (notify-send, above).
+ntfs-3g

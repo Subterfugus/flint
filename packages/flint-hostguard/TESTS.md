@@ -3,7 +3,8 @@
 How to check that Flint never touches the host PC's disks and firmware.
 Written 2026-12-10 without a build. Since then most VM tests run in the
 smoke test (`tools/test/checks/`): T1, T3, T4, T7, T11 and T15 in check 86,
-T8 in 34, T9 in 42, T10 in 32, T13 in 44, T14 in 43 (and T2, T6 in part).
+T8 in 34, T9 in 42, T10 in 32, T13 in 44, T14 in 43, T18 in 41 (and T2, T6 in
+part).
 T12, T14's screenshots, T16 and T17 were run by hand in W1.6.
 Each test says what to set up, what to run on Flint, and what must happen.
 
@@ -257,13 +258,9 @@ backups). Windows shows such a disk too. The rule that matters, never touch
 the computer Flint is running on, still holds: its own disks are never on an
 outside USB port.
 
-**Accepted risk:** Debian 13's udisks mounts NTFS with the kernel's `ntfs3`
-driver, which mounts a hibernated Windows (Fast Startup) volume read-write;
-`ntfs-3g` would refuse it. If that disk goes back into its laptop, Windows
-may lose what it had open when it hibernated, the same as when Windows
-itself opens such a disk. Switching udisks to `ntfs-3g` would refuse to
-open the disk at all (a newcomer couldn't get their files without a
-terminal), so it was not done.
+**Hibernated Windows:** Debian 13's udisks opens NTFS with the kernel's `ntfs3`
+driver, which mounts a hibernated Windows (Fast Startup) volume read-write.
+W1.6 accepted that; decision H5 doesn't: such a disk now opens read-only (T18).
 
 Test (VM, both automated in smoke check 86 when a `--disk FILE:usb` is
 attached, which QEMU gives fixed media like a USB hard disk):
@@ -277,15 +274,42 @@ attached, which QEMU gives fixed media like a USB hard disk):
    becomes `host`, hidden and read-only. Undo the bind mount, re-run udev and
    `blockdev --setrw`: it is removable again.
 
-Hibernated Windows (by hand): a 1 GiB disk with one NTFS partition holding a
-`hiberfil.sys` that starts with `HIBR` (made with `mkntfs` and `ntfs-3g` on
-the build PC), hot-plugged as USB:
+Still to test on real hardware: the T6 PCs, and a real Fast Startup disk.
+
+## T18. A Windows disk that Windows hasn't let go of opens read-only (decision H5; smoke check 41)
+
+Setup: a USB disk with an NTFS volume holding a 64 KiB `hiberfil.sys` that
+starts with `HIBR` (check 41 makes it with `mkntfs` and `ntfscp`).
 
 ```sh
-udisksctl mount -b /dev/sdX1     # mounted with ntfs3, rw (result, 2026-12-11)
+udevadm info -q property /dev/sdX1 | grep -E 'FLINT_WINDOWS|UDISKS_MOUNT'
+                                          # hibernated; DEFAULTS=ro; ALLOW without "rw"
+udisksctl mount -b /dev/sdX1 -o rw        # "Mount option `rw' is not allowed"
+udisksctl mount -b /dev/sdX1              # mounts; findmnt shows "ro"
 ```
 
-Still to test on real hardware: the T6 PCs, and a real Fast Startup disk.
+Expected: the disk opens on click, files can be copied off it, nothing can be
+written, and one notice says why ("...because Windows wasn't fully shut
+down..."). Formatting it with Format drive still works. A cleanly shut down
+Windows disk opens read-write, without a notice.
+
+How: `hostguard-ntfs` asks `ntfs-3g.probe --readwrite` from the udev rule (exit
+status 14). That status has two causes, told apart by the probe's message:
+- `hibernated`: Windows itself is on the disk and hibernated or fast-started;
+- `in-use`: a data drive on which Windows 8 or later left its file system's log
+  in its own format (version 2.0). Windows does that while it uses a drive and
+  undoes it on "Eject" and on a full shut down, so a drive pulled out of a
+  Windows PC without "Eject" is read-only here too, with its own notice ("...
+  choose Eject, then plug it in here again").
+
+udisks reads the per-disk options from the udev properties
+`UDISKS_MOUNT_OPTIONS_DEFAULTS` and `UDISKS_MOUNT_OPTIONS_ALLOW` (checked in the
+source of udisks 2.10.1, `udiskslinuxmountoptions.c`). If a later udisks adds
+options to its built-in "allow" list, add them to the rule too, never `rw`.
+
+Not covered: root running `mount` by hand. Still to test on real hardware: a
+real Fast Startup disk, and an external drive pulled out of Windows without
+"Eject" (the `in-use` case, which check 41 doesn't make).
 
 ## T16. A second Flint stick plugged in while Flint runs (W1.6)
 

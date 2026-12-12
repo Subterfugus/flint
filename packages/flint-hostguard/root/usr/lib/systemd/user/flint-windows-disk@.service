@@ -1,0 +1,18 @@
+# flint-hostguard: the notice that a Windows disk opens read-only (decision
+# H5). Started by udev (SYSTEMD_USER_WANTS in 90-flint-hostguard.rules) when
+# such a disk is plugged in or already there at sign-in; %f is the disk's
+# folder in /sys. It waits until the disk is opened; see the program.
+[Unit]
+Description=Flint: say why a Windows disk is read-only
+# Ends when the disk is unplugged.
+BindsTo=%i.device
+After=%i.device
+# Only for people, not for the sign-in screen's own session.
+ConditionUser=!@system
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/flint/windows-disk-notice %f
+# Stays "active" after the notice until the disk is unplugged, so the notice
+# comes once per plugging in (udev would start it again otherwise).
+RemainAfterExit=yes

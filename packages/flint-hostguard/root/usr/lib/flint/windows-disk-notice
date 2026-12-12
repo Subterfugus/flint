@@ -1,0 +1,37 @@
+#!/bin/sh
+# =============================================================================
+#  windows-disk-notice SYSFS-FOLDER: says why a Windows disk is read-only.
+#
+#  Part of flint-hostguard (decision H5). A Windows disk that Windows hasn't
+#  let go of opens read-only on Flint (90-flint-hostguard.rules). When such a
+#  disk is plugged in, that rule starts flint-windows-disk@.service in the
+#  user's session, which runs this. It waits, asleep, until the disk is
+#  opened (mounted), shows one notice, and ends. If the disk is unplugged
+#  first, systemd stops it.
+# =============================================================================
+sys=${1:?}
+num=$(cat "$sys/dev") || exit 0
+dev=/dev/$(sed -n 's/^DEVNAME=//p' "$sys/uevent")
+
+mounted() { awk -v n="$num" '$3 == n {found = 1} END {exit !found}' /proc/self/mountinfo; }
+
+until mounted; do
+    [ -e "$sys/dev" ] || exit 0
+    # Sleeps until the disk is mounted. The time limit only covers a mount
+    # that happens just between the two checks.
+    findmnt --poll=mount --first-only --timeout 60000 --source "$dev" >/dev/null 2>&1 || sleep 5
+done
+
+case $(udevadm info --query=property --property=FLINT_WINDOWS_DISK --value --path="$sys") in
+    hibernated)
+        title="This Windows disk is read-only"
+        body="This Windows disk is read-only here, because Windows wasn't fully shut down. You can open and copy files from it. To change files on it, start Windows, hold Shift while you click Shut down, then plug the disk in again."
+        ;;
+    in-use)
+        title="This Windows drive is read-only"
+        body="This drive is read-only here, because Windows hasn't finished with it. You can open and copy files from it. To change files on it, plug it into the Windows computer, right-click the drive in File Explorer and choose Eject, then plug it in here again."
+        ;;
+    *)  exit 0 ;;      # formatted since it was plugged in
+esac
+exec notify-send --app-name=Flint --icon=flint --hint=string:desktop-entry:flint-help \
+    --expire-time=30000 "$title" "$body"

@@ -1,0 +1,65 @@
+#!/bin/sh
+# =============================================================================
+#  hostguard-ntfs: has Windows finished with this Windows (NTFS) disk?
+#
+#  Part of flint-hostguard (decision H5). udev runs it for every NTFS volume
+#  on a drive the user plugged in (see 90-flint-hostguard.rules), and it prints
+#  the answer as a udev property:
+#
+#     FLINT_WINDOWS_DISK=clean       Windows let go of it properly. Opens
+#                                    normally, like any USB drive.
+#     FLINT_WINDOWS_DISK=hibernated  Windows on it is hibernated. "Shut down"
+#                                    in Windows 8 and later does that too (Fast
+#                                    Startup), unless Shift is held.
+#     FLINT_WINDOWS_DISK=in-use      a data drive Windows still keeps unwritten
+#                                    changes for: it was unplugged without
+#                                    "Eject", or while Windows was hibernated.
+#     FLINT_WINDOWS_DISK=unknown     couldn't tell (the log says why)
+#
+#  For "hibernated" and "in-use" the udev rule makes udisks open the disk
+#  read-only: Windows carries on from what it remembers of the disk, so
+#  anything changed in between can destroy files. Reading is safe.
+#
+#  It asks ntfs-3g's own test, "ntfs-3g.probe --readwrite": exit status 14
+#  means one of those two cases. The kernel's ntfs3 driver, which udisks uses
+#  to open the disk, doesn't check, and mounts such a disk read-write (W1.6).
+#  The probe stops at the first sign of Windows, before it would write.
+#  It opens the disk for writing, which normally makes udev look at the disk
+#  again; not here, because udev doesn't watch a disk while it runs its rules
+#  for it (udev-worker.c, "Disable watch during event processing").
+#
+#  While the disk is mounted this prints nothing, so the rule keeps the
+#  answer from before it was mounted.
+#
+#  By hand (as root, the disk not mounted):
+#     /usr/lib/flint/hostguard-ntfs /dev/sdb1
+# =============================================================================
+PATH=/usr/sbin:/usr/bin
+export PATH
+
+dev=${1:-${DEVNAME:-}}
+[ -b "$dev" ] || exit 0
+node=$(readlink -f "$dev")
+num=$(cat "/sys/class/block/${node##*/}/dev" 2>/dev/null) || exit 0
+
+# Mounted somewhere? (Field 3 of mountinfo is the disk's MAJOR:MINOR.)
+awk -v n="$num" '$3 == n {found = 1} END {exit !found}' /proc/self/mountinfo && exit 0
+
+# A failing disk may answer very slowly; udev itself gives up after 3 minutes.
+out=$(LC_ALL=C timeout -k 5 60 ntfs-3g.probe --readwrite "$dev" 2>&1)
+status=$?
+case $status in
+    0)  answer=clean ;;
+    14) case $out in
+            *"Metadata kept in Windows cache"*) answer=in-use ;;
+            *) answer=hibernated ;;
+        esac ;;
+    15) # The drive was unplugged in the middle of something, but not from
+        # under a Windows that still remembers it. The NTFS drivers deal with
+        # that themselves (they repair it, or open it read-only).
+        answer=clean ;;
+    *)  answer=unknown
+        logger -t flint-hostguard "couldn't check the NTFS disk $dev (status $status): $out" ;;
+esac
+echo "FLINT_WINDOWS_DISK=$answer"
+exit 0

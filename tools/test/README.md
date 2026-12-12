@@ -73,6 +73,7 @@ Each check is one small file in `checks/`, run in name order:
 | `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...), no hibernation, pstore masked |
 | `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code and carries `/etc/default/keyboard` |
 | `40-secure-boot.sh` | Secure Boot is on **and enforced** in uefi-sb (off in uefi, absent in bios) |
+| `41-windows-disk-read-only.sh` | a USB disk with a hibernated Windows on it opens read-only, read-write is refused, one notice says why; a clean one opens read-write (the last part needs `--disk FILE:usb`, and erases that disk inside the VM) |
 | `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |
 | `50-usb-stick.sh` | the system runs from a removable USB drive |
 | `60-zram.sh` | swap is zram only |
