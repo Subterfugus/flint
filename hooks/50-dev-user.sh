@@ -103,3 +103,18 @@ install -D -m 0644 /dev/stdin /etc/udev/rules.d/90-flint-test-agent.rules <<'EOF
 # appears (only in a VM started by tools/run-vm.sh), start the test agent.
 SUBSYSTEM=="virtio-ports", ATTR{name}=="org.flint.test.0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="flint-test-agent.service"
 EOF
+
+# After an update Flint starts again without the kernel (a soft restart). The
+# port doesn't "appear" then, it was there all along, so udev starts nothing.
+install -D -m 0644 /dev/stdin /etc/systemd/system/flint-test-agent-again.service <<'EOF'
+# DEV IMAGES ONLY (Flint hooks/50-dev-user.sh): the test agent after a soft restart.
+[Unit]
+Description=Flint test agent after a soft restart (dev images only)
+ConditionPathExists=/dev/virtio-ports/org.flint.test.0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block start flint-test-agent.service
+EOF
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf ../flint-test-agent-again.service /etc/systemd/system/multi-user.target.wants/
