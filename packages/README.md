@@ -257,9 +257,8 @@ anything themselves.
 
 ## Open decisions (the owner's)
 
-- **Licence.** Each package says "no licence chosen yet, all rights reserved"
-  in `usr/share/doc/NAME/copyright` until one is picked (for example GPL-3.0,
-  which would match the planned USB Creator, a GPL program).
+- **Licence** (decided, O7). GPL-3.0-or-later; every package says so in
+  `usr/share/doc/NAME/copyright`.
 - **Maintainer address.** `flint@localhost` works, but lintian reports it. A
   real address (for example a GitHub "noreply" address) can go in each
   `control` file.
