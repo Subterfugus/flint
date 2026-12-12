@@ -57,7 +57,7 @@ newest() {
 delete() {
     for n in "$@"; do
         if [ -d "$COPIES/$n" ]; then
-            btrfs subvolume delete --commit-after "$COPIES/$n" >/dev/null || { say "could not delete $n"; continue; }
+            btrfs subvolume delete --recursive --commit-after "$COPIES/$n" >/dev/null || { say "could not delete $n"; continue; }
         fi
         rm -f "${COPIES:?}/${n:?}.info" "${COPIES:?}/${n:?}.info.new" "${COPIES:?}/${n:?}.used"
         say "deleted $n"
@@ -124,7 +124,7 @@ tidy)
         top=$RUN/top
         mkdir -p "$top"
         if mount -o subvolid=5 "$(findmnt -no SOURCE / | sed 's/\[.*//')" "$top"; then
-            if [ ! -d "$top/@.undo" ] || btrfs subvolume delete --commit-after "$top/@.undo" >/dev/null; then
+            if [ ! -d "$top/@.undo" ] || btrfs subvolume delete --recursive --commit-after "$top/@.undo" >/dev/null; then
                 rm -f "${COPIES:?}/undo-started"
             fi
             umount "$top" && rmdir "$top"

@@ -163,8 +163,10 @@ journalctl -q -b -u flint-after-undo.service -o cat --no-pager | tail -n 25 >&2
 test_update_cleanup
 rm -f /home/flint-undo-test /etc/NetworkManager/system-connections/undo-test.nmconnection
 rm -f /var/lib/flint/updates/notices/U-9.json
-for d in /.snapshots/updates/undone-*; do [ ! -d "$d" ] || btrfs subvolume delete "$d"; done
-true""")
+# The system from before the Undo goes after a week: pretend that it's over.
+for d in /.snapshots/updates/undone-*; do mv "$d" /.snapshots/updates/undone-20250101-000000; done
+/usr/lib/flint/undo-copies tidy >&2 || true
+! ls -d /.snapshots/updates/undone-* >&2 || { echo 'the system from before the Undo cannot be deleted'; exit 1; }""")
     restart_and_wait("after-undo", 300)
     if "flint.undo=" in guest("cat /proc/cmdline"):
         note("the Undo entry started twice")
