@@ -81,11 +81,7 @@ def look_prepared(where, action):
     if not opens(FACTORY):
         note(f"{where}: the public key doesn't open the stick any more, and nobody knows a password")
     why = stick.start_fails()
-    if action == "rename grub.cfg":
-        # The one known gap: between the encrypted partition's new ID and the
-        # swapped menu. If this start works after all, so much the better.
-        print(f"{where}: {why or 'it would even start'} (known; write Flint to the stick again)")
-    elif why:
+    if why:
         note(f"{where}: the next start fails: {why}")
     prepare()
     steps.unmount_boot()

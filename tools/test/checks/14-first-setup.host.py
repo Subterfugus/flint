@@ -182,6 +182,36 @@ def three_wrong_passwords(boot):
     return sv.wait_gone(boot, 300, "trying the check again")
 
 
+def cut_between_the_ids():
+    """The worst moment while the stick gets its own IDs: the encrypted partition
+    has its new one, and the menu still names the old one. The first start waits
+    in vain and restarts by itself, the second one must work."""
+    boot = guest("""set -e
+f=/usr/lib/flint/setup_steps.py
+cp -a $f $f.orig
+sed -i 's|^\\( *\\)fl.rename_file(cfg + ".flint-ids", cfg)$|\\1open("/proc/sysrq-trigger", "w").write("b")|' $f
+! cmp -s $f $f.orig
+sync
+systemctl restart flint-setupd.service
+cat /proc/sys/kernel/random/boot_id""").splitlines()[-1]
+    sv.wait_engine("after restarting the engine")
+    begun = time.monotonic()
+    problem = ask("PrepareCheck", "ay", PASSWORD)
+    if problem:
+        raise VMError(f"PrepareCheck: {problem}")
+    if not vm.wait_up(boot, 1200):
+        raise VMError("a cut between the two IDs: the stick doesn't start again")
+    print(f"-- cut between the two IDs: setup is back after {time.monotonic() - begun:.0f} s", flush=True)
+    now = sv.wait_engine("after a cut between the two IDs")
+    if now["Phase"] != "preparing":
+        note(f"after a cut between the two IDs: {now}")
+    print(guest("""set -e
+grep -c 'rd.luks.uuid=${flint_id}' /boot/grub/grub.cfg
+mv /usr/lib/flint/setup_steps.py.orig /usr/lib/flint/setup_steps.py
+systemctl restart flint-setupd.service"""))
+    sv.wait_engine("after restarting the engine")
+
+
 def to_the_check():
     if GERMAN:
         sv.choose("de_DE.UTF-8", "de", "")
@@ -204,6 +234,8 @@ def to_the_check():
             # It was already about to restart into the check.
             sv.type_password("cut-while-preparing", boot, keys)
             return None
+    else:
+        cut_between_the_ids()
     boot = sv.check_password(PASSWORD)
     return three_wrong_passwords(boot) if GERMAN else boot
 

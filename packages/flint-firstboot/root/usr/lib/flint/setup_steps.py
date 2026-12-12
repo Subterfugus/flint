@@ -218,7 +218,7 @@ def start_worked():
     try:
         if mounted_number("/boot") == device_number(own(3)) and "flint_tries=" in fl.run(
                 ["grub-editenv", GRUB_ENV, "list"], timeout=60).stdout:
-            grub_env("unset", "flint_tries")
+            grub_env("unset", "flint_tries", "flint_id_try")
     except (fl.LuksError, fl.Busy, OSError) as e:
         log(f"setup: {e}")
 
@@ -447,15 +447,16 @@ def change_ids(state):
     be mixed up at start-up (HO §4.2 step 3a, W0.3 item 7).
 
     The IDs are chosen and written down first. Then, in an order in which every
-    cut but one leaves a stick that starts:
+    cut leaves a stick that starts:
       1. GRUB's first file (EFI partition) looks for /boot under both IDs
-      2. so does every entry of the menu
+      2. so does every entry of the menu. GRUB can't see the encrypted
+         partition's ID, so until step 4 the menu tries the old one at one
+         start and the new one at the next (either_id)
       3. /boot gets its new ID
       4. the encrypted partition gets its new ID, and at once the menu is
-         swapped for one that was made ready next to it. A cut between these two
-         writes, a few thousandths of a second, leaves a menu that waits for the
-         old ID: Flint has to be written to the stick again. Nothing personal
-         exists yet.
+         swapped for one that was made ready next to it. After a cut between
+         these two writes the first start waits in vain, restarts the PC by
+         itself after some minutes, and the second one works.
       5. the settings the menu is made from
       6. GRUB's own files with only the new ID, and the menu made again
     """
@@ -487,9 +488,9 @@ def change_ids(state):
             with private_mount(p3, "ext4", "noatime") as boot:
                 cfg = boot + "/grub/grub.cfg"
                 with open(cfg, encoding="utf-8") as f:
-                    menu = search_both(f.read(), boot_old, boot_new)
+                    menu = search_both(one_id(f.read(), luks_old), boot_old, boot_new)
                 begin("own IDs 2: the menu")
-                fl.write_file(cfg, menu, 0o600)
+                fl.write_file(cfg, either_id(menu, luks_old, luks_new), 0o600)
                 fl.write_file(cfg + ".flint-ids",
                               menu.replace(boot_old, boot_new).replace(luks_old, luks_new), 0o600)
             if file_system_id(p3) != boot_new:
@@ -538,6 +539,30 @@ def search_both(menu, old, new):
         if is_search and old in line:
             lines.append(line.replace(old, new))
     return "\n".join(lines) + "\n"
+
+
+EITHER_ID = """# flint-either-id (see change_ids in setup_steps.py)
+if [ "${flint_id_try}" = "old" ]; then set flint_id_try=new; set flint_id=@NEW@
+else set flint_id_try=old; set flint_id=@OLD@; fi
+if [ -n "${have_grubenv}" ]; then save_env flint_id_try; fi
+export flint_id
+# flint-either-id end
+"""
+
+
+def either_id(menu, old, new):
+    """The menu starts the encrypted partition `old` and `new` in turns."""
+    head, entry, entries = menu.partition("\nmenuentry ")
+    if not entry or old not in entries:
+        raise fl.LuksError("the menu doesn't name the encrypted partition")
+    return (head + "\n" + EITHER_ID.replace("@OLD@", old).replace("@NEW@", new)
+            + (entry + entries).lstrip("\n").replace(old, "${flint_id}"))
+
+
+def one_id(menu, old):
+    """Takes either_id back: from an earlier, cut-short run."""
+    menu = re.sub(r"^# flint-either-id \(.*?^# flint-either-id end\n", "", menu, flags=re.MULTILINE | re.DOTALL)
+    return menu.replace("${flint_id}", old)
 
 
 # --- P: the password has opened the stick at start-up -------------------------------------------------------

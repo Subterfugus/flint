@@ -210,7 +210,8 @@ class Stick:
         steps.unmount(TOP + "/esp")
 
     def start_fails(self):
-        """Would GRUB find everything? Returns "" or what it can't find."""
+        """Would GRUB find everything, at the second start if not at the first?
+        Returns "" or what it can't find."""
         boot, luks = steps.file_system_id(self.part(3)), fl.luks_uuid(self.part(4))
         sh("mount", "-o", "ro", self.part(2), TOP + "/esp")
         with open(TOP + "/esp/EFI/BOOT/grub.cfg", encoding="utf-8") as f:
@@ -220,11 +221,13 @@ class Stick:
             return "GRUB's first file doesn't find /boot"
         sh("mount", "-o", "ro", self.part(3), TOP + "/esp")
         with open(TOP + "/esp/grub/grub.cfg", encoding="utf-8") as f:
-            entry = f.read().partition("menuentry")[2]
+            head, _, entry = f.read().partition("\nmenuentry ")
         steps.unmount(TOP + "/esp")
         if boot not in re.findall(r"^\s*search .*--set=root (\S+)$", entry, re.MULTILINE):
             return "the menu doesn't find /boot"
-        if f"rd.luks.uuid={luks} " not in entry or f"rd.luks.options={luks}=" not in entry:
+        tries = re.findall(r"set flint_id=([0-9a-f-]+)", head) or [""]      # one start after the other
+        if not any(f"rd.luks.uuid={luks} " in e and f"rd.luks.options={luks}=" in e
+                   for e in (entry.replace("${flint_id}", i) for i in tries)):
             return "the menu waits for another encrypted partition"
         return ""
 
