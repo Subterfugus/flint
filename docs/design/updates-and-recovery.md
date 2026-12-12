@@ -1,14 +1,13 @@
 # Updates and recovery: design
 
-Status (2026-12-11): **written, not yet run.** The packages `flint-boot` and
-`flint-updates` implement this document (build plan tasks W2.1, W3.1, W3.2 and
-the rescue part of W4.4); their checks in `tools/test/checks/` (35–39, 55–59)
-have never run on an image. The Secure Boot part was proven in a virtual machine
-(§16.1, W0.7). The experiment meant to try the risky parts first (W0.4: a shim and
-GRUB update with read-only firmware variables, the soft restart after an offline
-update, OVMF variables unchanged) **never ran**, so the soft restart, Undo and the
-power-cut repair rest on documentation and source code only; checks 55–59 will be
-their first test. The apt source for Flint's own packages (§9.3) exists only as a
+Status (2026-12-12): **built, and run in virtual PCs.** The packages `flint-boot`
+and `flint-updates` implement this document (build plan tasks W2.1, W3.1, W3.2 and
+the rescue part of W4.4), and their checks in `tools/test/checks/` (35–39, 55–59)
+pass there: among them a whole update with its soft restart and an Undo (56), the
+repair of a cut-off update (57, with the damage made by hand), starts that go wrong
+(39) and the kinds of Secure Boot PC (38; §16.1, W0.7). Not tried: an update on a
+real flash drive, a power cut in the middle of a real one, a real shim or GRUB
+update, real PCs. The apt source for Flint's own packages (§9.3) exists only as a
 design (`flint-apt-repo.md`, task W4.3). Anything not confirmed from a source or
 a test is marked **needs a test**, and section 14 gives the exact test.
 
@@ -840,20 +839,27 @@ calculate, so the steps are written out:
   with basic graphics, because no other entry can open the stick yet.
 - A start abandoned at the password prompt counts as one that didn't work.
 
-**Basic graphics per PC.** GRUB reads the PC's own ID (the SMBIOS UUID, a number
-the maker stores in the firmware) and looks in `/boot/grub/flint-graphics/` for
-`<ID>.basic` or `<ID>.hybrid`. If one exists, every normal, previous and setup
-entry gets basic graphics. `pc-graphics` writes and removes these files:
+**Basic graphics per kind of PC.** GRUB reads the PC's maker and model from its
+firmware and looks in `/boot/grub/flint-graphics/` for `<maker>/<model>.basic` or
+`<maker>/<model>.hybrid`. If one exists, every normal, previous and setup entry gets
+basic graphics. *(Changed 2026-12-12, decisions D11: was the PC's own ID, which
+whoever finds the stick could have read.)* `pc-graphics` writes and removes these
+files:
 
 - The graphics watchdog (`research/hardware-compatibility.md` §1.5) writes one when
   Flint started but showed no picture, and then restarts the PC. On a laptop with
   two graphics chips, one of them NVIDIA, it first tries `hybrid` (only the NVIDIA
   driver off), then `basic`.
 - A start that succeeded only through `flint-safe-graphics` writes one too.
-- PCs with an ID that is empty, all zeros, all ones or known to be shared by many
-  PCs are never stored. They get the one-time fallback only.
-- `/boot` isn't encrypted, so the ID of a PC that **needed basic graphics** can be
-  read by whoever finds the stick. No other PC is ever recorded.
+- A PC whose maker or model is empty, a placeholder ("To be filled by O.E.M.") or
+  can't be a file name isn't stored. It gets the one-time fallback only.
+- All PCs of that model get basic graphics then, which is nearly always right: the
+  same model has the same graphics.
+- `/boot` isn't encrypted, so whoever finds the stick can read that some PC of this
+  model **needed basic graphics**. No other PC is ever recorded, and files named
+  after a PC's ID by earlier builds are deleted.
+- With `nomodeset` there is no graphics driver in Debian 13's kernel, so the desktop
+  and setup's screens run on X11 for that start (`basic-session`, decisions K7).
 - "Try normal graphics next time" in notice U-20 removes the PC's file. After a new
   kernel arrives, PCs where only the picture had failed get a fresh try by
   themselves; PCs where Flint hadn't started at all do not.
