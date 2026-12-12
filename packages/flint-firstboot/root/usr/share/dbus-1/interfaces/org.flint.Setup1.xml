@@ -33,7 +33,8 @@
                    the layouts can type the letters a to z); "password" (empty,
                    too long, or with a line break); "full_name", "user_name",
                    "user_name_taken", "timezone", "look", "country", "formats",
-                   "formats_time", "unknown_field"
+                   "formats_time", "text_size", "high_contrast",
+                   "screen_reader", "touch_keyboard" (also: of the wrong type)
     NotReady     something must come first                   "passphrase"
                    (SupplyPassphrase), "personal" (SetPersonal), or
                    "passphrase-not-needed"
@@ -152,6 +153,16 @@
                             (if it differs from the language's)
            formats_time  s  a locale: the names of days and months, if those
                             differ from `formats` (English with German numbers)
+         Optional, the accessibility chosen during setup, for the new account
+         (missing means off, or "normal"):
+           text_size      s  "normal", "large" or "largest"
+           high_contrast  b  Flint High Contrast
+           screen_reader  b  the screen reader starts with the desktop
+           touch_keyboard b  kept for later: the desktop has no on-screen
+                             keyboard yet
+         Answers the engine doesn't know are ignored. (Engines before
+         2026-12-12 refuse them with BadValue "unknown_field"; screens then
+         send the answers again without the optional accessibility ones.)
     -->
     <method name="SetPersonal">
       <arg name="answers" type="a{sv}" direction="in"/>

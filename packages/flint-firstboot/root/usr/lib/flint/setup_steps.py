@@ -895,11 +895,29 @@ def recorded_user():
     return sysfs(USER_FILE)
 
 
+PERSONAL_TEXTS = {"full_name", "user_name", "timezone", "look", "country", "formats", "formats_time",
+                  "text_size"}
+PERSONAL_SWITCHES = {"high_contrast", "screen_reader", "touch_keyboard"}
+# Setup's three text sizes as font sizes on the desktop, in points. 10 is the
+# size in flint-theme's /etc/xdg/kdeglobals; 13 and 16 are setup's own 1.3 and 1.6.
+TEXT_SIZES = {"normal": 10, "large": 13, "largest": 16}
+
+
 def check_personal(answers):
-    """The message ID for the first answer that isn't acceptable, or ""."""
-    known = {"full_name", "user_name", "timezone", "look", "country", "formats", "formats_time"}
-    if set(answers) - known or not all(isinstance(v, str) for v in answers.values()):
-        return "unknown_field"
+    """The message ID for the first answer that isn't acceptable, or "".
+    Answers this engine doesn't know are ignored, so that newer screens still
+    work with it; a missing optional answer means "no" or the usual."""
+    unknown = set(answers) - PERSONAL_TEXTS - PERSONAL_SWITCHES
+    if unknown:
+        log(f"setup: answers ignored, not known here: {', '.join(sorted(unknown))}")
+    for field in sorted(set(answers) & PERSONAL_TEXTS):
+        if not isinstance(answers[field], str):
+            return field
+    for field in sorted(set(answers) & PERSONAL_SWITCHES):
+        if not isinstance(answers[field], bool):
+            return field
+    if answers.get("text_size", "normal") not in TEXT_SIZES:
+        return "text_size"
     name = answers.get("full_name", "")
     if not 1 <= len(name) <= 64 or name != name.strip() or not name.isprintable() or set(name) & set(":,="):
         return "full_name"
@@ -1015,14 +1033,48 @@ def write_user_settings(state, answers):
     for name, text in (("plasma-localerc", region), ("kxkbrc", keyboards)):
         fl.write_file(f"{config}/{name}", text, 0o600, who.pw_uid, who.pw_gid)
 
+    # Accessibility chosen during setup (HO §7.2), written where the desktop's
+    # own switches keep it, so Settings shows it and can turn it off again.
+    # Both must be there before the first login: Plasma reads the fonts at its
+    # start, and /etc/xdg/plasma-workspace/env/flint-desktop.sh and kaccess
+    # read the screen reader's switch then (Ctrl+Win+Enter flips the same one).
+    size = TEXT_SIZES[answers.get("text_size") or "normal"]
+    if size != TEXT_SIZES["normal"]:
+        fl.write_file(f"{config}/kdeglobals", larger_fonts(size), 0o600, who.pw_uid, who.pw_gid)
+    if answers.get("screen_reader") is True:
+        fl.write_file(f"{config}/kaccessrc", "[ScreenReader]\nEnabled=true\n", 0o600, who.pw_uid, who.pw_gid)
+    if answers.get("touch_keyboard") is True:
+        # Setup's on-screen keyboard is Qt's, inside its own window; the
+        # desktop has none in this version (SPEC, "v1 limits").
+        log("setup: the on-screen keyboard was on; the desktop has none to switch on")
+
     # Flatpak apps and the sign-in screen ask AccountsService for the language.
     folder = "/var/lib/AccountsService/users"
     if os.path.isdir(folder):
         fl.write_file(f"{folder}/{who.pw_name}",
                       f"[User]\nLanguage={locale}\nSession=plasma\nSystemAccount=false\n", 0o600)
     # Read once, at the first login, by /usr/lib/flint/first-login.
+    # High contrast is a colour scheme, which only the desktop can apply.
     os.makedirs(FIRST_LOGIN, mode=0o755, exist_ok=True)
-    fl.write_file(f"{FIRST_LOGIN}/{who.pw_name}.conf", f"look={answers['look']}\n")
+    chosen = f"look={answers['look']}\n"
+    if answers.get("high_contrast") is True:
+        chosen += "high_contrast=yes\n"
+    fl.write_file(f"{FIRST_LOGIN}/{who.pw_name}.conf", chosen)
+
+
+def larger_fonts(points):
+    """The user's own kdeglobals with every font of flint-theme's at `points`
+    (Settings > Text & Fonts writes the same keys)."""
+    def font(family, size, weight=400):
+        return f"{family},{size},-1,5,{weight},0,0,0,0,0,0,0,0,0,0,1"
+    return ("[General]\n"
+            f"font={font('Noto Sans', points)}\n"
+            f"menuFont={font('Noto Sans', points)}\n"
+            f"toolBarFont={font('Noto Sans', points)}\n"
+            f"smallestReadableFont={font('Noto Sans', round(points * 0.8))}\n"
+            f"fixed={font('Noto Sans Mono', points)}\n"
+            "\n[WM]\n"
+            f"activeFont={font('Noto Sans', points, 600)}\n")
 
 
 # --- F: from setup to an ordinary Flint -------------------------------------------------------------------------------

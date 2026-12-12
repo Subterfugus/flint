@@ -1,9 +1,12 @@
 #!/bin/sh
 # first-login: applies what was chosen in setup and only the desktop itself can
-# apply (light or dark). Started at every login by
+# apply (light or dark, high contrast). Started at every login by
 # /etc/xdg/autostart/flint-first-login.desktop, but does its work once; later
 # changes in Settings are never touched.
-# Setup leaves the choice in /var/lib/flint/first-login/USER.conf ("look=light").
+# Setup leaves the choices in /var/lib/flint/first-login/USER.conf
+# ("look=light", "high_contrast=yes"). Larger text and the screen reader are
+# already in the account's own settings (setup writes them before the first
+# login).
 set -eu
 
 chosen=/var/lib/flint/first-login/$(id -un).conf
@@ -14,5 +17,9 @@ case "$(sed -n 's/^look=//p' "$chosen" | tail -n 1)" in
     # Flint Dark is what a new account starts with, so there is nothing to do.
     light) /usr/bin/flint-look light ;;
 esac
+# After the look, so that switching high contrast off later goes back to it.
+if [ "$(sed -n 's/^high_contrast=//p' "$chosen" | tail -n 1)" = yes ]; then
+    /usr/bin/flint-look high-contrast on
+fi
 mkdir -p "${done%/*}"
 : > "$done"
