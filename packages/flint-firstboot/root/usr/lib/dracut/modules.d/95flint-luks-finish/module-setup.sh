@@ -16,8 +16,11 @@ depends() {
 
 install() {
     local file files
-    # Exactly the parts of Python that luks-finish loads.
+    # Exactly the parts of Python that luks-finish loads. (Not OpenSSL: without
+    # _hashlib, hashlib uses Python's own SHA-256.)
     files=$(python3 -I -S -c '
+import sys
+sys.modules["_hashlib"] = None
 import encodings.ascii, encodings.latin_1, encodings.utf_8, hashlib, json, os, struct, sys, time
 hashlib.new("sha256")
 for m in list(sys.modules.values()):
@@ -26,8 +29,8 @@ for m in list(sys.modules.values()):
     inst_multiple python3
     while read -r file; do
         case $file in
-            *.so) inst_library "$file" ;;
-            *) inst_simple "$file" ;;
+            *.so) inst_binary "$file" || return 1 ;;
+            *) inst_simple "$file" || return 1 ;;
         esac
     done <<< "$files"
     inst_script /usr/lib/flint/luks-finish /usr/lib/flint/luks-finish
