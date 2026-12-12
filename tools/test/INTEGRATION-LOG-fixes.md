@@ -257,9 +257,21 @@ CHECK: 83 uses a port of such a hub when no plain port is free.
 Question: does 83 pass after 52, as in a whole run? Stop: run ends.
 Budget: 15 min.
 
+Result (09:15 to 09:19): **52 PASS, 83 PASS** (port 4 was the hub; the
+sticks went into 4.1, and the other stick got the chosen one's name, `sdc`).
+So on build 3 in uefi-sb, every check that ran in run 10 passes, the five
+fixed ones in runs 11 and 12.
+
+### 18. By hand, build 3, uefi-sb (one VM at a time)
+Driver: `byhand.py` in the agent's scratchpad (check 49's helpers: start a
+stick, password typed at the prompt, plug a 40 GB qcow2 spare into the
+running VM); windows looked at and clicked through `vm-ctl.py`.
+Question: do the six looks of section 9 show what the reports say?
+Stop: all six done or 90 min. Budget: 90 min.
+
 ## Now / Next
-Now: run 12 (section 17): 52 then 83.
-Next: the six by-hand looks on build 3 (section 9, item 3).
+Now: the by-hand looks (section 18).
+Next: the final report.
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
