@@ -1,7 +1,9 @@
 # Flint: every decision, in one place
 
 **Date:** 2026-12-11, updated the same day after the start-up experiments
-(W0.2), the integrated build (W0.1) and the outside gap analysis (section R).
+(W0.2), the integrated build (W0.1), the outside gap analysis (section R), and
+the code written for waves 1–4 (the "What did building … settle?" entries; the
+code is written but has not yet run, except W1.2).
 **Status:** decided. The owner answered O1–O7 on 2026-12-11; one owner-only
 item, O8, is open. This file merges
 the open questions from the six design documents, two research notes, the
@@ -317,6 +319,86 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** M-17 (kiosk escape, argv secrets, leftover grants).
   - **You'll notice:** nothing.
 
+- **B12. Q:** What did building the setup engine settle? (W2.3, 2026-12-11)
+  - **Decided:**
+    - While the stick gets its own IDs, GRUB looks for the new `/boot` ID and
+      falls back to the old one: two `search` commands with a test between
+      them, because GRUB's language has no `||`.
+    - The engine always works on its own stick's `/boot`, even when another
+      stick's was mounted.
+    - A disk that isn't a USB stick or an SD card keeps its size (tail state
+      `fixed`) instead of setup getting stuck.
+    - The engine resets the count of failed starts (D11) as soon as the screens
+      call it; otherwise only the desktop resets it.
+    - If setup has to repeat the account step, the account is made again from
+      scratch.
+    - The background cleaner rests as long as each write took and waits while
+      the PC runs on battery. Up to 1 MiB of a used stick's old contents can
+      stay behind the last partition.
+    - **Known gap:** a power cut in the few milliseconds while the stick gets
+      its own ID can't be repaired. The stick must be written again; nothing
+      personal is on it yet. (HO §4.2, §4.8, §7.2)
+  - **Why:** each point closes a case the design left open.
+  - **You'll notice:** nothing, except that very rare rewrite.
+- **B13. Q:** What did building the setup screens and the welcome tour settle?
+  (W2.4, W2.5)
+  - **Decided:**
+    - 22 screens, one question each. They follow only what the engine says, so
+      the right one comes up after any crash, restart or power cut.
+    - The country is its own screen, and is confirmed again after the password
+      check, because the engine doesn't keep it.
+    - "Try your keyboard" is a separate screen: a new keyboard only works once
+      the screens have restarted.
+    - The screens run in a session of class `greeter`, not `user`: with `user`
+      a quick restart can fail with "already occupied". Text sign-in on the
+      other consoles is off during setup.
+    - Finishing needs a click on **Restart into my desktop**.
+    - Zoom and sticky keys are not offered during setup (the desktop has them).
+    - If setup stops before the password was tested, the password is chosen
+      again; language and keyboard are kept.
+    - The welcome tour has four cards (Wi-Fi, a recovery key, a backup stick
+      if Back up Flint is installed, Help). It appears at sign-in until it has
+      been closed once, never on a test image, and stays in the Start menu.
+      (HO §6)
+  - **You'll notice:** setup as described in HO §6.
+- **B14. Q:** What did building the factory image settle? (W2.6)
+  - **Decided:**
+    - `/boot` is 2 GiB. Partition 4 is named "Flint" and shrunk to what it
+      needs, leaving 256 MiB free on a release image (`ROOT_FREE`); setup's
+      grow step adds the rest of the stick. Development images keep 3 GiB free,
+      because nothing grows them. The default image sizes are 11 GB (release)
+      and 12 GB (development).
+    - `/boot` and the EFI partition are mounted by partition ID; the EFI
+      partition opens only when something reads it.
+    - Release images start in setup phase `factory`. Development images are
+      already `done` and still unlock by themselves.
+    - The build fails if a tool setup needs is missing, if there is more than
+      one way in, if the partition table is wrong, or if the setup screens are
+      missing.
+    - Setup's own logging settings are named `60-flint-setup.conf`, because a
+      `50-` name would lose to flint-privacy's file. (HO §4.1, §8.1)
+- **B15. Q:** Should Flint encrypt an unencrypted system at first start
+  instead of re-encrypting a factory-keyed one ("datashift", W0.8)?
+  - **Decided:** **not in this version**; a candidate for a later one. The
+    design stays journal re-encryption, proven in W0.3 and built.
+  - **What W0.8 found** (stopped 2026-12-11 at 19:15 with four of its five
+    items answered; `tools/exp/datashift/RESULTS.md`): it works with Debian's
+    own start-up tools plus one small step of Flint's; power cuts at every
+    phase lose nothing once two short windows get Flint's own repair step
+    (both proven); torn writes lose nothing. Its speed (item 4) was **not
+    measured**.
+  - **What it would gain:** about half the securing time (journal mode writes
+    every block twice); no public factory key ever; the person's own password
+    from the first encrypted moment; a shorter security argument. The download
+    would shrink only by about 15 %, not by half as HO §13 guessed, because the
+    system is already compressed.
+  - **What it would cost:** about 5–7 builder days at medium risk: a new
+    start-up step that can lose the stick if wrong, a third kind of start to
+    test in all three modes, and rewritten setup checks. (HO §13)
+  - **Why:** the owner wants a working stick first, and the built path is the
+    proven one.
+  - **You'll notice:** nothing now; a later version might set up faster.
+
 ## C. Password and unlocking
 
 - **C1. Q:** One password or several?
@@ -470,6 +552,20 @@ is decided. If you disagree with one, say which, by number.
     test whether it can be read, not whether it is listed. (PW §3, §8.2; HO §4.3)
   - **Why:** the handover removed it while the password sync still needed it.
   - **You'll notice:** nothing.
+
+- **C14. Q:** What did building `flint-unlock` settle? (W2.2, 2026-12-11)
+  - **Decided:**
+    - The recovery key counts as written down only after the person types its
+      last group; until then the Password app says it isn't.
+    - If a password change that also changes the start-up keyboard is finished
+      at an ordinary start, typed on the **old** keyboard, the old keyboard
+      stays: the password was proven on it.
+    - "Suggest one" picks four words from the EFF large word list, written
+      without hyphens (7,775 different words).
+    - `unlock-proof` isn't a program of its own; the setup engine does that job.
+    - The password-check entry `flint-check` comes after the normal entry (D10).
+      (PW §7.2, §9.5, §10.3)
+  - **You'll notice:** nothing beyond PW's screens.
 
 ## D. Start-up and the start-up menu
 
@@ -632,6 +728,40 @@ is decided. If you disagree with one, say which, by number.
   - **You'll notice:** at worst, a plainer password screen, or a splash that
     ends a moment early.
 
+- **D10. Q:** What did building `flint-boot`, part 1, settle? (W2.1)
+  - **Decided:**
+    - `flint-check` is written by `11_flint`, after the normal entry; in
+      `05_flint` it would have become the default start.
+    - `GRUB_DEFAULT=saved` is permanent (`40-flint-boot.cfg`), so HO's
+      `30-flint-setup.cfg` isn't needed; release images ship with
+      `saved_entry=flint-setup`, and setup clears it at the end.
+    - The apt hook `80flint-boot` and the two wrappers (around `dracut` and
+      `update-grub`, which keep the old files when a build fails) belong to
+      `flint-boot`, not `flint-updates`.
+    - `own-disk` follows the kernel's device links (`/dev/disk/by-diskseq/`)
+      and never uses UUIDs; it answers "not sure" rather than guess.
+    - The build accepts only a shim signed with both Microsoft certificates;
+      `ALLOW_2023_ONLY_SHIM=1` lets it take a 2023-only one later (E7).
+      (UP §3.4, §4.3, §5.1, §7.3)
+- **D11. Q:** What did building `flint-boot`, part 2, settle? (W3.1)
+  - **Decided:**
+    - Starts that don't finish are counted up to 4, so the previous kernel and
+      basic graphics each get a try; the third shows the menu for 10 seconds.
+      The count runs during setup too, where the fallback is setup's own entry
+      with basic graphics.
+    - A PC remembered as needing basic graphics gets it on every normal and
+      previous-kernel entry, not through a different default entry.
+    - The graphics watchdog waits **90 seconds**, not 60, because of slow
+      sticks.
+    - Switching off early isn't a failed start if someone had signed in.
+    - A new kernel gets a fresh try on PCs where only the picture failed, not
+      where Flint didn't start at all.
+    - The list of correct start-up files is made at the first check after
+      setup; the check runs 4 minutes after each start (U-17).
+    - The ID of a PC that needed basic graphics is stored unencrypted in
+      `/boot`. No other PC is recorded. (UP §7.3, §7.4, §16.3; HW §1.5)
+  - **You'll notice:** a black screen fixes itself within about 2 minutes.
+
 ## E. Updates and recovery
 
 - **E1. Q:** When do updates install?
@@ -733,6 +863,36 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** an abandoned app keeps working but quietly stops getting security
     fixes. (UP §16.5)
 
+- **E11. Q:** What did building `flint-updates` settle? (W3.2, 2026-12-11)
+  - **Decided:**
+    - "Software updates" is a block of lines in Settings → About this System,
+      not a page of its own: Settings pages have to be compiled programs.
+    - When an update replaced the files of the running kernel itself, Flint
+      does one full restart instead of a soft one, so the password is asked
+      again.
+    - While packages install, a stand-in for `mokutil` tells Debian's
+      `shim-signed` there is no Secure Boot, so one old PC can't block every
+      update; `install-bootloader` alone decides what goes onto the stick.
+    - Old kernels are removed with `dpkg` directly; otherwise PackageKit forgets
+      the prepared updates.
+    - The age of apt's list files says nothing about a maker's activity, so the
+      daily check asks each source separately. A maker counts as quiet after
+      120 days without a new index; a source counts as broken after 3 failed
+      days and 30 days without success.
+    - **Faster writing on slow sticks:** during the start-up update only, and
+      only when an undo copy exists, dpkg skips flushing each file; one full
+      flush follows at the end. After a power cut every package of that update
+      is checked and only damaged ones are reinstalled.
+    - The start-up repair runs only when an unfinished update left a note; the
+      full check is part of the daily job.
+    - New notices U-12b, U-16, U-18 and U-19 (CK §4.3). U-18 replaces the U-3
+      that UP §16.1 used by mistake.
+  - **Not built:** repair of a cut-off Flatpak update (UP-16 needs a test
+    first); the daily check doesn't cover Flatpaks installed for one person
+    only. **Experiment W0.4 never ran**, so the soft restart, Undo and the
+    power-cut repair rest on documentation and source code only. (UP §3, §6,
+    §8, §16.5)
+
 ## F. Back up Flint
 
 - **F1. Q:** What does a backup make?
@@ -789,8 +949,10 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** one source of truth. The copied-file mismatch was a gap no document
     covered.
 - **F10. Q:** How does a backup write the spare's start-up code?
-  - **Decided:** with `install-bootloader --disk <spare> --force` (D1). BK's
-    inline `grub-install` lines are dropped. (UP §11.4)
+  - **Decided:** with `install-bootloader --disk <spare>` (D1): `--force` for a
+    spare's first copy, `--check` on later runs, which repairs only what is old
+    or damaged. BK's inline `grub-install` lines are dropped. (BK §8.6, UP §5.1)
+  - **Changed 2026-12-11** (W4.1): was `--force` on every run.
 - **F11. Q:** Is cloud backup available?
   - **Decided:** no. This is your firm rule.
 
@@ -803,6 +965,29 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** the gap analysis: Undo needs the stick's own start-up menu, which
     may be what's broken.
 
+- **F13. Q:** What did building Back up Flint and the rescue settle? (W4.1,
+  W4.4, 2026-12-11)
+  - **Decided:**
+    - A copy is "committed" when a marker file is on the spare. Before it, an
+      interrupted run is undone; after it, completed. Which subvolumes were
+      already exchanged is read from their IDs.
+    - The password is asked for a first copy, an unfinished first copy, and
+      after a password change. Replacing a spare that was used on its own asks
+      a question only.
+    - Each new copy makes its own start-up menu at its first start.
+    - Not copied: Undo and its copies, waiting updates, and records that belong
+      to one stick.
+    - A spare that is too full or damaged gets "erase and start again".
+    - FireWire disks are never offered.
+    - The fake-size check finds where a stick wraps around.
+    - Rescue makes wiped start-up partitions anew, and keeps a damaged lock on
+      the stick so its repair can be undone.
+    - The window passes the password to the helper in the D-Bus call; the
+      helper hands it to `cryptsetup` through a pipe. (BK §8.6–§8.10, §12)
+  - **Experiment W0.6 never ran**, so the swap of copies and btrfs
+    send/receive under real power cuts are untested (BK §15).
+  - **You'll notice:** Back up Flint as in BK §9.
+
 ## G. Clock, sleep and stick health
 
 - **G1. Q:** How does Flint treat the PC's hardware clock?
@@ -814,8 +999,10 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** writing UTC would put the clock wrong for Windows on the host.
   - **You'll notice:** Windows' clock stays right after using Flint.
 - **G2. Q:** What if you travel to another time zone?
-  - **Decided:** when the network says the time zone differs, a notice offers
-    "Switch to <zone>?". It never changes on its own. (CK §1.4)
+  - **Decided:** when the PC's own clock shows another zone than Flint's on two
+    different days, notice T-2 offers to change Flint's time zone (or never to
+    ask again on that PC). Nothing is asked online, and the zone never changes
+    on its own. (CK §1.4)
 - **G3. Q:** Sleep and hibernation?
   - **Decided:**
     - **Sleep** is on: closing the lid sleeps the laptop, and waking asks for
@@ -861,13 +1048,15 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** H-08. There were three separate notifiers in three documents; now
     there is one, and Back up Flint's notices go through it too.
 - **G6. Q:** What exactly makes Flint power off when the stick is pulled?
-  - **Decided:** only the root stick's own disk disappearing, as built in
-    `flint-unplugd`. Two more triggers are planned:
-    - the disk is gone after waking from sleep
-    - the kernel has given up on the disk for 10 seconds
+  - **Decided:** the root stick's own disk disappearing, and (built in W1.7,
+    not yet run):
+    - the disk is gone after waking from sleep;
+    - another stick, or the same stick changed elsewhere, is in its place after
+      sleep (G11);
+    - the kernel has given up on the disk for 10 seconds.
 
-    It doesn't save anything and can't wipe keys from memory, and SPEC says so.
-    (CK §8, M-16)
+    On a PC that ignores the power-off it restarts instead. It doesn't save
+    anything and can't wipe keys from memory, and SPEC says so. (CK §8, M-16)
 - **G7. Q:** How is wear on the stick reduced?
   - **Decided:**
     - Brave's cache lives in memory.
@@ -887,6 +1076,48 @@ is decided. If you disagree with one, say which, by number.
     connection in 10 minutes, on two days within a week, posts "Your Flint
     stick keeps losing its connection. Try a different USB port." It is
     treated as a port or cable problem, not a failing stick. (CK H-9)
+
+- **G10. Q:** What did building `flint-system` settle for flash drives?
+  (W1.2, 2026-12-11; smoke test green in all three modes)
+  - **Decided:**
+    - At most **64 MiB** of saved data waits in memory (`vm.dirty_bytes`), about
+      4–13 seconds' worth on a cheap stick, so the "about 30 seconds" statement
+      (G4) holds.
+    - The monthly check reads at most **10 MB/s**, so a cheap stick stays usable
+      while it runs.
+    - Until a time zone is set (development images; setup sets one), notice
+      T-1 asks for it at each sign-in, and changing the zone needs no password.
+    - At most one non-urgent notice per sign-in.
+    - Low-space notices wait while setup's background cleaner still runs.
+  - **Rough edges:** "Choose time zone" opens Settings on the Date & Time page,
+    not its time-zone tab. Sleep, a real scrub and long pull runs are untested.
+    (CK §1.4, §3.2, §4.2, §4.3)
+- **G11. Q:** What happens to the stick when the PC sleeps? (W0.5, W1.7)
+  - **Decided:** sleep stays on (G3), and `flint-unplugd` checks the stick
+    every time the PC wakes. W0.5 tried six cases in a virtual PC whose USB
+    controller loses power during sleep, as many laptops do:
+    1. stick stayed in: works, nothing lost;
+    2. the same stick unplugged and put back in the same port: works;
+    3. stick gone on waking: Flint powers off 3–4 seconds after waking, and a
+       file written just before sleep survives;
+    4. the same without `flint-unplugd`: the system goes read-only and the
+       desktop stays on screen, broken;
+    5. another stick with a different serial number in its place: powers off
+       within a second;
+    6. **another Flint stick of the same model and serial number in its
+       place: the kernel took it for the original and kept writing, and that
+       stick no longer started.**
+
+    For case 6, `flint-unplugd` (W1.7) reads one small block right after
+    waking and compares the filesystem's ID and write counter with what it
+    knew; if they differ (another stick, or the same stick used on another PC
+    in between) it powers off. It also powers off when the kernel has given up
+    on the stick for 10 seconds, and restarts PCs that ignore the power-off.
+    **Limit:** a write that was already waiting can still reach the wrong
+    stick in the moment before that check finishes. W0.5 stopped part-way:
+    the dead-stick and restart cases and its kernel part (the backports
+    kernel) never ran. (CK §2.1, §8)
+  - **You'll notice:** nothing, unless someone swaps sticks while the PC sleeps.
 
 ## H. Protecting the host PC
 
@@ -962,6 +1193,14 @@ is decided. If you disagree with one, say which, by number.
       that PC; Windows is not affected. SPEC states it.
     - **Not the host PC:** a USB drive the user plugs in and saves files to on
       purpose; that is the user's choice, as on Windows.
+
+- **H7. Q:** What did building the read-only Windows disk settle? (W1.10)
+  - **Decided:** as H5. The same "Windows hasn't finished with it" mark also
+    appears on a data drive that was unplugged from Windows without *Eject*;
+    that case opens read-only too, with its own text ("This drive is read-only
+    here, because Windows hasn't finished with it… right-click the drive in
+    File Explorer and choose Eject"). Real Fast Startup disks are untested.
+    (CK §4.3)
 
 ## I. Network and privacy
 
@@ -1263,6 +1502,19 @@ is decided. If you disagree with one, say which, by number.
   - **Decided by the owner (O6):** English only in v1, written so it can be
     translated later.
 
+- **L9. Q:** What did building languages and accessibility settle? (W1.5)
+  - **Decided:**
+    - The 34 desktop languages stay; only Flint's own screens are English-only
+      (L8).
+    - Fcitx 5 runs only for people whose language needs it; Win+Space switches
+      keyboards. A Chinese typing add-on that can send what is typed to Google
+      or Baidu is blocked.
+    - Orca starts with Ctrl+Win+Enter; Flint High Contrast is switched from the
+      Start menu.
+    - A person's own region settings win over `/etc/papersize`; setup should
+      also set the system's paper size from the country.
+    - Finnish and Persian have menus but no spelling check. (LA, status note)
+
 ## M. Hardware
 
 - **M1. Q:** Which kernel and graphics stack?
@@ -1325,8 +1577,14 @@ is decided. If you disagree with one, say which, by number.
   - **Decided:**
     - Each release has a manifest with sizes and SHA-256 sums, signed with the
       release key (O3).
-    - On Windows, a double-click tool, `Check Flint image.cmd`, uses Windows' own
-      `ssh-keygen` to check it. (UC decisions 4, 8, L-28)
+    - On Windows, a double-click tool, `Check Flint image.cmd`, checks it with
+      Windows' built-in PowerShell. The release key is therefore **RSA 4096**:
+      Windows PowerShell 5.1 can't check Ed25519, and Windows' own `ssh-keygen`
+      is an optional part many PCs lack. (UC §3, decisions 4, 8, L-28)
+  - **Changed 2026-12-11** (W4.2): was "Ed25519, checked with Windows' own
+    `ssh-keygen`".
+  - **You'll notice:** Windows SmartScreen may say "Windows protected your PC"
+    for the downloaded checker; More info, then Run anyway.
 - **N3. Q:** Are images private or public?
   - **Decided by the owner (O4):** public, as downloads on the GitHub
     repository's release page, once O8 is settled. Until then they stay on the
@@ -1380,6 +1638,26 @@ is decided. If you disagree with one, say which, by number.
     manifest: every package, its version, where it came from and its licence
     field. It is published with the image and is the basis of the source offer
     (O8). (UC, task W4.2)
+
+- **N10. Q:** What did building the release tools settle? (W4.2, 2026-12-11)
+  - **Decided:**
+    - Release names follow what `build.sh` produces, `flint-YYYYMMDD-HHMMSS`.
+    - `export-image.sh` opens the image read-only first and refuses a release
+      that isn't a clean, unused first-setup image.
+    - The bill of materials (`bom.py`) lists every package and Flathub app with
+      its version, source and licence, third-party programs first; it assumes
+      neither answer to O8, and the export reminds the owner that O8 must be
+      settled before anything goes public.
+    - `sign-release.sh` refuses to run as root; without a key it explains what
+      to do, and `--new-key` makes one. No key was made (W4.3, the owner's).
+    - The Windows checker uses only PowerShell 5.1, `certutil` and `copy /b`;
+      it names a missing or damaged part, joins the parts, checks the whole
+      file and offers to delete the parts.
+    - The guide `docs/how-to-start-flint.md` and the printed card are written;
+      the guide links to `docs/hardware-tested.md`, which W5.1 writes.
+      (UC §3, §6)
+  - **Not run:** `tools/release/test-tools.sh` (UC-3) is for the integration
+    task.
 
 ## P. Packaging and the Flint repository
 
@@ -1544,28 +1822,103 @@ looked at again. None is changed yet.
 ## Count
 
 - **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 open.
-- **Decided:** 135 entries (L8 and N3 record owner answers), plus the 35
+- **Decided:** 149 entries (L8 and N3 record owner answers), plus the 35
   gap-analysis verdicts in section R, as follows.
 
 | Group | Topic | Count |
 |---|---|---|
 | A | What Flint is | 4 |
-| B | First setup | 11 |
-| C | Password and unlocking | 13 |
-| D | Start-up and the start-up menu | 9 |
-| E | Updates and recovery | 10 |
-| F | Back up Flint | 12 |
-| G | Clock, sleep and stick health | 9 |
-| H | Protecting the host PC | 6 |
+| B | First setup | 15 |
+| C | Password and unlocking | 14 |
+| D | Start-up and the start-up menu | 11 |
+| E | Updates and recovery | 11 |
+| F | Back up Flint | 13 |
+| G | Clock, sleep and stick health | 11 |
+| H | Protecting the host PC | 7 |
 | I | Network and privacy | 9 |
 | J | Apps and defaults | 11 |
 | K | Desktop | 8 |
-| L | Languages and accessibility | 8 |
+| L | Languages and accessibility | 9 |
 | M | Hardware | 7 |
-| N | Making sticks | 9 |
+| N | Making sticks | 10 |
 | P | Packaging and the Flint repository | 5 |
 | Q | Build and test | 4 |
 | R | Gap analysis verdicts | 35 |
 
 L8 and N3 record the owner's answers O6 and O4. Several entries bundle a
 document's sub-decisions.
+
+---
+
+## For the integration task to check
+
+Points where a builder's choice, or the code as committed, looks wrong against
+the owner's rules or another part of the design, with the editor's reason and a
+suggestion. None is changed in the code; the integration task (or the
+coordinator) decides. `out/integration-todo.md` has the builders' own requests;
+these are extra.
+
+**Behaviour**
+
+1. **Setup keeps a closed laptop awake.** `setup_steps.py` takes a
+   `sleep:idle:handle-lid-switch` inhibitor while securing runs. G3 says long
+   jobs stop only the idle timer and the lid still sleeps; a laptop closed into a
+   bag would keep running, hot, for up to an hour. *Suggest:* drop
+   `handle-lid-switch`; securing carries on after waking, like after any
+   interruption. Or keep it and say on the "Almost there" screen that closing the
+   lid won't pause Flint, and change G3.
+2. **Accessibility choices don't reach the new account.** `SetPersonal` has no
+   field for large text, high contrast or the screen reader chosen during setup
+   (HO §4.6, §7.2). A blind user then meets a silent first desktop. *Suggest:*
+   add the field to the engine and the screens.
+3. **The account picture in the Start menu opens nothing useful.** Plasma's
+   launcher always opens KDE's Users page, which `flint-theme` blocks
+   (`kcm_users=false`, PW §9.7). *Suggest:* ship a small `kcm_users`
+   replacement entry that starts the Password app, or hide the picture's click.
+4. **After sleep, a waiting write can reach the wrong stick** in the moment
+   before `flint-unplugd`'s check finishes (G11). That is the W0.5 case that
+   ruined another stick. *Suggest:* freeze the root filesystem just before
+   sleep (a `systemd-sleep` hook) and thaw it only after the check passes. It
+   costs a few seconds before sleep on a slow stick.
+5. **One non-urgent notice per sign-in.** With the B and U notices added, a
+   person who signs in once a day can wait days for the next one. *Suggest:* show
+   the next non-urgent one a few minutes after the previous one was dismissed,
+   at most three per sign-in.
+6. **The cleaner's three notices** ("Flint is cleaning your stick", "All space
+   is available", "This stick holds less than it says") come straight from
+   `flint-firstboot`, not through `flint-health`, against G5's one notifier.
+   They are one-time messages at fixed moments, so this is acceptable if they
+   carry the app name "Flint" and never repeat; otherwise move them into
+   `flint-health`.
+
+**Privacy and security**
+
+7. **A PC's ID is stored unencrypted on the stick** when that PC needed basic
+   graphics (D11, UP §7.3). CK §4.5 promises that no serial numbers or UUIDs are
+   kept, and whoever finds the stick can read `/boot`. *Suggest:* key the file on
+   the PC's maker and model (GRUB's `smbios` reads both) instead of its UUID; the
+   same model nearly always has the same graphics.
+8. **The day Debian ships a 2023-only shim.** While packages install, a stand-in
+   for `mokutil` tells `shim-signed` there is no Secure Boot (E11), so the
+   update always goes through, and the owner's own older PC may refuse Flint from
+   then on. U-18 and Help cover it, but only after the fact. *Suggest:* decide
+   before setting `ALLOW_2023_ONLY_SHIM=1` whether Back up Flint should leave
+   the spare on the old shim for a while (UP §16.1; untested).
+
+**Texts and files**
+
+9. **Help's "When a computer won't start Flint"** (`flint-desktop`'s
+   `page.html`) still has the short text: one screen name, no 2023-only case, no
+   warning about the blue "MOK management" screen. U-18 sends people there.
+   *Suggest:* replace it with UP §10.3, as `docs/how-to-start-flint.md` already
+   does. The two builders' texts for U-18 differ; keep the one in the code,
+   which names this Help section.
+10. **The word list.** The W2.2 report calls it Debian's diceware list; the file
+    is EFF's large list (CC BY 3.0), 7,776 lines of which two are the same once
+    hyphens are dropped, so one word is twice as likely. *Suggest:* remove the
+    duplicate line, and credit EFF in `flint-unlock`'s `copyright` file (W1.9,
+    O7).
+11. **A dead link.** `docs/how-to-start-flint.md` links to
+    `docs/hardware-tested.md`, which W5.1 writes. *Suggest:* a one-line page
+    now ("No PCs tested yet").
+

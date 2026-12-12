@@ -1008,9 +1008,7 @@ secures and grows by itself while the screens collect `SetPersonal` → `Finish`
 of the screens never stops the engine, and the engine resets the count of failed starts
 (`updates-and-recovery.md` §7.3) as soon as the screens call it. The engine always works
 on its own stick's `/boot` (found with `own-disk`), even when another stick's `/boot`
-was mounted. `SetPersonal` has no field for the accessibility choices made during
-setup, so large text or the screen reader don't yet carry over to the new account
-(`decisions.md`, "For the integration task to check").
+was mounted.
 
 ### 7.3 Removing the dev-only pieces
 

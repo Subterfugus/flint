@@ -615,7 +615,7 @@ If the new-layout boot fails (wrong password because of the layout), the user tu
 
 | Path | How it's closed |
 |---|---|
-| Plasma *Settings → Users* (kcm_users) | `/etc/xdg/kdeglobals` (flint-desktop): `[KDE Control Module Restrictions]` with `kcm_users=false`. KCMUtils refuses to load it. The Start menu's account picture opens the Flint Password app instead (PW-X1) |
+| Plasma *Settings → Users* (kcm_users) | `/etc/xdg/kdeglobals` (flint-desktop): `[KDE Control Module Restrictions]` with `kcm_users=false`. KCMUtils refuses to load it. The Start menu's account picture still tries to open this page (Plasma's launcher can't be pointed elsewhere by configuration, W2.4), so it opens nothing useful; see `decisions.md`, "For the integration task to check" |
 | AccountsService over D-Bus (anything using `SetPassword`) | Polkit rule `/etc/polkit-1/rules.d/40-flint-accounts.rules` returning `polkit.Result.NO` for `org.freedesktop.accounts.change-own-password` and `org.freedesktop.accounts.user-administration`. `change-own-user-data` (name, picture) stays allowed |
 | `passwd` in a terminal | Not blocked; `/etc/pam.d/passwd` is a conffile and editing it causes upgrade prompts. Konsole is hidden, and §8 restores the startup password at the next boot |
 | KDE Wallet's own password dialog | Irrelevant: the wallet has its own random key (§15) |

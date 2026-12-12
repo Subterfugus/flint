@@ -1,6 +1,10 @@
 # Getting Flint onto a stick: writer, verification, hosting, sticks (milestone 7 design)
 
-> **Status:** design proposal, 2026-12-10. Nothing here is built yet. It answers
+> **Status (2026-12-11): the release tools are written, not yet run** (task W4.2:
+> `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`,
+> `Check Flint image.cmd`, `check-flint-image.sh`, the printed card and
+> `docs/how-to-start-flint.md`). No release key exists yet (`config/release-signers`
+> is a placeholder) and `tools/release/test-tools.sh` (UC-3) has not run. It answers
 > SPEC.md "Flint USB Creator", the last "Open questions" item, and the audit items
 > `4-unbuilt-design.md` L1 and M6, `security-sol.md` D7, and `1-encryption-boot.md`
 > M3 and L1. Facts about outside tools were checked on the web on 2026-12-10 (see
@@ -180,8 +184,8 @@ exist, the manual equivalents are given in brackets.
 **Fallbacks.** Rufus 4.7 or newer reads `.img.zst` but doesn't verify the write
 [S9]. balenaEtcher verifies but may need the image decompressed to `.img` first
 (**needs a test**). **On a Mac:** the same Imager steps. Check the image in
-Terminal with `shasum -a 256` and the `ssh-keygen -Y verify` command from
-section 3, both of which are built into macOS.
+Terminal with `check-flint-image.sh`, which comes with the release and uses only
+`shasum` and `ssh-keygen`, both built into macOS.
 
 ---
 
@@ -191,49 +195,52 @@ The `.sha256` that `build.sh` writes today only proves the file wasn't damaged. 
 can't tell a real release from a test build or from a file someone replaced
 together with its checksum (D7). The fix is a small **signed manifest**.
 
-**What gets signed.** Not the 5 GB image itself, but a short text file next to it:
+**What gets signed.** Not the 5 GB image itself, but a short text file next to it,
+the **manifest** (`tools/release/common.sh` writes it). Release names follow what
+`build.sh` produces, `flint-YYYYMMDD-HHMMSS`:
 
 ```
 flint-image-manifest 1
-file=flint-2026.12.10.img.zst
-channel=release              # or: dev  (dev builds carry the dev user / factory autologin)
-version=2026.12.10
+file=flint-20261210-140300.img.zst
+channel=release              # or: dev  (a test build: can't be signed; the checkers refuse it)
+version=20261210-140300
 git=89e300e
-part=flint-2026.12.10.img.zst.001 1992294400 <64 hex>   # one line per part (§4)
-part=flint-2026.12.10.img.zst.002 1992294400 <64 hex>
-part=flint-2026.12.10.img.zst.003 1015411200 <64 hex>
+shim_ca=2011+2023            # see "Secure Boot" in section 7
+built=2026-12-10T14:03:00Z
+part=flint-20261210-140300.img.zst.001 1992294400 <64 hex>   # one line per part (§4)
+part=flint-20261210-140300.img.zst.002 1992294400 <64 hex>
+part=flint-20261210-140300.img.zst.003 1015411200 <64 hex>
 zst_bytes=5000000000
 zst_sha256=<64 hex>
 img_bytes=11811160064        # decompressed size = smallest stick it fits on
 img_sha256=<64 hex>
-shim_ca=2011+2023            # see "Secure Boot" in section 7
-built=2026-12-10T14:03:00Z
+bom=flint-20261210-140300.bom.tsv <bytes> <64 hex>          # the bill of materials (N8)
 ```
 
-**How it's signed.** Use OpenSSH signatures (`ssh-keygen -Y sign` and
-`ssh-keygen -Y verify`) [S16]. OpenSSH is part of Windows since Windows 10 1809
-[S17], and macOS ships it too. On a standard Windows 11 install the client should
-already be present (**needs a test**: run `ssh -V` on the owner's PC; versions 8.0
-and later have `-Y`). So nobody should have to install anything to check a
-release, unlike minisign or GPG (minisign would need Scoop, Chocolatey or winget on
-Windows [S18]). The key is Ed25519, signed in the namespace `flint-image` so it can
-never be confused with other uses of the same tool.
+**How it's signed.** With an OpenSSH signature (`ssh-keygen -Y sign`) [S16], in the
+namespace `flint-image` so it can never be confused with other uses of the same
+tool. **The key is RSA, 4096 bits, not Ed25519.** Windows' own `ssh-keygen` is an
+optional part that many PCs don't have, and Windows PowerShell 5.1, which every
+Windows 10 and 11 PC has, can't check an Ed25519 signature; it can check an RSA one
+with built-in tools. So the Windows checker verifies the signature itself, in
+PowerShell, and nobody has to install anything.
 
 ```sh
 # owner, once (in Ubuntu/WSL, as your normal user, NOT root):
-ssh-keygen -t ed25519 -f ~/.config/flint/release-key -C "flint-release"   # pick a passphrase
-# public half goes into the repo:
-printf 'flint-release namespaces="flint-image" %s\n' "$(cut -d' ' -f1,2 ~/.config/flint/release-key.pub)" \
-    > config/release-signers
+tools/sign-release.sh --new-key       # ssh-keygen -t rsa -b 4096; asks for a passphrase,
+                                      # writes the public half to config/release-signers
 
-# per release (tools/sign-release.sh does this):
-ssh-keygen -Y sign -f ~/.config/flint/release-key -n flint-image out/flint-<v>.manifest
-#   -> out/flint-<v>.manifest.sig
+# per release:
+tools/sign-release.sh                 # checks every file against the manifest, then
+                                      # ssh-keygen -Y sign -n flint-image -> flint-<v>.manifest.sig
 
-# anyone, to check:
+# anyone with OpenSSH (Mac, Linux), to check by hand:
 ssh-keygen -Y verify -f release-signers -I flint-release -n flint-image \
     -s flint-<v>.manifest.sig < flint-<v>.manifest
 ```
+
+`sign-release.sh` refuses to run as root, and without a key it says in plain words
+what is missing and what to do.
 
 **Who holds the key.** Only the owner (decision O3). It lives in the WSL home
 folder on the owner's PC, passphrase-protected; the passphrase is in Proton Pass,
@@ -246,19 +253,26 @@ run without `sudo`. If the key is lost, make a new one and commit the new
 the future apt-repository key (D8).
 
 **How a non-technical person checks it.** `Check Flint image.cmd` sits next to the
-images. Double-clicking it:
+images. It uses only what Windows 10 and 11 ship: Windows PowerShell 5.1 (it stays
+within what PowerShell allows on locked-down PCs, "constrained language mode"),
+`certutil` for the checksums and `copy /b` to join the parts. Double-clicking it:
 
-1. runs `ssh-keygen -Y verify` (above) against the copy of `release-signers` built
-   into the script;
-2. computes the image's SHA-256 with PowerShell's `Get-FileHash` and compares it
-   and the size with the manifest;
-3. prints one green line, **"Good: signed Flint release 2026.12.10"**, or one red
-   line saying what's wrong: "not signed by you", "file damaged or changed",
-   "this is a TEST build (dev)".
+1. checks the manifest's RSA signature against Flint's public key, which
+   `export-image.sh` writes into the script;
+2. checks each part's size and checksum, and names any part that is missing or
+   damaged;
+3. joins the parts, checks the whole file, and offers to delete the parts;
+4. ends with one green line, **"Good: signed Flint release <version>"**, or one red
+   line saying what's wrong: not signed by Flint's key, a part damaged or missing,
+   or "this is a TEST build".
 
-It's a `.cmd` file, not PowerShell, because `<` input redirection in `cmd.exe`
-passes the file through unchanged. One report describes `ssh-keygen -Y verify`
-hanging when fed from PowerShell [S19]. **Needs a test** on Windows 11.
+`check-flint-image.sh` does the same on a Mac or Linux PC. **Least sure (never
+run):** the hand-written RSA check in PowerShell, above all its use of large
+numbers on locked-down PCs; joining files over 4 GB in folders with unusual names.
+
+**Windows SmartScreen.** A `.cmd` file downloaded from the internet may make
+Windows show **"Windows protected your PC"** the first time. Click **More info**,
+then **Run anyway**. The guide and the release page say so.
 
 **After writing.** Raspberry Pi Imager reads the stick back and compares it with
 the image [S1], which covers "the stick holds exactly the signed bytes". The
@@ -431,15 +445,25 @@ LUKS header and with it everything (`4-unbuilt-design.md` M6).
 6. **Packages for first boot:** add `f3` (or our own probe), `gdisk`, `mtools`
    (`mlabel`), `cloud-guest-utils` (`growpart`) and `btrfs-progs` (already in) to
    the package lists.
-7. **New `tools/sign-release.sh`** (no `sudo`; refuses to run as root): checks the
+7. **`tools/sign-release.sh`** (no `sudo`; refuses to run as root): checks the
    manifest's hashes against the files, then runs `ssh-keygen -Y sign -n
-   flint-image`. **New `config/release-signers`** holds the public key.
-8. **New `tools/export-image.sh`:** copies a signed release and
-   `tools/windows/Check Flint image.cmd` to `/mnt/c/Users/<you>/Documents/Flint
-   images/`, and keeps the last two releases.
-9. **New `tools/windows/Check Flint image.cmd`** (section 3), with the public key
-   embedded, and a matching `check-flint-image.sh` for Mac and Linux.
-10. **New `docs/how-to-start-flint.md`:** the user instructions in section 8.
+   flint-image` with the owner's RSA 4096 key; `--new-key` makes that key.
+   **`config/release-signers`** holds the public key (a placeholder until the owner
+   makes the key, W4.3).
+8. **`tools/export-image.sh`:** first opens the image read-only and refuses one that
+   isn't a clean, unused first-setup image; then makes the release folder (the
+   parts, the manifest, the bill of materials from `tools/release/bom.py`, both
+   checkers with the public key filled in, the printed card). `--to-windows` copies
+   a signed release to Documents (or next to it if OneDrive has taken Documents
+   over) and keeps the last two releases. It prints a reminder that O8 must be
+   settled before anything goes public; `bom.py` assumes neither answer.
+9. **`tools/windows/Check Flint image.cmd`** (section 3), with the public key
+   embedded, and a matching `check-flint-image.sh` for Mac and Linux;
+   `tools/release/test-tools.sh` tests both (UC-3).
+10. **`docs/how-to-start-flint.md`** and the printed card
+    (`tools/release/flint-card.html`): the user instructions in section 8.
+    `how-to-start-flint.md` is now the text people read; section 8 is the first
+    draft it came from.
 
 ---
 
@@ -629,12 +653,14 @@ after writing, and hides the computer's own disks. Step-by-step instructions are
 decompressed).
 
 - **Releases are signed.** Next to each image is `flint-<version>.manifest`
-  (channel, version, commit, sizes and SHA-256 of the `.img` and `.img.zst`) and
-  `.manifest.sig`, an OpenSSH signature (`ssh-keygen -Y`, namespace
-  `flint-image`). The public key is `config/release-signers`; the private key
-  stays with the owner, outside the root build. `Check Flint image.cmd` (Windows)
-  and `check-flint-image.sh` (Mac/Linux) check the signature and hash with no
-  extra software and warn about dev builds.
+  (channel, version, commit, sizes and SHA-256 of the `.img`, the `.img.zst` and
+  each part) and `.manifest.sig`, an OpenSSH signature (`ssh-keygen -Y`, namespace
+  `flint-image`) made with an RSA 4096 key. The public key is
+  `config/release-signers`; the private key stays with the owner, outside the root
+  build. `Check Flint image.cmd` (Windows, built-in PowerShell only) and
+  `check-flint-image.sh` (Mac/Linux) check the signature and hashes with no extra
+  software and refuse test builds. Windows SmartScreen may say "Windows protected
+  your PC" for the downloaded checker: More info, then Run anyway.
 - **Images are published on GitHub** (owner's answer O4), as parts of at most
   1.9 GiB that `Check Flint image.cmd` checks and joins, once the owner settles
   O8 (the bundled apps). Dev images are never published.
