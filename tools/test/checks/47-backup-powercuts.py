@@ -191,6 +191,7 @@ class Main:
         for version in ("1.0", "2.0"):
             cls.kernel(version)
         cls.menu("2.0", "1.0")
+        sh("sync")          # all this was written long before anyone makes a backup
 
     @staticmethod
     def kernel(version):
@@ -213,6 +214,7 @@ class Main:
             os.unlink(f"{BOOT}/{n}")
         write(f"{BOOT}/initrd.img-2.0", os.urandom(9 * MiB))      # made anew: same name
         cls.menu("3.0", "2.0")
+        sh("sync")
 
 
 # --- The spare -----------------------------------------------------------------------------

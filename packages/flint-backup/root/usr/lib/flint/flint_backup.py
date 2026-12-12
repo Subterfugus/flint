@@ -9,6 +9,8 @@ What a spare looks like inside its encrypted part:
   .flint-backup/root-N       read-only copies as they came from the main stick
   .flint-backup/home-N       (number N); @ and @home are made from them
   @.new  @home.new           the next copy while it's being prepared
+  .flint-backup/arriving     the copy that isn't completely on the stick yet; it
+                             is never trusted, however complete it looks
   .flint-backup/commit       "everything for copy N is ready": from here on an
                              interrupted run is completed, not undone
 
@@ -643,6 +645,10 @@ class Backup:
     def marker(self):
         return self.received + "/commit"
 
+    @property
+    def arriving(self):
+        return self.received + "/arriving"
+
     def staging(self, number=None):
         return f"{self.stick.boot}/{STAGING}{number or self.number}"
 
@@ -863,6 +869,15 @@ class Backup:
             self.drop_slots([s for s in self.pair["adding"]
                              if s not in (live.get("password"), live.get("recovery"), PAIRING_SLOT)])
             self.pair.save(adding=[])
+        # The copy that was on its way may look complete without being it.
+        if os.path.exists(self.arriving):
+            name = (fl.read_json(self.arriving) or {}).get("name")
+            for k in self.numbers(self.received):
+                for kind in ("root", "home"):
+                    if name in (None, f"{kind}-{k}"):       # (None: can't be read, so none is trusted)
+                        fs.delete_subvolume(job, f"{self.received}/{kind}-{k}")
+            fs.sync_fs(job, self.top)
+            fl.remove_file(self.arriving)
         # Copies that never arrived completely are writable and have no ID yet.
         for n in self.numbers(self.received):
             for kind in ("root", "home"):
@@ -928,9 +943,16 @@ class Backup:
         job.stage("copy", total=expected or 0)
         begin = time.monotonic()
         for kind in ("root", "home"):
+            # "btrfs receive" calls a copy complete while the contents of its files
+            # may still be on their way to the stick. Without this note, a stick
+            # pulled out at that moment would keep a copy with empty files that
+            # looks complete, and the next backups would build on it (recover).
+            with job.step():
+                fl.write_json(self.arriving, {"name": f"{kind}-{n}"})
             self.send(kind, parents[kind])
             point(f"received-{kind}")
-        fs.sync_fs(job, self.top)
+            fs.sync_fs(job, self.top)
+            fl.remove_file(self.arriving)
         self.seconds = time.monotonic() - begin
         if raw and raw > 50 * MiB:
             pair.save(ratio=round(min(1.1, max(0.05, self.sent / raw)), 3))
