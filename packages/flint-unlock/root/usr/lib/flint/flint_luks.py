@@ -94,6 +94,11 @@ def remove_file(path):
     fsync_dir(os.path.dirname(path))
 
 
+def rename_file(old, new):
+    os.replace(old, new)
+    fsync_dir(os.path.dirname(new))
+
+
 def read_json(path):
     """The file's contents, or None if it's missing or not valid."""
     try:

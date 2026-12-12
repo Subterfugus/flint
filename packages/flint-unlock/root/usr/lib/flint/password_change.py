@@ -319,8 +319,7 @@ def settle_recovery(dev, opened, typed):
         with open(new_file, "rb") as f:
             key = f.read()
         if ks["recovery"] is not None and key and fl.which_slot(dev, key, [ks["recovery"]]) is not None:
-            os.replace(new_file, RECOVERY_FILE)
-            fl.fsync_dir(os.path.dirname(RECOVERY_FILE))
+            fl.rename_file(new_file, RECOVERY_FILE)
         else:
             fl.remove_file(new_file)
     if ks["recovery"] is None:
@@ -404,8 +403,7 @@ def create_recovery_key(current):
     if older is not None:
         ks["discard"].append(older)
     fl.write_keyslots(ks)
-    os.replace(RECOVERY_FILE + ".new", RECOVERY_FILE)
-    fl.fsync_dir(os.path.dirname(RECOVERY_FILE))
+    fl.rename_file(RECOVERY_FILE + ".new", RECOVERY_FILE)
     empty_discard(dev, ks, current)
     refresh_hints()
     fl.run_hooks("recovery-key")

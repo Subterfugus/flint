@@ -71,6 +71,15 @@ Each check is one small file in `checks/`, run in name order:
 |---|---|
 | `10-desktop-session.sh` | the dev user is logged in to Plasma on Wayland |
 | `20-failed-units.sh` | no system or user services failed |
+| `21-startup-keyboard.sh` | the start-up keyboard, the hints and "restart after a failed check start" are in the initramfs; Debian's `console-setup` is not; the menu names the keyboard |
+| `22-password-rules.py` | which keyboards can be the start-up keyboard, which characters and passwords are refused, "Suggest one" is strong |
+| `23-password-change-powercuts.py` | on a scratch disk: a power cut before every single step of changing the password, finishing, going back, and making, replacing or removing a recovery key; a password always works and the next start settles everything (a few minutes) |
+| `24-unlock-sync.sh` | `unlock-sync` ran before sign-in, the wallet key exists and KDE Wallet opened with it, nothing in Flint removes the typed password from the keyring |
+| `25-password-other-ways.sh` | KDE's Users page, AccountsService and polkit don't change the password; Password is in Settings; the screen locks after 5 minutes and on waking |
+| `26-password-app.sh` | the Password app opens; its helper answers the person at the PC and refuses others and test images |
+| `27-password-change.last.host.py` | (15 to 25 minutes, about six restarts) new password and German keyboard, going back, and the recovery key, all typed at the real prompt |
+| `28-startup-keyboards.last.host.py` | (about 12 minutes, one restart per keyboard) the special characters of 7 keyboards arrive exactly at the real prompt; Alt+Shift does nothing there |
+| `29-unlock-tries-and-time.last.host.py` | after 3 wrong passwords a check start restarts by itself into an ordinary one; how long one unlock takes |
 | `30-root-encryption.sh` | `/`, `/home`, `/.snapshots` are btrfs on LUKS2, with build.sh's mount options; partition 4 is named Flint, `/boot` is 2 GiB, `/boot/efi` mounts on demand, fstab uses partition IDs, downloaded packages have their own subvolume, setup counts as done |
 | `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...) and the unlock ones (`tries=0 rd.shell=0 rd.emergency=reboot`), no hibernation, pstore masked |
 | `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code, and the factory key only while the system has it |
