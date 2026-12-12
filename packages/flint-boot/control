@@ -1,0 +1,30 @@
+# flint-boot: everything that writes Flint's start-up files.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends the date and commit.)
+#
+# "Protected: yes": without this package, an update pulled out half-way could
+# leave a stick that no longer starts, so apt must not remove it by accident.
+Package: flint-boot
+Version: 1.0
+Architecture: all
+Section: admin
+Priority: important
+Protected: yes
+Maintainer: Flint <flint@localhost>
+Depends: bash, systemd, udev, util-linux, mount, coreutils, dpkg, debconf, dracut, grub-common, grub2-common, grub-efi-amd64-bin, grub-efi-amd64-signed, grub-pc-bin, shim-signed, shim-helpers-amd64-signed, sbsigntool, dosfstools
+Description: Flint's start-up files, updated so that the stick always starts
+ Debian's own tools overwrite the start-up files in place. On a USB stick that
+ can be pulled out at any moment, that can leave a half-written file and a
+ stick that doesn't start. This package replaces each file in one step
+ instead, so there is always a complete old or new one:
+ .
+  * the initramfs (dracut) and GRUB's menu (update-grub), through wrappers
+    put in front of Debian's programs
+  * shim, GRUB and GRUB's BIOS code, through
+    /usr/lib/flint/install-bootloader, which only ever writes to the stick
+    Flint is running from (/usr/lib/flint/own-disk) and never to the PC's
+    firmware settings
+ .
+ It also adds the start-up menu entries for first setup and for trying a new
+ password, and /usr/lib/flint/boot-once, the only way to choose an entry for
+ just the next start.

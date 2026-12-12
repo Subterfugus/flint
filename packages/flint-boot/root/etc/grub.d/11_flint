@@ -1,0 +1,37 @@
+#!/bin/sh
+# The start-up menu entry that tries a changed password (package flint-boot;
+# docs/design/password-and-unlock.md §9.6):
+#
+#   flint-check   asks for the new password, with the new keyboard layout if
+#                 that changes too. After 3 wrong tries the PC restarts into
+#                 the normal entry, where the old password still works.
+#                 (Chosen once, with /usr/lib/flint/boot-once.)
+#
+# It exists only while a password change waits for this. It must come after
+# 10_linux: GRUB starts the first entry by default, and that has to stay the
+# normal one.
+set -e
+[ -r /usr/lib/flint/grub-entry.sh ] || exit 0       # flint-boot was removed
+. /usr/lib/flint/grub-entry.sh
+
+change=$FLINT_VAR/password-change.json
+[ -r "$change" ] || exit 0
+case "$(tr -d ' \n\t' < "$change" | sed -n 's/.*"state":"\([a-z-]*\)".*/\1/p')" in
+    added|pending-proof) ;;
+    *) exit 0 ;;
+esac
+
+options=$(flint_options_3_tries)
+case "$options" in *tries=4*) ;; *) flint_fail "no tries=0 in rd.luks.options" ;; esac
+options="$options flint.proof=change flint.hint=changed"
+
+# The new keyboard layout waits in boot-keyboard.pending, written like
+# /etc/default/keyboard. The last flint.kbd= on the line is the one that counts.
+pending=$FLINT_ETC/boot-keyboard.pending
+if [ -r "$pending" ]; then
+    value() { sed -n "s/^$1=\"\\{0,1\\}\\([A-Za-z0-9_,-]*\\)\"\\{0,1\\}[[:space:]]*\$/\\1/p" "$pending" | tail -n 1; }
+    layout=$(value XKBLAYOUT) variant=$(value XKBVARIANT)
+    [ -n "$layout" ] || flint_fail "$pending names no keyboard layout"
+    options="$options flint.kbd=$layout${variant:+:$variant}"
+fi
+flint_entry flint-check "Flint: try your new password" "$options"

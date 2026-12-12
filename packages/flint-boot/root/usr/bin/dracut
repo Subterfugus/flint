@@ -1,0 +1,107 @@
+#!/bin/bash
+# Flint's wrapper around Debian's dracut (which is /usr/bin/dracut.distrib;
+# package flint-boot, docs/design/updates-and-recovery.md §4.3).
+#
+# dracut writes the initramfs (the small system that asks for the password at
+# start-up) over the old one, and deletes it when something goes wrong. If the
+# stick is pulled out at that moment, Flint can't start any more. This wrapper
+# lets dracut write /boot/initrd.img-VERSION.flint-new instead and then swaps
+# the two in one step, so there's always a complete old or new initramfs.
+#
+# Everything that doesn't write /boot/initrd.img-* goes to dracut unchanged.
+set -euo pipefail
+
+REAL=/usr/bin/dracut.distrib
+DEFAULT_SIZE=157286400        # 150 MiB: the space to expect without an old file
+
+say() { echo "flint-boot: $*" >&2; }
+
+# ---- What is dracut asked to write? ------------------------------------------------
+out=""        # the initramfs named on the command line
+kernel=""     # the kernel version, if named
+all=0         # --regenerate-all: every installed kernel
+force=0       # 1 = replace an existing file
+plain=1       # 1 while there are only arguments this wrapper knows
+rest=()       # the arguments without --regenerate-all
+takes=""      # set when the next argument is the value of --kver
+for arg in "$@"; do
+    case "$arg" in --force) force=1 ;; -[!-]*) [[ $arg != *f* ]] || force=1 ;; esac
+    if [ -n "$takes" ]; then kernel=$arg; takes=""; rest+=("$arg"); continue; fi
+    case "$arg" in
+        --rebuild|--rebuild=*) exec "$REAL" "$@" ;;     # reads that file as well
+        --regenerate-all) all=1; continue ;;
+        --parallel) ;;
+        --kver) takes=1 ;;
+        --kver=*) kernel=${arg#--kver=} ;;
+        -f|--force|-q|--quiet|-v|--verbose|-H|--hostonly|-N|--no-hostonly) ;;
+        /boot/initrd.img-*.flint-new) plain=0 ;;
+        /boot/initrd.img-*) out=$arg ;;
+        *)  if [ -n "$out" ] && [ -z "$kernel" ] && [ -d "/lib/modules/$arg" ]; then
+                kernel=$arg
+            else
+                plain=0
+            fi ;;
+    esac
+    rest+=("$arg")
+done
+
+if [ "$all" = 1 ] && [ -z "$out" ]; then
+    # One kernel after another, each through this wrapper.
+    args=()
+    for arg in "${rest[@]}"; do [ "$arg" = --parallel ] || args+=("$arg"); done
+    status=0
+    for dir in /lib/modules/*/; do
+        k=$(basename "$dir")
+        [ -e "/boot/vmlinuz-$k" ] || continue
+        "$0" "${args[@]}" --kver "$k" "/boot/initrd.img-$k" || status=1
+    done
+    exit "$status"
+fi
+if [ -z "$out" ] && [ "$plain" = 1 ] && [ $# -gt 0 ]; then
+    # dracut would pick /boot/initrd.img-KERNEL by itself: say so explicitly.
+    kernel=${kernel:-$(uname -r)}
+    out=/boot/initrd.img-$kernel
+    rest+=("$out")
+fi
+[ -n "$out" ] || exec "$REAL" "$@"
+# Without --force, dracut doesn't replace an existing file: let it say so.
+if [ "$force" = 0 ] && [ -e "$out" ]; then exec "$REAL" "$@"; fi
+
+# ---- Build next to the old one, then swap ----------------------------------------------
+. /usr/lib/flint/boot-lib.sh
+boot_is_there || { say "/boot is not mounted; not building $out"; exit 1; }
+
+# One initramfs at a time: two dracuts must not write the same new file.
+[ -d /run/flint ] || install -d -m 0755 /run/flint
+exec 9>/run/flint/initramfs.lock
+flock -w 3600 9 || { say "another start-up file is still being built"; exit 1; }
+
+new=$out.flint-new
+# Left over from a build that was cut short (a pulled stick).
+rm -f /boot/initrd.img-*.flint-new
+trap 'rm -f "$new"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# Room for the new file next to the old one? Expect it to be up to 30 %
+# bigger than the biggest one there is.
+biggest=$(find /boot -maxdepth 1 -name 'initrd.img-*' -type f -printf '%s\n' | sort -n | tail -n 1)
+need=$(( ${biggest:-$DEFAULT_SIZE} * 13 / 10 / 1024 ))
+free=$(df -Pk /boot | awk 'NR == 2 {print $4}')
+if [ "$free" -lt "$need" ]; then
+    say "not enough room in /boot for $out (needs $((need / 1024)) MiB, $((free / 1024)) MiB free)"
+    exit 1
+fi
+
+args=()
+for arg in "${rest[@]}"; do
+    [ "$arg" != "$out" ] || arg=$new
+    args+=("$arg")
+done
+if ! "$REAL" "${args[@]}" 9>&-; then
+    say "building $out failed; the previous one is kept"
+    exit 1
+fi
+[ -s "$new" ] || { say "dracut made no $out; the previous one is kept"; exit 1; }
+sync "$new"
+mv -f "$new" "$out"
+sync -f /boot

@@ -1,0 +1,15 @@
+#!/bin/sh
+# flint-boot: runs after the package is removed (or its first install failed).
+# Gives dracut and update-grub their names back.
+set -e
+
+case "$1" in
+    remove|abort-install|disappear)
+        dpkg-divert --package flint-boot --remove --rename \
+            --divert /usr/bin/dracut.distrib /usr/bin/dracut
+        dpkg-divert --package flint-boot --remove --rename \
+            --divert /usr/sbin/update-grub.distrib /usr/sbin/update-grub
+        ;;
+esac
+
+exit 0

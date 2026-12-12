@@ -1,0 +1,12 @@
+Microsoft's two certificates for Secure Boot start-up programs ("UEFI CA"),
+public files, in PEM form. A PC trusts the 2011 one, the 2023 one, or both.
+
+  MicrosoftCorporationUEFICA2011.pem   CN=Microsoft Corporation UEFI CA 2011
+    SHA-256 48:E9:9B:99:1F:57:FC:52:F7:61:49:59:9B:FF:0A:58:C4:71:54:22:9B:9F:8D:60:3A:C4:0D:35:00:24:85:07
+  MicrosoftUEFICA2023.pem              CN=Microsoft UEFI CA 2023
+    SHA-256 F6:12:4E:34:12:5B:EE:3F:E6:D7:9A:57:4E:AA:7B:91:C0:E7:BD:9D:92:9C:1A:32:11:78:EF:D6:11:DA:D9:01
+
+build.sh uses them to check that the shim in the image is signed for all PCs
+(check_shim_signatures). Copied from Debian's package python3-virt-firmware
+(/usr/lib/python3/dist-packages/virt/firmware/certs/). The 2011 one expired in
+June 2026; firmware doesn't look at that date, and neither does sbverify.

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Flint's wrapper around Debian's update-grub (which is
+# /usr/sbin/update-grub.distrib; package flint-boot,
+# docs/design/updates-and-recovery.md §4.3).
+#
+# Makes GRUB's menu next to the old one, checks it, and swaps the two in one
+# step. If a kernel in the new menu isn't completely installed yet (in the
+# middle of an update), the old menu stays and this still counts as success:
+# the kernel's own installation runs update-grub again at its end.
+#
+# FLINT_STRICT=1 update-grub     exit status 4 if the old menu was kept
+set -eu
+
+REAL=/usr/sbin/update-grub.distrib
+CFG=/boot/grub/grub.cfg
+NEW=$CFG.flint-new
+
+# With arguments (--help, another output file), it's Debian's business.
+[ $# -eq 0 ] || exec "$REAL" "$@"
+
+. /usr/lib/flint/boot-lib.sh
+boot_is_there || { echo "flint-boot: /boot is not mounted; the start-up menu was not updated" >&2; exit 1; }
+take_boot_lock || { echo "flint-boot: something else is still changing the start-up menu" >&2; exit 1; }
+
+trap 'rm -f "$NEW" "$NEW.new"' EXIT
+trap 'exit 1' HUP INT TERM
+rm -f "$NEW" "$NEW.new"
+grub-mkconfig -o "$NEW"
+
+if ! /usr/lib/flint/check-grub-cfg "$NEW"; then
+    [ -e "$CFG" ] || { echo "flint-boot: no usable start-up menu could be made" >&2; exit 1; }
+    echo "flint-boot: kept the previous start-up menu; a kernel is not ready yet" >&2
+    [ -z "${FLINT_STRICT:-}" ] || exit 4
+    exit 0
+fi
+# Nothing changed: spare the stick the write.
+if cmp -s "$NEW" "$CFG"; then
+    exit 0
+fi
+sync "$NEW"
+mv -f "$NEW" "$CFG"
+sync -f /boot/grub

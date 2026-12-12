@@ -1,0 +1,75 @@
+#!/bin/sh
+# own-disk: which disk is Flint running from? (docs/design/updates-and-recovery.md
+# §3.4; decisions D3, B10)
+#
+#   own-disk             prints the disk, as /dev/disk/by-diskseq/N
+#   own-disk --part P    prints its partition P (1 BIOS boot, 2 EFI, 3 /boot,
+#                        4 encrypted system), as /dev/disk/by-diskseq/N-partP
+#   --ignore-boot        don't check that /boot is mounted from this disk
+#                        (first setup, while it gives the stick its own IDs)
+#
+# Prints nothing and exits 1 if anything about the disk isn't as expected. It
+# starts from the unlocked system that's running right now and follows the
+# kernel's own device links to the disk. It never goes by a name, label or
+# UUID: a second Flint stick or a backup stick can have the same ones.
+# by-diskseq: the kernel gives every disk that appears a new number, so this
+# path can't suddenly mean another disk when the stick is unplugged.
+set -eu
+
+fail() { echo "own-disk: $*" >&2; exit 1; }
+
+part_wanted="" ignore_boot=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --part) part_wanted=${2:-}; shift
+                case "$part_wanted" in [1-4]) ;; *) fail "--part needs a number from 1 to 4" ;; esac ;;
+        --ignore-boot) ignore_boot=1 ;;
+        *) fail "unknown option $1" ;;
+    esac
+    shift
+done
+! systemd-detect-virt --quiet --chroot || fail "not inside a chroot"
+
+# / -> the unlocked container (dm-0) -> the one partition under it (sdb4)
+root=$(findmnt -n -v -o SOURCE --mountpoint /) || fail "can't find what / is mounted from"
+dm=$(basename "$(readlink -f "$root")")
+case "$(cat "/sys/class/block/$dm/dm/uuid" 2>/dev/null)" in
+    CRYPT-*) ;;
+    *) fail "the system is not on an encrypted partition" ;;
+esac
+set -- "/sys/class/block/$dm/slaves/"*
+[ $# -eq 1 ] && [ -e "$1" ] || fail "the system is not on exactly one partition"
+part=$(basename "$1")
+[ "$(cat "/sys/class/block/$part/partition" 2>/dev/null)" = 4 ] || fail "the system is not on partition 4"
+
+# ... -> the disk it belongs to (sdb)
+diskdir=$(dirname "$(readlink -f "/sys/class/block/$part")")
+disk=$(basename "$diskdir")
+[ -e "$diskdir/diskseq" ] || fail "$disk is not a whole disk"
+seq=$(cat "$diskdir/diskseq")
+
+# The kernel's name of this disk's partition $1 (sdb1)
+part_name() {
+    for p in "$diskdir/$disk"*; do
+        if [ "$(cat "$p/partition" 2>/dev/null)" = "$1" ]; then basename "$p"; return; fi
+    done
+    fail "$disk has no partition $1"
+}
+p1=$(part_name 1); p2=$(part_name 2); p3=$(part_name 3)
+part_type() { lsblk -n -d -o PARTTYPE "/dev/$1" | tr -d ' ' | tr A-F a-f; }
+[ "$(part_type "$p1")" = 21686148-6449-6e6f-744e-656564454649 ] || fail "partition 1 is not a BIOS boot partition"
+[ "$(part_type "$p2")" = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ] || fail "partition 2 is not an EFI partition"
+if [ "$ignore_boot" = 0 ]; then
+    boot=$(findmnt -n -o MAJ:MIN --mountpoint /boot | tr -d ' ') || true
+    [ -n "$boot" ] || fail "/boot is not mounted"
+    [ "$boot" = "$(cat "/sys/class/block/$p3/dev")" ] || fail "/boot is mounted from another disk"
+fi
+
+# The stable path, checked to lead to that same device.
+case "$part_wanted" in
+    '') link=/dev/disk/by-diskseq/$seq; name=$disk ;;
+    4)  link=/dev/disk/by-diskseq/$seq-part4; name=$part ;;
+    *)  link=/dev/disk/by-diskseq/$seq-part$part_wanted; name=$(part_name "$part_wanted") ;;
+esac
+[ "$(readlink -f "$link" 2>/dev/null)" = "/dev/$name" ] || fail "$link does not lead to $name"
+echo "$link"

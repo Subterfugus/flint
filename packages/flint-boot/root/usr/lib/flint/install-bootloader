@@ -1,0 +1,377 @@
+#!/bin/bash
+# install-bootloader: the one program that writes Flint's start-up files: shim
+# and GRUB on the EFI partition, GRUB's BIOS code, and GRUB's modules in /boot
+# (docs/design/updates-and-recovery.md §5; decisions D1-D3, E7, B10).
+#
+#   install-bootloader --self [--check] [--force] [--quiet]
+#       the stick Flint is running from
+#   install-bootloader --disk D --boot B --esp E [--check] [--force] [--quiet]
+#       another disk D whose /boot is mounted at B and EFI partition at E
+#       (the image build, and Back up Flint)
+#
+#   (no option)  copy what is missing or older than the installed packages
+#   --check      also compare every file with the installed packages, and
+#                replace what differs
+#   --force      rewrite everything
+#   --quiet      print only problems and what was changed
+#
+# Exit status: 0 = everything is in place (or there was nothing to do),
+# 1 = something is wrong; the old files are still there.
+#
+# Why not Debian's grub-install for the EFI files? It overwrites them in
+# place: pull the stick at that moment, and it no longer starts. Here every
+# file is written under a new name first and then renamed over the old one, in
+# an order that can start after every single step: GRUB before shim, so the
+# old shim meets the old or the new GRUB, and both work.
+#
+# What it never does:
+#   - write to the PC's firmware settings (no boot entries; shim's fallback
+#     loader fbx64.efi, which would make some, is removed)
+#   - go back to older start-up files (after "Undo the last update"): PCs can
+#     refuse older ones ("Security Policy Violation")
+#   - replace a shim that the newest PCs accept with one they don't
+set -euo pipefail
+
+SHIM_SRC=/usr/lib/shim/shimx64.efi.signed
+MOK_SRC=/usr/lib/shim/mmx64.efi.signed
+GRUB_SRC=/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed
+MODULES_SRC=/usr/lib/grub/x86_64-efi
+FONT_SRC=/usr/share/grub/unicode.pf2
+CA_2011="CN=Microsoft Corporation UEFI CA 2011"
+CA_2023="CN=Microsoft UEFI CA 2023"
+NOTICES=/var/lib/flint/updates/notices
+
+QUIET=0
+info() { [ "$QUIET" = 1 ] || echo "install-bootloader: $*"; }
+did()  { echo "install-bootloader: $*"; }
+warn() { echo "install-bootloader: $*" >&2; }
+die()  { warn "$*"; exit 1; }
+usage() { sed -n '6,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+
+# ---- Options -------------------------------------------------------------------
+SELF=0 DISK="" BOOT="" ESP="" CHECK=0 FORCE=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --self)  SELF=1 ;;
+        --disk)  [ $# -ge 2 ] || usage; DISK=$2; shift ;;
+        --boot)  [ $# -ge 2 ] || usage; BOOT=$2; shift ;;
+        --esp)   [ $# -ge 2 ] || usage; ESP=$2; shift ;;
+        --check) CHECK=1 ;;
+        --force) FORCE=1 ;;
+        --quiet) QUIET=1 ;;
+        *) usage ;;
+    esac
+    shift
+done
+[ "$(id -u)" = 0 ] || die "must run as root"
+. /usr/lib/flint/boot-lib.sh
+
+ESP_DEV=""          # set when this program has to mount the EFI partition itself
+ESP_READ_ONLY=0
+if [ "$SELF" = 1 ]; then
+    [ -z "$DISK$BOOT$ESP" ] || usage
+    # While the image is being built there is no stick yet (build.sh calls this
+    # with --disk once there is).
+    if in_chroot; then exit 0; fi
+    DISK=$(/usr/lib/flint/own-disk) \
+        || die "can't tell for sure which disk is Flint's own; nothing was changed"
+    BOOT=/boot
+    ESP_DEV=$(/usr/lib/flint/own-disk --part 2) \
+        || die "can't find Flint's own EFI partition; nothing was changed"
+    # From here on in a private copy of the mount list, so that the EFI
+    # partition mounted below is invisible to everything else and is gone when
+    # this program ends. /boot/efi isn't used: with two sticks made from the
+    # same image, it can be the other stick's.
+    if [ "${FLINT_BOOTLOADER_NS:-}" != 1 ]; then
+        args=(--self)
+        [ "$CHECK" = 0 ] || args+=(--check)
+        [ "$FORCE" = 0 ] || args+=(--force)
+        [ "$QUIET" = 0 ] || args+=(--quiet)
+        export FLINT_BOOTLOADER_NS=1
+        exec unshare --mount --propagation private -- "$0" "${args[@]}"
+    fi
+else
+    [ -n "$DISK" ] && [ -n "$BOOT" ] && [ -n "$ESP" ] || usage
+fi
+take_boot_lock || die "something else is still changing the start-up files"
+
+# ---- The right partitions? -------------------------------------------------------
+[ -b "$DISK" ] || die "$DISK is not a disk"
+DISK_NAME=$(basename "$(readlink -f "$DISK")")
+[ ! -e "/sys/class/block/$DISK_NAME/partition" ] || die "$DISK is a partition, not a disk"
+# The kernel's name of partition $1 of that disk (sdb1, loop0p1).
+part_name() {
+    local p
+    for p in "/sys/class/block/$DISK_NAME/$DISK_NAME"*; do
+        if [ "$(cat "$p/partition" 2>/dev/null)" = "$1" ]; then basename "$p"; return; fi
+    done
+    die "$DISK has no partition $1"
+}
+P1=$(part_name 1)
+P2=$(part_name 2)
+P3=$(part_name 3)
+part_type() { blkid -p -s PART_ENTRY_TYPE -o value "/dev/$1"; }
+[ "$(part_type "$P1")" = 21686148-6449-6e6f-744e-656564454649 ] \
+    || die "partition 1 of $DISK is not a BIOS boot partition"
+[ "$(part_type "$P2")" = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ] \
+    || die "partition 2 of $DISK is not an EFI partition"
+# Is the file system (type $2) mounted at $1 the one on partition $3?
+mounted_from() {
+    local number
+    number=$(findmnt -n -o MAJ:MIN -t "$2" --mountpoint "$1" | tail -n 1 | tr -d ' ') || true
+    [ -n "$number" ] && [ "$number" = "$(cat "/sys/class/block/$3/dev")" ]
+}
+mounted_from "$BOOT" ext4 "$P3" || die "$BOOT is not partition 3 of $DISK"
+
+if [ -n "$ESP_DEV" ]; then
+    ESP=/run/flint/esp
+    mkdir -p "$ESP"
+    # Read-only to look (mounting a FAT partition for writing already writes to
+    # the stick). If something has it open for writing (/boot/efi), that fails
+    # and it's mounted for writing here too.
+    mount_esp() {
+        if mount -t vfat -o ro,noatime,umask=0077 "$ESP_DEV" "$ESP" 2>/dev/null; then
+            ESP_READ_ONLY=1
+        else
+            mount -t vfat -o rw,noatime,umask=0077,flush "$ESP_DEV" "$ESP" 2>/dev/null
+        fi
+    }
+    if ! mount_esp; then
+        warn "the EFI partition doesn't open; repairing its file system"
+        fsck.fat -a "$ESP_DEV" >&2 || true
+        mount_esp || die "the EFI partition can't be opened"
+    fi
+    trap 'umount "$ESP" 2>/dev/null || true' EXIT
+fi
+mounted_from "$ESP" vfat "$P2" || die "$ESP is not partition 2 of $DISK"
+
+EFI=$ESP/EFI/BOOT
+GRUBDIR=$BOOT/grub
+RECORD=$EFI/flint-bootloader.txt
+BIOS_RECORD=$GRUBDIR/flint-bios.version
+
+# ---- What is installed, what is on the stick? ---------------------------------------
+# The version of a package, or nothing if it isn't completely installed (for
+# example because an update was cut short; its repair runs this again).
+version() {
+    dpkg-query -W -f '${db:Status-Abbrev} ${Version}\n' "$1" 2>/dev/null | sed -n 's/^ii *//p'
+}
+SHIM_NEW=$(version shim-signed) || true
+GRUB_NEW=$(version grub-efi-amd64-signed) || true
+BIOS_NEW=$(version grub-pc-bin) || true
+for p in shim-signed shim-helpers-amd64-signed grub-efi-amd64-signed grub-efi-amd64-bin grub-pc-bin; do
+    [ -n "$(version "$p")" ] || die "the package $p isn't completely installed; nothing was changed"
+done
+for f in "$SHIM_SRC" "$MOK_SRC" "$GRUB_SRC" "$FONT_SRC"; do
+    [ -s "$f" ] || die "$f is missing; nothing was changed"
+done
+
+recorded() {
+    [ -r "$RECORD" ] || return 0
+    sed -n "s/^$1=//p" "$RECORD" | tr -d '\r' | tail -n 1
+}
+SHIM_OLD=$(recorded shim)
+GRUB_OLD=$(recorded grub)
+newer() { dpkg --compare-versions "$1" gt "$2"; }
+
+# decide STATE NEW OLD: copy this part? Prints yes, no, or keep (the stick has
+# a newer one than this system).
+decide() {
+    local state=$1 new=$2 old=$3
+    if [ "$state" = missing ] || [ -z "$old" ] || newer "$new" "$old"; then echo yes
+    elif newer "$old" "$new"; then echo keep
+    elif [ "$FORCE" = 1 ] || [ "$state" = differs ]; then echo yes
+    else echo no
+    fi
+}
+# state_of DST SRC [DST SRC...]: ok, missing, or (only with --check) differs
+state_of() {
+    local state=ok
+    while [ $# -gt 0 ]; do
+        if [ ! -s "$1" ]; then echo missing; return; fi
+        if [ "$CHECK" = 1 ] && ! cmp -s "$2" "$1"; then state=differs; fi
+        shift 2
+    done
+    echo "$state"
+}
+GRUB_FILES=("$EFI/grubx64.efi" "$GRUB_SRC" "$GRUBDIR/fonts/unicode.pf2" "$FONT_SRC")
+for f in "$MODULES_SRC"/*.mod "$MODULES_SRC"/*.lst; do
+    GRUB_FILES+=("$GRUBDIR/x86_64-efi/${f##*/}" "$f")
+done
+DO_GRUB=$(decide "$(state_of "${GRUB_FILES[@]}")" "$GRUB_NEW" "$GRUB_OLD")
+DO_SHIM=$(decide "$(state_of "$EFI/BOOTX64.EFI" "$SHIM_SRC" "$EFI/mmx64.efi" "$MOK_SRC")" \
+                 "$SHIM_NEW" "$SHIM_OLD")
+
+# GRUB's first config file. It finds /boot by its filesystem ID (read from the
+# partition itself: udev's idea of it can be outdated just after a change).
+BOOT_UUID=$(blkid -p -s UUID -o value "/dev/$P3") || true
+[ -n "$BOOT_UUID" ] || die "can't read the ID of $BOOT's file system"
+STUB="search.fs_uuid $BOOT_UUID root
+set prefix=(\$root)'/grub'
+configfile \$prefix/grub.cfg"
+DO_STUB=no
+if [ "$FORCE" = 1 ] || [ "$(cat "$EFI/grub.cfg" 2>/dev/null)" != "$STUB" ]; then DO_STUB=yes; fi
+
+# GRUB's BIOS code. The record also holds /boot's ID, so that it's redone after
+# first setup has changed that.
+BIOS_WANT="$BIOS_NEW $BOOT_UUID"
+DO_BIOS=no
+if [ "$FORCE" = 1 ] || [ "$(cat "$BIOS_RECORD" 2>/dev/null)" != "$BIOS_WANT" ] \
+   || [ ! -s "$GRUBDIR/i386-pc/core.img" ] || [ ! -s "$GRUBDIR/i386-pc/normal.mod" ]; then
+    DO_BIOS=yes
+fi
+
+# Files that must not be there: shim's fallback (it writes boot entries into
+# the PC's firmware), and what would make Debian's own scripts run grub-install.
+DO_TIDY=no
+for f in "$EFI/fbx64.efi" "$EFI/BOOTX64.CSV" "$ESP/EFI/flint" "$GRUBDIR/x86_64-efi/core.efi"; do
+    [ ! -e "$f" ] || DO_TIDY=yes
+done
+
+# ---- Secure Boot: which PCs accept the new shim? ---------------------------------------
+# PCs trust Microsoft's certificate from 2011, the one from 2023, or both. The
+# shim in Debian 13.6 is signed for both; later ones only for 2023.
+# (sbverify warns about "gaps between PE/COFF sections" in Debian's shim.
+# That's harmless.)
+signed_for() {
+    local list
+    [ -s "$1" ] || return 1
+    list=$(sbverify --list "$1" 2>/dev/null) || return 1
+    grep -q -F "$2" <<<"$list"
+}
+LOST_2011=0
+if [ "$DO_SHIM" = yes ]; then
+    command -v sbverify >/dev/null || die "sbverify is missing (package sbsigntool)"
+    if ! signed_for "$SHIM_SRC" "$CA_2023"; then
+        if signed_for "$EFI/BOOTX64.EFI" "$CA_2023"; then
+            warn "the new shim ($SHIM_NEW) is not signed for the newest PCs; keeping the one on the stick"
+            DO_SHIM=keep
+        else
+            warn "shim $SHIM_NEW is not signed with Microsoft's 2023 certificate; the newest PCs will refuse it"
+        fi
+    elif ! signed_for "$SHIM_SRC" "$CA_2011" && signed_for "$EFI/BOOTX64.EFI" "$CA_2011"; then
+        LOST_2011=1
+    fi
+fi
+
+if [ "$DO_GRUB" != yes ] && [ "$DO_SHIM" != yes ] && [ "$DO_STUB" = no ] \
+   && [ "$DO_BIOS" = no ] && [ "$DO_TIDY" = no ]; then
+    info "the start-up files are up to date (shim ${SHIM_OLD:-?}, GRUB ${GRUB_OLD:-?})"
+    exit 0
+fi
+
+# ---- Are the packages' files intact? ------------------------------------------------------
+# (dpkg --verify prints one line for every file that doesn't match.)
+damaged=$(dpkg --verify shim-signed shim-helpers-amd64-signed grub-efi-amd64-signed \
+              grub-efi-amd64-bin grub-pc-bin 2>&1 | grep ' /usr/lib/' || true)
+[ -z "$damaged" ] || die "these files of the shim or GRUB packages are damaged; nothing was changed:
+$damaged"
+
+# ---- Write ---------------------------------------------------------------------------------
+if [ "$ESP_READ_ONLY" = 1 ]; then
+    mount -o remount,rw,noatime,umask=0077,flush "$ESP" || die "the EFI partition can't be written to"
+fi
+mkdir -p "$EFI" "$GRUBDIR/fonts" "$GRUBDIR/x86_64-efi"
+
+# put SRC DST: DST is the complete old or the complete new file at any moment.
+# (A DST.new left over from a run that was cut short is simply overwritten.)
+put() {
+    cp "$1" "$2.new"
+    sync "$2.new"
+    cmp -s "$1" "$2.new" || die "$2 could not be written correctly"
+    mv -f "$2.new" "$2"
+    sync -f "$(dirname "$2")"
+}
+put_text() {
+    printf '%s\n' "$1" > "$2.new"
+    sync "$2.new"
+    mv -f "$2.new" "$2"
+    sync -f "$(dirname "$2")"
+}
+
+if [ "$DO_GRUB" = yes ]; then
+    # GRUB's modules, read from /boot when Secure Boot is off. All of them are
+    # written first, then all renamed.
+    new=()
+    for f in "$MODULES_SRC"/*.mod "$MODULES_SRC"/*.lst; do
+        to=$GRUBDIR/x86_64-efi/${f##*/}
+        if cmp -s "$f" "$to"; then continue; fi
+        cp "$f" "$to.new"
+        new+=("$to")
+    done
+    if [ ${#new[@]} -gt 0 ]; then
+        sync -f "$GRUBDIR/x86_64-efi"
+        for to in "${new[@]}"; do mv -f "$to.new" "$to"; done
+        sync -f "$GRUBDIR/x86_64-efi"
+    fi
+    put "$FONT_SRC" "$GRUBDIR/fonts/unicode.pf2"
+    put "$GRUB_SRC" "$EFI/grubx64.efi"
+    GRUB_OLD=$GRUB_NEW
+fi
+if [ "$DO_SHIM" = yes ]; then put "$MOK_SRC" "$EFI/mmx64.efi"; fi
+if [ "$DO_STUB" = yes ]; then put_text "$STUB" "$EFI/grub.cfg"; fi
+if [ "$DO_SHIM" = yes ]; then
+    put "$SHIM_SRC" "$EFI/BOOTX64.EFI"
+    SHIM_OLD=$SHIM_NEW
+fi
+if [ "$DO_TIDY" = yes ]; then
+    for f in "$EFI/fbx64.efi" "$EFI/BOOTX64.CSV" "$GRUBDIR/x86_64-efi/core.efi"; do
+        [ ! -e "$f" ] || unlink "$f"
+    done
+    # Debian's folder for "flint": only its files, then the empty folder.
+    if [ -d "$ESP/EFI/flint" ]; then
+        find "$ESP/EFI/flint" -xdev -depth -delete
+    fi
+    sync -f "$EFI"
+fi
+RECORD_TEXT="# Written by Flint (install-bootloader): the versions of the files here.
+shim=$SHIM_OLD
+grub=$GRUB_OLD"
+if [ "$(cat "$RECORD" 2>/dev/null)" != "$RECORD_TEXT" ]; then put_text "$RECORD_TEXT" "$RECORD"; fi
+
+if [ "$DO_BIOS" = yes ]; then
+    # Writes GRUB's code into the first sector and partition 1 of DISK, and its
+    # modules into /boot/grub/i386-pc. The record comes last, so a run that was
+    # cut short is repeated. Until then only old-style BIOS PCs are affected:
+    # the EFI files above are separate.
+    if ! out=$(grub-install --target=i386-pc --boot-directory="$BOOT" --no-floppy "$DISK" 2>&1); then
+        warn "$out"
+        die "GRUB's BIOS code could not be installed"
+    fi
+    info "$out"
+    sync -f "$GRUBDIR"
+    blockdev --flushbufs "$DISK" || true
+    put_text "$BIOS_WANT" "$BIOS_RECORD"
+fi
+
+# GRUB keeps its choices (boot-once) in this file. GRUB itself can only change
+# it, not create it.
+if [ "$(stat -c %s "$GRUBDIR/grubenv" 2>/dev/null)" != 1024 ]; then
+    grub-editenv "$GRUBDIR/grubenv" create
+    sync -f "$GRUBDIR"
+fi
+did "start-up files updated (shim $SHIM_OLD, GRUB $GRUB_OLD, BIOS code $BIOS_NEW)"
+if [ "$DO_SHIM" = keep ] || [ "$DO_GRUB" = keep ]; then
+    did "kept start-up files that are newer than this system's (shim: $DO_SHIM, GRUB: $DO_GRUB)"
+fi
+
+# ---- Afterwards, only for the running system -------------------------------------------------
+[ "$SELF" = 1 ] || exit 0
+# Debian's scripts must keep their hands off the EFI partition and the PC's
+# firmware (the same answers as in config/debconf.preseed).
+answers=$(debconf-show grub-efi-amd64 2>/dev/null || true)
+for question in update_nvram force_efi_extra_removable; do
+    if ! grep -q "grub2/$question: false" <<<"$answers"; then
+        echo "grub-efi-amd64 grub2/$question boolean false" | debconf-set-selections \
+            || warn "could not set grub2/$question"
+    fi
+done
+# The first shim without the 2011 signature: tell the user once that some older
+# PCs may refuse Flint from now on (notice U-18, shown by flint-health).
+if [ "$LOST_2011" = 1 ]; then
+    warn "the new shim is no longer signed with Microsoft's 2011 certificate; some older PCs may refuse it"
+    install -d -m 0755 /var/lib/flint "$(dirname "$NOTICES")" "$NOTICES"
+    printf '{"id": "U-18", "created": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$NOTICES/U-18.new"
+    chmod 0644 "$NOTICES/U-18.new"
+    mv -f "$NOTICES/U-18.new" "$NOTICES/U-18.json"
+fi

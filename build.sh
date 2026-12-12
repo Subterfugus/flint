@@ -66,6 +66,8 @@
 #                     config/apt/*.sources and vendor-apps.sh are NOT picked
 #                     up then.
 #    KEEP_ROOTFS=1    don't delete out/work/rootfs at the end
+#    ALLOW_2023_ONLY_SHIM=1  accept a shim that older PCs (only Microsoft's 2011
+#                     Secure Boot certificate) refuse, see check_shim_signatures
 #    IMAGE_SIZE=11G   size of the image file while it's being built (default
 #                     11G, dev builds 12G). It is shrunk before it's done.
 #    ROOT_FREE=256M   free space left in the encrypted partition when it's
@@ -248,12 +250,16 @@ fi
 for tool in mmdebstrap sgdisk losetup cryptsetup mkfs.btrfs mkfs.ext4 \
             mkfs.vfat btrfs rsync zstd uuidgen findmnt udevadm flock hostname \
             sha256sum dpkg-deb dpkg-query git gcc strip numfmt truncate \
-            fstrim cmp; do
+            fstrim cmp objcopy; do
     command -v "$tool" >/dev/null || die "missing tool: $tool (see README)"
 done
 [ -f /usr/share/keyrings/debian-archive-keyring.gpg ] \
     || die "missing Debian keyring: apt install debian-archive-keyring"
 [ -s "$FACTORY_KEY" ] || die "missing $FACTORY_KEY"
+for f in "$CONFIG/secureboot/MicrosoftCorporationUEFICA2011.pem" \
+         "$CONFIG/secureboot/MicrosoftUEFICA2023.pem"; do
+    [ -s "$f" ] || die "missing $f"
+done
 PREF_FILES=("$CONFIG"/apt/*.pref)
 [ -f "${PREF_FILES[0]}" ] || die "no config/apt/*.pref files found"
 # A folder overlay/lib (or bin, sbin, lib64) would replace Debian's link
@@ -660,6 +666,48 @@ check_vendor_keys() {
     fi
 }
 
+# The shim (the first program a PC with Secure Boot starts) must be signed for
+# every PC: those that trust only Microsoft's 2011 certificate, only the 2023
+# one, or both (docs/design/updates-and-recovery.md §16.1). Debian's shim for
+# 13.6 carries both signatures; later ones can only have the 2023 one. When that
+# day comes, this stops the build so that it's decided on purpose
+# (ALLOW_2023_ONLY_SHIM=1). Also notes the shim's version and its revocation
+# level (SBAT) in build-info: when a PC refuses a stick, those two tell why.
+check_shim_signatures() {
+    local tmp=$ROOTFS/tmp/flint-shimcheck shim=/usr/lib/shim/shimx64.efi.signed
+    local list count ca problems="" sbat
+    remove_work_dir "$tmp"
+    mkdir -p "$tmp"
+    cp "$CONFIG"/secureboot/*.pem "$tmp/"
+    # (sbverify warns about "gaps between PE/COFF sections" in Debian's shim:
+    # harmless, so its messages are shown only when something is wrong.)
+    list=$(in_chroot "$ROOTFS" sbverify --list "$shim" 2>&1) || die "sbverify can't read $shim:
+$list"
+    count=$(grep -c '^signature [0-9]' <<<"$list" || true)
+    for ca in MicrosoftCorporationUEFICA2011 MicrosoftUEFICA2023; do
+        in_chroot "$ROOTFS" sbverify --cert "/tmp/flint-shimcheck/$ca.pem" "$shim" >/dev/null 2>&1 \
+            || problems="$problems $ca"
+    done
+    remove_work_dir "$tmp"
+    if [ "$problems" = " MicrosoftCorporationUEFICA2011" ] && [ "${ALLOW_2023_ONLY_SHIM:-0}" = 1 ]; then
+        warn "this shim is signed only with Microsoft's 2023 certificate (ALLOW_2023_ONLY_SHIM=1): older PCs will refuse this image"
+    elif [ -n "$problems" ]; then
+        die "the shim isn't signed with:$problems
+$list"
+    elif [ "$count" != 2 ]; then
+        die "expected 2 signatures on the shim, found $count:
+$list"
+    fi
+    sbat=$(objcopy -O binary --only-section=.sbat "$ROOTFS$shim" /dev/stdout \
+        | tr -d '\0' | cut -d, -f1,2 | paste -sd' ')
+    [ -n "$sbat" ] || die "the shim has no SBAT section"
+    cat >> "$ROOTFS/etc/flint/build-info" <<EOF
+FLINT_SHIM="$(dpkg-query --admindir="$ROOTFS/var/lib/dpkg" -W -f='${Version}' shim-signed)"
+FLINT_SHIM_SBAT="$sbat"
+EOF
+    echo "shim: $count signatures; SBAT $sbat"
+}
+
 # Delete older images of the same kind (dev or non-dev), keeping the newest
 # KEEP_IMAGES, this one included. (Images from before dev builds had "DEV"
 # in their name count as non-dev here.)
@@ -903,6 +951,7 @@ check_pinned_apps
 check_flint_packages
 check_vendor_keys
 check_setup_tools
+check_shim_signatures
 check_finished_system
 if [ "$FLINT_DEV" != 1 ]; then check_release_state; fi
 echo "OK"
@@ -979,16 +1028,20 @@ rsync -aHAX --numeric-ids --info=stats1 --exclude=/boot/efi "$ROOTFS/" "$MNT/"
 # =============================================================================
 log "4/5  Installing GRUB (legacy BIOS + UEFI with Secure Boot)"
 # =============================================================================
-# Legacy BIOS: GRUB core into the BIOS boot partition of OUR loop device.
-in_chroot "$MNT" grub-install --target=i386-pc --boot-directory=/boot "$LOOP"
-
-# UEFI: Microsoft-signed shim at the removable-media path EFI/BOOT/BOOTX64.EFI,
-# then Debian-signed GRUB. --no-nvram: never write the PC's boot entries.
-in_chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
-    --boot-directory=/boot --removable --no-nvram --uefi-secure-boot
+# Flint's own installer (package flint-boot) writes all start-up files, here
+# and later on the stick: GRUB's BIOS code into OUR loop device; and for UEFI,
+# Microsoft-signed shim at the removable-media path EFI/BOOT/BOOTX64.EFI, then
+# Debian-signed GRUB. It never writes the PC's boot entries.
+in_chroot "$MNT" /usr/lib/flint/install-bootloader --disk "$LOOP" --boot /boot --esp /boot/efi --force
 
 # Generate /boot/grub/grub.cfg (kernel entries + our command line).
-in_chroot "$MNT" update-grub
+# FLINT_STRICT: fail if Flint's update-grub finds the menu unusable.
+in_chroot "$MNT" env FLINT_STRICT=1 update-grub
+# First setup's entry is the default until setup is done. (It's also the first
+# one in the menu, see /etc/grub.d/05_flint.)
+if [ "$FLINT_DEV" != 1 ]; then
+    in_chroot "$MNT" grub-editenv /boot/grub/grubenv set saved_entry=flint-setup
+fi
 
 # Check the results before calling it done.
 CFG=$MNT/boot/grub/grub.cfg
@@ -999,16 +1052,38 @@ grep -q "rd.luks.uuid=$LUKS_UUID" "$CFG" || die "grub.cfg is missing rd.luks.uui
 for opt in noresume nohibernate efi_pstore.pstore_disable=1 erst_disable; do
     grep -qw -- "$opt" "$CFG" || die "grub.cfg is missing the kernel option $opt (flint-hostguard)"
 done
-for f in BOOTX64.EFI grubx64.efi; do
-    [ -f "$MNT/boot/efi/EFI/BOOT/$f" ] || die "EFI/BOOT/$f is missing"
+# The factory key may only be used by first setup's entry (all entries in a dev
+# build).
+KEYED=$(awk '$1 == "menuentry" {id = /--id flint-setup / ? "setup" : "other"}
+             $1 == "linux" && /rd\.luks\.key=/ {print id}' "$CFG" | sort | uniq -c | xargs)
+if [ "$FLINT_DEV" = 1 ]; then
+    case "$KEYED" in *other) ;; *) die "the dev image would ask for a password (factory key used by: ${KEYED:-no entry})" ;; esac
+    ! grep -q -- '--id flint-setup ' "$CFG" || die "this dev image has a start-up entry for first setup"
+else
+    [ "$KEYED" = "1 setup" ] || die "the factory key must be used by first setup's start-up entry only (found: ${KEYED:-no entry})"
+    [ "$(awk '$1 == "menuentry" {print /--id flint-setup /; exit}' "$CFG")" = 1 ] \
+        || die "first setup is not the first entry in the start-up menu"
+    grub_env=$(in_chroot "$MNT" grub-editenv /boot/grub/grubenv list)
+    grep -qx 'saved_entry=flint-setup' <<<"$grub_env" || die "first setup is not the default start-up entry"
+fi
+for f in BOOTX64.EFI grubx64.efi mmx64.efi grub.cfg flint-bootloader.txt; do
+    [ -s "$MNT/boot/efi/EFI/BOOT/$f" ] || die "EFI/BOOT/$f is missing"
 done
+grep -q "$BOOT_UUID" "$MNT/boot/efi/EFI/BOOT/grub.cfg" || die "EFI/BOOT/grub.cfg doesn't look for /boot ($BOOT_UUID)"
+cmp "$MNT/boot/efi/EFI/BOOT/BOOTX64.EFI" "$ROOTFS/usr/lib/shim/shimx64.efi.signed" \
+    || die "EFI/BOOT/BOOTX64.EFI is not the shim that was checked"
+for f in flint-bios.version i386-pc/core.img x86_64-efi/normal.mod grubenv; do
+    [ -s "$MNT/boot/grub/$f" ] || die "/boot/grub/$f is missing"
+done
+# These two would make Debian's own GRUB and shim updates write to the EFI
+# partition, in a way that isn't safe on a stick (package flint-boot).
+[ ! -e "$MNT/boot/efi/EFI/flint" ] || die "EFI/flint exists on the EFI partition"
+[ ! -e "$MNT/boot/grub/x86_64-efi/core.efi" ] || die "/boot/grub/x86_64-efi/core.efi exists"
 # shim's fallback loader (fbx64.efi) would create boot entries in the PC's
-# firmware. It must never sit next to the removable-path shim. If
-# grub-install put it there, stop: deleting it here would hide that Debian's
-# grub-install changed, and the same grub-install runs again on the stick at
-# every GRUB update (audit 1 M1.4; the smoke test checks the running system too).
+# firmware. It must never sit next to the removable-path shim (audit 1 M1.4; the
+# smoke test checks the running system too).
 if [ -e "$MNT/boot/efi/EFI/BOOT/fbx64.efi" ]; then
-    die "grub-install put shim's fallback (fbx64.efi) into EFI/BOOT; it would write boot entries into the host PC's firmware"
+    die "shim's fallback (fbx64.efi) is in EFI/BOOT; it would write boot entries into the host PC's firmware"
 fi
 echo "EFI partition contents:"; (cd "$MNT/boot/efi" && find . -type f | sort)
 

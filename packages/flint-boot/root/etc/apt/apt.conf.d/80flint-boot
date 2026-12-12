@@ -1,0 +1,6 @@
+// Flint: after every install or update, refresh the stick's start-up files
+// (shim and GRUB) if a newer version came with it. Debian's own scripts are
+// kept away from them (see /usr/lib/flint/install-bootloader). Takes well under
+// a second when there's nothing to do. "|| true": this must never make an
+// update look failed; the next update or start tries again.
+DPkg::Post-Invoke { "if [ -x /usr/lib/flint/install-bootloader ]; then /usr/lib/flint/install-bootloader --self --quiet || true; fi"; };

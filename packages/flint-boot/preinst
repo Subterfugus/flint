@@ -1,0 +1,16 @@
+#!/bin/sh
+# flint-boot: runs before the package's files are unpacked. Moves Debian's
+# dracut and update-grub aside (to *.distrib), so that Flint's wrappers can
+# take their names. dpkg keeps the diversion through updates of those packages.
+set -e
+
+case "$1" in
+    install|upgrade)
+        dpkg-divert --package flint-boot --add --rename \
+            --divert /usr/bin/dracut.distrib /usr/bin/dracut
+        dpkg-divert --package flint-boot --add --rename \
+            --divert /usr/sbin/update-grub.distrib /usr/sbin/update-grub
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,64 @@
+#!/bin/sh
+# boot-once: choose the start-up menu entry for just the next start
+# (docs/design/updates-and-recovery.md §7.7, decisions D3).
+#
+#   boot-once ID        the next start uses the entry ID (flint-proof,
+#                       flint-check, flint-undo...); the one after that is
+#                       normal again
+#   boot-once --clear   forget that choice again
+#
+# The only way Flint does this. grub-reboot alone accepts any name, and if the
+# entry isn't in the menu, GRUB quietly starts the normal one.
+# Exit status: 0 = set. 3 = there is no such entry (nothing was set; don't
+# restart). 1 = something else went wrong.
+set -eu
+
+CFG=/boot/grub/grub.cfg
+ENVFILE=/boot/grub/grubenv
+
+die() { echo "boot-once: $*" >&2; exit 1; }
+case "${1:-}" in
+    --clear) id="" ;;
+    ''|-*|*[!A-Za-z0-9._-]*) die "Usage: boot-once ID | --clear" ;;
+    *) id=$1 ;;
+esac
+[ $# -eq 1 ] || die "Usage: boot-once ID | --clear"
+
+. /usr/lib/flint/boot-lib.sh
+! in_chroot || die "not inside a chroot"
+boot_is_there || die "/boot is not mounted"
+take_boot_lock || die "something else is still changing the start-up menu"
+
+armed() { grub-editenv "$ENVFILE" list | sed -n 's/^next_entry=//p'; }
+
+if [ -z "$id" ]; then
+    [ -z "$(armed)" ] || grub-editenv "$ENVFILE" unset next_entry
+    sync -f /boot/grub
+    exit 0
+fi
+
+# Is the entry in the menu? (10_linux writes $menuentry_id_option 'ID', Flint's
+# own scripts --id ID.)
+in_menu() {
+    grep -q -F -e "--id $id {" -e "\$menuentry_id_option '$id' {" "$CFG" 2>/dev/null
+}
+# Was the menu made before the state its entries depend on was written?
+outdated() {
+    for f in /var/lib/flint/handover/state /var/lib/flint/password-change.json \
+             /etc/flint/boot-keyboard.pending /etc/default/grub.d/*.cfg; do
+        [ ! "$f" -nt "$CFG" ] || return 0
+    done
+    return 1
+}
+if ! in_menu || outdated; then
+    if ! FLINT_STRICT=1 update-grub; then
+        echo "boot-once: the start-up menu could not be updated" >&2
+        exit 3
+    fi
+    # (update-grub leaves an unchanged menu alone, with its old date.)
+fi
+in_menu || { echo "boot-once: start-up entry $id is missing" >&2; exit 3; }
+
+grub-reboot "$id"
+[ "$(armed)" = "$id" ] || die "the choice was not saved in $ENVFILE"
+sync -f /boot/grub

@@ -66,3 +66,11 @@ btrfs-progs
 # flint-hostguard (packages/flint-hostguard): its test for a hibernated Windows
 # disk (ntfs-3g.probe) and the notice about it (notify-send, above).
 ntfs-3g
+
+# flint-boot (packages/flint-boot): safe updates of the start-up files. It
+# checks shim's Secure Boot signatures with sbverify (sbsigntool); the rest
+# (dracut, GRUB, shim, dosfstools) is in 20-boot.list.
+sbsigntool
+shim-helpers-amd64-signed
+grub-efi-amd64-bin
+grub2-common

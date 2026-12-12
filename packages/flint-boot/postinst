@@ -1,0 +1,23 @@
+#!/bin/sh
+# flint-boot: runs after the package is installed or upgraded.
+#
+# Refreshes GRUB's menu, in case this version changed Flint's entries. The
+# start-up files themselves are refreshed by /etc/apt/apt.conf.d/80flint-boot,
+# once apt is done. While the image is being built, build.sh does both when
+# the disk is ready.
+set -e
+
+case "$1" in
+    configure)
+        if systemd-detect-virt --quiet --chroot; then
+            exit 0
+        fi
+        # "|| ...": a menu that can't be refreshed right now (the old one stays)
+        # must not leave the package half installed.
+        if [ -e /boot/grub/grub.cfg ]; then
+            update-grub || echo "flint-boot: kept the previous start-up menu" >&2
+        fi
+        ;;
+esac
+
+exit 0

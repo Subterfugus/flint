@@ -1,0 +1,36 @@
+#!/bin/sh
+# check-grub-cfg FILE: can every entry in this GRUB menu start?
+#
+# Every menu entry that starts a Linux kernel (/vmlinuz-X) must also load that
+# kernel's initramfs (/initrd.img-X), and both files must be in /boot and not
+# empty. Otherwise the next start would stop before the password prompt.
+# Exit status: 0 = fine, 1 = not (says why on stderr).
+set -eu
+
+[ $# -eq 1 ] && [ -r "$1" ] || { echo "Usage: check-grub-cfg FILE" >&2; exit 2; }
+BOOT=${FLINT_BOOT:-/boot}       # (another folder only in tests)
+
+# One line per entry with a kernel: KERNEL INITRD (as file names, "-" if none).
+entries=$(awk '
+    function name(path) { sub(/.*\//, "", path); return path }
+    function finish() { if (kernel != "") print kernel, (initrd == "" ? "-" : initrd) }
+    $1 == "menuentry" { finish(); kernel = ""; initrd = "" }
+    $1 ~ /^linux(efi|16)?$/ && $2 ~ /\/vmlinuz-/ { kernel = name($2) }
+    $1 ~ /^initrd(efi|16)?$/ {
+        for (i = 2; i <= NF; i++) if ($i ~ /\/initrd\.img-/) initrd = name($i)
+    }
+    END { finish() }' "$1")
+
+[ -n "$entries" ] || { echo "check-grub-cfg: the menu starts no kernel at all" >&2; exit 1; }
+printf '%s\n' "$entries" | sort -u | {
+    ok=0
+    while read -r kernel initrd; do
+        version=${kernel#vmlinuz-}
+        if [ "$initrd" != "initrd.img-$version" ]; then
+            echo "check-grub-cfg: the entry for $kernel loads no matching initramfs" >&2; ok=1
+        elif [ ! -s "$BOOT/$kernel" ] || [ ! -s "$BOOT/$initrd" ]; then
+            echo "check-grub-cfg: $kernel or its initramfs is missing from $BOOT" >&2; ok=1
+        fi
+    done
+    exit $ok
+}

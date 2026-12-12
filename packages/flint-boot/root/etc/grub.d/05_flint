@@ -1,0 +1,33 @@
+#!/bin/sh
+# Start-up menu entries for first setup (package flint-boot;
+# docs/design/first-boot-handover.md §8.3). They exist only until setup has
+# replaced the public factory key with the user's password:
+#
+#   flint-setup   unlocks with the factory key and starts the setup screens
+#   flint-proof   asks for the new password, to prove that it works at start-up
+#                 (chosen once, with /usr/lib/flint/boot-once)
+#
+# This runs before 10_linux, so that flint-setup is the first entry: GRUB
+# starts the first one whenever its saved choice is empty or unknown, and during
+# setup only flint-setup can unlock the stick.
+set -e
+[ -r /usr/lib/flint/grub-entry.sh ] || exit 0       # flint-boot was removed
+. /usr/lib/flint/grub-entry.sh
+
+state=$FLINT_VAR/handover/state
+[ -r "$state" ] || exit 0
+phase=$(sed -n 's/^phase=//p' "$state" | tail -n 1)
+case "$phase" in
+    factory|locale-set|preparing|proof-pending|proof-failed|proof-ok) ;;
+    *) exit 0 ;;
+esac
+
+luks=$(flint_luks_uuid)
+[ -n "$luks" ] || flint_fail "no rd.luks.uuid in the kernel options"
+flint_entry flint-setup "Flint: first-time setup" \
+    "$(flint_options) rd.luks.key=$luks=/etc/flint/factory.key flint.setup=factory"
+
+[ "$phase" = proof-pending ] || exit 0
+options=$(flint_options_3_tries)
+case "$options" in *tries=4*) ;; *) flint_fail "no tries=0 in rd.luks.options" ;; esac
+flint_entry flint-proof "Flint: check your new password" "$options flint.proof=handover"
