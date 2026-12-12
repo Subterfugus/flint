@@ -38,6 +38,18 @@ saves goes to `out/test/<date-time>/`:
 | `MODE/network.pcap` | all the VM's network traffic (open in Wireshark) |
 | `MODE/journal-warnings.txt`, `journal.txt`, `boot-time.txt`, `serial.log` | system log warnings, the whole system log, start-up time, firmware messages |
 
+## The makers' apps in the VMs
+
+No image contains Brave, Signal, Element or Proton's apps (decisions O8): a
+stick installs them the first time it is online. So that every VM does not
+download 600 MB from six servers, smoke.py serves the build's own copies
+(`out/cache/apt`, made into a source by `tools/test/lib/apps_repo.py`) to
+the VM, which finds the address through QEMU (`fw_cfg`; dev images only),
+and waits for the apps after the desktop is up (up to 20 minutes). `--apps
+real` lets the VMs use the makers' servers, `--apps off` switches the job
+off (the checks that need the apps then fail or skip). By hand:
+`tools/run-vm.sh MODE --apps-repo URL|off`.
+
 ## How it reaches inside the VM
 
 Dev images run a small **test agent** (`hooks/50-dev-user.sh`). The harness
@@ -121,7 +133,12 @@ Each check is one small file in `checks/`, run in name order:
 | `58-after-undo.sh` | after an Undo, the start-up menu changes before the undone kernel is deleted: cut off at any point, with a menu that can't be made or a full `/boot`, every entry still starts and the next start finishes it |
 | `59-update-sources.sh` | made-up app sources: one quiet for 150 days, one with an expired key and one that is gone are each noticed; the update lines in the About page |
 | `60-zram.sh` | swap is zram only |
-| `70-packages-present.sh` | every package in `config/packages/*.list` and `config/apps/vendor.list` is installed |
+| `70-first-apps.sh` | none of the makers' apps (Brave, Signal, Element, Proton VPN, Mail, Pass) was in the image; all arrived at the first online start (from the build's cache, see below); each has its stand-in, and the real app's launcher wins over it |
+| `70-first-apps-cut.sh` | the first-online job killed in the middle of installing, with dpkg: the next start repairs it, the next round finishes, nothing half done |
+| `70-first-apps-one-maker.sh` | one maker's server missing or dead: the other apps are installed, the missing one stays on the list ("retry") and arrives at the next round |
+| `70-first-apps-portal.sh` | without Brave, a sign-in page opened the desktop's way (`kioclient exec`) loads in the plain page window (`flint-web`); with Brave back, Brave opens web addresses again |
+| `70-first-apps-real.sh` | stage 2: all six apps from their makers' real servers in one round (about 600 MB) |
+| `70-packages-present.sh` | every package in `config/packages/*.list` and in `/usr/share/flint/first-apps` is installed |
 | `75-packages-blocked.py` | nothing blocked in `config/apt/*.pref` is installed |
 | `76-vendor-pins.sh` | after `apt-get update`: each maker's repo supplies only its own apps (Proton's `python3-dbus-fast` at -1), vendor apps at 500, no `brave-browser` candidate, the local Proton repo's pin works (tested with a throwaway repo of the same origin), `full-upgrade` holds nothing back. Needs the VM's network |
 | `77-app-sandbox.sh` | every vendor app's `chrome-sandbox` is 0755 (not setuid); nothing world-writable in `/usr`, `/opt`, `/etc` |
@@ -168,7 +185,7 @@ Each check is one small file in `checks/`, run in name order:
    or a long run of power cuts) says so too, with the reason:
    `# smoke-stage: 2 first setup on a fresh stick`. Such checks SKIP with that
    reason unless smoke.py runs with `--stage 2`. Marked now: 12, 14, 15, 19,
-   47, 48, 49, 56.
+   47, 48, 49, 56, 70-first-apps-real.
 5. Mark it executable (`git update-index --chmod=+x` on Windows) and run
    `tools/test/smoke.py --only NN-what` to try it.
 

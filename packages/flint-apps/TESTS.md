@@ -6,14 +6,15 @@ see `tools/test/README.md`). The number is the check file in
 
 | Check | What it proves | Decision |
 |---|---|---|
+| 70 `first-apps` (and `-cut`, `-one-maker`, `-portal`, `-real`) | The image has none of the makers' apps; the first-online job installs all six, finishes after a cut, gets the others when one maker is down, and needs no Brave for a sign-in page (`flint-web`); `-real` (stage 2) uses the makers' own servers. | O8 |
 | 71 `default-apps` | For every line of `/etc/xdg/mimeapps.list`, the running Plasma session (`xdg-mime query default`, which asks KDE's own app ranking) answers that app; one sample per row of the J4 table is in the file. The Windows-program lines wait for `flint-desktop`'s `flint-windows-program.desktop` (W1.4); set `EXPLAINER_REQUIRED=yes` in the check once it ships. | J4 |
-| 72 `flint-apps-package` | Every moved file is installed, owned by `flint-apps` and unchanged (`dpkg --verify`); the `/etc` ones are conffiles; the old `/etc/systemd/system` and `/etc/dbus-1/system.d` copies are gone; the helpers are 0755. | P (AR appendix) |
+| 72 `flint-apps-package` | Every moved file (and the first-online job's files) is installed, owned by `flint-apps` and unchanged (`dpkg --verify`); the `/etc` ones are conffiles; the old `/etc/systemd/system` and `/etc/dbus-1/system.d` copies are gone; the helpers are 0755. | P (AR appendix) |
 | 73 `app-store-sources` | Discover's preferred source for the user is `packagekit-backend` (Debian); Flathub is a system remote with `gpg-verify=true` whose keyring holds the key shipped in `flathub.flatpakrepo`. | J7 |
 | 74 `first-start-answers` | A brand-new account gets Brave Origin's `First Run` and `Local State` (free tier accepted), VLC's privacy answer, KDE Wallet's no-assistant defaults; `flint.xcd` parses and switches off What's New, tips, Get Involved and Donate. | J1, SPEC "Apps" |
 | 76 `vendor-pins` | Each maker's repo supplies only its own apps; Proton's local repo pinned at 500; no `brave-browser`. | J2, J3 |
 | 77 `app-sandbox` | No setuid `chrome-sandbox`; nothing world-writable. | audit M |
 | 78 `brave-cache-in-memory` | Brave Origin reads `flint.json`: after opening a web page its cache is in `/tmp/brave-cache-USER` (tmpfs) and nothing new lands in `~/.cache/BraveSoftware`. | G7 (CK-W1, part) |
-| 79 `app-services` | The vendor timer and permissions service are enabled from `/usr/lib/systemd/system` and ran; apt's after-install hook is set; Proton VPN's split tunnelling is skipped, not failed, and its D-Bus name is refused even to root; the KDE Wallet is open after login. | J2, J8 |
+| 79 `app-services` | The vendor timer and permissions service, and the first-online job's service, timer and network hook, are enabled from `/usr/lib/systemd/system` and ran; apt's after-install hook is set; Proton VPN's split tunnelling is skipped, not failed, and its D-Bus name is refused even to root; the KDE Wallet is open after login. | J2, J8 |
 | 97 `apps-start` | Brave Origin, Signal, Element, Proton Mail, Proton Pass each show a window. | J1 |
 | 98 `listening-with-apps` | With all five running at once, nothing listens beyond `tools/test/allowed-listeners.txt` (same rules as check 90). | I5 |
 
