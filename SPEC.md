@@ -1,13 +1,40 @@
 # Flint: design spec
 
-> **Status:** v2.1, 2026-12-11 (after the integrated build W0.1, the start-up
-> unlock experiment W0.2 and the outside gap analysis). This is the single source of truth for what Flint
-> is. Change it here first, then in code.
+> **Status:** v2.2, 2026-12-11 (after the integrated build W0.1, the
+> experiments W0.2, W0.3 and W0.7, the outside gap analysis, and the code written
+> for waves 1–4). This is the single source of truth for what Flint is. Change it
+> here first, then in code.
 > - **Every decision** behind it, in plain words: [`docs/decisions.md`](docs/decisions.md).
->   Seven items there are the owner's to decide; everything else is decided.
+>   One item there (O8, the bundled apps in a public image) is the owner's to
+>   decide; everything else is decided.
 > - **Exact mechanisms:** the design documents in `docs/design/`. Each section
 >   below names the one document that owns its mechanism.
 > - **The order of building:** [`docs/build-plan.md`](docs/build-plan.md).
+
+## Where Flint stands (2026-12-11, late evening)
+
+- **Not yet a usable stick.** Almost all of Flint's code is now **written**:
+  first setup and its screens, the password and the Password app, start-up
+  fallbacks, updates with Undo, Back up Flint and rescue, sleep and stick
+  health, languages, and the tools that make and sign a release. **Almost none
+  of it has run.** The owner asked on 2026-12-11 to build everything first and
+  test afterwards.
+- **What has run and passed in virtual PCs:** the image itself (it starts in
+  all three modes), the desktop, apps, host protection, network privacy,
+  pull-to-shutdown, the boot splash fix, and `flint-system` (clock, health
+  notices, fewer writes). Experiments proved the start-up password, the
+  re-encryption at first setup and Secure Boot on old and new PCs.
+- **What hasn't run:** everything else listed above. One integration task is
+  now building an image and running every check, fixing until all pass. Then a
+  whole-branch review (GPT-6.3 Astra), then real PCs and real sticks with the
+  owner.
+- **Never tested even as an experiment:** updates on the guarded system and the
+  restart without a second password (W0.4), and the backup's copy-and-swap under
+  power cuts (W0.6). Sleep was tried only part-way (W0.5).
+- **Not built:** Flint's own update source (needs the owner's key, W4.3), the
+  newer kernel (W3.3), and a few small items listed in `docs/build-plan.md`.
+
+The full table is in "Status: what is built, designed, or not started" below.
 
 ## In plain words
 
@@ -123,11 +150,13 @@ may still record that it was used." (decision K8)
 
 ## Status: what is built, designed, or not started
 
-"Built" means the code is merged on `m2-integration`. The merged tree was
-built and booted as one image on 2026-12-11 (task W0.1): the smoke test is
-green in all three VM modes, including the destructive pull test. The start-up
-unlock experiment (W0.2) showed the password designs work, with three fixes now
-in the design documents.
+"Built" means the code is on `m2-integration` and has passed its checks in
+virtual PCs. "**Written**" means the code is on `m2-integration` but has **not
+yet run** on an image (the owner's build-first instruction, 2026-12-11); the
+integration task is its first test. The merged tree was built and booted as one
+image on 2026-12-11 (task W0.1); `flint-system` (W1.2) was the last part built
+and smoke-tested the old way. Experiments W0.2 (start-up unlock), W0.3
+(re-encryption) and W0.7 (Secure Boot) proved their parts of the design.
 
 | Area | State | Where |
 |---|---|---|
@@ -142,19 +171,22 @@ in the design documents.
 | Pull-to-shutdown, trigger A | **Built**, tested in VM | `packages/flint-unplugd` |
 | VM smoke test (three modes, guest command channel, checks, destructive pull test) | **Built**, green on the integrated image | `tools/test/` |
 | Package versions by date, conffiles, signed-repo builder | **Built** (the repository is not live) | `packages/build-debs.sh`, `tools/repo/` |
-| First setup (handover) and setup screens | **Designed** | `docs/design/first-boot-handover.md` |
-| Password, start-up keyboard, Change password, recovery key | **Designed**; start-up parts proven by prototype in VM (W0.2) | `docs/design/password-and-unlock.md`, `tools/exp/boot-unlock/` |
-| Start-up code ownership (`flint-boot`), updates at restart, repair, Undo | **Designed** | `docs/design/updates-and-recovery.md` |
-| Back up Flint | **Designed** | `docs/design/backup.md` |
-| Clock, sleep, stick health, single notifier, fewer writes, pull triggers B and C | **Designed** | `docs/design/clock-power-health.md` |
-| Making and checking sticks (Raspberry Pi Imager, signed manifests, guide) | **Designed** | `docs/design/usb-creator-and-distribution.md` |
+| First setup (handover), the factory image, the setup screens, the welcome window | **Written** (W2.6, W2.3, W2.4, W2.5), not yet run; the re-encryption and its interruptions proven by experiment (W0.3) | `packages/flint-firstboot`, `packages/flint-welcome`, `build.sh`; `docs/design/first-boot-handover.md` |
+| Password, start-up keyboard, Change password, recovery key | **Written** (W2.2), not yet run; start-up parts proven by prototype in VM (W0.2) | `packages/flint-unlock`; `docs/design/password-and-unlock.md` |
+| Start-up code (`flint-boot`): safe replacement, fallbacks, basic graphics, start-up file check; updates at restart, repair, Undo | **Written** (W2.1, W3.1, W3.2), not yet run; Secure Boot variants proven by experiment (W0.7); the update experiment (W0.4) never ran | `packages/flint-boot`, `packages/flint-updates`; `docs/design/updates-and-recovery.md` |
+| Back up Flint, rescue from the spare | **Written** (W4.1, W4.4), not yet run; the copy-and-swap experiment (W0.6) never ran | `packages/flint-backup`; `docs/design/backup.md` |
+| Clock, stick health, single notifier, fewer writes | **Built** (W1.2), smoke-tested in all three modes; sleep, a real scrub and long pull runs untested | `packages/flint-system`; `docs/design/clock-power-health.md` |
+| Pull triggers B and C, the after-sleep stick check | **Written** (W1.7), not yet run; sleep tried part-way by experiment (W0.5) | `packages/flint-unplugd` |
+| Read-only Windows disks after hibernation or Fast Startup | **Written** (W1.10), not yet run | `packages/flint-hostguard` |
+| Making and checking sticks (Raspberry Pi Imager, signed manifests, Windows checker, guide, printed card) | **Written** (W4.2), not yet run; no release key yet | `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`, `tools/windows/`, `docs/how-to-start-flint.md` |
 | Flint apt repository | **Designed**; owner answered O1/O2 (public on GitHub; key on the owner's PC); not live | `docs/design/flint-apt-repo.md` |
-| Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format drive, `.exe` explainer, Help) | **Built** (W1.4), tested in VM; joins the image at W1.9 | `packages/flint-desktop` |
+| Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format drive, `.exe` explainer, Help) | **Built** (W1.4), tested in VM; wording update (W1.11) written, not yet run | `packages/flint-desktop` |
 | Host guard follow-ups: own stick hidden, `ntfs-3g` not setuid | **Built** (W1.6), tested in VM | `packages/flint-hostguard` |
 | App settings package (`flint-apps`) | **Built** (W1.3), tested in VM | `packages/flint-apps` |
 | Boot splash: SDDM waits for it; layout indicator and outline | **Built** (W1.8), tested in VM | `packages/flint-theme` |
-| Languages beyond the build's defaults, input methods, Orca, high contrast | **Researched and decided, not started** | `docs/research/languages-and-accessibility.md` |
-| Backports kernel and safe graphics | **Researched and decided, not started** | `docs/research/hardware-compatibility.md` |
+| Languages beyond the build's defaults, input methods, Orca, high contrast | **Written** (W1.5), not yet run | `config/packages/55-languages.list`, `packages/flint-desktop`, `packages/flint-theme` |
+| Basic graphics fallback and the graphics watchdog | **Written** (W3.1), not yet run | `packages/flint-boot`; `docs/research/hardware-compatibility.md` §1.5 |
+| Backports kernel | **Decided, deferred** (W3.3's kernel part; W0.5's kernel test never ran) | `docs/research/hardware-compatibility.md` |
 | Real-hardware testing | **Not started** | build plan W5 |
 
 ## Decisions at a glance
@@ -283,9 +315,12 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
     desktop has been up for 2 minutes.
   - On the third start in a row that doesn't count as good, GRUB shows its menu
     for 10 seconds. The default is the previous kernel if there is one,
-    otherwise basic graphics.
-  - A graphics watchdog switches a PC to basic graphics within 60 seconds of
-    a failed display.
+    otherwise basic graphics; the fourth tries the other one.
+  - A graphics watchdog switches a PC to basic graphics when there is no
+    picture 90 seconds after start (slow sticks need that long), remembers it
+    for that PC (by its firmware ID, kept on the stick's unencrypted `/boot`),
+    and restarts. It does this at most twice per PC, never from basic graphics.
+    Notice U-20 offers "Try normal graphics next time".
 - **Boot splash.** Plymouth with the Flint theme. The password box is part of
   the splash, with the start-up keyboard's short code (for example "fr") and
   systemd's prompt sentence, which names the disk "Flint" because partition 4
@@ -306,7 +341,9 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
 
 ## First setup (the "handover")
 
-Owner: `docs/design/first-boot-handover.md`. Decisions B1–B11.
+Owner: `docs/design/first-boot-handover.md`. Decisions B1–B15. Written as
+`flint-firstboot` (engine and 22 screens) and `flint-welcome`; not yet run on an
+image.
 
 Every image is encrypted before anyone has chosen a password, so it ships with
 a **factory key** that is the same in every copy. That key is public: it's
@@ -320,20 +357,20 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    fixed calls. Secrets never appear on a command line.
 2. **Screens before securing:**
    1. **Language.** About 95 languages, each in its own name. An
-      Accessibility button on every screen offers larger text, high contrast
-      and the screen reader.
-   2. **Country and keyboard.**
-      - The country is guessed from the language; it sets formats, paper size
-        and the time zone guess.
-      - The keyboard comes with a test box.
-      - The **start-up keyboard** is named on screen. It is the first Latin
-        layout.
-   3. **Password.**
+      Accessibility button on every screen offers larger text, high contrast,
+      the screen reader (also Ctrl+Win+Enter on any screen) and an on-screen
+      keyboard. Zoom and sticky keys wait for the desktop.
+   2. **Country**, its own screen. It picks the keyboards offered, and later
+      the formats, paper size and time zone guess.
+   3. **Keyboard**, then a **Try your keyboard** screen once the screens have
+      restarted with it. The **start-up keyboard** is named on screen. It is
+      the first Latin layout.
+   4. **Password.**
       - A strength meter and **Suggest one**, which gives four words.
       - Only characters typeable on the start-up keyboard are allowed.
       - A plain warning: a forgotten password means lost data unless you make a
         recovery key.
-   4. **Check.** Setup adds the password as keyslot 1, gives the stick its
+   5. **Check.** Setup adds the password as keyslot 1, gives the stick its
       own encryption and `/boot` IDs, and restarts once into `flint-proof`,
       which has no key file. You type the password at the real start-up
       prompt.
@@ -344,7 +381,12 @@ committed in `config/factory.key`. First setup replaces it, in this order:
       - After 3 wrong tries the PC restarts back into setup within seconds:
         "That didn't work", with **Try again** and **Choose a different
         password**.
-      - Nothing can be lost here, because the factory key still exists.
+      - Nothing can be lost here, because the factory key still exists. If
+        setup stops before the password was tested, language and keyboard are
+        kept and the password is chosen again.
+      - One known gap: a power cut in the few milliseconds while the stick
+        gets its own ID can't be repaired; the stick is written again
+        (nothing personal is on it yet).
 3. **Securing (blocking, with progress).** Once the password has worked:
    1. The factory keyslot is removed.
    2. An online `cryptsetup reencrypt` gives the stick a new random volume key
@@ -363,23 +405,34 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    which would otherwise leave a header no password opens, is finished by a
    small key-less step in the start-up files before the password prompt
    (W0.3).
-4. **"About you"**, asked *while* securing runs and kept in memory only:
-   - your name;
-   - your time zone, pre-selected from the country; a city is asked only for
-     countries with several zones;
+4. **"About you"**, asked *while* securing runs and kept in memory only (a
+   line above each question shows the progress and says pulling the stick is
+   safe):
+   - your name (and the folder name made from it);
+   - the country confirmed again, and your time zone, pre-selected from it; a
+     city is asked only for countries with several zones;
    - light or dark look;
    - a one-screen privacy summary.
-5. **Finishing.** Only now does setup write the account, settings, autologin
+
+   The accessibility choices don't yet carry over to the new account (an open
+   point for the integration task).
+5. **Finishing.** After a click on **Restart into my desktop**, and only now,
+   setup writes the account, settings, autologin
    and a new machine ID. It deletes the factory key, the setup user and their
    permissions, rebuilds the initramfs without the key, and restarts.
-6. **First desktop.** A short welcome tour covers:
+6. **First desktop.** The welcome window (`flint-welcome`) has four cards:
    - joining Wi-Fi (setup never asks for it);
-   - the Help page;
-   - **Create a recovery key** (optional);
-   - "Back up Flint".
+   - **Create a recovery key** (optional; opens Password);
+   - "Back up Flint" (if it is installed);
+   - the Help page.
+
+   It appears at each sign-in until it has been closed once, and stays in the
+   Start menu.
 
 Reused sticks get a background cleaner that overwrites the grown area through
-the encryption, so the stick's old contents become unreadable.
+the encryption, so the stick's old contents become unreadable. It works at half
+speed at most and waits while the PC runs on battery; low-space notices wait for
+it. A disk that isn't a USB stick or SD card keeps its size.
 
 **Build modes.**
 - `FLINT_DEV=1`, the default for now, keeps the dev user `flint`/`flint` with
@@ -389,7 +442,8 @@ the encryption, so the stick's old contents become unreadable.
 
 ## Password and unlocking
 
-Owner: `docs/design/password-and-unlock.md`. Decisions C1–C13.
+Owner: `docs/design/password-and-unlock.md`. Package: `flint-unlock` (written,
+not yet run). Decisions C1–C14.
 
 - **One password.** The password typed at start-up:
   - unlocks the stick and logs in automatically;
@@ -819,8 +873,8 @@ H1–H6.
 
 ## Sleep, clock and stick health
 
-Owner: `docs/design/clock-power-health.md`. Package: `flint-system`, new.
-Decisions G1–G9.
+Owner: `docs/design/clock-power-health.md`. Package: `flint-system` (built and
+smoke-tested). Decisions G1–G11.
 
 - **Clock.**
   - Flint reads the PC's hardware clock as local time, as Windows does
@@ -871,8 +925,8 @@ Decisions G1–G9.
 
 ## Pull-to-shutdown
 
-Owner: `packages/flint-unplugd` (built); triggers B and C in
-`clock-power-health.md` §8.
+Owner: `packages/flint-unplugd` (trigger A built and tested; triggers B, C and
+the after-sleep check written in W1.7, not yet run); `clock-power-health.md` §8.
 
 `flint-unplugd` is a small static C daemon, locked into RAM.
 
@@ -895,7 +949,7 @@ Owner: `packages/flint-unplugd` (built); triggers B and C in
 ## Updates and recovery
 
 Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
-`flint-updates`. Decisions D1–D9 and E1–E10.
+`flint-updates` (written, not yet run). Decisions D1–D11 and E1–E11.
 
 - **One button.**
   - Discover's notifier checks daily and shows "Updates available".
@@ -952,7 +1006,8 @@ Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
 
 ## Back up Flint
 
-Owner: `docs/design/backup.md`. Package: `flint-backup`. Decisions F1–F12.
+Owner: `docs/design/backup.md`. Package: `flint-backup` (written, not yet run).
+Decisions F1–F13.
 
 The app says: "Plug in a second stick (same size or bigger), then Back up."
 
@@ -990,8 +1045,9 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
 
 ## Making a Flint stick
 
-Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N8 and
-O3–O5.
+Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N10 and
+O3–O5. Release tools and the guide written (W4.2), not yet run; no release key
+yet.
 
 - **Write it.** Use **Raspberry Pi Imager** (2.x, Windows or Mac):
   1. Choose "Use custom" and pick `flint-<date>-<time>.img.zst`.
@@ -1002,9 +1058,11 @@ O3–O5.
   Flint makes no creator app of its own.
 - **Check it's genuine.**
   - Each release has a manifest with sizes and SHA-256 sums, signed with the
-    owner's release key (`ssh-keygen -Y`, namespace `flint-image`).
-  - On Windows, `Check Flint image.cmd` verifies it with Windows' own
-    `ssh-keygen`.
+    owner's release key (RSA 4096, `ssh-keygen -Y`, namespace `flint-image`).
+  - On Windows, `Check Flint image.cmd` verifies it with nothing but Windows'
+    built-in PowerShell (which can't check Ed25519, hence RSA). Windows
+    SmartScreen may say **"Windows protected your PC"** for the downloaded
+    checker: click **More info**, then **Run anyway**.
   - Signers are listed in `config/release-signers`.
 - **Images are published on GitHub** (the owner's answer, O4), on the
   repository's release page, once the owner settles O8 (whether the bundled
@@ -1047,7 +1105,8 @@ O3–O5.
 
 ## Languages and accessibility
 
-Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L8 and O6.
+Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L9 and O6.
+Written in W1.5, not yet run.
 
 - **Languages.**
   - Setup lists about 95 languages, each in its own name. Under about 80%
@@ -1247,9 +1306,13 @@ Program sources live inside their package (for example
 
 ## Milestones: to "a stick you could hand to someone"
 
-Each milestone lists the **risky assumptions to test first**. They run as VM
-experiments before any feature work depends on them. Then comes a checklist
-whose boxes must all be ticked. Task numbers (W…) refer to `docs/build-plan.md`.
+Each milestone lists the **risky assumptions to test first**. Then comes a
+checklist whose boxes must all be ticked. Task numbers (W…) refer to
+`docs/build-plan.md`. A box is ticked only when its checks have passed: the code
+for nearly every open box in milestones 3–6 and 8 is now **written but not yet
+run** (see "Where Flint stands"), and the integration task's run is what ticks
+them. Since the owner's build-first instruction, the risky assumptions are no
+longer tested as separate experiments first; those not tested are marked.
 
 ### 1. Boots: **done**
 Image with Debian, Plasma, LUKS (factory key) and btrfs, booting in QEMU under
@@ -1330,7 +1393,7 @@ UEFI with Secure Boot, plain UEFI and BIOS.
       (HO-17; W0.3).
 
 **Checklist:**
-- [ ] `flint-boot`, part 1: `05_flint` (setup, proof and check entries), the
+- [ ] `flint-boot`, part 1: `05_flint` and `11_flint` (setup, proof and check entries), the
       wrappers, `own-disk`, `install-bootloader --self` (W2.1).
 - [ ] `flint-unlock`: rules, start-up keyboard, `unlock-sync`, `keyslots.json`,
       Password app, recovery key, wallet key (W2.2).
@@ -1416,7 +1479,10 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 `docs/build-plan.md` lists the build tasks in dependency order. Each task is
 sized for one agent and names the exact files and folders it owns, so tasks in
 the same wave can run in parallel. It also names the tests that prove each task
-is done, and the merged test list.
+is done, and the merged test list. Since 2026-12-11 (the owner's instruction)
+builders write code only; one integration task then builds and tests
+everything, followed by a whole-branch review and real hardware with the owner
+(build plan §4).
 
 ## Open items: still unverified
 
@@ -1426,8 +1492,18 @@ keyboard, `tries=0`, one-time starts, the keyring and the SMBIOS lookup, W0.2.)
 - Securing times on real flash drives, whether real sticks tear writes, and
   why one restart during securing hung for over 5 minutes in W0.3 (HO-1,
   HO-3; W2.3, W5.2).
-- Soft restart after offline updates (R11).
-- btrfs `exch` (R13).
+- **Everything marked "Written" in the status table:** none of it has run on an
+  image yet. The integration task's checks are its first test; each builder's
+  least-sure points are in `out/integration-todo.md`.
+- Soft restart after offline updates, Undo, and repair after a power cut during
+  the faster update writing (R11, R12; W0.4 never ran).
+- btrfs `exch` and send/receive under power cuts (R13; W0.6 never ran).
+- After sleep: the dead-stick case and the restart fallback (W0.5 stopped
+  part-way). A write already waiting can still reach a swapped-in stick before
+  the check (decisions G11).
+- How long an update and the background cleaner take on a cheap stick, and
+  whether Brave's profile writes make a cheap stick feel slow (decisions, "SSD
+  speed" section).
 - Plymouth's plain text prompt in some BIOS starts: two untested ideas,
   `ShowDelay=` or a Plymouth patch (D9). The kill of a frozen `plymouthd`
   before the sign-in screen is proven only with injected faults (W1.9's
