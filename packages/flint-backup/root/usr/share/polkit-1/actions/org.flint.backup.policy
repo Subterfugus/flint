@@ -14,4 +14,16 @@
       <allow_active>yes</allow_active>
     </defaults>
   </action>
+  <!-- Writing start-up files or a lock to another Flint stick. Always with the
+       person's password: otherwise any program could start it, on a stick it had
+       prepared itself (updates-and-recovery.md §16.4). -->
+  <action id="org.flint.backup.repair">
+    <description>Repair another Flint stick</description>
+    <message>Type your Flint password to repair the other stick</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

@@ -14,6 +14,18 @@ PrivateTmp=yes
 # It handles passwords: no crash files of its memory.
 LimitCORE=0
 LockPersonality=yes
+# It reads what strangers may have written to a stick. What it never needs: the
+# network, more rights through setuid programs, other kinds of namespaces than
+# its lists of mounts, other system calls than this PC's own. (It can't do
+# without its rights as root, the disks and this stick's own files.)
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_ALG
+IPAddressDeny=any
+RestrictNamespaces=mnt
+RestrictRealtime=yes
+SystemCallArchitectures=native
+ProtectHostname=yes
+ProtectControlGroups=yes
 # You keep working while it copies.
 Nice=10
 IOSchedulingClass=best-effort

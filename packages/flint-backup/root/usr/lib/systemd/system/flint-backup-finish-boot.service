@@ -1,7 +1,8 @@
 # Flint (flint-backup): the first start of a new copy on a spare stick. The copy's
 # start-up menu works already; this makes the spare's own. Also when the menu
 # still names a copy (flint.gen) or a backup left its files in /boot: then it
-# finishes what that backup was cut off in.
+# finishes what that backup was cut off in. And the first start of a stick whose
+# start-up files another stick made again ("Repair it").
 [Unit]
 Description=Flint: make the spare stick's start-up menu
 After=local-fs.target boot.mount

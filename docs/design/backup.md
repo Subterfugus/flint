@@ -1014,8 +1014,10 @@ D-Bus methods (all arguments are structured; no shell is ever used):
   stick's `@home` under `/run/flint/other-stick/`), `Forget(spare_uuid)`.
 - Signals `Progress(stage, done, total, eta)`, `Finished(code)`.
 
-Polkit: one action, `org.flint.backup.run`, `allow_active=yes`,
-`allow_inactive=no`, `allow_any=no`. Destructive work is additionally gated by
+Polkit: `org.flint.backup.run`, `allow_active=yes`,
+`allow_inactive=no`, `allow_any=no`, for everything except repairing another stick:
+`RepairStick`, `RepairLock` and `RepairLockOlder` have their own action,
+`org.flint.backup.repair`, which asks for the person's password. Destructive work is additionally gated by
 the helper verifying the **disk password** against the running stick's own LUKS
 (§8.1), which is a stronger check than a polkit prompt and needs only one
 prompt. Updating an existing, unchanged backup stick (class A) needs no
@@ -1368,7 +1370,8 @@ Decisions F8 (changed), F12, N6 (changed). Tasks: W4.1 (main app), W4.4
 4. **Rescue from the spare** (`updates-and-recovery.md` §16.4; task W4.4).
    Started from a spare, the app offers **"Check or repair another Flint
    stick"**: check the other stick's start-up files against its own record;
-   repair its start-up files from inside its own system (chroot). A start-up
+   repair its start-up files, with the running stick's own programs, and only if
+   the two sticks belong together (`updates-and-recovery.md` §16.4). A start-up
    partition is made anew (`mkfs`) only when it is certainly beyond repair: a
    read or `blkid -p` that fails or is unclear (status 8), or an `e2fsck` that
    can't do its work (status 8 and up), is tried again and then stops with

@@ -1032,7 +1032,7 @@ def boot_part_doubt():
                 note("the kept kernel isn't the one that was on the stick")
         # ... and put back into the system after the part was made anew.
         os.makedirs(f"{system}/boot")
-        lost = rescue.restore_kernels(fs.Job(), system, keep)
+        lost = rescue.restore_kernels(fs.Job(), system, f"{system}/boot", keep)
         if not os.path.isfile(f"{system}/boot/vmlinuz-{good}") or fb.digest(f"{system}/boot/vmlinuz-{good}") != there[good]:
             note("the kept kernel wasn't put back")
         if sorted(lost) != sorted([bad, "9.9"]):

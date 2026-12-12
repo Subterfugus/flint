@@ -7,7 +7,9 @@
 #   stop     (shutting down) adds the time to that line
 #   finish   (first start of a new copy on a spare, or one whose menu still
 #            names a copy) puts that copy's start-up files into /boot if a
-#            backup was cut off before, and makes the spare's own start-up menu
+#            backup was cut off before, and makes the spare's own start-up menu.
+#            Also the first start of any stick that another one repaired: the
+#            other one made its menu, with its own settings
 #   proven   (flint-boot-ok has finished) notes the first time a spare started
 #            well, in /var/lib/flint/spare-proven. The main stick reads it at the
 #            next backup: "Started OK on ..."
@@ -46,7 +48,11 @@ stop)
     sed "\$s/^\([^ ]*\)\$/\1 $end/" "$LOG" | save "$LOG"
     ;;
 finish)
-    is_spare || { rm -f "$DIR/backup/boot-pending"; exit 0; }
+    if ! is_spare; then
+        if [ "$(cat "$DIR/backup/boot-pending" 2>/dev/null)" = repaired ]; then update-grub; fi
+        rm -f "$DIR/backup/boot-pending"
+        exit 0
+    fi
     mountpoint -q /boot || { echo "flint-backup-boot: /boot is not mounted" >&2; exit 1; }
     # The copy this system is. Its initramfs made sure that it is the one the
     # start-up menu names (flint-spare-switch).

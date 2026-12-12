@@ -31,6 +31,8 @@ NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
 SIGNATURES = {"Inspect": "sayb", "Start": "ssay", "Forget": "s", "Dismiss": "i",
               **dict.fromkeys(("CheckStick", "RepairStick", "RepairLock", "RepairLockOlder", "CopyFiles", "OpenFiles"),
                               "say")}
+# Flint asks for the password first (a window of its own), and waits for it.
+WITH_PASSWORD = ("RepairStick", "RepairLock", "RepairLockOlder")
 KEYPAD = "Use the number keys above the letters, as when Flint starts."
 APART = "Keep your spare somewhere else than your main stick, not in the same bag."
 STICK_ICON = "drive-removable-media-usb"
@@ -55,7 +57,8 @@ class Call(QThread):
             bus = dbus.SystemBus(private=True)
             service = dbus.Interface(bus.get_object(NAME, PATH, introspect=False), NAME)
             self.answered.emit(getattr(service, self.method)(
-                *self.args, signature=SIGNATURES.get(self.method, ""), timeout=90))
+                *self.args, signature=SIGNATURES.get(self.method, ""),
+                timeout=660 if self.method in WITH_PASSWORD else 90))
         except dbus.DBusException as e:
             ours = (e.get_dbus_name() or "").startswith(NAME + ".Error.")
             code = e.get_dbus_name().rpartition(".")[2] if ours else "Failed"
@@ -912,7 +915,8 @@ class Window(QStackedWidget):
                 self, "This stick needs a repair", "\n".join(found), back, save,
                 writes(button("Repair it", self.next_step("RepairStick"), default=not report["bad_reads"]), self.stick),
                 more=[READ_ONLY_REPAIR if read_only else
-                      "Repairing makes the files the stick starts with again. Your own files on it aren't touched."])
+                      "Repairing makes the files the stick starts with again. Your own files on it aren't touched. "
+                      "Flint asks for your password first, because a repair changes how that stick starts."])
         self.show_page(page)
 
     def show_older(self, words, made):

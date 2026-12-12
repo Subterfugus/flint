@@ -279,7 +279,7 @@ def mount_to_look(stick):
     try:
         return stick.mount_top()
     except fl.LuksError:
-        return stick.mount_top("ro,rescue=nologreplay,nodev,nosuid,noexec")
+        return stick.mount_top("ro,rescue=nologreplay")
 
 
 def boots(system):
@@ -434,9 +434,10 @@ def ready_to_back_up():
 
 
 @contextlib.contextmanager
-def packages_held_still(job):
+def packages_held_still(job, boot=True):
     """No update, and no change of the start-up files, while this lasts. Waits
-    for one that is going on."""
+    for one that is going on. boot=False: no update only (the programs that make
+    start-up files then take the other two locks themselves)."""
     locks = []
     os.makedirs(Places.run, mode=0o755, exist_ok=True)
 
@@ -462,8 +463,9 @@ def packages_held_still(job):
         if fl.run(["dpkg", "--audit"], timeout=120, ok=ANY).stdout.strip():
             raise Problem("busy", "Finish installing your updates first, then try again.")
         # (In this order, as everyone else takes them.)
-        take(os.path.join(Places.run, "initramfs.lock"), fcntl.flock)
-        take(os.path.join(Places.run, "boot.lock"), fcntl.flock)
+        if boot:
+            take(os.path.join(Places.run, "initramfs.lock"), fcntl.flock)
+            take(os.path.join(Places.run, "boot.lock"), fcntl.flock)
         yield
     finally:
         for fd in reversed(locks):
@@ -500,10 +502,13 @@ def has_ids(text, ids, names=None):
 
 
 def inside(top, name):
-    """A path in a copied system. None if any part of it is a link: that could
-    lead out of the copy, into the system that's running."""
+    """A path in a copied system, or on another stick. None if any part of it is
+    a link, or "..": that could lead out of the copy, into the system that's
+    running."""
     path = top
     for piece in name.split("/"):
+        if piece in ("", ".", ".."):
+            return None
         path = os.path.join(path, piece)
         if os.path.islink(path):
             return None

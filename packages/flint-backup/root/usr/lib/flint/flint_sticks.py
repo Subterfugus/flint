@@ -722,6 +722,11 @@ class Watch:
             log(f"backup: {e}")
 
 
+# How everything on another stick is mounted, whoever filled it: its links lead
+# nowhere, and nothing on it can be run or is taken for a device.
+APART = "nodev,nosuid,noexec,nosymfollow"
+
+
 # --- Opening a Flint stick -------------------------------------------------------------------
 
 class Stick:
@@ -764,7 +769,9 @@ class Stick:
         os.makedirs(where, mode=0o700, exist_ok=True)
         self.unmount(where)         # (never two on top of each other: one would stay)
         with self.job.step():
-            fl.run(["mount", "-t", fstype, "-o", options, device, where], timeout=300)
+            # nosymfollow: whatever this stick holds, a link on it never leads us
+            # out of it, into the system that is running (security review 1, 2).
+            fl.run(["mount", "-t", fstype, "-o", f"{options},{APART}", device, where], timeout=300)
         self.mounted.append(where)
         return where
 
@@ -778,7 +785,7 @@ class Stick:
             raise Problem("same-stick", "That stick is an exact copy of the one you are using, made outside "
                           "Flint. Flint can't keep the two apart, so it won't open it.")
         if options is None:
-            options = ("ro" if self.readonly else "rw,noatime,compress=zstd:1") + ",nodev,nosuid,noexec"
+            options = "ro" if self.readonly else "rw,noatime,compress=zstd:1"
         self.mount(self.mapper, self.top, f"subvolid=5,{options}", "btrfs")
         return self.top
 
@@ -787,14 +794,14 @@ class Stick:
         readonly = self.readonly if readonly is None else readonly
         # (noload: a read-only look must not replay ext4's journal.)
         self.mount(self.disk.part(3), self.boot,
-                   "ro,noload,nodev,nosuid,noexec" if readonly else "rw,noatime,nodev,nosuid,noexec", "ext4")
+                   "ro,noload" if readonly else "rw,noatime", "ext4")
 
     def mount_esp(self, readonly=None):
         """Its EFI partition. Only for as long as needed: this kind of file system
         can't be held still for sleep."""
         readonly = self.readonly if readonly is None else readonly
         self.mount(self.disk.part(2), self.esp,
-                   ("ro" if readonly else "rw") + ",umask=0077,nodev,nosuid,noexec", "vfat")
+                   ("ro" if readonly else "rw") + ",umask=0077", "vfat")
 
     def unmount(self, where):
         if where not in self.mounted:

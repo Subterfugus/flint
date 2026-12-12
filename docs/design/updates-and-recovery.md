@@ -1555,9 +1555,21 @@ Flint offers **"Check or repair another Flint stick"**:
    `/boot` and BIOS code with the list stored inside its own encryption
    (`boot-files compare`). This check is trustworthy because it runs on the spare's
    start-up chain.
-2. **Repair start-up files:** run the other stick's own `dracut`, `update-grub` and
-   `install-bootloader` inside its own system (its kernel and packages, not the
-   spare's). Start-up partitions that were wiped are made anew.
+2. **Repair start-up files.** Asks for the password of the person at the PC first
+   (polkit action `org.flint.backup.repair`). Only for a stick that provably belongs
+   with this one: the pairing key opens it, the copy of its lock kept here is for the
+   same key, or its `origin.json` agrees. For any other stick only its files can be
+   copied, and the page says why.
+   **Nothing on the other stick is ever run**, because someone else may have prepared
+   it (security review, finding 1). The running stick's own `dracut`,
+   `install-bootloader`, `boot-files` and `update-grub` do the work, in a private
+   list of mounts (`rescue-view`) where the other stick's `/boot` and kernel drivers
+   are shown to them as plain files, with its IDs and its start-up keyboard. If its
+   shim and GRUB packages are newer, their files are used, never their scripts.
+   Every mount of another stick has `nosymfollow`, `nodev`, `nosuid` and `noexec`, and
+   every path on it goes through one helper that refuses links. At its next start the
+   repaired stick makes its menu again itself. Start-up partitions that were wiped are
+   made anew. Check 47-hostile-stick.
 3. **Copy my files to this spare first** if the stick shows read errors.
 
 The details and the screens are in `backup.md` §8.9 and §9.6. Tests BK-25 to BK-27.

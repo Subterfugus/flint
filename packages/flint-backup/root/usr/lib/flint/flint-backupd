@@ -29,6 +29,8 @@
 #    RepairLock(s id, ay password) -> i         refused ("older-password") if the
 #        copy of the lock has an older password than the stick: then only
 #    RepairLockOlder(s id, ay password) -> i    the person chose to go back to it
+#        These three first ask for the Flint password of the person at this PC
+#        (polkit shows the question). Error Cancelled: they closed it
 #    CopyFiles(s id, ay password) -> i
 #    OpenFiles(s id, ay password) -> i          result: {"folder"}
 #    CloseFiles()
@@ -66,7 +68,8 @@ from flint_luks import log
 from flint_sticks import Cancelled
 
 NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
-ACTION = "org.flint.backup.run"
+ACTION, REPAIR = "org.flint.backup.run", "org.flint.backup.repair"
+ANSWER_SECONDS = 600            # to type a password into polkit's question
 IDLE_SECONDS, TOKEN_SECONDS = 300, 600
 
 
@@ -107,18 +110,53 @@ class Service(dbus.service.Object):
 
     # --- Who is asking --------------------------------------------------------------------
 
-    def allowed(self, sender):
-        """polkit: only someone sitting at this PC (and root)."""
+    def ask_polkit(self, sender, action, flags, **kwargs):
         authority = dbus.Interface(
             self.bus.get_object("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority"),
             "org.freedesktop.PolicyKit1.Authority")
         subject = ("system-bus-name", {"name": dbus.String(sender, variant_level=1)})
-        ok, _, _ = authority.CheckAuthorization(
-            subject, ACTION, dbus.Dictionary({}, signature="ss"), dbus.UInt32(0), "",
-            signature="(sa{sv})sa{ss}us", timeout=30)
+        return authority.CheckAuthorization(
+            subject, action, dbus.Dictionary({}, signature="ss"), dbus.UInt32(flags), "",
+            signature="(sa{sv})sa{ss}us", **kwargs)
+
+    def allowed(self, sender):
+        """polkit: only someone sitting at this PC (and root)."""
+        ok, _, _ = self.ask_polkit(sender, ACTION, 0, timeout=30)
         if not ok:
             raise Refused("NotAllowed", "Only the person using this PC can do that.")
         self.known.add(sender)
+
+    def with_password(self, sender, action, reply, error, go):
+        """The person types their Flint password into polkit's own window, then
+        `go()` starts the job and its number is the answer. Nothing waits here:
+        the window goes on asking for GetState() meanwhile."""
+        def answered(result):
+            try:
+                ok, _, details = result
+                self.last_use = time.monotonic()
+                if not ok:
+                    if details.get("polkit.dismissed"):
+                        raise Refused("Cancelled", "")
+                    raise Refused("NotAllowed", "Flint needs your password for that. Nothing was changed.")
+                reply(go())
+            except dbus.DBusException as e:
+                error(e)
+            except Exception as e:          # (or the window would wait for ever)
+                log(f"backupd: {type(e).__name__}: {e}")
+                error(Refused("Failed", "Something went wrong."))
+
+        def no_answer(e):
+            log(f"backupd: polkit: {e.get_dbus_message()}")
+            error(Refused("NotAllowed", "Flint couldn't ask for your password. Nothing was changed."))
+        try:
+            self.last_use = time.monotonic() + ANSWER_SECONDS
+            self.allowed(sender)
+            if self.running():
+                raise Refused("Busy", "Flint is still working on something else.")
+            self.ask_polkit(sender, action, 1, timeout=ANSWER_SECONDS, reply_handler=answered, error_handler=no_answer)
+        except dbus.DBusException as e:
+            self.last_use = time.monotonic()
+            error(e)
 
     # --- Sleep and shutdown ------------------------------------------------------------------
 
@@ -359,18 +397,23 @@ class Service(dbus.service.Object):
     def CheckStick(self, ident, password, sender):
         return self.rescue(sender, "check", rescue.check, ident, password)
 
-    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
-    def RepairStick(self, ident, password, sender):
-        return self.rescue(sender, "repair", rescue.repair, ident, password)
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender",
+                         async_callbacks=("reply", "error"))
+    def RepairStick(self, ident, password, sender, reply, error):
+        self.with_password(sender, REPAIR, reply, error,
+                           lambda: self.rescue(sender, "repair", rescue.repair, ident, password))
 
-    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
-    def RepairLock(self, ident, password, sender):
-        return self.rescue(sender, "lock", rescue.repair_lock, ident, password)
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender",
+                         async_callbacks=("reply", "error"))
+    def RepairLock(self, ident, password, sender, reply, error):
+        self.with_password(sender, REPAIR, reply, error,
+                           lambda: self.rescue(sender, "lock", rescue.repair_lock, ident, password))
 
-    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
-    def RepairLockOlder(self, ident, password, sender):
-        return self.rescue(sender, "lock", lambda job, disk, key: rescue.repair_lock(job, disk, key, older=True),
-                           ident, password)
+    @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender",
+                         async_callbacks=("reply", "error"))
+    def RepairLockOlder(self, ident, password, sender, reply, error):
+        self.with_password(sender, REPAIR, reply, error, lambda: self.rescue(
+            sender, "lock", lambda job, disk, key: rescue.repair_lock(job, disk, key, older=True), ident, password))
 
     @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
     def CopyFiles(self, ident, password, sender):

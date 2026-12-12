@@ -1,0 +1,54 @@
+#!/bin/sh
+# rescue-view: run one of THIS stick's programs so that it makes the start-up
+# files of ANOTHER Flint stick (flint_rescue.py, "Repair it";
+# docs/design/updates-and-recovery.md §16.4).
+#
+#   rescue-view VIEW SYSTEM BOOT [--its-packages] PROGRAM [ARGUMENT...]
+#
+#   VIEW     the folder flint_rescue.View made: settings for that stick, a scratch
+#            /var/lib/flint, and "kernels", the list of its kernels
+#   SYSTEM   the other stick's system (its @), BOOT its /boot, both mounted with
+#            nodev, nosuid, noexec, nosymfollow
+#
+# Nothing on the other stick is ever run, because nobody knows who prepared it.
+# Its things are only shown as files in the places where this stick's programs
+# look for them, in a private list of mounts that is gone when the program ends.
+# (A bind mount keeps nosymfollow and the others, so a link in there leads
+# nowhere, and SYSTEM's own folders can't be links either.)
+#
+#   --its-packages   shim and GRUB to install come from the other stick's
+#                    packages (it has newer ones). Only the folders with files
+#                    that are copied: never a script that this stick would read
+set -eu
+
+[ $# -ge 4 ] || { sed -n '6p' "$0" | sed 's/^# *//' >&2; exit 2; }
+view=$1 system=$2 boot=$3
+shift 3
+if [ "${FLINT_RESCUE_VIEW:-}" != 1 ]; then
+    FLINT_RESCUE_VIEW=1 exec unshare --mount --propagation private -- "$0" "$view" "$system" "$boot" "$@"
+fi
+unset FLINT_RESCUE_VIEW
+
+mount --bind "$boot" /boot
+# Only the drivers of its kernels.
+mount -t tmpfs -o mode=0755,nodev,nosuid,noexec tmpfs /usr/lib/modules
+while read -r kernel; do
+    case $kernel in ''|.*|*/*) continue ;; esac
+    mkdir "/usr/lib/modules/$kernel"
+    mount --bind "$system/usr/lib/modules/$kernel" "/usr/lib/modules/$kernel"
+done < "$view/kernels"
+mount --bind "$view/state" /var/lib/flint
+mount --bind "$view/flint" /etc/flint
+mount --bind "$view/grub.d" /etc/default/grub.d
+# This stick's undo copies aren't that stick's. (Not a program any more: no entry.)
+[ ! -e /usr/lib/flint/undo-copies ] || mount --bind /dev/null /usr/lib/flint/undo-copies
+
+if [ "$1" = --its-packages ]; then
+    shift
+    for path in usr/lib/shim usr/lib/grub/x86_64-efi usr/lib/grub/x86_64-efi-signed usr/lib/grub/i386-pc \
+                usr/share/grub/unicode.pf2 var/lib/dpkg; do
+        mount --bind "$system/$path" "/$path"
+    done
+fi
+cd /
+exec "$@"

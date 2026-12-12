@@ -73,6 +73,8 @@ sums() {
     : > "$tmp/names"; : > "$tmp/paths"
     while read -r name; do
         case "$name" in
+            # (The list can be another stick's: it must not lead out of these folders.)
+            ../*|*/../*|*/..) continue ;;
             boot/*) path=$BOOT/${name#boot/} ;;
             esp/*)  [ -n "$ESP" ] || continue; path=$ESP/${name#esp/} ;;
             disk/mbr)

@@ -15,6 +15,9 @@
 #
 # FLINT_STRICT=1 update-grub     exit status 4 if the old menu was kept
 # FLINT_WITHOUT="X Y" update-grub     leaves these kernels out as well
+# FLINT_SWAP_IDS="OURS THEIRS"        the names of the entries end in THEIRS, not in
+#                                     OURS, the ID of this system's file system
+#                                     (Back up Flint, repairing another stick)
 set -eu
 
 REAL=/usr/sbin/update-grub.distrib
@@ -62,6 +65,10 @@ root=$(findmnt -n -v -o SOURCE --mountpoint /) || root=""
 if [ -n "$root" ] && grep -q "'gnulinux-[^']*-$root'" "$NEW"; then
     id=$(blkid -p -s UUID -o value "$root") || id=""
     [ -z "$id" ] || sed -i "s|\('gnulinux-[^']*-\)$root'|\1$id'|" "$NEW"
+fi
+
+if [ -n "${FLINT_SWAP_IDS:-}" ]; then
+    sed -i "s|${FLINT_SWAP_IDS% *}|${FLINT_SWAP_IDS#* }|g" "$NEW"
 fi
 
 # Plain names. (What starts an entry is its ID, not its name.)

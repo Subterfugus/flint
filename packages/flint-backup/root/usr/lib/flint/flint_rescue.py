@@ -7,14 +7,20 @@ stick, never for the one Flint is running from:
 
   check         compares its start-up files with the list it keeps of them inside
                 its encrypted part. Reads only.
-  repair        makes its start-up files again, with its own programs, inside its
-                own system. Its files and programs aren't touched.
+  repair        makes its start-up files again. Only for a stick that belongs with
+                this one (its spare, or the one it was copied from), and with
+                THIS stick's programs: nothing on the other stick is ever run.
+                Its own files and programs aren't touched.
   repair_lock   puts the encryption header back from the copy that Back up Flint
                 keeps on the other stick of the pair, if it was damaged. If the
                 password was changed after that copy was made, it says so, and
                 goes back to the password from then only when asked to.
   copy_files    copies what can still be read of its files to this stick, for a
                 stick that is dying. Reads only (from that stick).
+
+Nobody knows who prepared the other stick, so everything on it is data from a
+stranger: it is mounted with nosymfollow (flint_sticks.APART), every path on it
+goes through inside() or at(), and a text is read with read_there().
 """
 import contextlib
 import ctypes
@@ -35,6 +41,7 @@ import flint_backup as fb
 import flint_luks as fl
 import flint_sticks as fs
 import password_change as pc
+import password_rules as rules
 from flint_luks import log
 from flint_sticks import GiB, MiB, Problem, Stick, read_text
 
@@ -42,6 +49,71 @@ ANY = fb.ANY
 LIST = "var/lib/flint/boot-files.sha256"
 WRONG = "That password doesn't open this stick. Try again, or try the password you used before."
 HEADER = 16 * MiB
+VERSION = re.compile(r"[0-9][A-Za-z0-9.+~_-]{0,100}")      # of a kernel
+NOT_FAMILY = ("This stick doesn't belong with the one you are using: it isn't its spare, or the stick it was copied from. "
+              "Flint repairs only sticks that belong together, because a stick prepared by someone else could harm "
+              "this one. You can copy its files. To repair it, start your PC from its own spare.")
+
+
+# --- What is on it: data from a stranger ------------------------------------------------------
+
+def at(top, name):
+    """A path on the other stick, certainly on it: see flint_backup.inside()."""
+    path = fb.inside(top, name)
+    if not path:
+        raise Problem("failed", "That stick's system isn't laid out as expected.")
+    return path
+
+
+def read_there(top, name, most=4 * MiB):
+    """A text file on the other stick, or "". Never through a link, never from
+    something that isn't an ordinary file, and never without end."""
+    path = fb.inside(top, name)
+    try:
+        fd = os.open(path or "", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return ""
+    with os.fdopen(fd, "rb") as f, contextlib.suppress(OSError):
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            return f.read(most).decode("utf-8", "replace")
+    return ""
+
+
+def json_there(top, name):
+    """The same for JSON: a dictionary, empty if there is none."""
+    with contextlib.suppress(ValueError, RecursionError):
+        value = json.loads(read_there(top, name))
+        return value if isinstance(value, dict) else {}
+    return {}
+
+
+def is_file(path, empty=False):
+    """An ordinary file (not a link to one) that has something in it?"""
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        return stat.S_ISREG(st.st_mode) and (empty or st.st_size > 0)
+    return False
+
+
+def start_files(boot, kind):
+    """{kernel version: path} of the files KIND-VERSION ("vmlinuz", "initrd.img")."""
+    found = {}
+    with contextlib.suppress(OSError):
+        for name in os.listdir(boot):
+            version = name.removeprefix(kind + "-")
+            if (version != name and VERSION.fullmatch(version) and is_file(f"{boot}/{name}")
+                    and not re.search(r"\.(flint-new|dpkg-\w+)$", version)):
+                found[version] = f"{boot}/{name}"
+    return found
+
+
+def with_drivers(system):
+    """The kernel versions a system has modules for."""
+    folder = fb.inside(system, "usr/lib/modules")
+    with contextlib.suppress(OSError):
+        return sorted(v for v in (os.listdir(folder) if folder else []) if VERSION.fullmatch(v)
+                      and fb.inside(folder, v + "/kernel") and os.path.isdir(f"{folder}/{v}/kernel"))
+    return []
 
 
 # --- Opening it ------------------------------------------------------------------------------
@@ -62,19 +134,20 @@ def open_stick(stick, ident, password, old_lock=False):
     """With the key this stick has for it, or else with a password. old_lock (only
     to read): if the password doesn't open its lock but opens our copy of the
     lock, and the copy fits what is on it, open it with that copy. That is the
-    password from before a change, so the stick itself isn't touched."""
+    password from before a change, so the stick itself isn't touched. True if
+    this stick's own key for its spare opened it."""
     pair = fb.Pair.load(ident)
     if pair and stick.unlock(pair.key(), fb.PAIRING_SLOT):
-        return
+        return True
     if password is None:
         raise Problem("need-password", "Type the password of that stick.")
     if stick.unlock(password):
-        return
+        return False
     found = find_header(stick.disk) if old_lock and stick.readonly else None
     if found and stick.unlock(password, header=found[0]):
         if stick.fsid() == found[1]["filesystem"]:
             log("rescue: opened with the copy of its lock (a password from before a change)")
-            return
+            return False
         stick.close()
     raise Problem("wrong-password", WRONG)
 
@@ -85,11 +158,53 @@ def look_inside(stick, ways=("ro", "ro,rescue=nologreplay", "ro,rescue=usebackup
     last = None
     for way in ways:
         try:
-            return stick.mount_top(way + ",nodev,nosuid,noexec")
+            return stick.mount_top(way)
         except fl.LuksError as e:
             log(f"rescue: {e}")
             last = e
     raise Problem("unreadable", "That stick's contents can't be read any more.") from last
+
+
+def system_on(top):
+    """The folder with the stick's system (@), or None if there is none that
+    Flint made."""
+    path = fb.inside(top, "@")
+    with contextlib.suppress(OSError):
+        if path and os.path.isdir(path) and os.lstat(path).st_ino == 256 and all(
+                is_file(fb.inside(path, n) or "") for n in ("etc/fstab", "etc/default/grub.d/20-flint-root.cfg")):
+            return path
+    return None
+
+
+def same_key(copy, dev):
+    """Is a stick encrypted with the very key that our copy of its lock is for?
+    Both describe that key with a checksum nobody can make without having it."""
+    def key(source):
+        for d in fl.header(source).get("digests", {}).values():
+            if "0" in d.get("segments", []):
+                return [d.get(n) for n in ("type", "hash", "iterations", "salt", "digest")]
+        return None
+    with contextlib.suppress(fl.LuksError, AttributeError, TypeError):
+        ours = key(copy)
+        return ours is not None and ours == key(dev)
+    return False
+
+
+def family(disk, ident, system, by_key):
+    """Does the other stick certainly belong with this one? Its spare (our own key
+    for it opened it), a stick whose lock we keep a copy of, or one whose notes
+    on where it was copied from agree with ours. A stick's ID alone proves
+    nothing: it isn't secret, and anyone can give it to another stick."""
+    if by_key:
+        return True
+    copy = find_header(disk)
+    if copy and copy[1]["luks"] == ident:
+        return same_key(copy[0], disk.part(4))
+    here = fb.origin() or {}
+    there = json_there(system, "var/lib/flint/backup/origin.json")
+    if there.get("self") == ident:
+        return there.get("copy_of") in {here.get("copy_of"), fl.luks_uuid(fl.device())} - {None, ""}
+    return here.get("copy_of") == ident
 
 
 # --- Check -------------------------------------------------------------------------------------------
@@ -97,7 +212,7 @@ def look_inside(stick, ways=("ro", "ro,rescue=nologreplay", "ro,rescue=usebackup
 def compare(boot, esp, disk, record):
     """Its start-up files against its own list: {"changed": [], "missing": []}, or
     None if it has no list."""
-    if not os.path.isfile(record):
+    if not is_file(record, empty=True):
         return None
     done = fl.run(["/usr/lib/flint/boot-files", "compare", "--list", record, "--boot", boot, "--esp", esp,
                    "--disk", disk.path], timeout=900, ok=(0, 1, 2))
@@ -125,11 +240,9 @@ def look_at_boot(job, stick, system):
         return problems
     job.check()
     boot, esp = stick.boot, stick.esp
-    kernels = {os.path.basename(p)[8:] for p in glob.glob(glob.escape(boot) + "/vmlinuz-*") if os.path.getsize(p)}
-    images = {os.path.basename(p)[11:] for p in glob.glob(glob.escape(boot) + "/initrd.img-*")
-              if os.path.getsize(p) and not p.endswith(".flint-new")}
+    kernels, images = set(start_files(boot, "vmlinuz")), set(start_files(boot, "initrd.img"))
     lacking = sorted(f"boot/initrd.img-{k}" for k in kernels - images)
-    found = compare(boot, esp, disk, os.path.join(system, LIST)) or {"changed": [], "missing": []}
+    found = compare(boot, esp, disk, fb.inside(system, LIST) or "") or {"changed": [], "missing": []}
     missing = sorted({*found["missing"], *lacking,
                       *(f"esp/EFI/BOOT/{n}" for n in ("BOOTX64.EFI", "grubx64.efi", "grub.cfg")
                         if not os.path.isfile(f"{esp}/EFI/BOOT/{n}"))})
@@ -143,7 +256,7 @@ def look_at_boot(job, stick, system):
                          changed))
     menu = boot + "/grub/grub.cfg"
     try:
-        if not os.path.isfile(menu):
+        if not is_file(menu):
             raise fl.LuksError("there is no grub.cfg")
         job.run(["/usr/lib/flint/check-grub-cfg", menu], env={"FLINT_BOOT": boot})
     except fl.LuksError as e:
@@ -169,7 +282,7 @@ def check(job, disk, password):
                       "it can be opened.")
     with Stick(disk, job, "rescue", readonly=True) as stick:
         try:
-            open_stick(stick, ident, password)
+            by_key = open_stick(stick, ident, password)
         except Problem as e:
             # The header can be readable while the key in it is damaged. Or the
             # password was changed on that stick after our copy was made.
@@ -190,8 +303,8 @@ def check(job, disk, password):
         except Problem:
             return {"result": "files", "bad_reads": True, "found": [
                 "What's on this stick can't be read properly any more. Flint can try to save your files."]}
-        system = top + "/@"
-        if not os.path.isfile(system + "/etc/fstab"):
+        system = system_on(top)
+        if not system:
             return {"result": "files", "bad_reads": False, "found": [
                 "There is no complete Flint system on this stick."]}
         problems = look_at_boot(job, stick, system)
@@ -204,58 +317,134 @@ def check(job, disk, password):
         if bad.returncode:
             found.append("This stick has made mistakes reading or writing. Copy your files from it before anything "
                          "else, and stop using it soon.")
-        return {"result": "repair" if problems else "ok", "found": found, "bad_reads": bool(bad.returncode)}
+        result = "repair" if problems else "ok"
+        if problems and not family(disk, ident, system, by_key):
+            result = "files"
+            found.append(NOT_FAMILY)
+        return {"result": result, "found": found, "bad_reads": bool(bad.returncode)}
 
 
 # --- Repair the start-up files ---------------------------------------------------------------------------
 
-class Inside:
-    """Run programs of the other stick's own system, inside it (chroot). It sees
-    its own /, /boot and EFI partition, and this PC's /dev, /proc and /sys."""
+PACKAGES = ("shim-signed", "shim-helpers-amd64-signed", "grub-efi-amd64-signed", "grub-efi-amd64-bin", "grub-pc-bin")
 
-    def __init__(self, job, stick):
-        self.job, self.stick = job, stick
-        self.root = os.path.join(stick.base, "system")
 
-    def set_up(self):
-        stick, root = self.stick, self.root
-        stick.mount(stick.mapper, root, "subvol=@,rw,noatime,compress=zstd:1", "btrfs")
-        for name in ("proc", "sys", "dev", "run", "boot", ".snapshots"):
-            path = fb.inside(root, name)
-            if not path:
-                raise Problem("failed", "That stick's system isn't laid out as expected.")
-            os.makedirs(path, exist_ok=True)
-        with contextlib.suppress(fl.LuksError):
-            stick.mount(stick.mapper, root + "/.snapshots", "subvol=@snapshots,rw,noatime", "btrfs")
-        self.bind("/proc", "proc")
-        self.bind("/sys", "sys")
-        self.bind("/dev", "dev")
-        stick.mount("tmpfs", root + "/run", "mode=0755,nosuid,nodev", "tmpfs")
-        # The programs in there ask udev about disks.
-        os.makedirs(root + "/run/udev", exist_ok=True)
-        self.bind("/run/udev", "run/udev")
-        stick.mount(stick.disk.part(3), root + "/boot", "rw,noatime", "ext4")
+def has_newer_packages(system):
+    """Has the other stick newer packages of shim and GRUB than this one? Then
+    their files are what belongs on its start-up parts: an older shim or GRUB is
+    something PCs can refuse. (Only read: the list of its packages is data.)"""
+    def versions(*where):
+        done = fl.run(["dpkg-query", *where, "--show", "--showformat", "${Package} ${db:Status-Abbrev} ${Version}\n",
+                       *PACKAGES], timeout=120, ok=ANY)
+        words = [line.split() for line in done.stdout.splitlines()]
+        return {w[0]: w[2] for w in words if len(w) == 3 and w[1] == "ii" and re.fullmatch(r"[0-9][\w.+:~-]*", w[2])}
 
-    def bind(self, source, name):
-        where = f"{self.root}/{name}"
-        fl.run(["mount", "--rbind", "--make-rslave", source, where], timeout=60)
-        self.stick.mounted.append(where)
+    def compare_versions(p, how):
+        return fl.run(["dpkg", "--compare-versions", theirs[p], how, ours[p]], timeout=60, ok=ANY).returncode == 0
+    folder = fb.inside(system, "var/lib/dpkg")
+    ours, theirs = versions(), versions(f"--admindir={folder}") if folder else {}
+    if not set(PACKAGES) <= set(ours) or not set(PACKAGES) <= set(theirs):
+        return False
+    return (all(compare_versions(p, "ge") for p in PACKAGES) and any(compare_versions(p, "gt") for p in PACKAGES)
+            and all(os.path.isdir(fb.inside(system, n) or "") for n in (
+                "usr/lib/shim", "usr/lib/grub/x86_64-efi", "usr/lib/grub/x86_64-efi-signed", "usr/lib/grub/i386-pc"))
+            and is_file(fb.inside(system, "usr/share/grub/unicode.pf2") or ""))
 
-    def esp(self):
-        where = self.root + "/boot/efi"
-        os.makedirs(where, exist_ok=True)
-        return self.stick.mount(self.stick.disk.part(2), where, "rw,umask=0077", "vfat")
 
-    def run(self, args, ok=(0,), timeout=3600):
-        return self.job.run(["chroot", self.root, *args], ok=ok, timeout=timeout, env={"TMPDIR": "/tmp"})
+class View:
+    """How this stick's own programs make the other stick's start-up files.
 
-    def tear_down(self):
-        for where in [m for m in reversed(self.stick.mounted) if m.startswith(self.root)]:
-            if where.endswith(("/proc", "/sys", "/dev", "/run/udev")):
-                fl.run(["umount", "--recursive", "--lazy", where], timeout=60, ok=ANY)
-                self.stick.mounted.remove(where)
-            else:
-                self.stick.unmount(where)
+    Nothing on the other stick is run: not its dracut, not its GRUB, no script of
+    it, not even in a chroot (which holds root back from nothing). /usr/lib/flint/
+    rescue-view starts this stick's program in a private list of mounts, where
+      /boot, /usr/lib/modules      are the other stick's start-up part, and the
+                                   drivers of its kernels
+      /var/lib/flint               is a scratch folder: its list of right start-up
+                                   files, and which kernel started well last
+      /etc/flint, /etc/default/grub.d   are this stick's, with the other one's IDs
+                                   and start-up keyboard
+    The two sticks are copies of each other, so everything else is the same. At
+    its next start the repaired stick makes its own menu again (see finish())."""
+
+    def __init__(self, job, stick, system, ident, kernels):
+        self.job, self.stick, self.system = job, stick, system
+        self.dir = os.path.join(stick.base, "view")
+        shutil.rmtree(self.dir, ignore_errors=True)
+        os.makedirs(self.dir, mode=0o700)
+        self.state, self.flint, self.grub = (os.path.join(self.dir, n) for n in ("state", "flint", "grub.d"))
+        fl.write_file(self.dir + "/kernels", "".join(k + "\n" for k in kernels))
+        os.makedirs(self.state + "/handover")
+        fl.write_file(self.state + "/handover/state", "phase=done\n")
+        right = listed(read_there(system, LIST, 16 * MiB))
+        self.has_list = bool(right)
+        if right:
+            fl.write_file(self.state + "/boot-files.sha256",
+                          "".join(f"{total}  {name}\n" for name, totals in right.items() for total in sorted(totals)))
+        good = read_there(system, "var/lib/flint/kernel-ok").strip()
+        if good in kernels:
+            fl.write_file(self.state + "/kernel-ok", good + "\n")
+
+        # This stick's settings, without its public key (test images).
+        for source, target in (("/etc/flint", self.flint), ("/etc/default/grub.d", self.grub)):
+            shutil.copytree(source, target, symlinks=True,
+                            ignore=shutil.ignore_patterns("factory.key", "boot-keyboard.pending"))
+        own_fs = fl.run(["findmnt", "-n", "-o", "UUID", "--mountpoint", "/"], timeout=60).stdout.strip()
+        own, self.ids = fl.luks_uuid(fl.device()), (own_fs, stick.fsid())
+        if not all(re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", i) for i in (*self.ids, own, ident)):
+            raise Problem("failed", "Flint couldn't read the IDs of the sticks.")
+        path = self.grub + "/20-flint-root.cfg"
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if own not in text:
+            raise Problem("failed", "Flint's own start-up settings aren't as expected.")
+        text = re.sub(r"[ \t]*\brd\.luks\.key=[^\s\"']+", "", text.replace(own, ident))
+        fl.write_file(path, text + f"GRUB_DEVICE_UUID={self.ids[1]}\n")
+        self.keyboard()
+
+    def keyboard(self):
+        """The other stick's password was chosen on this start-up keyboard."""
+        def of(text):
+            found = dict(re.findall(r'^(XKBLAYOUT|XKBVARIANT)="?([A-Za-z0-9_-]*)"?[ \t]*$', text, re.MULTILINE))
+            return found.get("XKBLAYOUT", ""), found.get("XKBVARIANT", "")
+        ours, theirs = of(read_text(self.flint + "/boot-keyboard")), of(read_there(self.system, "etc/flint/boot-keyboard"))
+        if theirs == ours or not rules.valid_name(*theirs):
+            return
+        layout, variant = theirs
+        keymap = fl.run(["ckbcomp", "-model", "pc105", "-layout", layout, "-variant", variant], timeout=120, ok=ANY)
+        if keymap.returncode or keymap.stdout.count("keycode") < 50:
+            log(f"rescue: no keymap for its keyboard {layout}:{variant}; its start-up gets this stick's")
+            return
+        shutil.rmtree(self.flint + "/kmaps", ignore_errors=True)
+        os.makedirs(self.flint + "/kmaps", mode=0o755)
+        fl.write_file(f"{self.flint}/kmaps/{layout}{'-' + variant if variant else ''}.kmap", keymap.stdout)
+        fl.write_file(self.flint + "/boot-keyboard",
+                      f'XKBMODEL="pc105"\nXKBLAYOUT="{layout}"\nXKBVARIANT="{variant}"\nXKBOPTIONS=""\n')
+        kbd = layout + (":" + variant if variant else "")
+        fl.write_file(self.grub + "/30-flint-keyboard.cfg", f'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX flint.kbd={kbd}"\n')
+        hints = re.sub(r"^HINT_FOREIGN=.*\n", "", read_text(self.flint + "/boot-hints") + "\n", flags=re.MULTILINE)
+        fl.write_file(self.flint + "/boot-hints", hints)
+
+    def run(self, args, its_packages=False, ok=(0,), timeout=3600):
+        """(FLINT_SWAP_IDS: update-grub names the menu's entries after the other
+        stick.)"""
+        return self.job.run(["/usr/lib/flint/rescue-view", self.dir, self.system, self.stick.boot,
+                             *(["--its-packages"] if its_packages else []), *args], ok=ok, timeout=timeout,
+                            env={"FLINT_SWAP_IDS": " ".join(self.ids), "FLINT_STRICT": "1"})
+
+    def finish(self):
+        """What the other stick must know: its new list of right start-up files;
+        that the notice "start-up files changed outside Flint" was dealt with; and
+        that it should make its own menu again (flint-backup-boot finish)."""
+        state, text = at(self.system, "var/lib/flint"), read_text(self.state + "/boot-files.sha256")
+        with self.job.step():
+            if self.has_list and text:
+                fl.write_file(at(state, "boot-files.sha256"), text + "\n")
+            fl.remove_file(at(state, "boot-files.busy"))
+            notice = at(state, "updates/notices/U-17.json")
+            if os.path.lexists(notice):
+                fl.remove_file(notice)
+            os.makedirs(at(state, "backup"), mode=0o755, exist_ok=True)
+            fl.write_file(at(state, "backup/boot-pending"), "repaired\n")
 
 
 UNSURE = ("Flint couldn't read the start-up part of that stick properly, so it changed nothing. Unplug the stick, "
@@ -323,8 +512,7 @@ def check_filesystem(job, disk, number, kind):
 def installed(system):
     """The kernel versions a system has modules for, and its list of right
     start-up files: read while it is open read-only, for kernels_to_restore."""
-    return (sorted(os.path.basename(p) for p in glob.glob(f"{glob.escape(system)}/usr/lib/modules/*")
-                   if os.path.isdir(p + "/kernel")), listed(f"{system}/{LIST}"))
+    return with_drivers(system), listed(read_there(system, LIST, 16 * MiB))
 
 
 def kernels_to_restore(job, disk, wanted, keep):
@@ -333,18 +521,18 @@ def kernels_to_restore(job, disk, wanted, keep):
     one kernel the system there has modules for can be put back, from there or
     from this stick. `wanted`: installed(its system). Raises Problem("no-kernel")
     if not; nothing is changed then."""
-    (versions, theirs), ours = wanted, listed("/" + LIST)
+    (versions, theirs), ours = wanted, listed(read_text("/" + LIST))
     os.makedirs(keep, mode=0o700, exist_ok=True)
     where = os.path.join(fs.Paths.work, "old-boot")
     os.makedirs(where, mode=0o700, exist_ok=True)
-    if fl.run(["mount", "-t", "ext4", "-o", "ro,noload,nodev,nosuid,noexec", disk.part(3), where], timeout=120,
+    if fl.run(["mount", "-t", "ext4", "-o", "ro,noload," + fs.APART, disk.part(3), where], timeout=120,
               ok=ANY).returncode == 0:
         try:
             for version in versions:
                 job.check()
                 path, right = f"{where}/vmlinuz-{version}", theirs.get(f"boot/vmlinuz-{version}", set())
                 with contextlib.suppress(OSError):
-                    if os.path.getsize(path) and (not right or fb.digest(path) in right):
+                    if is_file(path) and (not right or fb.digest(path) in right):
                         shutil.copyfile(path, f"{keep}/vmlinuz-{version}")
                         log(f"rescue: kept vmlinuz-{version} from the damaged start-up part")
         finally:
@@ -371,6 +559,7 @@ def repair_filesystems(job, disk, wanted, keep):
             kernels_to_restore(job, disk, wanted, keep)
         log(f"rescue: partition {number} is beyond repair; making it anew")
         disk.check()
+        part = disk.part(number)
         if number == 3:
             job.run(["mkfs.ext4", "-q", "-F", "-L", "flint-boot", part], timeout=900)
         else:
@@ -378,39 +567,35 @@ def repair_filesystems(job, disk, wanted, keep):
         job.run(["udevadm", "settle", "--timeout=30"], ok=ANY)
 
 
-def listed(path):
+def listed(text):
     """A list of start-up files: {name: {right checksums}}."""
     names = {}
-    for line in read_text(path).splitlines():
-        if len(line) > 66:
-            names.setdefault(line[66:], set()).add(line[:64])
+    for line in text.splitlines():
+        found = re.fullmatch(r"([0-9a-f]{64})  ((?:boot|esp|disk)/[^\x00-\x1f]+)", line)
+        if found and ".." not in found.group(2).split("/"):
+            names.setdefault(found.group(2), set()).add(found.group(1))
     return names
 
 
-def restore_kernels(job, root, keep=None):
+def restore_kernels(job, system, boot, keep=None):
     """A kernel that is missing or damaged: this stick, a copy of the other one (or
     the other way round), often has the very same file; or it was saved to `keep`
     before its part was made anew. Returns what's still missing."""
-    theirs, ours, lost = listed(f"{root}/{LIST}"), listed("/" + LIST), []
-    versions = {os.path.basename(p) for p in glob.glob(f"{glob.escape(root)}/usr/lib/modules/*")
-                if os.path.isdir(p + "/kernel")}
-    for version in sorted(versions):
+    theirs, ours, lost = listed(read_there(system, LIST, 16 * MiB)), listed(read_text("/" + LIST)), []
+    for version in with_drivers(system):
         job.check()
-        name = f"boot/vmlinuz-{version}"
-        path, mine = f"{root}/{name}", f"/{name}"
-        there = fb.digest(path) if os.path.isfile(path) and os.path.getsize(path) else ""
-        right = theirs.get(name) or ours.get(name) or set()
+        name = f"vmlinuz-{version}"
+        path, mine = at(boot, name), f"/boot/{name}"
+        there = fb.digest(path) if is_file(path) else ""
+        right = theirs.get("boot/" + name) or ours.get("boot/" + name) or set()
         if there and (there in right or not right):
             continue
-        kept = f"{keep}/vmlinuz-{version}" if keep else ""
+        kept = f"{keep}/{name}" if keep else ""
         if kept and os.path.isfile(kept) and (not right or fb.digest(kept) in right):
             mine = kept
         if os.path.isfile(mine) and (mine == kept or fb.digest(mine) in right):
             with job.step():
-                shutil.copyfile(mine, path + ".flint-new")
-                os.chmod(path + ".flint-new", 0o600)
-                fl.run(["sync", path + ".flint-new"], timeout=600)
-                os.replace(path + ".flint-new", path)
+                put_there(mine, boot, name)
             log(f"rescue: put back {name}")
         else:
             log(f"rescue: {name} is {'damaged' if there else 'missing'}, and this stick doesn't have it")
@@ -418,9 +603,23 @@ def restore_kernels(job, root, keep=None):
     return lost
 
 
+def put_there(source, top, name):
+    """Copy a file to the other stick, in one step, and never through a link that
+    waits there under its new or its temporary name."""
+    path = at(top, name)
+    tmp = path + ".flint-new"
+    fl.remove_file(tmp)
+    with open(source, "rb") as f, os.fdopen(os.open(
+            tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "wb") as new:
+        shutil.copyfileobj(f, new, MiB)
+        new.flush()
+        os.fsync(new.fileno())
+    fl.rename_file(tmp, path)
+
+
 def repair(job, disk, password):
-    """Make the other stick start again. Every step can be repeated. Its own
-    programs do the work, so they also keep its list of start-up files right."""
+    """Make the other stick start again. Every step can be repeated. This stick's
+    programs do the work (View); nothing on the other stick is run."""
     with fl.no_backup_running():
         fs.clean_up_leftovers()
         job.stage("rescue-open")
@@ -430,35 +629,40 @@ def repair(job, disk, password):
         keep = os.path.join(fs.Paths.work, "kept-kernels")
         shutil.rmtree(keep, ignore_errors=True)
         with Stick(disk, job, "rescue") as stick:
-            # Read-only first: is this really a Flint system that can be repaired?
+            # Read-only first: is this really a Flint system that can be repaired,
+            # and does it belong with this stick?
             with Stick(disk, job, "look", readonly=True) as look:
-                open_stick(look, ident, password)
-                system = look_inside(look) + "/@"
-                for name in ("etc/fstab", "usr/bin/dracut", "usr/sbin/update-grub", "usr/lib/flint/install-bootloader",
-                             "etc/default/grub.d/20-flint-root.cfg"):
-                    if not os.path.isfile(f"{system}/{name}"):
-                        raise Problem("no-system", "There is no complete Flint system on this stick, so it can't be "
-                                      "repaired. You can copy your files from it, and then use it as a new spare.")
+                by_key = open_stick(look, ident, password)
+                system = system_on(look_inside(look))
+                if not system:
+                    raise Problem("no-system", "There is no complete Flint system on this stick, so it can't be "
+                                  "repaired. You can copy your files from it, and then use it as a new spare.")
+                if not family(disk, ident, system, by_key):
+                    raise Problem("not-family", NOT_FAMILY)
                 wanted = installed(system)
             job.stage("rescue-disks")
             disk.check()
             repair_filesystems(job, disk, wanted, keep)
             open_stick(stick, ident, password)
-            inside = Inside(job, stick)
             job.watch = fs.Watch(disk)
             try:
-                inside.set_up()
-                job.watch.mounts = [inside.root, inside.root + "/boot"]
-                lost, kept, retired = rebuild(job, disk, inside, keep)
-                fs.sync_fs(job, inside.root)
-                inside.tear_down()
+                system = system_on(stick.mount_top())
+                if not system:
+                    raise Problem("failed", "That stick's system isn't laid out as expected.")
+                stick.mount_boot()
+                job.watch.mounts = [stick.top, stick.boot]
+                # No update of this stick meanwhile: its programs make the files.
+                with fb.packages_held_still(job, boot=False):
+                    lost, kept, retired = rebuild(job, disk, stick, system, ident, keep)
+                fs.sync_boot(job, stick.boot)
+                fs.sync_fs(job, stick.top)
                 # A last look, at what's really on the stick now.
                 job.stage("rescue-check")
-                top = stick.mount_top()
+                stick.unmount(stick.boot)
+                job.watch.mounts = [stick.top]
                 fl.run(["sysctl", "-q", "vm.drop_caches=1"], timeout=60, ok=ANY)
-                left = look_at_boot(job, stick, top + "/@")
+                left = look_at_boot(job, stick, system)
             finally:
-                inside.tear_down()
                 job.watch = None
         for code, _, names in left:
             log(f"rescue: after the repair: {code}: {' '.join(names)[:2000]}")
@@ -483,15 +687,15 @@ def still_wrong(left, retired):
     return wrong
 
 
-def rebuild(job, disk, inside, keep=None):
-    root = inside.root
-    for path in glob.glob(f"{glob.escape(root)}/boot/*.flint-new") + glob.glob(f"{glob.escape(root)}/boot/grub/*.flint-new"):
-        with job.step():
-            os.unlink(path)
-    lost = restore_kernels(job, root, keep)
-    kernels = sorted(os.path.basename(p)[8:] for p in glob.glob(f"{glob.escape(root)}/boot/vmlinuz-*")
-                     if os.path.getsize(p))
-    good = [k for k in kernels if k not in lost and os.path.isdir(f"{root}/usr/lib/modules/{k}/kernel")]
+def rebuild(job, disk, stick, system, ident, keep=None):
+    boot = stick.boot
+    for folder in (boot, at(boot, "grub")):
+        for path in glob.glob(glob.escape(folder) + "/*.flint-new"):
+            with job.step():
+                os.unlink(path)
+    lost = restore_kernels(job, system, boot, keep)
+    kernels, drivers = sorted(start_files(boot, "vmlinuz")), with_drivers(system)
+    good = [k for k in kernels if k not in lost and k in drivers]
     if not good:
         raise Problem("no-kernel", "The main part of Flint's start-up files is gone, and this stick doesn't have the "
                       "same version. Copy your files from that stick, and then make a new spare on it.")
@@ -500,47 +704,56 @@ def rebuild(job, disk, inside, keep=None):
         log(f"rescue: taking kernel {k} out of /boot")
         for name in (f"vmlinuz-{k}", f"initrd.img-{k}"):
             with contextlib.suppress(FileNotFoundError), job.step():
-                os.unlink(f"{root}/boot/{name}")
-    record = listed(f"{root}/{LIST}")
+                os.unlink(at(boot, name))
+    view = View(job, stick, system, ident, good)
+    record = listed(read_there(system, LIST, 16 * MiB))
     for i, k in enumerate(good):
-        image = f"{root}/boot/initrd.img-{k}"
-        right = record.get(f"boot/initrd.img-{k}", set())
-        if os.path.isfile(image) and os.path.getsize(image) and fb.digest(image, fresh=True) in right:
+        image = at(boot, f"initrd.img-{k}")
+        if is_file(image) and fb.digest(image, fresh=True) in record.get(f"boot/initrd.img-{k}", set()):
             continue
         job.stage("rescue-image", total=len(good))
         job.done = i
         with contextlib.suppress(FileNotFoundError), job.step():
             os.unlink(image)            # (it's damaged; and its size misleads the wrapper)
-        inside.run(["/usr/bin/dracut", "--force", "--quiet", "--kver", k, f"/boot/initrd.img-{k}"])
+        view.run(["/usr/bin/dracut", "--force", "--quiet", "--kver", k, f"/boot/initrd.img-{k}"])
         fb.point("rescued-image")
     job.stage("rescue-menu")
-    os.makedirs(root + "/boot/grub", exist_ok=True)
+    with job.step():
+        os.makedirs(at(boot, "grub"), mode=0o755, exist_ok=True)
     disk.check(free=False)
-    esp = inside.esp()
-    job.watch.mounts.append(esp)
+    stick.mount_esp()
+    job.watch.mounts.append(stick.esp)
     try:
-        # First GRUB's own files (the menu needs its folders), then the menu. Both
-        # programs keep the stick's list of right files up to date.
-        inside.run(["/usr/lib/flint/install-bootloader", "--disk", disk.path, "--boot", "/boot", "--esp", "/boot/efi",
-                    "--force"])
+        # The note there says which versions the files are. If someone changed it, it
+        # could keep wrong files in place.
+        note = "EFI/BOOT/flint-bootloader.txt"
+        path = at(stick.esp, note)
+        if is_file(path) and record and fb.digest(path) not in record.get("esp/" + note, set()):
+            with job.step():
+                os.unlink(path)
+        # First GRUB's own files (the menu needs its folders), then the menu.
+        view.run(["/usr/lib/flint/install-bootloader", "--disk", disk.path, "--boot", "/boot", "--esp", stick.esp,
+                  "--force"], its_packages=has_newer_packages(system))
+        view.run(["/usr/lib/flint/boot-files", "bootloader", "--esp", stick.esp, "--disk", disk.path])
         fb.point("rescued-bootloader")
-        status, out, err = inside.run(["/usr/sbin/update-grub"], ok=ANY)
+        if os.access("/usr/lib/flint/update-boot-menu", os.X_OK):       # the menu's look
+            status, out, err = view.run(["/usr/lib/flint/update-boot-menu"], ok=ANY)
+            if status:
+                log(f"rescue: the look of the menu: status {status}: {(err or out).strip()[-500:]}")
+        status, out, err = view.run(["/usr/sbin/update-grub"], ok=ANY)
         log(f"rescue: update-grub: status {status}: {(err or out).strip()[-500:]}")
         if status:
             raise Problem("not-repaired", "The start-up menu of that stick couldn't be made again.")
-        if os.path.isfile(f"{root}/{LIST}"):
-            # What was lost for good is no longer expected, and what was put back is.
-            names = [n for n in record if n.startswith(("boot/vmlinuz-", "boot/initrd.img-"))
-                     and not os.path.isfile(f"{root}/{n}")]
-            names += [f"boot/vmlinuz-{k}" for k in good]
-            inside.run(["/usr/lib/flint/boot-files", "record", *names])
-        job.run(["sync", "--file-system", esp], timeout=600)
+        # What was lost for good is no longer expected, and what was put back is.
+        names = {n for n in record if n.startswith(("boot/vmlinuz-", "boot/initrd.img-"))
+                 and not os.path.lexists(f"{boot}/{n[5:]}")}
+        names |= {f"boot/{kind}-{k}" for k in good for kind in ("vmlinuz", "initrd.img")} | {"boot/grub/grub.cfg"}
+        view.run(["/usr/lib/flint/boot-files", "record", *sorted(names)])
+        view.finish()
+        job.run(["sync", "--file-system", stick.esp], timeout=600)
     finally:
-        job.watch.mounts.remove(esp)
-        inside.stick.unmount(esp)
-    # The notice "start-up files changed outside Flint" has been dealt with.
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(f"{root}/var/lib/flint/updates/notices/U-17.json")
+        job.watch.mounts.remove(stick.esp)
+        stick.unmount(stick.esp)
     return lost, good, sorted({*lost, *kernels} - set(good))
 
 
@@ -612,7 +825,7 @@ def lock_story(job, disk, password, copy, known):
             state = fb.inside(look_inside(look), "@/var/lib/flint")
         except Problem:
             state = None
-        ks = fl.read_json(state + "/keyslots.json") if state else None
+        ks = json_there(state, "keyslots.json") if state else None
         if ks:
             if isinstance(known.get("generation"), int) and ks.get("generation") != known["generation"]:
                 story["older"] = True
@@ -620,13 +833,13 @@ def lock_story(job, disk, password, copy, known):
                 story["older"] = True
             recovery = ks.get("recovery")
             if isinstance(recovery, int):
-                text = fs.read_text(state + "/recovery-key").strip().encode()
+                text = read_there(state, "recovery-key", 8000).strip().encode()
                 story["recovery_lost"] = recovery not in fl.slots(saved) or not text or fl.run(
                     ["cryptsetup", "open", "--test-passphrase", "--header", copy, "--key-slot", str(recovery),
                      "--key-file", fl.Secret(text), disk.part(4)], timeout=300, ok=ANY).returncode != 0
         if state and "keyboard" in known:
-            etc = fb.inside(look.top, "@/etc/flint/boot-keyboard")
-            story["keyboard"] = bool(etc) and fs.read_text(etc).strip() != known["keyboard"].strip()
+            there = read_there(look.top, "@/etc/flint/boot-keyboard").strip()
+            story["keyboard"] = bool(there) and there != known["keyboard"].strip()
     return story
 
 
@@ -644,14 +857,14 @@ def records_in_line(job, disk, password, known, older):
         state = fb.inside(stick.mount_top(), "@/var/lib/flint")
         if not state or not os.path.isdir(state):
             return False    # no system on it to put right
-        path, key_file = state + "/keyslots.json", state + "/recovery-key"
-        ks, saved = fl.read_json(path) or {}, known.get("keyslots") or {}
+        path, key_file = at(state, "keyslots.json"), at(state, "recovery-key")
+        ks, saved = json_there(state, "keyslots.json"), known.get("keyslots") or {}
         password_slot = fl.which_slot(dev, password, present)
         if password_slot is None:
             raise Problem("not-repaired", "The lock couldn't be put back. The stick may be worn out.")
         # The recovery key: one whose text we have and that opens its keyslot.
         recovery, text = None, b""
-        texts = [fs.read_text(key_file).strip().encode(), fs.read_text(pc.RECOVERY_FILE).strip().encode()]
+        texts = [read_there(state, "recovery-key", 8000).strip().encode(), fs.read_text(pc.RECOVERY_FILE).strip().encode()]
         for slot in dict.fromkeys(s for s in (ks.get("recovery"), saved.get("recovery")) if isinstance(s, int)):
             found = next((t for t in texts if t and slot in present and slot != password_slot
                           and fl.opens(dev, slot, t)), None)
@@ -672,10 +885,10 @@ def records_in_line(job, disk, password, known, older):
                 log(f"rescue: keyslots.json now describes the lock that was put back: {record}")
             if recovery is None:
                 fl.remove_file(key_file)
-            elif fs.read_text(key_file).strip().encode() != text:
+            elif texts[0] != text:
                 fl.write_file(key_file, text, 0o600)
             # A password change that was going on belongs to the lock that is gone.
-            fl.remove_file(state + "/" + os.path.basename(pc.JOURNAL))
+            fl.remove_file(at(state, os.path.basename(pc.JOURNAL)))
         fs.sync_fs(job, stick.top)
         return isinstance(ks.get("recovery"), int) and recovery is None
 
@@ -1044,7 +1257,7 @@ class OpenFiles:
             last = None
             for way in ("ro", "ro,rescue=nologreplay"):
                 try:
-                    self.outside("mount", "-t", "btrfs", "-o", f"{way},subvol=@home,nodev,nosuid,noexec",
+                    self.outside("mount", "-t", "btrfs", "-o", f"{way},subvol=@home,{fs.APART}",
                                  self.stick.mapper, self.where)
                     break
                 except fl.LuksError as e:

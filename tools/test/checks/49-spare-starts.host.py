@@ -212,9 +212,14 @@ def repair_main(main):
 
 def main_again(main, spare):
     """Step 4."""
-    sv.start(main)                  # (a dev image's main stick needs no password)
-    sv.vmctl.agent_wait(MODE, 420)
+    # (The start after a repair asks for the password, also on a dev image: the
+    # spare's programs made its start-up files, without the dev image's key.)
+    sv.start(main)
+    sv.type_password("main", "", vm.us_keys(PASSWORD))
     started("the repaired main stick")
+    guest("""for i in $(seq 420); do [ -e /var/lib/flint/backup/boot-pending ] || break; sleep 1; done
+[ ! -e /var/lib/flint/backup/boot-pending ] || { echo "the repaired stick didn't make its own start-up menu"; exit 1; }
+/usr/lib/flint/check-grub-cfg /boot/grub/grub.cfg""", timeout=450)
     usb.plug(spare, device=OTHER, bootindex=None)
     facts, result = client("print(json.dumps(c.back_up(only(), PASSWORD)))", 7300)
     print(result)
