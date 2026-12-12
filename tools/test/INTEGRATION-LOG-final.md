@@ -42,6 +42,20 @@ first two go back quietly, the last one is said. **47-backup-window PASS.**
 Question: does it build, and does `check_vendor_keys` warn about Proton VPN's and
 Element's keys and go on? Stop: build ends. Budget: 12 min. WSL 57 GB free.
 
+Result (09:52 to 09:59): built, `~/flint-final/out/flint-DEV-20261212-095255.img`
+from `f9ef83b`. The warning names Element's key (2027-03-15) and Proton VPN's
+(2027-03-03), then "vendor keys: all valid for at least 45 more days"; the build
+went on.
+
+### 5. Runs uefi-sb, uefi, bios: the whole smoke test (stage 1), build 1
+Question: does every ordinary check pass in each mode, and if
+`plymouth-start.service` fails somewhere, what does its journal say?
+Disks: host-ext4:nvme, host-ntfs:sata, host-lvm:nvme, host-md-a:sata,
+host-md-b:sata, usb-stick:usb. 2560 MB, `nice`, one mode at a time.
+Stop: each run ends by itself; more than 90 min in one mode: stop and think.
+Budget: 50 min each. Commands: `smoke.sh`, output `~/flint-pass-full-MODE.out`,
+results `~/flint-final/out/test/full-MODE`.
+
 ## Now / Next
-Now: build 1.
-Next: step 4 of the brief: the whole smoke test (stage 1) in uefi-sb, uefi, bios.
+Now: the three runs of section 5, starting with uefi-sb at 10:00.
+Next: failures (check the check, rerun that one), then step 5 (release image).
