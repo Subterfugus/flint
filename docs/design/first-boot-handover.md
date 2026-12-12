@@ -1006,7 +1006,11 @@ x eta_seconds)` with −1 for unknown, and `JobFinished(s job, b ok, s message)`
 secures and grows by itself while the screens collect `SetPersonal` → `Finish` →
 (restart, desktop). On every connection the screens read all properties first. A crash
 of the screens never stops the engine, and the engine resets the count of failed starts
-(`updates-and-recovery.md` §7.3) as soon as the screens call it.
+(`updates-and-recovery.md` §7.3) as soon as the screens call it. The engine always works
+on its own stick's `/boot` (found with `own-disk`), even when another stick's `/boot`
+was mounted. `SetPersonal` has no field for the accessibility choices made during
+setup, so large text or the screen reader don't yet carry over to the new account
+(`decisions.md`, "For the integration task to check").
 
 ### 7.3 Removing the dev-only pieces
 

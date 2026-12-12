@@ -1,7 +1,25 @@
 # Languages, keyboards and accessibility: research for milestone 4
 
-> Research only, 2026-12-10. Nothing in the build changes because of this file.
-> It feeds the SPEC redesign before milestone 4 (setup wizard) and milestone 5.
+> Research, 2026-12-10. **Built from it (task W1.5, 2026-12-11; written, not
+> yet run; checks 87–89):** the 34 desktop languages (only Flint's own screens
+> are English-only, O6); Fcitx 5, started only for people whose language needs
+> it, with **Win+Space** switching keyboards; the Orca screen reader, started
+> with **Ctrl+Win+Enter**; Flint High Contrast, switched from the Start menu;
+> the sign-in screen following each language's date format and reading
+> direction, with a clearer edge on the password box; `paper-size COUNTRY` and
+> `input-method use LANG` ready for setup; a Help section on typing. Decisions
+> the builder took:
+>
+> - A Chinese typing add-on that can send what is typed to Google or Baidu
+>   ("cloud suggestions") is blocked.
+> - A person's own region settings win over `/etc/papersize`; setup should also
+>   set the system's `LC_PAPER` from the country.
+> - Finnish and Persian have menus but no spelling check (accepted).
+> - Least sure: Orca started after sign-in may leave some windows unread (the Qt
+>   issue below); Fcitx 5 in Brave, Signal and Element may need an extra start
+>   option (LA-5); check 88 runs Fcitx without a screen.
+>
+> It fed the SPEC redesign before milestone 4 (setup wizard) and milestone 5.
 > Base checked: Debian 13 "trixie" as of today (Plasma 6.3.6, KWin 6.3.6,
 > Qt 6.8.2, plymouth 24.004.60-5, dracut 106-6, systemd 257.13, glibc 2.41).
 > Repo state read: the `m2-integration` worktree.

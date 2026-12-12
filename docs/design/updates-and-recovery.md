@@ -29,8 +29,6 @@ Terms used throughout:
 
 ---
 
-## 0.---
-
 ## 0. Decisions for the owner (all taken as recommended)
 
 1. **Updates install while Flint restarts, on a "Please don't unplug" screen,

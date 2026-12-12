@@ -115,20 +115,51 @@ Sources for the pre-Turing reclocking limits: the [nouveau FeatureMatrix](https:
 
 The proprietary driver could only make sense as an opt-in "Gaming mode" in a far later version, for users who turn Secure Boot off on their own PC. **Not for v1.**
 
-### 1.5 What Flint should do when graphics fail
+### 1.5 What Flint does when graphics fail
 
-A non-technical user must never be stuck at a black screen. Proposed design (milestone 3 or 4):
+A non-technical user must never be stuck at a black screen. This is built in
+package `flint-boot` (task W3.1; written, not yet run). The mechanism is in
+`design/updates-and-recovery.md` §7.3 (menu entries, start counter, per-PC
+memory) and §7.4 (marking a good start); in short:
 
-1. **GRUB menu entries** (Flint's own `/etc/grub.d/` script, so they survive updates):
-   - `Flint` (default)
-   - `Flint – safe graphics` = `nomodeset` with `set gfxpayload=keep` (keeps the BIOS VESA mode so simpledrm has a framebuffer under legacy BIOS too). Test this in `tools/run-vm.sh bios` with `nomodeset`. Debian's `10_linux` only adds `gfxpayload=keep` when the kernel has `CONFIG_FB_EFI`, so don't rely on it.
-   - Under "Advanced": `Flint – older system kernel` (the stable 6.12 kernel if decision 2 is taken) and Debian's `UEFI Firmware Settings`.
-2. **Boot counter in GRUB.** `/boot` is ext4, and GRUB's `save_env` can write `/boot/grub/grubenv` there. It can't on btrfs or inside LUKS. Debian's signed GRUB image includes `loadenv` and `smbios`; *(not re-checked: confirm both load under Secure Boot in QEMU)*. On each normal boot GRUB increments `flint_tries`. If it's ≥ 2 when GRUB starts, GRUB boots `safe graphics` automatically and passes `flint.safe=auto`.
-3. **Success marker.** A small system service, `flint-boot-ok.service`, runs once SDDM has shown the greeter (or a session has started) and stayed up for 30 s, then runs `grub-editenv /boot/grub/grubenv unset flint_tries`.
-4. **Fast detection instead of waiting for a reboot.** `flint-graphics-watchdog.service` checks for a DRM device with a connected output and a running SDDM. If there is none 60 s after boot (or SDDM has failed 3 times), it writes the failed boot's report (section 6), sets the counter and reboots with a plain console message: "Flint had a graphics problem on this PC and is restarting in safe graphics mode." This covers nouveau or amdgpu dying after it has already removed the firmware framebuffer, which is the classic black screen.
-5. **Remember per PC.** GRUB can read the SMBIOS system UUID (`smbios --type 1 --get-uuid 8 --set uuid`). If `/boot/flint/safe/<uuid>` exists, that PC always gets safe graphics, while other PCs the stick moves to don't.
-6. **In the desktop:** in safe mode a Flint notification says "This PC is using basic graphics. Everything works, but it may be slower." with buttons **[Save hardware report]** and **[Try normal graphics next time]**.
-7. **Never auto-reboot from safe mode.** That avoids loops.
+1. **Menu entries** (Flint's own `/etc/grub.d/41_flint`, so they survive updates):
+   the normal entry; "Flint with the previous version of Linux"; "Undo the last
+   update"; and "Flint with basic graphics" = `nomodeset`, or
+   `module_blacklist=nouveau` on a PC remembered as a laptop with two graphics
+   chips (the other chip stays accelerated). `set gfxpayload=keep` keeps the
+   BIOS picture mode, so simpledrm has a framebuffer under legacy BIOS too;
+   Debian's `10_linux` adds it only when the kernel has `CONFIG_FB_EFI`.
+2. **Start counter in GRUB.** `/boot` is ext4, so GRUB's `save_env` can write
+   `/boot/grub/grubenv`. The counter goes up to 4 so that both fallbacks get a
+   try: the third start in a row that didn't work shows the menu for 10 seconds
+   and picks the previous kernel (or basic graphics if there is none), the
+   fourth the other one. During first setup the fallback is setup's own entry
+   with basic graphics.
+3. **Success marker.** `flint-boot-ok.service` waits 120 seconds after the
+   desktop starts and sets the counter back if the sign-in screen or a session
+   is still there. A PC switched off earlier counts as a good start if someone
+   had signed in.
+4. **Fast detection.** `flint-graphics-watchdog.service` decides there is "a
+   picture" when the same sign-in screen or desktop session has been there for
+   10 seconds on a screen the graphics driver reports as connected. Without one
+   after **90 seconds** (60 was too short for a slow stick), it remembers that
+   this PC needs basic graphics and restarts. On a laptop with two graphics
+   chips, one NVIDIA, it first tries without the NVIDIA driver, then plain
+   basic graphics. It does this at most twice per PC and never from basic
+   graphics, so it can't loop. *Least sure part of W3.1: a wrong idea of "a
+   picture" would restart a working PC.*
+5. **Remember per PC.** GRUB reads the SMBIOS system UUID (`smbios --type 1
+   --get-uuid 8`). If `/boot/grub/flint-graphics/<uuid>.basic` (or `.hybrid`)
+   exists, every normal, previous-kernel and setup entry on that PC gets basic
+   graphics; other PCs don't. Empty, all-zero, all-one and known shared IDs are
+   never stored. `/boot` isn't encrypted, so the ID of a PC that **needed
+   basic graphics** is readable by whoever finds the stick; no other PC is
+   recorded. After a new kernel, PCs where only the picture failed get a fresh
+   try; PCs where Flint didn't start at all don't.
+6. **In the desktop:** notice U-20 (`design/clock-power-health.md` §4.3), "This
+   PC is using basic graphics", with **[OK]** and **[Try normal graphics next
+   time]**. A "Save hardware report" button (§6.3) isn't built.
+7. **Never an automatic restart from basic graphics.**
 
 Also make sure Plasma itself copes with no GPU: KWin falls back to software rendering on simpledrm, and on a desktop CPU from the last few years that's usable *(behaviour as of Plasma 6.3, not re-checked)*.
 

@@ -1,6 +1,12 @@
 # Design: Back up Flint (milestone 5)
 
-> Status: design proposal, 2026-12-10. Nothing here is built yet.
+> **Status (2026-12-11): written, not yet run.** Package `flint-backup` (tasks W4.1
+> and W4.4) implements this document: `flint-backupd`, the app, rescue from the
+> spare and checks 47–49, none of which has run on a real or virtual stick. The
+> experiment meant to prove the copy-and-swap under power cuts (W0.6) **never
+> ran**, so the claims in §8.7 and §15 that rest on it (BK-14) are reasoned from
+> documentation, not tested. §8.10 lists where the code settles points this
+> text left open.
 > Scope: the "Back up Flint" app, its privileged helper, the on-stick
 > bookkeeping, restore, reminders and tests. It answers audit findings
 > `4-unbuilt-design.md` H4, M2 (spare part), L3, L4 and `security-sol.md` D3, D5,
@@ -377,7 +383,7 @@ P2=$T-part2  P3=$T-part3  P4=$T-part4
 MAP=flint-backup-$SEQ                                      # hidden from Files by a udev rule (UDISKS_IGNORE=1 for DM_NAME=flint-backup-*)
 TOP=/run/flint/backup/top  BOOTM=/run/flint/backup/boot  ESPM=/run/flint/backup/esp
 FB=/.snapshots/flint-backup
-PW=/proc/self/fd/3        # the password, exact bytes, no newline, from the app over a pipe
+PW=/proc/self/fd/3        # the password, exact bytes, no newline, handed to cryptsetup through a pipe
 ```
 
 Preconditions (otherwise the run doesn't start, and the app says why):
@@ -547,9 +553,10 @@ swap_ids $TOP/@.new/etc/fstab \
          $BOOTM/.flint-staging-$N/grub/grub.cfg
 write $TOP/@.new/var/lib/flint/backup/origin.json
 touch $TOP/@.new/var/lib/flint/backup/boot-pending
-install bootloader if first run, or if the grub/shim package versions differ
-  from the ones recorded in $BOOTM/flint-bootloader.version:
-    /usr/lib/flint/install-bootloader --disk $T --boot $BOOTM --esp $ESPM
+first run:  /usr/lib/flint/install-bootloader --disk $T --boot $BOOTM --esp $ESPM --force
+later runs: /usr/lib/flint/install-bootloader --disk $T --boot $BOOTM --esp $ESPM --check
+            (puts right only what is old or damaged; rewriting it every time would
+             be one more moment for a cut to hit)
 ```
 
 **`swap_ids`** maps each identifier of the main stick to the backup stick's:
@@ -667,17 +674,52 @@ parent next time (N on both sides), and older leftovers are deleted then.
 
 ### 8.9 The capacity probe
 
-`flint-capacity-probe` (about 60 lines of Python, root) writes 1,024 blocks of
-4 KiB spread evenly over the whole disk, including the last block, with
-`O_DIRECT|O_SYNC`. Each block holds a magic string, a random nonce for this run
-and its own offset. It then reads all of them back with `O_DIRECT`. A
-fake-capacity stick wraps writes beyond its real size onto lower addresses, so
-some earlier blocks come back overwritten, or reads fail, or return zeros. Any
-mismatch means: "This stick isn't as big as it says (it really holds about
-8 GB)", with the real size estimated from the lowest bad offset. It takes
-seconds. Debian's `f3probe` (package `f3` 9.0 in trixie) does the same with
+`capacity_probe()` in `flint_backup.py` (root; it destroys what is on the stick,
+so it runs only on a stick that is being erased) finds **where the stick wraps
+around**. It writes a marked block at every whole GB and at the very end, and a
+16 MB area near the start in which no two 512-byte blocks are alike (each derived
+from a random seed for this run). It then reads one block every 16 MB over the
+whole stick with `O_DIRECT`. A fake stick that wraps writes beyond its real size
+onto lower addresses must return one of the area's blocks somewhere, and that
+block's number gives the real size; a stick that loses such writes instead
+returns something that matches nothing. Either way the result is "This stick
+isn't as big as it says", with its real size. It takes seconds to a minute. Debian's `f3probe` (package `f3` 9.0 in trixie) does the same with
 more rigour, including resetting the USB device to defeat its cache; it can
 replace this if test BK-12 shows the simple probe misses a case.
+
+### 8.10 Points the code settles
+
+- **Commit marker.** When everything for copy N is on the spare, the engine
+  writes `.flint-backup/commit`. Before that marker an interrupted run is
+  undone (the new parts are thrown away); after it, it is completed. Which of
+  `@home` and `@` were already exchanged is read from their subvolume IDs, not
+  from a note, so a cut between the two exchanges is finished correctly.
+- **Start-up code** is written in full only for a spare's first copy; later
+  runs check it and repair what is old or damaged (`install-bootloader
+  --check`, §8.6). On its first start each new copy makes its own start-up menu
+  (`flint-backup-finish-boot.service`); until then the copied menu, with the
+  spare's IDs put in, starts it.
+- **When the password is asked:** for a first copy, an unfinished first copy,
+  and after a password change. Replacing a spare that was used on its own
+  (class B) asks a question, not the password.
+- **Not copied:** "Undo the last update" and its undo copies, updates waiting
+  or under way, and every record that belongs to one stick or one start (the
+  start log, the start-up file list, health and scrub results, the password
+  change journal, the random seed, the backup status).
+- **A spare that is too full or damaged** gets the offer "erase and start
+  again".
+- **Which disks are offered:** USB sticks and SD cards in a card slot only;
+  never FireWire disks and never the PC's own disks.
+- **A spare that takes over.** When Flint runs from a spare and makes a spare
+  of its own, it becomes a main stick and drops what it kept for its old one.
+- **Rescue (W4.4).** Wiped start-up partitions on the other stick are made
+  anew. Repairing a damaged lock (LUKS header) keeps the damaged one on the
+  stick, so the repair can be undone. "Copy my files to this spare" skips
+  unreadable files and lists them.
+- **Switching the spare off** after a backup happens only if it is still the
+  same disk and sits on a different USB device than Flint's own stick (so a
+  two-slot card reader is safe). `flint-unplugd` acts only when the disk under
+  `/` disappears, so pulling a spare never shuts Flint down.
 
 ---
 
@@ -788,6 +830,26 @@ backup, your previous backup stays as it was." and a **Cancel** button.
 
 ### 9.6 Notifications (from the user's session)
 
+The notices are shown by `flint-health`, and their exact texts are in
+`clock-power-health.md` §4.3 (H-6, H-7, B-1 to B-6). Back up Flint only writes
+the state behind them: `backup-status.json` (last success, last failure, each
+spare's name, whether it is untried, has the old password or had errors) and,
+on a spare, `origin.json`. Which notice covers which case:
+
+| Case | Notice |
+|---|---|
+| No backup yet after 3 days of use | H-6 |
+| Last backup 14 or more days ago | H-7 |
+| Last run failed | B-1 |
+| A spare was never started from | B-2 |
+| Running from a spare | B-3 |
+| Password changed since a spare's last backup | B-4 |
+| A known spare is plugged in, its backup over 12 hours old | B-5 |
+| A spare gave wrong data back when checked | B-6 |
+| Main stick health (§14) | H-1, H-2 |
+
+The sketches below show the intent; where they differ from §4.3, §4.3 is right.
+
 - 14 days without a backup (then weekly): "Your last backup was 15 days ago.
   Plug in your backup stick to update it." [Back up now]
 - A known backup stick is plugged in: "Your backup stick is plugged in. Update
@@ -877,11 +939,22 @@ started from a backup stick.
 
 | Part | Runs as | Does |
 |---|---|---|
-| `flint-backup` app (PySide6/QML, like Flint Welcome) | the user | Shows sticks, dialogs, progress. Holds no device paths. Sends the password over a pipe file descriptor. |
-| `flint-backupd` (Python 3 + GLib/Gio D-Bus, system bus name `org.flint.Backup1`, D-Bus activated, exits after 5 idle minutes) | root | Everything that touches disks. One run at a time. |
-| `flint-backup-notify` (user systemd service + timer: 10 min after login, then daily) | the user | Reads `/var/lib/flint/backup-status.json` (0644, holds no secrets) and shows notifications. |
-| `flint-backup-finish-boot.service` | root, oneshot | §8.7 self-repair on a backup stick. |
-| `flint-boot-log.service` | root, oneshot | Appends to `boots.log`. |
+| `flint-backup` app (`/usr/bin/flint-backup`) | the user | Shows sticks, dialogs, progress. Holds no device paths. |
+| `flint-backupd` (Python 3 + GLib/Gio D-Bus, system bus name `org.flint.Backup1`, D-Bus activated, exits after 5 idle minutes; engine in `flint_backup.py`, rescue in `flint_rescue.py`) | root | Everything that touches disks. One job at a time. |
+| `flint-health` (package `flint-system`) | the user | Reads `/var/lib/flint/backup-status.json` (0644, holds no secrets) and shows the notices (§9.6). There is no separate notifier. |
+| `flint-backup-finish-boot.service` | root, oneshot | First start of a new copy on a spare: makes the spare's own start-up menu (§8.7). |
+| `flint-backup-boot.service` (and `flint-backup-boot stop` at shutdown) | root, oneshot | Appends each start to `boots.log` (§7.4). |
+| `flint-boot-ok.service.d/50-flint-backup.conf` | root | On a spare, notes its first good start in `spare-proven` (F8). |
+| `flint-backup-daily.timer` (90 s after start, then daily) | root | Notices a backup cut off by a power cut, frees the space kept for the next backup when the stick gets full, refreshes `backup-status.json`. |
+| `logind.conf.d/50-flint-backup.conf` | – | `InhibitDelayMaxSec=20`: before the PC sleeps, a running backup gets up to 20 s to pause and flush a slow stick. If it can't, the backup fails on waking and is tried again. |
+
+As built, the window asks `GetState()` about once a second instead of listening
+for signals, and the methods are `Inspect`, `Start`, `CheckStick`, `RepairStick`,
+`RepairLock`, `CopyFiles`, `OpenFiles`, `CloseFiles`, `Cancel`, `Dismiss` and
+`Forget` (the comment at the top of `flint-backupd` is the reference). The
+password travels as a byte array in the D-Bus call (`ay`), not as a file
+descriptor; the helper hands it to `cryptsetup` through a pipe. The sketch
+below gives the intent.
 
 D-Bus methods (all arguments are structured; no shell is ever used):
 

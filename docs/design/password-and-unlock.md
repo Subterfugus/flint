@@ -1,6 +1,10 @@
 # Flint design: the password, from choosing it to typing it on any PC
 
-> **Status:** design, 2026-12-10. Nothing here is built yet.
+> **Status (2026-12-11): written, not yet run.** Package `flint-unlock` (task W2.2)
+> implements this document: the start-up keyboard, the password rules, Change
+> password, the recovery key and the Password app. Its checks (21–29) have never
+> run on an image. `unlock-proof` (§12) was not built: the setup engine
+> (`flint-firstboot`) does that job, as the reconciliation note below says.
 > **Resolves:** audit 4 C2 (critical), H3, M2; audit 1 M4, L5; security review D4 and L3 (wallet).
 > **Read with:** `docs/design/first-boot-handover.md` (the encryption handover, designed separately)
 > and the Back up Flint design. This document defines the interfaces they call ([section 13](#13-interfaces-to-the-other-designs)).
@@ -16,8 +20,9 @@
 > in reconciliation:
 >
 > 1. **One-time starts** (§9.6): `05_flint_once`, `flint_once` and `$flint_args`
->    are dropped. A pending change makes `/etc/grub.d/05_flint` (package
->    `flint-boot`, `updates-and-recovery.md` §7.3) emit the entry `flint-check`:
+>    are dropped. A pending change makes `/etc/grub.d/11_flint` (package
+>    `flint-boot`, `updates-and-recovery.md` §7.3) emit the entry `flint-check`,
+>    placed after the normal entry so it can never become the default start:
 >    the normal command line with `tries=4` instead of `tries=0`, plus
 >    `flint.proof=change flint.hint=changed` and `flint.kbd=<new>` when the
 >    layout changes. Change password arms it with `boot-once flint-check`, the
@@ -447,7 +452,7 @@ Known limit: zxcvbn's dictionaries are mostly English, so it overrates passwords
 
 ### 7.2 "Suggest one"
 
-Four random words from the EFF large wordlist (7,776 words, shipped in `flint-unlock` as `/usr/share/flint/wordlist-en.txt`), lowercase, separated by spaces, using Python's `secrets.choice`. Every character is a–z or space, so it can be typed on any startup keyboard. The suggestion appears in a visible field with "Use this" and "Another one". v1 uses English words for all languages; per-language lists are a later improvement.
+Four random words from the EFF large wordlist (shipped in `flint-unlock` as `/usr/share/flint/wordlist-en.txt`; the few hyphenated words are written without the hyphen, which leaves 7,775 different words), lowercase, separated by spaces, using Python's `secrets.choice`. Every character is a–z or space, so it can be typed on any startup keyboard. The suggestion appears in a visible field with "Use this" and "Another one". v1 uses English words for all languages; per-language lists are a later improvement.
 
 ### 7.3 The meter (wording)
 
@@ -583,6 +588,7 @@ If the startup password opens N:
 > [Use my new password next time] [Go back to my old password]
 
 - *Use my new password next time:* nothing changes; the reminder stays.
+- If the change included a new start-up keyboard and the person finishes it at an ordinary start (typing on the **old** keyboard), the old keyboard stays: it is the one the password was proven on. The finishing step records which keyboard was kept (`change-finished`), for the message after sign-in.
 - *Go back to my old password:* asks for the old password (the one just typed at startup) and calls `KeepOldPassword`: test against P, `config --priority prefer --key-slot P`, `luksKillSlot … N` with the old password on fd 3, `chpasswd` to the old one, `boot-keyboard abort` (remove the pending file and its kmap, reset the one-shot arguments), clear the journal, run the hooks. Message M24: "Your old password is back. Nothing else changed."
 
 ### 9.6 One-shot boot arguments (shared with the handover)
@@ -658,7 +664,7 @@ A full screen with the key in large monospace, and:
 > To check you have it, type the **last group** here: [____]
 > [Print] [Done]
 
-"Done" is enabled only after the last group is typed correctly. "Print" uses the normal print dialog; nothing is saved to a file by Flint.
+"Done" is enabled only after the last group is typed correctly. Only then does `keyslots.json` record `recovery_confirmed`; until then the Password app shows the key as not yet written down. "Print" uses the normal print dialog; nothing is saved to a file by Flint.
 
 ### 10.4 Using it
 
