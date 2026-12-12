@@ -1466,7 +1466,8 @@ is decided. If you disagree with one, say which, by number.
     - "Switch user" is hidden.
     - The Start menu's power buttons are Lock, Sleep, Restart and Shut Down.
     - The `inotify` warning is blocked.
-    - The X11 session is not installed.
+    - ~~The X11 session is not installed.~~ **Changed 2026-12-12, see below:** it
+      is installed, but only used for basic graphics.
     - Public and Templates folders are not created.
     - About this System says "Flint (based on Debian 13)".
     - A visible "Development build" notice appears on dev images.
@@ -1479,6 +1480,18 @@ is decided. If you disagree with one, say which, by number.
     - Plasma's "lock the desktop layout" (`unlockedDesktop=false`) isn't
       used: it also removes Pin and Unpin from taskbar icons, which Help
       promises (W1.4).
+  - **Changed 2026-12-12** (`928f45f`, `994a125`): **Plasma's X11 session is the
+    fallback for basic graphics.** Debian 13's kernel is built without
+    `simpledrm`, the driver for the plain picture a PC's firmware sets up. With
+    basic graphics (`nomodeset`) there is then no graphics driver at all, and
+    Plasma on Wayland can't start: signing in led back to the sign-in screen, and
+    first setup showed no picture. The X server can draw on that plain picture.
+    So at a start with basic graphics, and only then, the sign-in screen uses the
+    X11 session and setup's screens run on an X server. It costs one package,
+    `kwin-x11` (450 KB). At every other start X11 is neither used nor offered, and
+    a later kernel that has the driver gets Wayland here too, by itself. Check
+    39-failed-starts covers it; a real old PC hasn't been tried (W5.1).
+  - **You'll notice:** the same desktop, on a PC that needs basic graphics.
 
 - **K8. Q:** What does Help add after the gap analysis?
   - **Decided:** short sections on: the honest limits in plain words (from the
@@ -1559,6 +1572,8 @@ is decided. If you disagree with one, say which, by number.
     - It's used automatically as in D5.
     - Graphics drivers stay out of the start-up files: the start-up screen
       doesn't need them, and it keeps `/boot` small. (HW decisions 3, 4)
+  - **Changed 2026-12-12:** with `nomodeset` the desktop runs on X11 for that
+    start, because Wayland can't (K7).
 - **M4. Q:** Which hardware is not supported?
   - **Decided:**
     - Broadcom Wi-Fi that needs the `wl` driver.

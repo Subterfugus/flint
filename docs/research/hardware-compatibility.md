@@ -104,6 +104,11 @@ Sources for the pre-Turing reclocking limits: the [nouveau FeatureMatrix](https:
 
 ### 1.4 Fallbacks and what each would cost Flint
 
+> **Correction, 2026-12-12:** this section expects the kernel's `simpledrm` driver
+> to carry the desktop under `nomodeset`. Debian 13's kernel is built without it
+> (`CONFIG_DRM_SIMPLEDRM` is off), so Plasma on Wayland can't start there. Flint
+> uses Plasma's X11 session for such a start instead (`docs/decisions.md` K7).
+
 | Fallback | What it gives | Cost in Flint's design |
 |---|---|---|
 | `nomodeset` (simpledrm) | Always some picture on UEFI (GOP) and on BIOS if GRUB leaves a VESA mode (`gfxpayload=keep`). KWin runs with CPU rendering (llvmpipe). | One screen at firmware resolution (often 1024×768 or native), no GPU acceleration, no brightness control on some laptops, high CPU use for video. Free to add: a GRUB entry. |
@@ -116,6 +121,12 @@ Sources for the pre-Turing reclocking limits: the [nouveau FeatureMatrix](https:
 The proprietary driver could only make sense as an opt-in "Gaming mode" in a far later version, for users who turn Secure Boot off on their own PC. **Not for v1.**
 
 ### 1.5 What Flint does when graphics fail
+
+> **Correction, 2026-12-12:** as in 1.4, there is no `simpledrm` in Debian 13's
+> kernel: with basic graphics the desktop and setup's screens run on X11, not on
+> KWin with Wayland (`docs/decisions.md` K7). A PC is remembered by its maker and
+> model, not by its UUID (point 5; D11). All of it has now run in virtual PCs
+> (checks 37 and 39-failed-starts), not yet on real ones.
 
 A non-technical user must never be stuck at a black screen. This is built in
 package `flint-boot` (task W3.1; written, not yet run). The mechanism is in
