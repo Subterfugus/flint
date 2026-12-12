@@ -3,11 +3,13 @@
 # and Mesa (decision M1), installed by apt inside the VM (UEFI + Secure Boot).
 # Then $EXP/k7ng.qcow2 on top: the same without GPU drivers in the initramfs.
 # And $EXP/k6ng.qcow2: the base image (6.12) without GPU drivers in it.
-# Usage: prep-kernel.sh k7|k7ng|k6ng      (log: $EXP/prep-NAME.log)
+# $EXP/dbg.qcow2: the base image with a serial console and sysrq, for hangs.
+# Usage: prep-kernel.sh k7|k7ng|k6ng|dbg [BASE]      (log: $EXP/prep-NAME.log)
 set -uo pipefail
 . "$(dirname "$0")/env.sh"
 W=$1; N=prep$W; S="python3 $HW/sctl.py $N"; OUT=$EXP/prep-$W.log; : > "$OUT"
-case $W in k7|k6ng) B=$BASEIMG ;; k7ng) B=$EXP/k7.qcow2 ;; *) die "k7|k7ng|k6ng" ;; esac
+case $W in k7|k6ng|dbg*) B=$BASEIMG ;; k7ng) B=$EXP/k7.qcow2 ;; *) die "k7|k7ng|k6ng|dbg" ;; esac
+B=${2:-$B}
 grun() { timeout $((${2:-90} + 10)) $S run --timeout "${2:-90}" "$1" 2>&1 | tee -a "$OUT"; }
 o=$(overlay "$W" "$B")
 trap '$S quit >/dev/null 2>&1; rm -f "$EXP/vm/$N"*' EXIT
@@ -39,6 +41,8 @@ grep -iE "warn|error|fail|dracut|grub|vmlinuz" /root/w05-apt.log | tail -40' 150
     grun "$SIZES" 240
     grun 'dpkg -l | awk "/bpo13/ {print \$2, \$3}"; grep -E "^menuentry|^submenu|linux.*vmlinuz" /boot/grub/grub.cfg | cut -c1-150; dpkg -S /boot/vmlinuz-7*; dpkg -L linux-modules-7.3.4+deb13-amd64 | grep -v /kernel/ | head
 grep -E "USB_DEFAULT_PERSIST|SYSFB_SIMPLEFB|DRM_SIMPLEDRM|NOUVEAU_GSP|BTRFS_EXP|SUSPEND_SKIP|^CONFIG_DRM_NOVA" /boot/config-*'
+elif [[ $W = dbg* ]]; then
+    grun 'echo "GRUB_CMDLINE_LINUX_DEFAULT=\"console=ttyS0,115200 console=tty0 loglevel=8 sysrq_always_enabled plymouth.enable=0 no_console_suspend\"" > /etc/default/grub.d/99-w05-dbg.cfg; update-grub 2>&1 | tail -2; grep -m1 "linux.*vmlinuz" /boot/grub/grub.cfg'
 else
     grun "$INFO"
     grun 'printf "%s\n" "# W0.5: no graphics-card drivers in the start-up files (HW decision 4)" "omit_drivers+=\" nouveau nova_core nova_drm amdgpu radeon i915 xe \"" > /etc/dracut.conf.d/20-w05-nogpu.conf

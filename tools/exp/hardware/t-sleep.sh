@@ -140,6 +140,11 @@ else
     say "RESULT still running 20 s after wake (state $($S state))"
     $S screenshot "$SHOTS/$TAG-1-after.png" >/dev/null
     $S key shift; sleep 3; $S screenshot "$SHOTS/$TAG-1-after-key.png" >/dev/null
+    if grep -q "powering off now" "$KM" || grep -qa "powering off now" "$EXP/vm/$N-serial.log"; then
+        say "RESULT power-off was asked for but did not happen; asking the kernel what it waits for (sysrq w, l)"
+        $S key alt-sysrq-w; sleep 2; $S key alt-sysrq-l; sleep 2
+        grep -a -A400 "powering off now" "$EXP/vm/$N-serial.log" | cut -c1-200 > "$EXP/$TAG.hang"
+    fi
     if timeout 60 $S wait-agent 50 >/dev/null; then
         say "agent answers"
         # only programs already in memory can run if the stick is gone
