@@ -172,7 +172,7 @@ def guest(mode, script, timeout=60):
 
 def make_bundle():
     """The parts of the repo the checks need, as a .tar.gz (base64 text)."""
-    paths = ["build.sh", "config/packages", "config/apps", "config/apt", "config/debconf.preseed",
+    paths = ["build.sh", "config/packages", "config/apt", "config/debconf.preseed",
              "tools/test"]
     paths += [os.path.relpath(p, FLINT_DIR)
               for p in glob.glob(os.path.join(FLINT_DIR, "packages/*/root/usr/share/flint"))]

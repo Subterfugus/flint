@@ -1220,8 +1220,10 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
 distro (`tools/wsl-setup.sh` sets it up):
 
 1. `mmdebstrap` builds a trixie root filesystem with the package lists. A
-   customise hook, `hooks/bootstrap/vendor-apps.sh`, adds the makers' repos and
-   apps, plus Proton Mail and Pass through the same checks as on the stick.
+   customise hook, `hooks/bootstrap/vendor-apps.sh`, adds the makers' repos,
+   installs their apps (Proton Mail and Pass through the same checks as on the
+   stick) to prove they install that day, then removes them: no image holds
+   them (O8).
 2. Every `config/apt/*.pref` is installed root-owned before the first package.
    Flint's own `.deb`s (`out/debs/`) are installed with `--force-confnew`. Files
    from `overlay/` are copied in. The build checks that no overlay file is also
