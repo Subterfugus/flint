@@ -33,7 +33,10 @@ from unlock_vm import MODE, VMError, guest, note
 PASSWORD = "lazy yodel 58 zebra"            # y and z are swapped on German keyboards
 USER, FULL_NAME, ZONE = "quillon", "Quillon Vexwright", "Pacific/Chatham"
 ANSWERS = {"full_name": FULL_NAME, "user_name": USER, "timezone": ZONE, "look": "light",
-           "country": "DE"}
+           "country": "DE", "text_size": "large", "high_contrast": True}
+READER = MODE == "uefi"                     # the screen reader in one mode only: it talks
+if READER:
+    ANSWERS["screen_reader"] = True
 CANARY = "CANARY-" + "".join(random.choices("abcdefghjkmnpqrstuvwxyz", k=24))
 SIZE = {"uefi-sb": 64, "uefi": 32, "bios": 256}[MODE]
 GERMAN = MODE == "uefi-sb"
@@ -330,6 +333,10 @@ try:
     guest(f"""sudo -u {USER} tee /home/{USER}/canary > /dev/null <<< PRIVATE-{CANARY}; sync
 grep -q '^LANG={'de_DE' if GERMAN else 'en_US'}' /home/{USER}/.config/plasma-localerc
 grep -q '^LayoutList={'de' if GERMAN else 'us,ru'}$' /home/{USER}/.config/kxkbrc
+grep -q '^font=Noto Sans,13,' /home/{USER}/.config/kdeglobals
+grep -qx 'high_contrast=yes' /var/lib/flint/first-login/{USER}.conf
+{"grep -qx 'Enabled=true' /home/" + USER + "/.config/kaccessrc" if READER else
+ "! grep -qs 'Enabled=true' /home/" + USER + "/.config/kaccessrc"}
 ! grep -rqsF {CANARY} /var/log""")
     # The file from the first start is still there, but the old key must not
     # read it any more.
