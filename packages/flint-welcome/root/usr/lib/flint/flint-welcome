@@ -1,0 +1,210 @@
+#!/usr/bin/python3
+# =============================================================================
+#  Welcome to Flint: the short tour on the first desktop (decisions B2, C8, K6).
+#
+#  One window with a card for each thing worth knowing or doing first. Each
+#  card's button opens an app that's also in the Start menu; nothing is done here.
+#  A card whose app isn't installed is left out.
+#
+#    flint-welcome          shows it (Start > Welcome to Flint)
+#    flint-welcome --once   at login: only if it was never closed before. It's
+#                           noted when the window is closed or the person logs
+#                           out, so after a pulled stick it comes again.
+#                           Never on a test image (its account isn't from setup).
+# =============================================================================
+import os
+import sys
+
+NOTED = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                     "flint", "welcome-seen")
+BUILD_INFO = "/etc/flint/build-info"
+
+# --- Every text of the tour ---------------------------------------------------------------
+TITLE = "Welcome to Flint"
+INTRO = ("Your stick is ready. Here are a few first steps. You can do them now or later: "
+         "this window stays in the Start menu as “Welcome to Flint”.")
+# (the app it opens, icon, heading, text, button)
+CARDS = (
+    ("flint-wifi-signin.desktop", "network-wireless", "Connect to Wi-Fi",
+     "Click the network icon at the bottom right of the screen, then choose your Wi-Fi. In a hotel or "
+     "café, a sign-in page usually opens by itself. If it doesn't, open it here.",
+     "Open the sign-in page"),
+    ("flint-password.desktop", "dialog-password", "Create a recovery key",
+     "If you forget your password, nobody can open this stick. A recovery key on paper can. Write it "
+     "down or print it, and keep it at home, away from the stick.",
+     "Create a recovery key"),
+    ("flint-backup.desktop", "drive-removable-media-usb", "Make a backup stick",
+     "USB sticks get lost, and they wear out. With a second stick you can make a spare that has "
+     "everything on it and starts by itself.",
+     "Back up Flint"),
+    ("flint-help.desktop", "help-browser", "Find help",
+     "Help explains files, apps, updates and what to do when you're stuck. It's in the Start menu and "
+     "works without the internet.",
+     "Open Help"),
+)
+DONE = "Close"
+FAILED = "That didn't open. Please look for “%s” in the Start menu."
+
+
+def log(text):
+    print(f"flint-welcome: {text}", file=sys.stderr, flush=True)
+
+
+def wanted_at_login():
+    if os.path.exists(NOTED):
+        return False
+    try:
+        with open(BUILD_INFO, encoding="utf-8") as f:
+            return "FLINT_DEV=1" not in (line.strip() for line in f)
+    except OSError:
+        return True
+
+
+if "--once" in sys.argv[1:] and not wanted_at_login():
+    sys.exit(0)             # before anything big is loaded: this runs at every login
+
+import gi                                                   # noqa: E402
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib                         # noqa: E402
+from PySide6.QtCore import Qt                               # noqa: E402
+from PySide6.QtGui import QFont, QIcon                      # noqa: E402
+from PySide6.QtWidgets import (                             # noqa: E402
+    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+    QVBoxLayout, QWidget)
+
+
+def app_info(desktop_file):
+    """The app as the Start menu has it, or None."""
+    try:
+        return Gio.DesktopAppInfo.new(desktop_file)
+    except TypeError:               # PyGObject's way to say "there is none"
+        return None
+
+
+def note_seen():
+    try:
+        os.makedirs(os.path.dirname(NOTED), exist_ok=True)
+        with open(NOTED, "a", encoding="utf-8"):
+            pass
+    except OSError as e:
+        log(f"can't write {NOTED}: {e}")        # it comes once more; nothing worse
+
+
+def words(text, scale=1.0, bold=False):
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+    font = label.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    if bold:
+        font.setWeight(QFont.Weight.DemiBold)
+    label.setFont(font)
+    return label
+
+
+class Card(QFrame):
+    def __init__(self, info, icon, heading, text, button):
+        super().__init__()
+        self.info = info
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        picture = QLabel()
+        picture.setPixmap(QIcon.fromTheme(icon).pixmap(40, 40))
+        picture.setFixedWidth(52)
+        picture.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self.button = QPushButton(button)
+        # So that a screen reader says what the button is about.
+        self.button.setAccessibleDescription(f"{heading}. {text}")
+        self.button.clicked.connect(self.open)
+        self.button.setAutoDefault(True)
+        line = QHBoxLayout()
+        line.addWidget(self.button)
+        line.addStretch(1)
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(words(heading, 1.15, bold=True))
+        right.addWidget(words(text))
+        right.addLayout(line)
+        whole = QHBoxLayout(self)
+        whole.setContentsMargins(14, 14, 14, 14)
+        whole.setSpacing(12)
+        whole.addWidget(picture)
+        whole.addLayout(right, 1)
+
+    def open(self):
+        try:
+            if self.info.launch([], None):
+                return
+            why = "no reason given"
+        except GLib.Error as e:
+            why = e.message
+        log(f"{self.info.get_id()}: {why}")
+        QMessageBox.warning(self, TITLE, FAILED % self.info.get_name())
+
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(TITLE)
+        inside = QWidget()
+        column = QVBoxLayout(inside)
+        column.setContentsMargins(24, 20, 24, 12)
+        column.setSpacing(12)
+        column.addWidget(words(TITLE, 1.6, bold=True))
+        column.addWidget(words(INTRO))
+        for desktop_file, *rest in CARDS:
+            info = app_info(desktop_file)
+            if info is None:
+                log(f"{desktop_file} isn't installed: no card for it")
+            else:
+                column.addWidget(Card(info, *rest))
+        column.addStretch(1)
+        # With large text or on a small screen it scrolls.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.setWidget(inside)
+        done = QPushButton(DONE)
+        done.clicked.connect(self.close)
+        done.setDefault(True)
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(24, 8, 24, 16)
+        bottom.addStretch(1)
+        bottom.addWidget(done)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.addWidget(scroll, 1)
+        whole.addLayout(bottom)
+        # As tall as its contents, if the screen has the room.
+        width = 40 * self.fontMetrics().averageCharWidth() * 2
+        room = self.screen().availableGeometry()
+        width = min(width, room.width() - 40)
+        need = column.heightForWidth(width) + bottom.sizeHint().height() + 8
+        self.resize(width, min(need, room.height() - 80))
+        done.setFocus()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        note_seen()                 # also when logging out or shutting down
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("flint-welcome")
+    app.setApplicationDisplayName(TITLE)
+    app.setDesktopFileName("flint-welcome")
+    window = Window()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -134,6 +134,14 @@ fonts-noto-core
 orca
 speech-dispatcher
 
+# flint-welcome (packages/flint-welcome): the welcome tour's window; the rest is
+# in Flint's own packages.
+python3-gi
+gir1.2-glib-2.0
+python3-pyside6.qtcore
+python3-pyside6.qtgui
+python3-pyside6.qtwidgets
+
 # flint-backup (packages/flint-backup): makes a spare stick (rsync for /boot,
 # dosfstools, gdisk and e2fsprogs to prepare it) and switches it off when it's
 # done (udisks2); sysctl (procps) while repairing another stick; xdg-open to

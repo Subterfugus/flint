@@ -13,6 +13,7 @@ rebuild or rewrite the stick.
 | `flint-boot` | The stick always starts: the initramfs, GRUB's menu, shim and GRUB are replaced in one step, never half-written (wrappers around `dracut` and `update-grub`, `install-bootloader`, `own-disk`); start-up entries for first setup, a new password, the previous kernel, Undo and basic graphics (`boot-once`). Failed starts are counted and lead to another entry, a PC without a picture gets basic graphics (`graphics-watchdog`), and start-up files changed from outside are noticed (`flint-boot-verify`; everything that writes one keeps `boot-files` up to date) | dracut, GRUB, shim, sbsigntool |
 | `flint-unlock` | The password: the keyboard and hints of the start-up prompt, one password for start-up, lock screen and approvals (`unlock-sync`), the **Password** app with its helper `org.flint.Unlock1` (a changed password must prove itself at a real start-up before the old one goes), the recovery key, the rules for good passwords, the random KDE Wallet key. `flint_luks.py` is the one way Flint's programs touch keyslots |
 | `flint-firstboot` | First setup, from a fresh stick to an ordinary Flint: checks the new password with a real restart, gives the stick its own IDs, removes the public key, re-encrypts, uses the whole stick (and notices fake ones), makes the account, tidies up after itself. Every step survives a power cut. The setup screens (in `ui/`) talk to its engine only through `org.flint.Setup1`, described in `root/usr/share/dbus-1/interfaces/org.flint.Setup1.xml` | flint-boot, flint-unlock, flint-desktop, flint-theme, flint-unplugd, cryptsetup, btrfs-progs, gdisk, python3-gi |
+| `flint-welcome` | The welcome tour on the first desktop, shown until it is closed once: cards for Wi-Fi, a recovery key (opens Password), a backup stick (only with `flint-backup`) and Help. The texts are at the top of `flint-welcome` | `flint-desktop`, `flint-unlock`, PySide6 |
 | `flint-hostguard` | Hands off the host PC: its own disks are hidden, refused by udisks/polkit and set read-only; host RAID/LVM/bcache/ZFS never assembled; firmware variables read-only; no resume from a host's hibernation (tests: `flint-hostguard/TESTS.md`) | systemd, udev, polkitd |
 | `flint-privacy` | Invisible network and privacy defaults: per-network identity, firewall, sign-in page detection, Brave encrypted DNS, quiet logs, no crash reports or feedback (tests: `flint-privacy/TESTS.md`) | NetworkManager, firewalld, systemd-resolved, systemd-timesyncd |
 | `flint-unplugd` | Pull-to-shutdown: powers the PC off the moment the Flint stick is pulled out (a small static C program, `Architecture: amd64`; compiled with the build PC's `gcc` for now) | systemd |
@@ -22,8 +23,7 @@ rebuild or rewrite the stick.
 They are split because they change at different rates. `flint-desktop` is tiny
 and will change often (a different pinned app, a new shortcut). `flint-theme`
 carries the wallpapers (a few MB), and when its boot splash changes it has to
-rebuild the initramfs. Later milestones add `flint-welcome` (setup wizard)
-and `flint-unplugd` in the same way.
+rebuild the initramfs.
 
 ## Layout of a package
 

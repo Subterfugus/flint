@@ -1,0 +1,13 @@
+[Desktop Entry]
+# Start > Welcome to Flint: the tour of the first desktop, to look at again.
+Type=Application
+Name=Welcome to Flint
+GenericName=First steps
+Comment=First steps: Wi-Fi, Help, a recovery key and a backup stick
+Icon=flint
+Exec=/usr/lib/flint/flint-welcome
+Terminal=false
+Categories=Utility;
+Keywords=Welcome;Tour;Start;First steps;Getting started;Tips;Wi-Fi;Recovery key;Backup;
+StartupWMClass=flint-welcome
+StartupNotify=true

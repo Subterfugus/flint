@@ -1,0 +1,10 @@
+[Desktop Entry]
+# The welcome tour, at every login; with --once it only shows until it has been
+# closed once, and never on a test image.
+Type=Application
+Name=Welcome to Flint
+Icon=flint
+Exec=/usr/lib/flint/flint-welcome --once
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

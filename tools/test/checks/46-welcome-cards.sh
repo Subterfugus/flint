@@ -1,0 +1,47 @@
+#!/bin/bash
+# smoke-timeout: 120
+# The cards of the welcome tour (package flint-welcome, decisions C8, K6, I9):
+# there is one for Wi-Fi, the recovery key and Help, one for backups exactly when
+# Back up Flint is installed, and "Create a recovery key" opens the Password app.
+. "$FLINT_REPO/tools/test/lib/common.sh"
+
+shell=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n 1)
+[ -n "$shell" ] || fail "the desktop (plasmashell) isn't running"
+mapfile -d '' session_env < "/proc/$shell/environ"
+trap 'pkill -u "$FLINT_USER" -f /usr/lib/flint/flint-password' EXIT
+pkill -u "$FLINT_USER" -f /usr/lib/flint/flint-password && sleep 2
+
+# The real window, in the desktop session; the script presses the card's button.
+out=$(runuser -u "$FLINT_USER" -- env -i "${session_env[@]}" XDG_STATE_HOME=/nonexistent \
+    timeout 60 python3 - 2>&1 <<'EOF'
+import importlib.machinery, importlib.util, os, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("flint_welcome", "/usr/lib/flint/flint-welcome")
+tour = importlib.util.module_from_spec(importlib.util.spec_from_loader("flint_welcome", loader))
+loader.exec_module(tour)
+from PySide6.QtCore import QTimer
+app = tour.QApplication([])
+window = tour.Window()
+window.show()
+cards = {card.info.get_id(): card for card in window.findChildren(tour.Card)}
+print("cards:", *cards)
+wanted = {"flint-wifi-signin.desktop", "flint-password.desktop", "flint-help.desktop"}
+if os.path.exists("/usr/share/applications/flint-backup.desktop"):
+    wanted.add("flint-backup.desktop")
+if set(cards) != wanted:
+    sys.exit(f"the cards are {sorted(cards)}, not {sorted(wanted)}")
+QTimer.singleShot(1500, cards["flint-password.desktop"].button.click)
+QTimer.singleShot(5000, app.quit)
+app.exec()
+EOF
+) || fail "the tour: $(tail -n 1 <<< "$out")"
+echo "$out"
+
+for _ in {1..20}; do
+    pid=$(pgrep -u "$FLINT_USER" -f /usr/lib/flint/flint-password | head -n 1) && break
+    sleep 0.5
+done
+[ -n "$pid" ] || fail "'Create a recovery key' doesn't open the Password app"
+sleep 5
+kill -0 "$pid" 2> /dev/null || fail "the Password app opened from the tour, but stopped by itself"
+pass "the tour has its cards ($(grep -c . <<< "$(tr ' ' '\n' <<< "${out##*cards: }" | grep desktop)")), and 'Create a recovery key' opens the Password app"
