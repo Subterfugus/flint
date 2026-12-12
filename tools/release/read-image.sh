@@ -105,6 +105,7 @@ if [ "$CHANNEL" = release ]; then
         problem "there is a user account in it"
     fi
     [ ! -s "$ROOT/etc/machine-id" ] || problem "it has a machine ID, which would be the same on every stick"
+    [ -z "$(info FLINT_TEST_ONLY)" ] || problem "it was built for tests only: $(info FLINT_TEST_ONLY)"
 fi
 
 # --- Which PCs' Secure Boot accepts it? ------------------------------------------

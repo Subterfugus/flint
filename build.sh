@@ -68,6 +68,11 @@
 #    KEEP_ROOTFS=1    don't delete out/work/rootfs at the end
 #    ALLOW_2023_ONLY_SHIM=1  accept a shim that older PCs (only Microsoft's 2011
 #                     Secure Boot certificate) refuse, see check_shim_signatures
+#    ALLOW_EXPIRING_KEYS=1  TESTS ONLY: a non-dev build goes on although an app
+#                     maker's signing key expires within KEY_MIN_DAYS days
+#                     (check_vendor_keys). The image is marked as a test
+#                     build in build-info (FLINT_TEST_ONLY), and
+#                     tools/export-image.sh refuses to make a release of it.
 #    IMAGE_SIZE=11G   size of the image file while it's being built (default
 #                     11G, dev builds 12G). It is shrunk before it's done.
 #    ROOT_FREE=256M   free space left in the encrypted partition when it's
@@ -663,6 +668,11 @@ check_vendor_keys() {
     if [ "$FLINT_DEV" = 1 ]; then
         warn "VENDOR SIGNING KEYS EXPIRE SOON (within $KEY_MIN_DAYS days). A release build
          (FLINT_DEV=0) would stop here. Renew them: see config/apt/keys/README.$problems"
+    elif [ "${ALLOW_EXPIRING_KEYS:-0}" = 1 ]; then
+        warn "VENDOR SIGNING KEYS EXPIRE WITHIN $KEY_MIN_DAYS DAYS. ALLOW_EXPIRING_KEYS=1: this image is
+         for TESTS ONLY, and tools/export-image.sh will refuse to release it.$problems"
+        echo "FLINT_TEST_ONLY=\"vendor signing keys expire within $KEY_MIN_DAYS days (ALLOW_EXPIRING_KEYS=1)\"" \
+            >> "$ROOTFS/etc/flint/build-info"
     else
         die "vendor signing keys expire within $KEY_MIN_DAYS days (see config/apt/keys/README):$problems"
     fi
