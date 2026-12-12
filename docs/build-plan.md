@@ -2,34 +2,51 @@
 
 **Date:** 2026-12-11 (revised after W0.1, W0.2, W0.3, the outside gap
 analysis, wave 1's first reports, the owner's answers O1–O7, and again late on
-2026-12-11 after the code for waves 1–4 was written).
+2026-12-11 after the code for waves 1–4 was written; status and working rules
+brought up to date on 2026-12-12).
 
-## Where things stand (2026-12-11, late evening)
+## Where things stand (2026-12-12, morning)
 
-The owner's instruction of 2026-12-11 19:10: **build first, test afterwards.**
-Since then builders write code and check files only. All the code for waves 1–4
-except W4.3 is written; almost none of it has run. One integration task is now
-building an image and running every check (§4).
+**Built and proven in virtual PCs:** all of waves 1–4 except W4.3. A test image
+passes every ordinary check in all three start modes (`uefi-sb`, `uefi`, `bios`).
+The long checks passed too: first setup with power cuts, two sticks from one image,
+an update with Undo, a backup with power cuts, and starting from the spare. The code
+review (W4.10) and a security review followed. Their fixes are in, and the checks
+they touch are being repeated now (`tools/test/INTEGRATION-LOG-fixes.md`).
+
+**Waits for the owner:**
+
+- real flash drives and real PCs (wave 5). Nothing has run on real hardware yet, so
+  real times, sleep, basic graphics on an old PC and pulled sticks are all unproven;
+- the two signing keys: for releases (O3) and for Flint's own app source (W4.3);
+- publishing, after O8 (the bundled apps' terms) is settled;
+- points 5, 6 and 8 at the end of `decisions.md`.
+
+**A release image can't be built for publishing at the moment:** the signing keys of
+Proton VPN (until 2027-03-03) and Element (until 2027-03-15) in the image expire
+within 120 days, and the build refuses that. It needs the makers' new keys, or a
+decision to change the 120 days.
 
 | State | Tasks |
 |---|---|
-| ✅ Done and tested | W0.1, W0.2, W0.3, W0.7 (experiments); W1.3, W1.4, W1.6, W1.8; **W1.2** (built and smoke-tested in all three modes) |
-| ✍ Written, not yet run | W1.5, W1.7, W1.10, W1.11; W2.6, W2.1, W2.2, W2.3, W2.4, W2.5; W3.1, W3.2; W4.1, W4.4, W4.2 (head commits next to each task below) |
-| 🔧 Running | the one integration task (§4), started 2026-12-11 (`d656c95`) |
-| ◐ Stopped part-way | W0.5 (sleep done; dead stick, restart fallback and the kernel part not), W0.8 (not adopted for this version) |
-| ⏸ Not run, or deferred | W0.4 and W0.6 (never ran); W3.3's kernel part (backports kernel, GPU drivers out of the start-up files, Plymouth count); W4.3 (needs the owner's key); W1.11's screenshot |
-| Later | W4.10 (the Astra review), wave 5 (with the owner) |
+| ✅ Built, proven in virtual PCs | W0.1, W0.2, W0.3, W0.7 (experiments); W1.2–W1.8, W1.10, W1.11; W2.1–W2.6; W3.1, W3.2; W4.1, W4.2, W4.4 |
+| ✅ Done | the one integration task (§4); W4.10 (the review) |
+| 🔧 Running | one more build and test round for the fixes from the two reviews |
+| ◐ Stopped part-way | W0.5 (sleep done; its kernel part not), W0.8 (not adopted for this version) |
+| ⏸ Not run, or deferred | W0.4 and W0.6 (checks 55–58 and 47–49 answer most of their questions); W3.3's kernel part (backports kernel, GPU drivers out of the start-up files, Plymouth count); W4.3 (needs the owner's key) |
+| Later | wave 5 (with the owner) |
 
-**Written by nobody yet** (each builder's "Not written" list):
-- W3.2: repair of a cut-off Flatpak update (UP-16, needs a test first); Flatpaks
+**Written by nobody yet:**
+- Repair of a cut-off Flatpak update (UP-16, needs a test first); Flatpaks
   installed for one person only are not in the daily check.
-- W2.3: no check for HO-15 (forbidden items planted in a release build); torn
+- A check for HO-15 (forbidden items planted in a release build); torn
   writes are not injected by the new checks (W0.3 covered them).
-- W2.4: the slow-USB-port notice in a real VM (`tools/run-vm.sh` can't attach
+- The slow-USB-port notice in a real VM (`tools/run-vm.sh` can't attach
   the stick to a USB 2 port).
-- W2.4/W2.3: carrying setup's accessibility choices to the new account.
-- HW §6.3's "Save hardware report" button in notice U-20.
+- HW §6.3's "Save hardware report" button in notice U-20 (the Start menu has the
+  report).
 - `docs/hardware-tested.md` (W5.1).
+
 This plan builds what `SPEC.md` and the design documents describe, in
 dependency order. Every decision it relies on is in `docs/decisions.md`. It
 ends at a stick you could hand to someone (SPEC milestone 8).
@@ -104,6 +121,27 @@ applies them all, builds and runs the smoke test.
   injecting the crash.
 - **About two hours per task.** Plan for it. At two hours, finish what works,
   commit, and report what's left, rather than carrying on open-ended.
+
+**Working rules since 2026-12-12** (from the look back at why the first days took so
+long and loaded the PC so much; they win over the rules above)
+1. Build first: builders write code and checks, one integrator schedules the image
+   builds.
+2. Every test has a question, a stop condition and a time budget; think again after
+   30 minutes.
+3. Reproduce a fault directly; never make artificial load on the owner's PC.
+4. One queue for the whole PC. While the owner works: 8–12 threads and 12–14 GB of
+   memory for WSL, one heavy job at a time.
+5. Keep the 96 GB limit of the Linux disk, look at both disks before each job, and
+   keep 30 GB free on the Windows drive.
+6. One base image per type; save a failure's logs, then delete its test disks.
+7. Suspect the test first; rerun the failing case, then everything once on a fixed
+   version.
+8. Write down start, end, processor time, disk writes and result of every build and
+   VM, background jobs included.
+9. Before an account limit is reached, save the commit, running jobs, results and
+   next step, and arrange beforehand who resumes.
+10. Keep one short handoff up to date as decisions change; bring the full documents in
+    line once, after integration.
 
 **Check number ranges** (existing checks in brackets)
 
@@ -269,7 +307,7 @@ by W1.8.
   renamed `Name[de]` present; the Wi-Fi sign-in launcher present; Help
   contains each K8 section; a 200 % screenshot of Element in the report.
 
-### W1.5 Languages and accessibility ✍ **Written, not yet run** (`e28af21`, head `0eb1ad8`)
+### W1.5 Languages and accessibility ✅ **Built, run in virtual PCs** (`e28af21`, head `0eb1ad8`)
 
 - **Build:** the 34 languages (LibreOffice l10n and spelling, KDE l10n);
   Fcitx5 and engines, on only for zh, ja, ko, vi and Indic languages; Orca plus
@@ -310,7 +348,7 @@ disk read-write, which the owner wants read-only (W1.10).
   other drive attached; check 44: `ntfs-3g` is not setuid; checks 85 and 86
   still pass.
 
-### W1.7 `flint-unplugd` triggers B and C ✍ **Written, not yet run** (`c4651e5`)
+### W1.7 `flint-unplugd` triggers B and C ✅ **Built, run in virtual PCs** (`c4651e5`)
 
 - **Build:** trigger B (the stick is gone after waking from sleep) and trigger
   C (the kernel gave up on the stick for 10 s). (W0.1 C1.)
@@ -363,7 +401,7 @@ Decision D9.
   `plymouthd` segfault; a 20-start count of the graphical vs text prompt in
   the report; PW-K1's screenshots show the indicator and Flint's label.
 
-### W1.10 Hibernated Windows disks read-only *(new; the owner's answer)* ✍ **Written, not yet run** (`8c82c78`)
+### W1.10 Hibernated Windows disks read-only *(new; the owner's answer)* ✅ **Built, run in virtual PCs** (`8c82c78`)
 
 - **Build** in `flint-hostguard` (decision H5): a udev helper that probes each
   NTFS partition on a removable disk with `ntfs-3g.probe --readwrite`; on exit
@@ -385,7 +423,7 @@ Decision D9.
   disk mounts read-write as before; internal disks still hidden (checks 85,
   86).
 
-### W1.11 Plain words for downloads, and Help's app notes *(new, small)* ✍ **Written, not yet run** (`376c89a`)
+### W1.11 Plain words for downloads, and Help's app notes *(new, small)* ✅ **Built, run in virtual PCs** (`376c89a`)
 
 - **Build** in `flint-desktop`:
   - The Windows-program explainer (`usr/lib/flint/windows-program`) drops
@@ -409,7 +447,8 @@ Decision D9.
 
 - **Build:** apply every "Needs in shared files" section. Add the new packages
   to the lists and `55-languages.list` to the build. Block `kde-inotify-survey`,
-  `kwin-x11`, `plasma-vault`, `kup`, `zutty` (`ssmtp` and `esmtp-run` are
+  ~~`kwin-x11`~~ (needed since 2026-12-12 for basic graphics, decision K7),
+  `plasma-vault`, `kup`, `zutty` (`ssmtp` and `esmtp-run` are
   already blocked since W0.1, decision I7). Remove the moved overlay files' references from hooks. Compile
   `flint-unplugd` inside the build chroot (W0.1 A6). Licence (O7): a
   top-level `LICENSE` with the GPL-3.0 text, a `copyright` file in each
@@ -433,7 +472,7 @@ Decision D9.
 W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
 (W2.3 and W2.4 list W0.3's).
 
-### W2.6 Factory image layout *(first in this wave)* ✍ **Written, not yet run** (`7950112`)
+### W2.6 Factory image layout *(first in this wave)* ✅ **Built, run in virtual PCs** (`7950112`)
 
 - **Build** in `build.sh` and its config: `/boot` 2 GiB; root = system +
   256 MiB (`ROOT_FREE=256M`, computed, HO §8.1; W0.3 found nothing that needs
@@ -459,7 +498,7 @@ W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
 - **Proven by:** HO-15; image size about 8.7 GB; checks 30, 32, 34 updated;
   smoke test green.
 
-### W2.1 `flint-boot`, part 1 ✍ **Written, not yet run** (`ddf3845`, checks `fb5c959`)
+### W2.1 `flint-boot`, part 1 ✅ **Built, run in virtual PCs** (`ddf3845`, checks `fb5c959`)
 
 - **Build** the new package `flint-boot`:
   - The `dracut` and `update-grub` wrappers with their diversions;
@@ -490,7 +529,7 @@ W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
 - **Proven by:** UP-6, UP-12, UP-14, UP-19, UP-21, UP-23, UP-26, HO-4 as
   checks 35–39.
 
-### W2.2 `flint-unlock` ✍ **Written, not yet run** (`41e6ef9`, checks `586388b`, fix `518cde4`)
+### W2.2 `flint-unlock` ✅ **Built, run in virtual PCs** (`41e6ef9`, checks `586388b`, fix `518cde4`)
 
 - **Build** the new package `flint-unlock`:
   - `luks-params`; `password_rules.py`; `boot-keyboard`.
@@ -521,7 +560,7 @@ W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
   initramfs has no `setupcon` (`lsinitrd | grep setupcon` finds nothing); the
   drop-in is in the initramfs; no Flint code calls `keyctl unlink`.
 
-### W2.3 Handover engine ✍ **Written, not yet run** (`0eec773`, checks `73978d2`, head `d5a1a7e`)
+### W2.3 Handover engine ✅ **Built, run in virtual PCs** (`0eec773`, checks `73978d2`, head `d5a1a7e`)
 
 - **Build** in `flint-firstboot` (not its `ui/`): `flint-setupd`
   (`org.flint.Setup1`); the state machine and state file; `flint-setup-generator`;
@@ -572,7 +611,7 @@ W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
   a genuine one; HO-17: two fresh sticks, cuts inside step 3a, BIOS; HO-18: a
   missing proof entry is caught before any restart).
 
-### W2.4 Setup screens ✍ **Written, not yet run** (`a360885`, `781ed38`)
+### W2.4 Setup screens ✅ **Built, run in virtual PCs** (`a360885`, `781ed38`)
 
 - **Build:** the kiosk session (`flint-setup-ui.service`, kwin_wayland kiosk;
   like SDDM, it kills a leftover frozen `plymouthd` before taking tty1, W1.8)
@@ -590,7 +629,7 @@ W0.2's and W0.3's findings are in PW, HO and UP, and in the briefs below
 - **Proven by:** HO-11, HO-14 (with PW-K1), LA-16 to LA-19 in setup; a
   screenshot of the USB 2 notice (VM stick on a USB 2 controller).
 
-### W2.5 `flint-welcome` ✍ **Written, not yet run** (`54a4738`)
+### W2.5 `flint-welcome` ✅ **Built, run in virtual PCs** (`54a4738`)
 
 - **Build:** the first-desktop tour: Wi-Fi hint (and the Wi-Fi sign-in entry),
   Help, **Create a recovery key** (opens Password), backup hint.
@@ -648,17 +687,17 @@ ended with its own integration task (W1.9, W2.9, W3.3, W4.9). On 2026-12-11 at
 
 | Task | What (read) | Owns | Depends | Proven by |
 |---|---|---|---|---|
-| **W3.1 `flint-boot`, part 2** ✍ **Written, not yet run** (head `5a5f3c5`) | `01_flint_tries` (fallback `flint-previous`, otherwise `flint-safe-graphics`); `41_flint` (previous, undo, safe graphics); `flint-boot-ok` (a kernel becomes "active" only after a good full start; the previous kernel is kept until then, E9); `zz-flint-default`; the graphics watchdog with per-PC memory if HW-T3 passed; BIOS self-refresh trigger; **`flint-boot-verify`** (start-up file checksums, notice U-17, D8). Read: UP §7.3, §7.4, §16.2–§16.3, HW §1.5 | `packages/flint-boot/**`; checks 35–39 | W2.9 | UP-15, UP-20, UP-24, HW-T2, HW-T3 |
-| **W3.2 `flint-updates`** ✍ **Written, not yet run** (head `82a1e90`) | The PackageKit offline-update drop-in; `update-preflight`; `update-finish` (soft restart); `flint-update-repair`; snapshots and retention; Undo (`flint-undo-swap`, dracut `91flint-undo`, Start-menu entry); battery rule; daily check (support end, stale sources by `InRelease` date, Flatpak end of life; E10); the "installed, not yet active" line in About (E9); Settings → About → **Software updates** page; notices through `flint-health`. Read: UP §3, §6–§10, §16.2, §16.5 | `packages/flint-updates/**` (new); checks 55–59 | W3.1, W1.2 | UP-1 to UP-5, UP-7 to UP-11, UP-13, UP-16 to UP-18, UP-22, UP-25, UP-27, UP-28 |
+| **W3.1 `flint-boot`, part 2** ✅ **Built, run in virtual PCs** (head `5a5f3c5`) | `01_flint_tries` (fallback `flint-previous`, otherwise `flint-safe-graphics`); `41_flint` (previous, undo, safe graphics); `flint-boot-ok` (a kernel becomes "active" only after a good full start; the previous kernel is kept until then, E9); `zz-flint-default`; the graphics watchdog with per-PC memory if HW-T3 passed; BIOS self-refresh trigger; **`flint-boot-verify`** (start-up file checksums, notice U-17, D8). Read: UP §7.3, §7.4, §16.2–§16.3, HW §1.5 | `packages/flint-boot/**`; checks 35–39 | W2.9 | UP-15, UP-20, UP-24, HW-T2, HW-T3 |
+| **W3.2 `flint-updates`** ✅ **Built, run in virtual PCs** (head `82a1e90`) | The PackageKit offline-update drop-in; `update-preflight`; `update-finish` (soft restart); `flint-update-repair`; snapshots and retention; Undo (`flint-undo-swap`, dracut `91flint-undo`, Start-menu entry); battery rule; daily check (support end, stale sources by `InRelease` date, Flatpak end of life; E10); the "installed, not yet active" line in About (E9); Settings → About → **Software updates** page; notices through `flint-health`. Read: UP §3, §6–§10, §16.2, §16.5 | `packages/flint-updates/**` (new); checks 55–59 | W3.1, W1.2 | UP-1 to UP-5, UP-7 to UP-11, UP-13, UP-16 to UP-18, UP-22, UP-25, UP-27, UP-28 |
 | **W3.3 Integration, wave 3, and the kernel** *(integration part folded into the one integration task, §4; the kernel part deferred: W0.5's kernel test never ran)* | Build step 4 through `install-bootloader`; if HW-T1 passed: the trixie-backports source and pins (kernel, firmware, Mesa), keep 6.12; GPU drivers out of the initramfs, then repeat W1.8's 20-start Plymouth count; `rtw88_pci disable_aspm=y` | shared files; `config/apt/flint-backports.pref` and `config/apt/sources/debian-backports.sources` (new) | W3.1, W3.2, W0.4, W0.5 | Smoke test green; `/boot` peak use under 2 GiB during a kernel update (UP-5); Plymouth count no worse than W1.8's |
 
 ### Wave 4: milestones 6 and 8 (backup, release tooling)
 
 | Task | What (read) | Owns | Depends | Proven by |
 |---|---|---|---|---|
-| **W4.1 `flint-backup`** ✍ **Written, not yet run** (`907b21c`, head `a195fcd`) | `flint-backupd` (`org.flint.Backup1`) and the app. Phases F, S, R, V, P, C and X. Pairing key, spare `keyslots.json`, `swap_ids` (including PARTUUID), `install-bootloader --disk`, header copy and repair (BK §14.1), `backup-status.json` for `flint-health`, "try starting from your spare", the **spare-proven** status (F8). Read: BK, including "Changed after the gap analysis" | `packages/flint-backup/**` (new); checks 47–49 | W3.3, W0.6 | BK-1 to BK-24, BK-28 |
-| **W4.4 Rescue from the spare** *(new, after W4.1)* ✍ **Written, not yet run** (`a94ca30`) | Started from a spare: **Check or repair another Flint stick** (start-up file check that can't be faked, repair from inside that stick's system, copy my files to this spare). Read: UP §16.4; BK "Changed after"; decision F12 | `packages/flint-backup/**`; checks 47–49 | W4.1 | BK-25 to BK-27 |
-| **W4.2 Release tooling** ✍ **Written, not yet run** (`1e78944`, `727eac4`) | `tools/sign-release.sh`; `tools/export-image.sh` (manifest and the bill of materials `flint-<version>.bom.tsv`, N8; cuts the `.img.zst` into numbered parts of at most 1.9 GiB with one `part=` line each in the manifest, N9); `tools/windows/Check Flint image.cmd` (checks the signature and each part, names a bad part, joins with `copy /b`, checks the whole, offers to delete the parts); `config/release-signers` (placeholder until O3); `docs/how-to-start-flint.md` from UC §8 with the gap-analysis symptoms, BitLocker and "which PCs can't start Flint" sections; the printed card with the trust and loss text (N7). Read: UC §3, §4, §6, §8 and "Changed after"; HW "PCs that cannot start Flint" | those paths | — (can run any time) | UC-2, UC-3, UC-8; checker tested on Windows 11 with a good, a tampered and an unsigned file, a missing part, a damaged part, and a joined file over 4 GB |
+| **W4.1 `flint-backup`** ✅ **Built, run in virtual PCs** (`907b21c`, head `a195fcd`) | `flint-backupd` (`org.flint.Backup1`) and the app. Phases F, S, R, V, P, C and X. Pairing key, spare `keyslots.json`, `swap_ids` (including PARTUUID), `install-bootloader --disk`, header copy and repair (BK §14.1), `backup-status.json` for `flint-health`, "try starting from your spare", the **spare-proven** status (F8). Read: BK, including "Changed after the gap analysis" | `packages/flint-backup/**` (new); checks 47–49 | W3.3, W0.6 | BK-1 to BK-24, BK-28 |
+| **W4.4 Rescue from the spare** *(new, after W4.1)* ✅ **Built, run in virtual PCs** (`a94ca30`) | Started from a spare: **Check or repair another Flint stick** (start-up file check, to be trusted only if the password wasn't typed into that stick since it was out of the owner's hands; repair with the running stick's own programs, changed 2026-12-12, decision F12; copy my files to this spare). Read: UP §16.4; BK "Changed after"; decision F12 | `packages/flint-backup/**`; checks 47–49 | W4.1 | BK-25 to BK-27 |
+| **W4.2 Release tooling** ✅ **Built, run in virtual PCs** (`1e78944`, `727eac4`) | `tools/sign-release.sh`; `tools/export-image.sh` (manifest and the bill of materials `flint-<version>.bom.tsv`, N8; cuts the `.img.zst` into numbered parts of at most 1.9 GiB with one `part=` line each in the manifest, N9); `tools/windows/Check Flint image.cmd` (checks the signature and each part, names a bad part, joins with `copy /b`, checks the whole, offers to delete the parts); `config/release-signers` (placeholder until O3); `docs/how-to-start-flint.md` from UC §8 with the gap-analysis symptoms, BitLocker and "which PCs can't start Flint" sections; the printed card with the trust and loss text (N7). Read: UC §3, §4, §6, §8 and "Changed after"; HW "PCs that cannot start Flint" | those paths | — (can run any time) | UC-2, UC-3, UC-8; checker tested on Windows 11 with a good, a tampered and an unsigned file, a missing part, a damaged part, and a joined file over 4 GB |
 | **W4.3 Repository go-live** *(the owner answered O1 and O2; needs the owner to make the key)* **Deferred** until the owner makes the key | Owner makes the key (AR §1, with an agent guiding). Publish the first repository. Switch on `flint-archive-keyring` in the image. Add `flint-vendor-keys` (UP §9.3). | `tools/repo/**`; activation lines go to the wave's integration task | O1, O2 | AR §9's smoke test: an update from the live repository installs; `apt-cache policy` shows the pin |
 | **W4.9 Integration, wave 4** *(folded into the one integration task, §4)* | Shared files; a `FLINT_DEV=0` release candidate; signed manifest and bill of materials | shared files | W4.1–W4.4 | Smoke test green; release checks |
 | **W4.10 Whole-branch review** *(asked for by the owner; once, last)* | One review of the whole `m2-integration` branch by **GPT-6.3 Astra** (provider codex, model `gpt-6.3-astra`, reasoning effort xhigh), after the one integration task (§4) and a green smoke test. It looks for bugs, missing or half-built features, security problems, and anything a new Linux user coming from Windows would trip on. Review only: it changes no files. Fixes go back to the owning tasks' packages | its report, `out/wave-reports/flint-w4-10-whole-branch-review.md` | W4.9 green | A report with each finding's file and line, severity, and how to reproduce it |
@@ -723,18 +762,18 @@ Every remaining test ID in the design documents stands on its own:
 
 ```
 Experiments:  W0.1 ✅  W0.2 ✅  W0.3 ✅  W0.7 ✅   W0.5 ◐  W0.8 ◐ (not adopted)   W0.4 ⏸  W0.6 ⏸
-Wave 1:       W1.2 ✅ W1.3 ✅ W1.4 ✅ W1.6 ✅ W1.8 ✅   W1.5 ✍ W1.7 ✍ W1.10 ✍ W1.11 ✍
-Wave 2:       W2.6 ✍ W2.1 ✍ W2.2 ✍ W2.3 ✍ W2.4 ✍ W2.5 ✍
-Wave 3:       W3.1 ✍ W3.2 ✍            (W3.3's kernel part deferred)
-Wave 4:       W4.1 ✍ W4.4 ✍ W4.2 ✍      (W4.3 waits for the owner's key)
+Wave 1:       W1.2 ✅ W1.3 ✅ W1.4 ✅ W1.6 ✅ W1.8 ✅   W1.5 ✅ W1.7 ✅ W1.10 ✅ W1.11 ✅
+Wave 2:       W2.6 ✅ W2.1 ✅ W2.2 ✅ W2.3 ✅ W2.4 ✅ W2.5 ✅
+Wave 3:       W3.1 ✅ W3.2 ✅            (W3.3's kernel part deferred)
+Wave 4:       W4.1 ✅ W4.4 ✅ W4.2 ✅      (W4.3 waits for the owner's key)
                      │
-        ONE integration task: build, every check in three modes, fix until green
+        ONE integration task: build, every check in three modes, fix until green ✅
                      │
-        W4.10 Astra review ─ fixes
+        W4.10 Astra review ✅ ─ fixes 🔧 (their test round is running)
                      │
         W5.1 W5.2 W5.3 W5.4 (with the owner) ─ release
 ```
 
-✅ done and tested · ✍ written, not yet run · ◐ stopped part-way · ⏸ not run
+✅ done, run in virtual PCs · 🔧 running · ◐ stopped part-way · ⏸ not run
 
 
