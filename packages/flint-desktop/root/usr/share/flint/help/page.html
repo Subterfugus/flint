@@ -399,22 +399,46 @@
 <section id="secure-boot">
   <h2>When a computer won't start Flint</h2>
   <ul>
-    <li><strong>The computer starts Windows instead:</strong> restart and press the
-    start-up menu key (often <kbd>F12</kbd>, <kbd>F11</kbd>, <kbd>F9</kbd> or
-    <kbd>Esc</kbd>) as soon as it switches on, then choose the USB stick.</li>
-    <li><strong>"Security Policy Violation"</strong> or a similar Secure Boot
-    message: this computer has blocked an older version of Flint's start-up files.
-    Start Flint on another computer and update it<!--if:backup-->, or start from your spare<!--endif-->.
-    As a last resort, Secure Boot can be switched off in the computer's settings
-    for one start, to update Flint.</li>
-    <li><strong>Before changing any setting on a Windows computer</strong> (Secure
-    Boot, start-up order): Windows may then ask for its <strong>BitLocker recovery
-    key</strong> the next time it starts. Make sure the computer's owner has that
-    key first (it's usually in their Microsoft account, at
-    <strong>aka.ms/myrecoverykey</strong>). If it isn't your computer, ask before
-    changing anything.</li>
-    <li><strong>The keyboard doesn't work at the password prompt:</strong> try a USB
-    keyboard, or another USB port.</li>
+    <li><strong>The computer starts Windows instead:</strong> restart and tap the
+    start-up menu key over and over as soon as the screen goes dark (often
+    <kbd>F12</kbd>, <kbd>Esc</kbd>, <kbd>F11</kbd> or <kbd>F9</kbd>), then choose
+    the line with "UEFI" and the stick's name. Or, in Windows, hold
+    <kbd>Shift</kbd> while you click Restart, and choose <strong>Use a
+    device</strong>.</li>
+    <li><strong>The screen talks about security.</strong> It may say
+    "Security Policy Violation" and then switch itself off, or show a blue box
+    saying "Verification failed: Security Violation", or the computer's own
+    "Access Denied", "Secure Boot Violation" or "Invalid signature". The
+    computer's security check refused Flint. Your files are fine, and nothing
+    was changed. What to do:
+      <ol>
+        <li>Switch the computer off: hold the power button for a few seconds. If a
+        blue screen says "MOK management" or "Shim UEFI key management",
+        <strong>don't press any keys in it</strong>: it can't fix this, and the
+        message just comes back.</li>
+        <li>If Flint updated itself recently and the computer is a few years
+        old, the computer's list of trusted makers is out of date. If it's your
+        computer and has Windows, start Windows and let Windows Update finish
+        (restart when it asks), then try Flint again. A BIOS update from the
+        computer's maker helps too.</li>
+        <li>Otherwise, start Flint on another computer, connect to the internet
+        and let it install its updates. Then it starts on this computer
+        again.<!--if:backup--> Or start from your spare.<!--endif--></li>
+      </ol>
+    </li>
+    <li><strong>Before changing any setting</strong> in a computer's setup screen
+    (Secure Boot, the start-up order, "USB boot"): Windows may then ask for its
+    <strong>BitLocker recovery key</strong> the next time it starts. Make sure the
+    computer's owner has that key first (it's usually in their Microsoft account,
+    at <strong>aka.ms/myrecoverykey</strong>). If it isn't your computer, ask before
+    changing anything. As a last resort, on your own computer, Secure Boot can be
+    switched off for one start; switch it on again afterwards.</li>
+    <li><strong>The Flint logo appears, then the screen goes black:</strong> wait
+    two minutes. Flint usually notices and starts again with basic graphics. If
+    it doesn't, restart and choose <strong>Flint with basic graphics</strong> in
+    the menu that shows for a few seconds.</li>
+    <li><strong>The keyboard doesn't work at the password prompt:</strong> plug in
+    a USB keyboard, or try another USB port.</li>
   </ul>
 </section>
 
