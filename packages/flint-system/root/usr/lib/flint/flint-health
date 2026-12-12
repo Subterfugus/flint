@@ -416,6 +416,10 @@ def gather():
     f["scrub"] = read_json(f"{LIB}/health/scrub.json", {}) or {}
     f["reserve_released"] = parse_time(read(f"{LIB}/health/reserve-released"))
     f["reserve_exists"] = os.path.exists(RESERVE)
+    # First setup's background cleaner (flint-firstboot's stick-grow) is still
+    # adding the rest of a used stick to the file system, 1 GiB at a time. It
+    # writes "clean" (or "counterfeit": it gave up) here when it ends.
+    f["cleaning"] = read(f"{LIB}/tail-state") == "dirty"
     bs = read_json(f"{LIB}/backup-status.json", {}) or {}
     f["backup_last_success"] = parse_time(bs.get("last_success")) or parse_time(
         read(f"{LIB}/backup/last-success"))
@@ -574,13 +578,18 @@ def decide(f, s):
             normal["H-2"] = {}
 
     # ---- Space (H-3, H-4, H-5) and the emergency space ----
+    # While the cleaner runs, little free space is normal (a fresh stick starts
+    # with about a quarter of a GiB) and grows by itself: H-3 and H-4 wait.
+    # The emergency space is still given back if it's needed.
     free = f["free"]
     if free < 512 * MiB and f.get("reserve_exists"):
         release_reserve()
     if f.get("reserve_released") and f["reserve_released"] > shown.get(
             "H-5", {}).get("t", 0):
         urgent.append(("H-5", {}))
-    if free < 1 * GiB:
+    if f.get("cleaning"):
+        pass
+    elif free < 1 * GiB:
         last_free = s.get("h3_free")
         if not shown_this_session("H-3") or (last_free and free <= last_free / 2):
             urgent.append(("H-3", {"free": free}))

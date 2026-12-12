@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # flint-health shows the right notice at the right time (CK-H1 to CK-H6,
 # CK-C4, CK-M1/M2 notice parts; docs/design/clock-power-health.md §4.3,
-# §1.4, §7; decisions G2, G5, G8, G9). Every rule is run with made-up facts
+# §1.4, §7; decisions G2, G5, G8, G9), the spare stick's (B-3 to B-6,
+# decision F4) and "basic graphics" (U-20). Every rule is run with made-up facts
 # (FLINT_HEALTH_FAKE) and a throw-away memory file, so nothing on the VM
 # changes. Also: every notice text is plain words, with no Linux terms.
 import json, os, subprocess, sys, tempfile
@@ -24,7 +25,9 @@ BASE = {
     "usb_reset_days": [], "mem_total": 8 * GiB, "stick_speed": 5000,
     "stick_version": 3.0, "host_usb3": True, "zone": "America/New_York",
     "zone_offset": -18000, "ntp_synced": True, "rtc_offset": -18000,
-    "updates": [], "pc": "pcA",
+    "updates": [], "pc": "pcA", "this_is_spare": None,
+    "spare_old_password": "", "spare_errors": "", "spare_plugged": None,
+    "backup_running": False,
 }
 
 
@@ -84,6 +87,26 @@ expect("H-3 almost full", run(free=400 << 20, session="s3"), ["RELEASE", "H-3"])
 expect("H-5 emergency space used", run(free=int(1.3 * GiB), session="s3",
        reserve_exists=False, reserve_released=T0 + 10, now=T0 + 20), ["H-5"])
 
+# First setup's cleaner is still adding the rest of the stick: no H-3 or H-4,
+# however little is free. The emergency space still works, and once the cleaner
+# is done (or has given up) the notices are back.
+fresh(); run()
+expect("cleaning, 2.5 GiB", run(cleaning=True, free=int(2.5 * GiB), session="s2"), [])
+expect("cleaning, 250 MiB", run(cleaning=True, free=250 << 20, session="s3",
+       reserve_exists=False), [])
+expect("cleaning, emergency space needed", run(cleaning=True, free=250 << 20,
+       session="s4"), ["RELEASE"])
+expect("cleaning over", run(free=400 << 20, session="s4", reserve_exists=False), ["H-3"])
+# The same, with the file the cleaner writes instead of a made-up fact.
+tail = os.path.join(tmp, "tail-state")
+for word, want in (("dirty", []), ("clean", ["H-4"]), ("counterfeit", ["H-4"]),
+                   ("blank", ["H-4"]), ("fixed", ["H-4"])):
+    with open(tail, "w") as fh:
+        fh.write(word + "\n")
+    fresh(); run()
+    expect(f"tail-state {word}", run(free=int(2.5 * GiB), session="s2"), want)
+os.remove(tail)
+
 # Backups (CK-H4): 13 days old nothing, 15 days H-7; never and 3 days of use H-6.
 fresh(); run()
 expect("backup 13 days", run(backup_last_success=T0 - 13 * DAY, session="s2"), [])
@@ -92,6 +115,61 @@ fresh()
 expect("no backup, day 1", run(backup_last_success=None), [])
 expect("no backup, day 2", run(backup_last_success=None, now=T0 + DAY, session="d2"), [])
 expect("no backup, day 3", run(backup_last_success=None, now=T0 + 2 * DAY, session="d3"), ["H-6"])
+
+# B-3: started from the spare. Once per sign-in, and it doesn't use up the
+# sign-in's one non-urgent notice. A spare is never told "no backup yet" (H-6).
+fresh(); run()
+spare = {"this_is_spare": {"made": T0 - 2 * DAY}}
+got = run(**spare, session="s2")
+expect("B-3 using the spare", got, ["B-3"])
+made = __import__("datetime").date.fromtimestamp(T0 - 2 * DAY).strftime("%B %Y")
+if not (got and made in got[0]):
+    failures.append("B-3 doesn't say when the copy was made")
+expect("B-3 same sign-in", run(**spare, session="s2"), [])
+expect("B-3 next sign-in, beside another", run(**spare, session="s3",
+       free=int(2.5 * GiB)), ["B-3", "H-4"])
+expect("B-3 spare without a date", run(this_is_spare={"made": None}, session="s4"), ["B-3"])
+fresh()
+for n in range(3):
+    expect(f"spare, no backup, day {n + 1}", run(**spare, backup_last_success=None,
+           now=T0 + n * DAY, session=f"d{n}"), ["B-3"])
+
+# B-4 and B-6: about a spare, by name; at most once a week while it's true.
+for nid, key in (("B-4", "spare_old_password"), ("B-6", "spare_errors")):
+    fresh(); run()
+    fact = {key: "SanDisk Ultra"}
+    got = run(**fact, session="s2")
+    expect(f"{nid} shown", got, [nid])
+    if not (got and "SanDisk Ultra" in got[0]):
+        failures.append(f"{nid} doesn't name the stick")
+    expect(f"{nid} 6 days later", run(**fact, session="s3", now=T0 + 6 * DAY,
+           backup_last_success=T0 + 5 * DAY), [])
+    expect(f"{nid} 7 days later", run(**fact, session="s4", now=T0 + 7 * DAY,
+           backup_last_success=T0 + 5 * DAY), [nid])
+    expect(f"{nid} once fixed", run(**{key: ""}, session="s5", now=T0 + 15 * DAY,
+           backup_last_success=T0 + 14 * DAY), [])
+fresh(); run()
+expect("B-6 before B-4", run(spare_errors="A", spare_old_password="A", session="s2"), ["B-6"])
+
+# B-5: a known spare was plugged in. Once per plugging in, not when its backup
+# is from the last 12 hours, not while a backup runs; doesn't wait for its turn.
+fresh(); run()
+def plugged(hours, uuid="11111111-2222-3333-4444-555555555555"):
+    return {"spare_plugged": {"uuid": uuid, "last_ok": T0 - hours * 3600}}
+expect("B-5 plugged in", run(**plugged(30)), ["B-5"])
+expect("B-5 still plugged in", run(**plugged(30)), [])
+expect("B-5 unplugged", run(), [])
+expect("B-5 plugged in again", run(**plugged(30)), ["B-5"])
+expect("B-5 another spare", run(**plugged(30, "other")), ["B-5"])
+run()
+expect("B-5 backed up 11 hours ago", run(**plugged(11)), [])
+run()
+expect("B-5 never backed up to", run(spare_plugged={"uuid": "new", "last_ok": None}), ["B-5"])
+run()
+expect("B-5 while a backup runs", run(**plugged(30), backup_running=True), [])
+run()
+expect("B-5 beside another", run(**plugged(30), session="s2", free=int(2.5 * GiB)),
+       ["B-5", "H-4"])
 
 # One non-urgent notice per sign-in, most important first (H-4 before H-7).
 fresh(); run()
@@ -148,6 +226,19 @@ ups = [{"id": "U-3", "urgent": True, "created": "2026-12-10T10:00:00", "args": {
        {"id": "U-5", "urgent": False, "created": "2026-12-10T10:00:00", "args": {"n": 2}}]
 expect("update notices", run(updates=ups, session="s2"), ["U-3", "U-5"])
 expect("update notices again", run(updates=ups, session="s3"), ["U-3"])
+
+# U-20: this PC runs with basic graphics. Not urgent: once per time it happened
+# (each has its own "created"), and it takes its turn among the others.
+fresh(); run()
+def basic(created):
+    return [{"id": "U-20", "urgent": False, "created": created, "args": {}}]
+expect("U-20 basic graphics", run(updates=basic("2026-12-10T10:00:00"), session="s2"), ["U-20"])
+expect("U-20 same one again", run(updates=basic("2026-12-10T10:00:00"), session="s3"), [])
+expect("U-20 a new one", run(updates=basic("2026-12-11T10:00:00"), session="s4"), ["U-20"])
+expect("U-20 waits for H-4", run(updates=basic("2026-12-12T10:00:00"), session="s5",
+       free=int(2.5 * GiB)), ["H-4"])
+expect("U-20 next time", run(updates=basic("2026-12-12T10:00:00"), session="s6",
+       free=int(2.5 * GiB), now=T0 + 3600), ["U-20"])
 
 # Plain words: no notice text uses Linux or technical terms.
 texts = subprocess.run([HEALTH, "--list"], capture_output=True, text=True, check=True).stdout
