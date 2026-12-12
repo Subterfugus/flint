@@ -17,4 +17,5 @@ org.kde.kmenuedit.desktop             # could undo Flint's names
 org.kde.khelpcenter.desktop           # KDE's manuals; Flint's "Help" replaces it
 org.kde.drkonqi.coredump.gui.desktop  # "Crashed Processes Viewer", a developer tool
 org.kde.xwaylandvideobridge.desktop   # a background helper, not an app
+org.fcitx.Fcitx5.desktop              # the input method; starts by itself when needed
 libreoffice-math.desktop              # formula editor; still opens from inside Writer

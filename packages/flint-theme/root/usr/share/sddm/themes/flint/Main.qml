@@ -12,6 +12,10 @@
  * SDDM gives the theme these objects: sddm (log in, power off...), userModel
  * (accounts), sessionModel (desktop sessions), keyboard (layouts, Caps Lock)
  * and config (the settings in theme.conf).
+ *
+ * Texts are in English only for now (decision O6), but all go through qsTr():
+ * SDDM looks for translations in this folder's "translations" (de.qm...).
+ * Times, dates and the reading direction follow the stick's language already.
  */
 import QtQuick 2.15
 
@@ -21,13 +25,20 @@ Rectangle {
     height: 1080
     color: "#141210"
 
+    // Arabic, Hebrew, Persian...: everything from right to left. (SDDM never
+    // loads Qt's own translations, which Qt.application.layoutDirection goes
+    // by, so the language itself is asked.)
+    readonly property bool rightToLeft: Qt.locale().textDirection === Qt.RightToLeft
+    LayoutMirroring.enabled: rightToLeft
+    LayoutMirroring.childrenInherit: true
+
     // ---- Look ----------------------------------------------------------------
     readonly property color textColor: "#efe8e3"
     readonly property color dimText: "#c9bfb8"
     readonly property color accent: "#f26b3a"
     readonly property color accentInk: "#1a1210"
     readonly property color fieldColor: "#2e2a27"
-    readonly property color fieldBorder: "#5a514b"
+    readonly property color fieldBorder: "#8a7f77"     // 3:1 or more around it
     readonly property color errorColor: "#ff8f85"
     readonly property string fontFamily: config.Font ? config.Font : "Noto Sans"
     // Scale everything with the screen height (1080p = 1.0), never below 1.
@@ -39,6 +50,32 @@ Rectangle {
     property string userRealName: ""
     property string userIcon: ""
     property bool busy: false
+
+    // The language's own long date without the year: "Friday, December 11" in
+    // American English, "Freitag, 11. Dezember" in German, "12月11日金曜日" in
+    // Japanese. Qt gives the pattern, for example "dddd, MMMM d, yyyy", with
+    // fixed words in quotes ("d 'de' MMMM 'de' yyyy").
+    function dateText() {
+        const parts = Qt.locale().dateFormat(Locale.LongFormat).match(/'[^']*'|d+|M+|y+|[^dMy']+/g) || []
+        const isDate = part => /^[dM]/.test(part)
+        const year = parts.findIndex(part => part[0] === "y")
+        if (year >= 0) {
+            // The words and commas that belong to the year: those before it if
+            // nothing but the year follows, otherwise those after it.
+            let first = year, last = year
+            while (last + 1 < parts.length && !isDate(parts[last + 1]))
+                last++
+            if (last === parts.length - 1) {
+                while (first > 0 && !isDate(parts[first - 1]))
+                    first--
+            }
+            parts.splice(first, last - first + 1)
+        }
+        return new Date().toLocaleDateString(Qt.locale(), parts.join("") || "dddd, d MMMM")
+    }
+    function timeText() {
+        return new Date().toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+    }
 
     function login() {
         if (busy || userName === "")
@@ -62,7 +99,7 @@ Rectangle {
         function onLoginFailed() {
             busy = false
             password.text = ""
-            message.text = "That password didn't work. Try again."
+            message.text = qsTr("That password didn't work. Try again.")
             shake.restart()
             password.forceActiveFocus()
         }
@@ -211,9 +248,10 @@ Rectangle {
                 Component.onCompleted: forceActiveFocus()
 
                 Text {
+                    anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     visible: password.text.length === 0
-                    text: root.busy ? "Signing in…" : "Password"
+                    text: root.busy ? qsTr("Signing in…") : qsTr("Password")
                     color: root.dimText
                     font: password.font
                 }
@@ -231,6 +269,7 @@ Rectangle {
                 color: goArea.containsMouse ? "#ff8a5c" : root.accent
                 Canvas {
                     anchors.fill: parent
+                    rotation: root.rightToLeft ? 180 : 0      // the arrow points forward
                     onPaint: {
                         var c = getContext("2d")
                         c.reset()
@@ -261,7 +300,7 @@ Rectangle {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: keyboard.capsLock && message.text === ""
-            text: "Caps Lock is on"
+            text: qsTr("Caps Lock is on")
             color: "#f0b445"
             font.family: root.fontFamily
             font.pixelSize: 15 * u
@@ -336,22 +375,22 @@ Rectangle {
             font.family: root.fontFamily
             font.pixelSize: 64 * u
             font.weight: Font.Light
-            text: Qt.formatTime(new Date(), Qt.locale().timeFormat(Locale.ShortFormat))
+            text: root.timeText()
         }
         Text {
             id: date
             color: root.textColor
             font.family: root.fontFamily
             font.pixelSize: 20 * u
-            text: Qt.formatDate(new Date(), "dddd, d MMMM")
+            text: root.dateText()
         }
         Timer {
             interval: 1000
             running: true
             repeat: true
             onTriggered: {
-                clock.text = Qt.formatTime(new Date(), Qt.locale().timeFormat(Locale.ShortFormat))
-                date.text = Qt.formatDate(new Date(), "dddd, d MMMM")
+                clock.text = root.timeText()
+                date.text = root.dateText()
             }
         }
     }
@@ -390,14 +429,14 @@ Rectangle {
 
         PowerButton {
             kind: "restart"
-            label: "Restart"
+            label: qsTr("Restart")
             u: root.u
             visible: sddm.canReboot
             onActivated: sddm.reboot()
         }
         PowerButton {
             kind: "shutdown"
-            label: "Shut down"
+            label: qsTr("Shut down")
             u: root.u
             visible: sddm.canPowerOff
             onActivated: sddm.powerOff()

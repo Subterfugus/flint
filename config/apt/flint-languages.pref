@@ -1,0 +1,14 @@
+# Packages Flint must never install (Pin-Priority -1 = "never"), because the
+# typing and screen-reader packages in config/packages/55-languages.list
+# "recommend" them. Installed as /etc/apt/preferences.d/flint-languages.pref.
+
+# - im-config: switches input methods on and off for everybody behind the
+#   user's back. Flint does that itself, per person (/usr/lib/flint/input-method).
+# - fcitx5-config-qt: a second settings window; Settings has its own page.
+# - mozc-utils-gui: extra Japanese dictionary tools with their own menu entries.
+# - fcitx5-module-cloudpinyin: can send what is typed to Google or Baidu to get
+#   better suggestions. Flint sends nobody's typing anywhere.
+# - xbrlapi: braille displays in X11 sessions; Flint uses Wayland.
+Package: im-config fcitx5-config-qt mozc-utils-gui fcitx5-module-cloudpinyin xbrlapi
+Pin: release *
+Pin-Priority: -1

@@ -1,0 +1,188 @@
+#!/bin/sh
+# =============================================================================
+#  /usr/lib/flint/input-method: switches on typing for languages that need more
+#  than a keyboard layout (Chinese, Japanese, Korean, Vietnamese and the Indic
+#  scripts). From the flint-desktop package.
+#
+#  Run it as the person it is for, never as root:
+#    input-method use LANG   set it up for this language ("ja_JP", "zh_TW"...).
+#                            Does nothing for a language that doesn't need it.
+#                            Setup calls this.
+#    input-method auto       the same, for the language this person chose in
+#                            Settings > Region & Language, but only once per
+#                            language: whoever switches it off later keeps it
+#                            off. Runs at the start of every session.
+#    input-method off        switch it off again
+#    input-method engine LANG   only print the engine for this language
+#
+#  What it does: KWin (the window manager) starts Fcitx 5, the input method, if
+#  ~/.config/kwinrc says so. For everybody else Fcitx 5 is installed but never
+#  runs. Typing starts in plain letters; Windows+Space switches to the other
+#  script and back, the same keys that switch keyboard layouts.
+#  Changes show at the next sign-in.
+# =============================================================================
+set -eu
+
+TABLE=${FLINT_INPUT_METHODS:-/usr/share/flint/input-methods}
+FCITX=/usr/share/applications/org.fcitx.Fcitx5.desktop
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/flint
+DONE=$STATE/input-method        # engines set up before, one per line
+TAB=$(printf '\t')
+
+usage() { echo "usage: input-method use LANG | auto | off | engine LANG" >&2; exit 2; }
+
+# The engine for a language such as "ja_JP.UTF-8", or nothing.
+engine_for() {
+    wanted=${1%%[.@]*}
+    while read -r code engine _; do
+        case "$code" in ''|'#'*) continue ;; esac
+        case "$wanted" in
+            "$code"|"$code"_*) echo "$engine"; return ;;
+        esac
+    done < "$TABLE"
+}
+
+# The language this person sees the desktop in.
+chosen_language() {
+    language='' formats='' group=''
+    if [ -r "$CONFIG/plasma-localerc" ]; then
+        while IFS= read -r line; do
+            case "$line" in
+                '['*) group=$line ;;
+                LANGUAGE=*) [ "$group" != '[Translations]' ] || language=${line#LANGUAGE=} ;;
+                LANG=*) [ "$group" != '[Formats]' ] || formats=${line#LANG=} ;;
+            esac
+        done < "$CONFIG/plasma-localerc"
+    fi
+    language=${language%%:*}
+    echo "${language:-${formats:-${LANG:-}}}"
+}
+
+# The first keyboard layout, as Fcitx names it ("us", "us-intl", "de").
+first_layout() {
+    layout='' variant='' group=''
+    if [ -r "$CONFIG/kxkbrc" ]; then
+        while IFS= read -r line; do
+            case "$line" in
+                '['*) group=$line ;;
+                LayoutList=*) [ "$group" != '[Layout]' ] || layout=${line#LayoutList=} ;;
+                VariantList=*) [ "$group" != '[Layout]' ] || variant=${line#VariantList=} ;;
+            esac
+        done < "$CONFIG/kxkbrc"
+    fi
+    if [ -z "$layout" ] && [ -r /etc/default/keyboard ]; then
+        layout=$(. /etc/default/keyboard; echo "${XKBLAYOUT:-}")
+        variant=$(. /etc/default/keyboard; echo "${XKBVARIANT:-}")
+    fi
+    layout=${layout%%,*} variant=${variant%%,*}
+    layout=${layout:-us}
+    echo "$layout${variant:+-$variant}"
+}
+
+# Windows+Space for the window manager's layout switch. With Fcitx on, Fcitx
+# gets those keys instead (it switches layouts too).
+layout_switch_keys() {
+    kwriteconfig6 --file kglobalshortcutsrc --group "KDE Keyboard Layout Switcher" \
+        --key "Switch to Next Keyboard Layout" "$1,Meta+Alt+K,Switch to Next Keyboard Layout"
+}
+
+# Fcitx's list of ways to type: the normal keyboard, then the engine.
+write_profile() {
+    profile=$CONFIG/fcitx5/profile
+    mkdir -p "$CONFIG/fcitx5"
+    if [ -s "$profile" ]; then
+        # Already there (a second such language, or the person's own list): add
+        # the engine at the end of the first group, if it is missing.
+        ! grep -qx "Name=$1" "$profile" || return 0
+        last=$(sed -n 's/^\[Groups\/0\/Items\/\([0-9][0-9]*\)\]$/\1/p' "$profile" | sort -n | tail -n 1)
+        next=$(( ${last:--1} + 1 ))
+        printf '\n[Groups/0/Items/%s]\nName=%s\nLayout=\n' "$next" "$1" >> "$profile"
+        return 0
+    fi
+    layout=$(first_layout)
+    cat > "$profile.new" <<EOF
+[Groups/0]
+Name=Default
+Default Layout=$layout
+DefaultIM=$1
+
+[Groups/0/Items/0]
+Name=keyboard-$layout
+Layout=
+
+[Groups/0/Items/1]
+Name=$1
+Layout=
+
+[GroupOrder]
+0=Default
+EOF
+    mv "$profile.new" "$profile"
+}
+
+# Fcitx's keys: Windows+Space switches (its own default for those keys is to
+# switch between whole groups of input methods, which nobody here has).
+write_hotkeys() {
+    [ ! -s "$CONFIG/fcitx5/config" ] || return 0
+    cat > "$CONFIG/fcitx5/config" <<'EOF'
+[Hotkey/TriggerKeys]
+0=Control+space
+1=Zenkaku_Hankaku
+2=Hangul
+
+[Hotkey/EnumerateForwardKeys]
+0=Super+space
+
+[Hotkey/EnumerateGroupForwardKeys]
+0=Control+Alt+Super+space
+
+[Hotkey/EnumerateGroupBackwardKeys]
+0=Control+Alt+Shift+Super+space
+EOF
+}
+
+use() {
+    engine=$1
+    [ -e "$FCITX" ] || { echo "input-method: Fcitx 5 is not installed" >&2; return 1; }
+    write_profile "$engine"
+    write_hotkeys
+    layout_switch_keys "Meta+Alt+K"
+    kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$FCITX"
+    mkdir -p "$STATE"
+    grep -qx "$engine" "$DONE" 2>/dev/null || echo "$engine" >> "$DONE"
+    echo "input-method: typing with $engine is on from the next sign-in"
+}
+
+[ "$#" -ge 1 ] || usage
+case "$1" in
+    use|auto|off)
+        [ "$(id -u)" -ne 0 ] || { echo "input-method: run this as the person it is for, not as root" >&2; exit 2; } ;;
+esac
+case "$1" in
+    engine)
+        [ "$#" -eq 2 ] || usage
+        engine_for "$2"
+        ;;
+    use)
+        [ "$#" -eq 2 ] || usage
+        engine=$(engine_for "$2")
+        if [ -z "$engine" ]; then
+            echo "input-method: $2 needs only a keyboard layout"
+            exit 0
+        fi
+        use "$engine"
+        ;;
+    auto)
+        engine=$(engine_for "$(chosen_language)")
+        [ -n "$engine" ] || exit 0
+        ! grep -qx "$engine" "$DONE" 2>/dev/null || exit 0
+        use "$engine"
+        ;;
+    off)
+        kwriteconfig6 --file kwinrc --group Wayland --key InputMethod --delete ""
+        layout_switch_keys "Meta+Space${TAB}Meta+Alt+K"
+        echo "input-method: off from the next sign-in"
+        ;;
+    *) usage ;;
+esac

@@ -1,0 +1,37 @@
+# Languages that need an input method to type them, used by
+# /usr/lib/flint/input-method. One per line: the language (as in "ja" or
+# "zh_TW"), then the Fcitx 5 engine. The first line that fits wins, so
+# "zh_TW" comes before "zh". Lines starting with "#" are comments.
+#
+# Engines: Pinyin and Chewing (Chinese), Mozc (Japanese), Hangul (Korean),
+# Unikey (Vietnamese, Telex), and m17n's keyboards for the Indic scripts: the
+# one most used for each (InScript is India's official layout).
+
+zh_TW     chewing
+zh_HK     chewing
+zh_MO     chewing
+zh_Hant   chewing
+zh        pinyin
+yue       chewing
+ja        mozc
+ko        hangul
+vi        unikey
+
+as        m17n_as_inscript
+bn_BD     m17n_bn_probhat
+bn        m17n_bn_inscript
+gu        m17n_gu_inscript
+hi        m17n_hi_inscript
+kn        m17n_kn_kgp
+ks        m17n_ks_kbd
+mai       m17n_mai_inscript
+ml        m17n_ml_inscript
+mr        m17n_mr_inscript
+ne        m17n_ne_rom
+or        m17n_or_inscript
+pa        m17n_pa_inscript
+sa        m17n_sa_harvard-kyoto
+sd        m17n_sd_inscript
+si        m17n_si_wijesekara
+ta        m17n_ta_tamil99
+te        m17n_te_inscript

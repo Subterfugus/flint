@@ -1,0 +1,108 @@
+# Languages, typing other scripts, and the screen reader (decisions L1-L3).
+#
+# 34 languages come complete: English (US, UK), Spanish, French, German,
+# Italian, Portuguese (Portugal, Brazil), Dutch, Polish, Czech, Slovak, Swedish,
+# Danish, Norwegian, Finnish, Hungarian, Romanian, Greek, Turkish, Russian,
+# Ukrainian, Catalan, Arabic, Hebrew, Persian, Hindi, Bengali, Indonesian,
+# Vietnamese, Thai, Chinese (simplified, traditional), Japanese, Korean.
+#
+# KDE's own translations (about 95 languages) are inside each KDE package, so
+# only LibreOffice, the spelling dictionaries and the word-break rules need
+# packages. The 17 languages from 50-apps.list are not repeated here.
+
+# --- LibreOffice menus -------------------------------------------------------
+libreoffice-l10n-ca
+libreoffice-l10n-cs
+libreoffice-l10n-da
+libreoffice-l10n-el
+libreoffice-l10n-en-gb
+libreoffice-l10n-fa
+libreoffice-l10n-fi
+libreoffice-l10n-he
+libreoffice-l10n-hu
+libreoffice-l10n-nb
+libreoffice-l10n-nl
+libreoffice-l10n-pl
+libreoffice-l10n-ro
+libreoffice-l10n-sk
+libreoffice-l10n-sv
+libreoffice-l10n-th
+libreoffice-l10n-uk
+
+# --- Spelling ----------------------------------------------------------------
+# None exists in Debian for Persian; Finnish needs another program (Voikko).
+hunspell-ca
+hunspell-cs
+hunspell-da
+hunspell-el
+hunspell-he
+hunspell-hu
+hunspell-nl
+hunspell-no
+hunspell-pl
+hunspell-ro
+hunspell-sk
+hunspell-sv
+hunspell-th
+hunspell-uk
+
+# --- Where words may break at the end of a line ------------------------------
+hyphen-en-us
+hyphen-en-gb
+hyphen-bn
+hyphen-ca
+hyphen-cs
+hyphen-da
+hyphen-de
+hyphen-el
+hyphen-es
+hyphen-fr
+hyphen-hi
+hyphen-hu
+hyphen-id
+hyphen-it
+hyphen-nl
+hyphen-no
+hyphen-pl
+hyphen-pt-br
+hyphen-pt-pt
+hyphen-ro
+hyphen-ru
+hyphen-sk
+hyphen-sv
+hyphen-th
+hyphen-uk
+
+# --- The buttons and messages that come from Qt itself -----------------------
+qt6-translations-l10n
+
+# --- Typing Chinese, Japanese, Korean, Vietnamese and Indic scripts ----------
+# Fcitx 5 and its engines. It only runs for people who chose one of those
+# languages (/usr/lib/flint/input-method in flint-desktop). Extras that would
+# come along are blocked in config/apt/flint-languages.pref.
+fcitx5
+fcitx5-frontend-qt6
+fcitx5-frontend-qt5
+fcitx5-frontend-gtk3
+fcitx5-frontend-gtk4
+kde-config-fcitx5
+# Chinese: Pinyin (simplified), Chewing (traditional)
+fcitx5-chinese-addons
+fcitx5-chewing
+# Japanese, Korean, Vietnamese
+fcitx5-mozc
+fcitx5-hangul
+fcitx5-unikey
+# Hindi, Bengali, Tamil and the other Indic scripts
+fcitx5-m17n
+
+# --- Screen reader -----------------------------------------------------------
+# Orca, with its voice (eSpeak NG). Off until someone starts it with
+# Ctrl+Windows+Enter or Windows+Alt+S.
+orca
+speech-dispatcher
+speech-dispatcher-espeak-ng
+at-spi2-core
+# Plasma's switch for Orca runs "gsettings", which keeps the setting in dconf.
+libglib2.0-bin
+dconf-gsettings-backend

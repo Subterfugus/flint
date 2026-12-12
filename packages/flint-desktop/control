@@ -9,7 +9,7 @@ Section: x11
 Priority: optional
 Maintainer: Flint <flint@localhost>
 Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs, python3, python3-dbus, kdialog, udisks2, exfatprogs, dosfstools, util-linux, kde-cli-tools
-Recommends: dolphin, plasma-discover, systemsettings, plasma-systemmonitor
+Recommends: fcitx5, orca, dolphin, plasma-discover, systemsettings, plasma-systemmonitor
 Description: Flint's desktop layout and behaviour, easy for Windows users
  Sets up Plasma so it feels familiar to Windows 11 users, for every new user:
  .
@@ -23,5 +23,8 @@ Description: Flint's desktop layout and behaviour, easy for Windows users
     Music, PDF Viewer, Text Editor...) in many languages; terminals and
     expert tools hidden from the Start menu; expert Settings pages hidden
   * Help ("Getting started with Flint") and a Wi-Fi sign-in page entry
+  * Win+Space switches keyboards; typing Chinese, Japanese, Korean, Vietnamese
+    and Indic scripts switches itself on for people who choose such a language
+  * Ctrl+Win+Enter starts the screen reader
   * Format... for USB drives and SD cards, in Files and the tray
   * a plain explanation when a Windows program (.exe, .msi) is opened

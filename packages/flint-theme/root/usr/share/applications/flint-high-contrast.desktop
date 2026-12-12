@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=High Contrast
+Comment=White text on black. Open it again to go back to the normal colours.
+Exec=flint-look high-contrast toggle
+Icon=preferences-desktop-accessibility
+Terminal=false
+Categories=Settings;Accessibility;
+Keywords=accessibility;contrast;colours;colors;vision;readable;
+OnlyShowIn=KDE;
+StartupNotify=false

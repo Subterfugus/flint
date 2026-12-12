@@ -52,7 +52,7 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
     # section id : what it covers (present whatever is installed)
     for s in stick:"don't pull the stick out" password:"your password" files:"files and Trash" \
              format:"formatting" apps:"apps and .exe files" updates:"updates" \
-             wifi:"Wi-Fi, sign-in pages, VPN" sleep:"sleep vs shutting down" \
+             wifi:"Wi-Fi, sign-in pages, VPN" easier:"accessibility and languages" sleep:"sleep vs shutting down" \
              spare:"copies of your files" accounts:"your accounts" \
              privacy:"privacy (Proton Mail diagnostics)" limits:"the limits" \
              secure-boot:"Secure Boot and BitLocker" stuck:"what to do when stuck" \

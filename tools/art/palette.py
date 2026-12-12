@@ -49,6 +49,27 @@ LIGHT = {
     "negative":   "#b32a24",
 }
 
+# --- High contrast -------------------------------------------------------------
+# For people who need it ("Flint High Contrast"): white on black, and every
+# text colour at least 7:1 on the surface it sits on (WCAG "AAA").
+HIGH_CONTRAST = {
+    "base":       "#000000",
+    "window":     "#000000",
+    "header":     "#1a1a1a",
+    "button":     "#2d2d2d",  # light enough to see the button's shape
+    "raised":     "#1f1f1f",
+    "border":     "#ffffff",
+    "deep":       "#000000",
+    "text":       "#ffffff",
+    "text_dim":   "#e6e0dc",
+    "accent":     "#ffa66b",
+    "on_accent":  "#000000",
+    "accent_hi":  "#ffc19a",
+    "positive":   "#8ff0b0",
+    "neutral":    "#ffdb70",
+    "negative":   "#ffc0ba",
+}
+
 # The Flint mark (assets/icon.svg): an ember tile with a white "F".
 MARK_TOP = "#ff8550"
 MARK_BOTTOM = "#d9441a"

@@ -1,20 +1,61 @@
 #!/bin/sh
-# flint-look: switch the current user between Flint's light and dark looks.
+# flint-look: switch the current user between Flint's looks.
 #
-#   flint-look dark     Flint Dark  (the default for new users)
-#   flint-look light    Flint Light
+#   flint-look dark                  Flint Dark  (the default for new users)
+#   flint-look light                 Flint Light
+#   flint-look high-contrast         Flint High Contrast: white on black
+#   flint-look high-contrast off     back to the look from before
+#   flint-look high-contrast toggle  whichever of the two isn't on now
 #
-# Run it inside the user's desktop session (the setup wizard does). It applies
-# the whole global theme at once: colours, icons, window borders, the
-# wallpaper's light/dark picture and the lock screen. The desktop layout is
-# left alone. It's the same as picking "Flint Light"/"Flint Dark" in
-# System Settings > Colours & Themes > Global Theme.
+# Run it inside the user's desktop session (the setup wizard does; "High
+# Contrast" in the Start menu runs the last one). Light and dark apply a whole
+# global theme at once: colours, icons, window borders, the wallpaper's
+# light/dark picture and the lock screen. High contrast changes only the
+# colours, so that the rest is still there when it is switched off. The desktop
+# layout is left alone.
 set -eu
+
+HIGH=FlintHighContrast
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/flint
+BEFORE=$STATE/look-before-high-contrast      # the colour scheme to go back to
+
+usage() { echo "usage: flint-look light | dark | high-contrast [on|off|toggle]" >&2; exit 2; }
+current() { kreadconfig6 --file kdeglobals --group General --key ColorScheme --default FlintDark; }
+
+high_contrast_on() {
+    now=$(current)
+    if [ "$now" != "$HIGH" ]; then
+        mkdir -p "$STATE"
+        echo "$now" > "$BEFORE"
+    fi
+    exec plasma-apply-colorscheme "$HIGH"
+}
+
+high_contrast_off() {
+    [ "$(current)" = "$HIGH" ] || exit 0
+    back=$(cat "$BEFORE" 2>/dev/null || true)
+    rm -f "$BEFORE"
+    # Back to Flint Dark if the note is missing or names a deleted scheme.
+    case "$back" in
+        ''|*/*) back=FlintDark ;;
+        *) [ -e "/usr/share/color-schemes/$back.colors" ] \
+            || [ -e "${XDG_DATA_HOME:-$HOME/.local/share}/color-schemes/$back.colors" ] || back=FlintDark ;;
+    esac
+    exec plasma-apply-colorscheme "$back"
+}
 
 case "${1:-}" in
     dark)  id=org.flint.dark.desktop ;;
     light) id=org.flint.light.desktop ;;
-    *)     echo "usage: flint-look light|dark" >&2; exit 2 ;;
+    high-contrast)
+        case "${2:-on}" in
+            on) high_contrast_on ;;
+            off) high_contrast_off ;;
+            toggle) if [ "$(current)" = "$HIGH" ]; then high_contrast_off; else high_contrast_on; fi ;;
+            *) usage ;;
+        esac ;;
+    *) usage ;;
 esac
 
+rm -f "$BEFORE"
 exec plasma-apply-lookandfeel --apply "$id"

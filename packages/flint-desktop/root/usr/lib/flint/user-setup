@@ -81,5 +81,21 @@ if [ "$done_step" -lt 3 ]; then
     done_step=3
 fi
 
+# ---- Step 4: switching keyboards, and the screen reader -------------------------
+if [ "$done_step" -lt 4 ]; then
+    # Win+Space: next keyboard layout, like Windows (it does nothing with only
+    # one). /usr/lib/flint/input-method hands these keys to the input method
+    # for people who type Chinese, Japanese and so on.
+    shortcut "KDE Keyboard Layout Switcher" "Switch to Next Keyboard Layout" \
+        "Meta+Space${TAB}Meta+Alt+K" "Meta+Alt+K" "Switch to Next Keyboard Layout"
+    # Ctrl+Win+Enter: screen reader on and off, like Windows' Narrator. Plasma's
+    # own keys for it (Win+Alt+S) keep working. "Return" is the main Enter key,
+    # "Enter" the one on the number pad.
+    shortcut kaccess "Toggle Screen Reader On and Off" \
+        "Meta+Alt+S${TAB}Meta+Ctrl+Return${TAB}Meta+Ctrl+Enter" "Meta+Alt+S" \
+        "Toggle Screen Reader On and Off"
+    done_step=4
+fi
+
 mkdir -p "$STATE_DIR"
 echo "$done_step" > "$STAMP"

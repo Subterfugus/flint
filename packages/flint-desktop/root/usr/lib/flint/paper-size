@@ -1,0 +1,35 @@
+#!/bin/sh
+# /usr/lib/flint/paper-size: sets the paper that printers and apps start with
+# (from the flint-desktop package). Setup calls it with the country.
+#
+#   paper-size COUNTRY           write /etc/papersize (as root). COUNTRY is the
+#                                two-letter code: US, DE, JP...
+#   paper-size --print COUNTRY   only print "letter" or "a4"
+#
+# Everybody uses A4 except these countries (Unicode CLDR, paperSize
+# "US-Letter"). A person's own formats (LC_PAPER in Settings > Region &
+# Language) win over this file; it counts for system services such as printing.
+set -eu
+
+LETTER="BZ CA CL CO CR GT MX NI PA PH PR SV US VE"
+FILE=${FLINT_PAPERSIZE_FILE:-/etc/papersize}
+
+print_only=0
+if [ "${1:-}" = --print ]; then print_only=1; shift; fi
+case "${1:-}" in
+    [A-Za-z][A-Za-z]) country=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]') ;;
+    *) echo "usage: paper-size [--print] COUNTRY   (two letters, such as US or DE)" >&2; exit 2 ;;
+esac
+
+case " $LETTER " in
+    *" $country "*) size=letter ;;
+    *) size=a4 ;;
+esac
+if [ "$print_only" = 1 ]; then echo "$size"; exit 0; fi
+
+if [ "$(cat "$FILE" 2>/dev/null || true)" != "$size" ]; then
+    echo "$size" > "$FILE.new"
+    chmod 0644 "$FILE.new"
+    mv "$FILE.new" "$FILE"
+fi
+echo "paper size: $size"

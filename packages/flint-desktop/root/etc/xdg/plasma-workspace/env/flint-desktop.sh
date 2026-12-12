@@ -13,6 +13,22 @@ esac
 #    Applied once per user, before the shortcut service starts.
 /usr/lib/flint/user-setup >/dev/null 2>&1 || true
 
+# 2a. Typing Chinese, Japanese, Korean, Vietnamese or an Indic script, if that
+#     is the language this person chose (after 2, because it changes one of those
+#     shortcuts). Nothing happens for other languages.
+/usr/lib/flint/input-method auto >/dev/null 2>&1 || true
+if grep -q '^InputMethod.*org\.fcitx\.Fcitx5\.desktop' "${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" 2>/dev/null; then
+    # For older (X11) apps. GTK_IM_MODULE and QT_IM_MODULE must stay unset:
+    # Wayland apps reach the input method through the window manager.
+    export XMODIFIERS=@im=fcitx
+fi
+
+# 2b. If this person keeps the screen reader on, every app describes its
+#     windows to it from the start.
+if grep -A5 '^\[ScreenReader\]' "${XDG_CONFIG_HOME:-$HOME/.config}/kaccessrc" 2>/dev/null | grep -q '^Enabled=true'; then
+    export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+fi
+
 # 3. The usual folders (Documents, Downloads, Music, Pictures, Videos...)
 #    exist before anything on the desktop starts. Debian's autostart entry
 #    creates them too, but a moment too late on a user's first login: by then
