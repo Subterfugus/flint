@@ -8,12 +8,15 @@
 shell=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n 1)
 [ -n "$shell" ] || fail "the desktop (plasmashell) isn't running"
 mapfile -d '' session_env < "/proc/$shell/environ"
-trap 'pkill -u "$FLINT_USER" -f /usr/lib/flint/flint-password' EXIT
+log=$(mktemp)
+trap 'pkill -u "$FLINT_USER" -f /usr/lib/flint/flint-password; rm -f "$log"' EXIT
 pkill -u "$FLINT_USER" -f /usr/lib/flint/flint-password && sleep 2
 
 # The real window, in the desktop session; the script presses the card's button.
-out=$(runuser -u "$FLINT_USER" -- env -i "${session_env[@]}" XDG_STATE_HOME=/nonexistent \
-    timeout 60 python3 - 2>&1 <<'EOF'
+# (Its output goes to a file: the Password app it opens would keep a $(...) pipe
+# open until that app ends.)
+runuser -u "$FLINT_USER" -- env -i "${session_env[@]}" XDG_STATE_HOME=/nonexistent \
+    timeout 60 python3 - > "$log" 2>&1 <<'EOF'
 import importlib.machinery, importlib.util, os, sys
 sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("flint_welcome", "/usr/lib/flint/flint-welcome")
@@ -34,7 +37,9 @@ QTimer.singleShot(1500, cards["flint-password.desktop"].button.click)
 QTimer.singleShot(5000, app.quit)
 app.exec()
 EOF
-) || fail "the tour: $(tail -n 1 <<< "$out")"
+status=$?
+out=$(cat "$log")
+[ "$status" = 0 ] || fail "the tour: $(tail -n 1 <<< "$out")"
 echo "$out"
 
 for _ in {1..20}; do

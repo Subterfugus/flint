@@ -32,6 +32,11 @@ udevadm trigger --action=remove "$interface"
 udevadm settle --timeout=20
 udevadm trigger --action=add "$interface"        # put udev's own records right again
 udevadm settle --timeout=20
+# A replayed "remove" also makes systemd stop the mounts bound to the stick's
+# partitions (/boot, /boot/efi). A stick that is still there never sends one,
+# so put them back as a start would, for the checks after this one.
+systemctl start local-fs.target
+mountpoint -q /boot || fail "/boot didn't come back after the replayed events"
 log | grep -F 'ignored a "remove"' || fail "the replayed remove never reached it (nothing in its log)"
 
 echo "=== USB port reset"
