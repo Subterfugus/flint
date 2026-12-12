@@ -13,7 +13,7 @@ failed_units() {
     local unit facts
     for unit in $(systemctl --failed --no-legend --plain | awk '{print $1}'); do
         if [ "$unit" = plymouth-start.service ]; then
-            facts=$(systemctl show -P Result -P ExecMainStatus "$unit" | xargs)
+            facts="$(systemctl show -P Result "$unit") $(systemctl show -P ExecMainStatus "$unit")"
             case "$facts" in
                 "core-dump 11"|"core-dump 6")
                     echo "(not counted: plymouthd's known crash, signal ${facts#* })" >&2
