@@ -1,10 +1,12 @@
-# EFF's large word list for passphrases: 7,776 words.
+# EFF's large word list for passphrases: 7,776 words, 7,775 here.
 # Copyright 2016 Electronic Frontier Foundation, https://www.eff.org/dice
-# Licence: Creative Commons Attribution 3.0 (CC BY 3.0),
-# https://creativecommons.org/licenses/by/3.0/
+# Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
+# https://creativecommons.org/licenses/by/4.0/ (EFF's licence for what it
+# publishes, https://www.eff.org/copyright; that page's badge names CC BY 3.0 US).
 # Changed by Flint: the dice numbers in front of the words were left out, and the
 # few words with a hyphen are written without it (a password suggestion must be
-# typeable with letters and spaces only).
+# typeable with letters and spaces only). "yo-yo" then is "yoyo", which the list
+# has already, so it is here once: every word is different.
 abacus
 abdomen
 abdominal
@@ -7757,7 +7759,6 @@ yodel
 yoga
 yogurt
 yonder
-yoyo
 yummy
 zap
 zealous

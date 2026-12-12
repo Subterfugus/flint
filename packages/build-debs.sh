@@ -23,6 +23,8 @@
 #    sources       optional: other repo paths prepare.sh reads, one per line
 #    modes         optional: "path mode" lines for files that need a mode
 #                  git can't express (e.g. "etc/sudoers.d/flint 0440")
+#    copyright     optional: Debian copyright stanzas for files copied in from
+#                  elsewhere, added after Flint's own in usr/share/doc/NAME/copyright
 #
 #  Version numbers: BASE+YYYYMMDD.HHMMSS.gHASH. The date and time are those
 #  of the newest git commit that changed anything going into the package
@@ -239,7 +241,7 @@ check_package() {
 
 # --- Debian's paperwork: copyright, changelog, md5sums, conffiles ----------------
 write_docs() {
-    local stage=$1 name=$2 version=$3 epoch=$4 maint=$5 commit=$6
+    local stage=$1 name=$2 version=$3 epoch=$4 maint=$5 commit=$6 src=$7
     local doc=$stage/usr/share/doc/$name
     mkdir -p "$doc"
     if [ ! -e "$doc/copyright" ]; then
@@ -255,6 +257,11 @@ License: Flint
  No licence has been chosen for Flint yet; until one is, all rights are
  reserved by the Flint project. (packages/README.md, "Open decisions")
 EOF
+        # Files copied in from elsewhere: the package's own "copyright" file
+        # holds their stanzas (Files:, Copyright:, License:).
+        if [ -f "$src/copyright" ]; then
+            { echo; grep -v '^#' "$src/copyright"; } >> "$doc/copyright"
+        fi
     fi
     # Flint's packages are "native" (Flint is both the author and the
     # packager), so Debian expects usr/share/doc/NAME/changelog.gz.
@@ -359,7 +366,7 @@ for src in "$HERE"/flint-*/; do
 
     set_modes "$src" "$stage" "$name"
     check_package "$stage" "$name" "$arch"
-    write_docs "$stage" "$name" "$version" "$epoch" "$maint" "$commit"
+    write_docs "$stage" "$name" "$version" "$epoch" "$maint" "$commit" "$src"
 
     # Package metadata (comment lines are for humans only; dpkg doesn't want them).
     mkdir -p "$stage/DEBIAN"

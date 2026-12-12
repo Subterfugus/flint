@@ -1,0 +1,16 @@
+# Added to usr/share/doc/flint-unlock/copyright by packages/build-debs.sh,
+# after Flint's own stanza. (Lines starting with # are left out.)
+Files: usr/share/flint/wordlist-en.txt
+Copyright: 2016 Electronic Frontier Foundation
+License: CC-BY-4.0
+ EFF's large word list for passphrases, from https://www.eff.org/dice
+ (https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt).
+ .
+ EFF publishes its original material under the Creative Commons Attribution
+ 4.0 International licence (https://www.eff.org/copyright, whose badge names
+ the Creative Commons Attribution 3.0 United States licence):
+ https://creativecommons.org/licenses/by/4.0/legalcode
+ .
+ Changed by Flint: the dice numbers were left out; the few words with a
+ hyphen are written without it; "yoyo", which then appeared twice, is in the
+ list once.

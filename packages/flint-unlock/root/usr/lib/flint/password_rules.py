@@ -23,6 +23,7 @@ REFUSE, STRONG = 10 ** 10, 10 ** 12
 GUESSES_PER_SECOND = 100        # one powerful computer, with Flint's argon2id settings
 
 WORDLIST = "/usr/share/flint/wordlist-en.txt"
+WORDLIST_LENGTH = 7775          # EFF's large list, each word once (see the file's head)
 LAYOUT_LIST = "/usr/share/X11/xkb/rules/evdev.lst"
 
 LATIN = frozenset("abcdefghijklmnopqrstuvwxyz")
@@ -226,7 +227,8 @@ def guess_time(guesses):
 def _words():
     with open(WORDLIST, encoding="utf-8") as f:
         words = [line.strip() for line in f if line.strip() and not line.startswith("#")]
-    if len(set(words)) != 7775:
+    # Every word once, or a repeated one would come up twice as often.
+    if len(words) != WORDLIST_LENGTH or len(set(words)) != len(words):
         raise OSError(f"{WORDLIST} is damaged")
     return tuple(words)
 

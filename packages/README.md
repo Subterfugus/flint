@@ -41,6 +41,9 @@ packages/flint-NAME/
                that are generated, copied from elsewhere in the repo, or compiled
   sources      optional: those other repo paths, one per line, so that
                changing them also gives the package a new version
+  copyright    optional: Debian copyright stanzas (Files:, Copyright:,
+               License:) for files copied in from elsewhere; added after
+               Flint's own in usr/share/doc/NAME/copyright
   modes        optional: "path mode" lines for the rare file that needs a
                special mode, e.g.  etc/sudoers.d/flint 0440
 ```
