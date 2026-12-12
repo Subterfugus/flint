@@ -1,0 +1,104 @@
+#!/bin/bash
+# The start-up menu when something goes wrong (packages/flint-boot;
+# updates-and-recovery.md §7.3 and §7.4, decisions D5 and M3): GRUB's counter,
+# "previous version of Linux", "basic graphics", and what a good start and a new
+# kernel do. Nothing is started here; 39-failed-starts does that. The Undo entry:
+# 58-undo-copies.
+# smoke-timeout: 300
+. "$FLINT_REPO/tools/test/lib/common.sh"
+
+problems=()
+note() { echo "PROBLEM: $*"; problems+=("$*"); }
+cfg=/boot/grub/grub.cfg
+env=/boot/grub/grubenv
+kver=$(uname -r)
+old=0.0.1-flint-test
+tmp=$(mktemp -d)
+cleanup() {
+    rm -rf "${tmp:?}"
+    rm -f /boot/vmlinuz-0.0.1-flint-test /boot/initrd.img-0.0.1-flint-test
+}
+trap cleanup EXIT
+value() { grub-editenv $env list | sed -n "s/^$1=//p"; }
+menu() { FLINT_VAR=$tmp/var FLINT_ETC=$tmp/etc grub-mkconfig 2> /dev/null; }
+entry() { awk -v p="$2" '/^menuentry / {on = index($0, p) > 0} on {print} /^}/ {on = 0}' <<< "$1"; }
+options_of() { sed -n 's/^\tlinux\t[^ ]* //p' <<< "$1" | tr ' ' '\n' | grep -v '^$' | sort; }
+
+# ---- The menu of a finished stick ------------------------------------------------------
+grep -q 'smbios --type 1 --get-uuid 8 --set flint_pc' $cfg || note "GRUB doesn't look which PC this is"
+grep -q 'save_env flint_tries' $cfg || note "GRUB doesn't count the starts"
+[ "$(grep -n 'save_env flint_tries' $cfg | cut -d: -f1)" -gt "$(grep -n 'set default="${saved_entry}"' $cfg | cut -d: -f1)" ] \
+    || note "the counter comes before GRUB's default is set"
+[ "$(grep -c -- '--id flint-safe-graphics {' $cfg)" = 1 ] || note "no entry for basic graphics"
+normal=$(entry "$(cat $cfg)" "'gnulinux-simple-")
+options_of "$normal" | grep -qxF '$flint_gfx' || note "the normal entry ignores what is known about the PC's graphics"
+diff <(options_of "$(entry "$(cat $cfg)" '--id flint-safe-graphics ')") \
+     <( { options_of "$normal" | grep -vxF '$flint_gfx'; printf 'nomodeset\nflint.safegfx=1\n'; } | sort) \
+    || note "basic graphics differs from the normal entry in other ways than it should"
+
+# ---- With a previous kernel ---------------------------------------------------------------
+mkdir -p "$tmp/var/handover" "$tmp/etc"
+cp "/boot/vmlinuz-$kver" /boot/vmlinuz-0.0.1-flint-test
+echo test > /boot/initrd.img-0.0.1-flint-test
+echo "$old" > "$tmp/var/kernel-ok"
+menu > "$tmp/previous"
+grub-script-check "$tmp/previous" || note "GRUB can't read the menu with a previous kernel"
+e=$(entry "$(cat "$tmp/previous")" '--id flint-previous ')
+echo "$e"
+grep -q "/vmlinuz-$old " <<< "$e" && options_of "$e" | grep -qx flint.fallback=1 || note "flint-previous doesn't start the previous kernel"
+grep -q 'set default=flint-previous' "$tmp/previous" || note "failed starts don't lead to the previous kernel"
+[[ $(grep -m 1 '^menuentry ' "$tmp/previous") == *gnulinux-simple-* ]] || note "the normal entry is no longer the first"
+echo "$kver" > "$tmp/var/kernel-ok"
+menu > "$tmp/same"
+grep -q 'flint-previous {' "$tmp/same" && note "the newest kernel is offered as the previous one"
+grep -q 'set default=flint-safe-graphics' "$tmp/same" || note "without a previous kernel, failed starts don't lead to basic graphics"
+echo 'phase=factory' > "$tmp/var/handover/state"
+echo "$old" > "$tmp/var/kernel-ok"
+menu > "$tmp/setup"
+grub-script-check "$tmp/setup" || note "GRUB can't read the menu during setup"
+grep -qE -- '--id flint-(previous|undo|safe-graphics) ' "$tmp/setup" && note "entries that can't unlock the stick during setup"
+grep -q 'set default=flint-' "$tmp/setup" && note "failed starts lead away from setup"
+
+# ---- A new kernel gets a fresh try ------------------------------------------------------------
+# (The real hook, called as the kernel's package does.)
+grub-editenv $env set saved_entry=flint-previous flint_tries=2
+/etc/kernel/postinst.d/zz-flint-default "$old" /boot/vmlinuz-$old
+[ "$(value saved_entry)" = flint-previous ] || note "an older kernel reset the choice"
+/etc/kernel/postinst.d/zz-flint-default "$kver" "/boot/vmlinuz-$kver"
+[ -z "$(value saved_entry)$(value flint_tries)" ] || note "a new kernel doesn't get a fresh try"
+grub-editenv $env set saved_entry=flint-setup
+/etc/kernel/postinst.d/zz-flint-default "$kver" "/boot/vmlinuz-$kver"
+[ "$(value saved_entry)" = flint-setup ] || note "a new kernel during setup made the stick unable to start"
+grub-editenv $env unset saved_entry
+rm -f /boot/vmlinuz-0.0.1-flint-test /boot/initrd.img-0.0.1-flint-test
+
+# ---- A good start ---------------------------------------------------------------------------------
+for unit in flint-boot-ok.service flint-graphics-watchdog.service; do
+    systemctl -q is-enabled $unit || note "$unit isn't switched on"
+done
+systemctl stop flint-boot-ok.service
+grub-editenv $env set flint_tries=1
+rm -f /var/lib/flint/kernel-ok
+FLINT_BOOT_OK_AFTER=10 /usr/lib/flint/boot-ok
+[ "$(cat /var/lib/flint/kernel-ok)" = "$kver" ] || note "a good start doesn't note its kernel"
+[ -z "$(value flint_tries)" ] || note "a good start doesn't end the count"
+
+# ---- Remembering this PC ------------------------------------------------------------------------------
+gfx=/usr/lib/flint/pc-graphics
+echo "this PC: $(cat /sys/class/dmi/id/product_uuid 2>&1), would try $($gfx suggest) first"
+$gfx remember hybrid picture; status=$?
+case $status in
+    0)  [ "$($gfx show)" = hybrid ] || note "pc-graphics doesn't remember"
+        $gfx remember basic starts; $gfx new-kernel
+        [ "$($gfx show)" = basic ] || note "a new kernel made Flint forget a PC on which it didn't start"
+        $gfx remember basic picture; $gfx new-kernel
+        [ -z "$($gfx show)" ] || note "a new kernel doesn't get a fresh try with this PC's graphics"
+        $gfx remember basic picture; $gfx forget
+        [ -z "$($gfx show)" ] || note "pc-graphics doesn't forget" ;;
+    3)  echo "(the VM has no ID of its own)" ;;
+    *)  note "pc-graphics remember ended with $status" ;;
+esac
+pkaction --action-id org.flint.graphics --verbose | grep -q 'implicit active: *yes' || note "no permission rule for trying normal graphics again"
+
+[ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
+pass "counter, previous kernel and basic graphics are in the menu when they should be; a good start and a new kernel reset them"
