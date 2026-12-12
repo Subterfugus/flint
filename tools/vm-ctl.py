@@ -49,7 +49,7 @@ MODES = ("uefi-sb", "uefi", "bios")
 
 # How long to wait for QEMU to answer a control command. QEMU answers in
 # milliseconds; if it takes this long it's stuck.
-QMP_TIMEOUT = 10
+QMP_TIMEOUT = 60
 
 # Exit statuses for "run" when the command itself never ran or never finished
 # (the same numbers the "timeout" and "docker run" commands use).

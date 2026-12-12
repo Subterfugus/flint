@@ -122,9 +122,29 @@ Runs: `uefi2` (uefi, all but 28 and 29, which passed in `uefi1`) and `bios2`
   stays open), 58 (Undo in the menu), 66 (freespacenotifier).
 - smoke.py has `--skip TEXT`.
 
+- Results (01:17): every check inside the VM passes in uefi but the known ones
+  (18, 36-bootloader, 58, 66: fixed). 27 passes in uefi and bios.
+- **`928f45f` CODE + DESIGN: basic graphics never reached a desktop**, in any mode
+  (39-failed-starts). Debian 13's kernel has `CONFIG_DRM_SIMPLEDRM` off, so with
+  `nomodeset` there is no /dev/dri and Plasma on Wayland can't start; signing in
+  led back to the sign-in screen, and first setup would have had no picture. The
+  design (`docs/research/hardware-compatibility.md` 1.4/1.5) assumed simpledrm.
+  Now `flint-boot`'s `basic-session` (flint-basic-session.service, only with
+  `nomodeset`) makes SDDM use Plasma's X11 session for that start, and
+  `flint-setup-session` runs setup's screens on Xorg + kwin_x11. This un-blocks
+  `kwin-x11` (decision K7 said: not installed). Both tried by hand in a bios VM
+  (desktop; setup's first screen, German keyboard): work. For the documents:
+  decisions K7 and research 1.4/1.5 need this.
+- Seen there: on `bios` VMs basic graphics is 640x480, because GRUB finds no EDID
+  in QEMU. Check on a real BIOS PC (hardware tests).
+- 52 in uefi: QEMU took over 10 s to let go of the stick while a build wrote to the
+  disk; 53 and 99 then failed for that reason. `QMP_TIMEOUT` is now 60 s.
+  52 in bios failed because 39 had left that VM in basic graphics.
+
 ## Not started on purpose (nobody's yet)
 `docs/decisions.md`, "For the integration task to check", items 4, 5, 6, 8.
 
 ## Next
-Read `out/test/uefi2.out` and `out/test/bios2.out`; rebuild from the head; then the
-whole smoke test in all three modes with the test disks.
+Third image building since 01:19 (from `4b4a2e8`, log `~/flint-final-build.out`).
+Then the whole smoke test in all three modes with the test disks (two modes at
+a time at most), and fix what is left.
