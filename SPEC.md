@@ -4,8 +4,8 @@
 > test rounds in virtual PCs, the code review and the security review). This is the single source of truth for what Flint is. Change it
 > here first, then in code.
 > - **Every decision** behind it, in plain words: [`docs/decisions.md`](docs/decisions.md).
->   One item there (O8, the bundled apps in a public image) is the owner's to
->   decide; everything else is decided.
+>   Everything is decided; the owner answered the last item, O8, on 2026-12-12
+>   (no image contains the makers' apps; a stick installs them when first online).
 > - **Exact mechanisms:** the design documents in `docs/design/`. Each section
 >   below names the one document that owns its mechanism.
 > - **The order of building:** [`docs/build-plan.md`](docs/build-plan.md).
@@ -27,9 +27,11 @@
   drive. Until that has happened (milestone 7), no real passwords or files go on
   a Flint stick (decision Q4).
 - **Waits for the owner:** real PCs and sticks, the release key and the update
-  source's key (O3, W4.3), and O8 before anything is published. The signing
+  source's key (O3, W4.3). The signing
   keys of Proton VPN and Element in the image expire in March 2027; the build
   warns about them and stops only when a key has less than 45 days left.
+- **Built, not yet run:** the makers' apps (Brave, Signal, Element, Proton) no
+  longer in any image, installed by each stick the first time it is online (O8).
 - **Not built:** Flint's own update source (W4.3), the newer kernel (W3.3), and a
   few small items listed in `docs/build-plan.md`.
 
@@ -162,6 +164,7 @@ design before the code was written.
 | Build safety: lock, own mapper names, `--cleanup`, path checks, `FLINT_DEV` switch | **Built** | `build.sh` |
 | Desktop look and layout | **Built** (milestone 2) | `packages/flint-theme`, `packages/flint-desktop` |
 | Apps, Brave Origin, first-start answers | **Built** | `config/`, `hooks/60-apps.sh`, `overlay/` |
+| The makers' apps when first online (O8) | **Built 2026-12-12, not yet run** | `packages/flint-apps` (`first-apps`), `hooks/bootstrap/vendor-apps.sh` |
 | Proton Mail and Pass through the Update button (checked local repository) | **Built** | `overlay/usr/lib/flint/proton-apps-update`, `config/apt/` |
 | Maker repos pinned to their own packages; key refresh; sandbox permissions | **Built** | `config/apt/flint-vendors.pref`, `overlay/usr/lib/flint/` |
 | Host-PC protection (disk classifier, polkit refusal, read-only firmware variables, no pstore) | **Built**, untested on hardware | `packages/flint-hostguard` |
@@ -684,15 +687,15 @@ first login.
 
 | Need | App (shown as) | Source |
 |---|---|---|
-| Web (default browser) | Brave Origin | Brave's apt repo |
+| Web (default browser) | Brave Origin | Brave's apt repo, the first time the stick is online |
 | Files | Dolphin (Files) | Debian |
 | Office | LibreOffice Writer, Calc, Impress, Draw (Math hidden); menus and spelling for the pre-installed languages | Debian |
 | Video | VLC | Debian |
 | Music | Elisa (Music) | Debian |
 | Photos | Gwenview (Photos), KolourPaint (Paint) | Debian |
-| Messaging | Signal Desktop; Element | Signal's and Element's apt repos |
-| Email, passwords | Proton Mail, Proton Pass | Proton's `.deb`s via Flint's checked local repo |
-| VPN | Proton VPN (its own app) | Proton's apt repo |
+| Messaging | Signal Desktop; Element | Signal's and Element's apt repos, the first time the stick is online |
+| Email, passwords | Proton Mail, Proton Pass | Proton's `.deb`s via Flint's checked local repo, the first time the stick is online |
+| VPN | Proton VPN (its own app) | Proton's apt repo, the first time the stick is online |
 | App store | Discover (App Store): Debian first, then Flathub | Debian |
 | Everyday tools | Ark (Archive Manager), Okular (PDF Viewer), KWrite (Text Editor), Spectacle (Screenshot), KCalc (Calculator) | Debian |
 | Printing, scanning | CUPS with driverless, Gutenprint and HP drivers; Skanlite (Scanner) | Debian |
@@ -704,8 +707,27 @@ first login.
   - Debian apps: `config/packages/*.list`.
   - Makers' repos: `config/apt/sources/`, with their keys in `config/apt/keys/`
     (fingerprints in its `README`).
-  - Maker apps: `config/apps/vendor.list`, installed by
-    `hooks/bootstrap/vendor-apps.sh`.
+  - Maker apps: listed in `packages/flint-apps/.../usr/share/flint/first-apps`.
+    No image contains them (decision O8): `hooks/bootstrap/vendor-apps.sh`
+    installs them at build time only to prove they can be installed that day,
+    then removes them, and `build.sh` checks that none is left.
+- **The makers' apps arrive the first time the stick is online** (decision O8).
+  - A root job, `/usr/lib/flint/first-apps` (at each start, every 30 minutes,
+    and when the network comes up), installs them the way updates are
+    installed (apt's lock, the "dpkg-running" note, no undo copy, like an App
+    Store install), each app downloaded on its own; then it never runs again.
+  - It waits for: setup to be finished (setup has no network), a working
+    connection (not a sign-in page), a connection that isn't metered (unless
+    the user pressed "Install now" in the notice), no update armed for the
+    restart, no backup running, enough room.
+  - Notices: "Installing your apps (Brave, Signal, Element, Proton)…", then
+    "Your apps are ready". Until then each app's Start-menu entry and pin is a
+    stand-in of the same name (`/usr/share/flint/xdg-waiting`, last in the
+    desktop's search path) that says "Connect to the internet to install it"
+    or how far the install is.
+  - Until Brave arrives, web pages (Help, links, sign-in pages) open in a plain
+    page window, `/usr/lib/flint/flint-web` (Qt's web view, already in the
+    image; no address bar, nothing kept), never shown as a second browser.
 - **Makers' repos are fenced.**
   - `config/apt/flint-vendors.pref` lets each maker supply only its own
     packages.
@@ -823,7 +845,8 @@ may cause a "why doesn't this work?" moment.
 - **Sign-in pages** (hotels, cafés) pop up by themselves. Debian's connectivity
   check runs on each network, and Debian learns only that a Debian system is
   online. If one doesn't pop up, the Start menu's **Wi-Fi sign-in page** opens
-  Debian's plain check address in Brave Origin (decision I9).
+  Debian's plain check address in Brave Origin (decision I9), or in the plain
+  page window before Brave has arrived (O8).
 - **No telemetry.**
   - No popularity-contest.
   - KDE User Feedback is off system-wide.
@@ -1098,9 +1121,9 @@ release key yet.
     checker: click **More info**, then **Run anyway**.
   - Signers are listed in `config/release-signers`.
 - **Images are published on GitHub** (the owner's answer, O4), on the
-  repository's release page, once the owner settles O8 (whether the bundled
-  apps may be passed on, or install at first online start). Until then they
-  stay on the build PC.
+  repository's release page. An image holds none of the makers' apps (O8,
+  answered 2026-12-12), so publishing passes on only Debian's programs and
+  Flint's own.
   - The compressed image is about 5 GB and GitHub takes at most 2 GiB per file,
     so it comes as numbered parts (`.001`, `.002`, …) of at most 1.9 GiB, each
     listed in the signed manifest (decision N9).
@@ -1500,7 +1523,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 
 ### 8. Release: the stick you could hand to someone
 - [x] Owner decisions O1–O7 answered (2026-12-11).
-- [ ] Owner decision O8 (the bundled apps in a public image) answered.
+- [x] Owner decision O8 answered (2026-12-12): the makers' apps are installed
+      when first online, in every image.
 - [ ] Repository live, keys made, sticks bought.
 - [ ] `flint-archive-keyring` switched on; one update published and installed
       from the live repository on a test stick.
@@ -1566,6 +1590,7 @@ switch to the new copy with power cuts, R13.)
 - `flint.local` and USB printers (PV-4).
 - Brave's DNS fallback for local names such as `fritz.box` (privacy `TESTS.md`).
 - Real Windows disks with Fast Startup (H5, W5.1).
-- The bundled apps' terms for a public image: open owner item O8.
+- The makers' apps arriving at the first online start on a real stick and a
+  phone's hotspot (O8).
 - Whether the see-through Start menu is readable without blur on real
   hardware.

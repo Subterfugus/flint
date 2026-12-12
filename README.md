@@ -7,6 +7,9 @@ Created in [T3 Code](https://t3.codes).
 A whole computer on an encrypted USB stick. See [SPEC.md](SPEC.md) for the design.
 
 Licence: Flint's own code is GPL-3.0-or-later (see [LICENSE](LICENSE)); the programs in an image keep their own licences.
+An image holds only Debian's programs and Flint's own: Brave, Signal, Element and
+Proton's apps are installed from their makers by each stick the first time it is
+online (decision O8 in [docs/decisions.md](docs/decisions.md)).
 
 ## Is my download genuine?
 
@@ -66,8 +69,10 @@ Options go after `sudo`, for example `sudo SKIP_COMPRESS=1 ./build.sh`:
 - `IMAGE_SIZE=12G`: how big the image is while it's being built (default 12G for
   a dev build, 11G for a release). It is then shrunk to what the system needs
   plus `ROOT_FREE`.
-- `ROOT_FREE=3G`: the free space left inside the image (default 3G for a dev
-  build, 256M for a release, where first setup makes the system fill the stick).
+- `ROOT_FREE=5G`: the free space left inside the image (default 5G for a dev
+  build, which gets the makers' apps, about 2 GB, at its first online start in
+  the test VMs; 256M for a release, where first setup makes the system fill the
+  stick).
 - `ALLOW_2023_ONLY_SHIM=1`: build even if Debian's start-up file (shim) is
   signed only with Microsoft's 2023 certificate. Older PCs with Secure Boot on
   refuse such a stick, so the build stops without this.
@@ -114,7 +119,8 @@ touches the loop device and encrypted mapping it created for its own image.
 Its mounts are private to the build and vanish when it ends.
 
 But building runs the install scripts of every package in the image (from
-Debian and from Brave, Signal, Element and Proton) as the real root user of
+Debian, and from Brave, Signal, Element and Proton, whose apps the build installs
+once to prove they install, then removes) as the real root user of
 the build PC. A chroot is not a security wall, so a faulty or malicious
 package could change the build PC. The build hides the Windows drives and
 the PC's firmware settings from easy reach, but can't fully prevent that.
