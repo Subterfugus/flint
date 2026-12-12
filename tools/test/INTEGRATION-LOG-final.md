@@ -95,10 +95,19 @@ Step 6's document sentences are written with this (own commit).
 Question: does it go on with the key warning, and is build-info free of
 FLINT_TEST_ONLY? Stop: build ends. Budget: 15 min. WSL 57 GB free.
 
+Result (12:17 to 12:23): built, `~/flint-final/out/flint-20261212-121716.img`
+from `bbac5f2` (8.6 GB, 5.1 GB used). The same warning for the two keys, then it
+went on, without ALLOW_EXPIRING_KEYS. build-info: see section 10.
+
+### 9. By hand, release image as it is, uefi, one VM (from 12:24)
+Question: does it go from "Choose your language" to the desktop, does an app from
+the App Store install, and does it start again with one password?
+Stick: `out/vm/rel-stick.qcow2` (32 GB on top of the image). Screenshots
+`out\screenshots\final-pass\r-*`. Stop: signed in after the restart. Budget: 40 min.
+
 ## Now / Next
-Now: build 2 (release).
-Next: first setup by hand in uefi on it (32 GB stick), an app from the App Store,
-a restart, signing in; then test-tools.sh and export-image.sh.
+Now: section 9.
+Next: test-tools.sh and export-image.sh, then the report.
 
 ## Open
 - `grub-common.service` (Debian's) does nothing Flint needs (`recordfail` isn't
