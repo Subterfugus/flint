@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 1, VM starts 0, smoke runs 1 (running).
+Counts: builds 1, smoke runs 2 (each one VM start).
 
 ## Steps
 
@@ -67,7 +67,23 @@ out/test-disks/usb-stick.img:usb --only` each of them; results
 Stop: the run ends; or the desktop doesn't come within 10 min (then look at
 the screenshots). Budget: 100 min (12 alone may take 40).
 
+Result (06:39 to 06:53, 14 min): desktop after 76 s; **PASS** 10, 12, 13, 20,
+36-start-file-check, 55, 57, 58-after-undo, 58-undo-copies, 65. **FAIL** 41 and 83,
+both faults of the checks (`2d1bb12`):
+- 41 part 4 (finding 17): the disk that couldn't be checked was rightly called
+  `unknown` and opened read-only only, but no notice came. The notice unit from
+  part 1 stays active until the disk is unplugged (one notice per plug-in), and
+  the check never unplugs it. Now it stops the unit as an unplug would.
+- 83 (finding 1): the first Enter never reached the dialog (screenshot
+  `out/screenshots/integration-fixes/run1-83-format-stopped.png`: the window is
+  there, not active). Started with `systemd-run`, it has no activation token,
+  so KWin doesn't give it the keyboard. Now the check activates it through KWin
+  scripting before each key, as a click would.
+
+### 5. Run 2: uefi, 41 and 83 again (same image, checks from `2d1bb12`)
+Question: do 41 and 83 pass with their fixed checks? Stop: run ends.
+Budget: 20 min.
+
 ## Now / Next
-Now: run 1 (section 4) in uefi; read its first failures as they come
-(`~/flint-fixes-run1.out`, `out/test/run1/uefi/checks/*.log`).
+Now: run 2 (section 5) in uefi.
 Next: stage-2 check 56 in uefi; then 14 in uefi; then agent A's list.
