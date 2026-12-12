@@ -96,8 +96,13 @@ questions:**
   and a PC. The release image is on the Windows side for them:
   `C:\Users\Owner\flint\out\final\flint-20261212-144521.img.zst` (copy
   checked against its SHA-256), with `flint-card.html` beside it. They write
-  it with Raspberry Pi Imager ("Use custom"), start a PC from it, and report
-  what happens. This image still HAS the makers' apps built in.
+  **The stick is written (18:02):** the owner said the attached 115 GB
+  SanDisk (serial 04013fc09e457281bed9) could be erased, so the coordinator
+  wrote the image to it with `out/final/write-stick.ps1` (elevated, finds
+  the stick by serial; 47 MB/s) and the read-back matched the image's
+  SHA-256. Raspberry Pi Imager was NOT used, so that path is still untried
+  on real hardware. The owner now starts a PC from it and reports what
+  happens. This image still HAS the makers' apps built in.
 - **O8 is answered: (b), for every image.** Owner: "wouldn't it be more
   pragmatic to have it auto-download on first setup?" No image contains
   Brave Origin, Signal, Element or Proton's apps; each stick installs them
