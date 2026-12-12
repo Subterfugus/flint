@@ -931,7 +931,7 @@ remove_work_dir "$ROOTFS/tmp/flint-debs"
 # PC's name servers, in its own /run, which vanishes with it.
 log "     fetching the App Store's lists of apps"
 in_chroot "$ROOTFS" /bin/bash -euc '
-    target=$(readlink -f /etc/resolv.conf)
+    target=$(readlink -m /etc/resolv.conf)
     case "$target" in
         /run/*) mkdir -p "${target%/*}"; cat > "$target" ;;
         *) echo "ERROR: /etc/resolv.conf does not point into /run ($target)" >&2; exit 1 ;;
