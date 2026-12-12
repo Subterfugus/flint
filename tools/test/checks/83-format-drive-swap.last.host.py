@@ -14,6 +14,7 @@ the same size, model and serial number, in the same port:
 Check 83-help-and-explainer formats without the windows."""
 import hashlib
 import os
+import re
 import sys
 import tempfile
 import time
@@ -37,13 +38,30 @@ def note(text):
     problems.append(text)
 
 
+def free_port():
+    """A USB port nothing is plugged into (port 4 on a fresh VM; earlier checks of
+    a whole run may have left a stick in it). Both sticks go into this one."""
+    listing = vm.qmp("human-monitor-command", {"command-line": "info usb"})
+    print(listing.strip(), flush=True)
+    used = set(re.findall(r"Port ([0-9.]+),", listing))
+    for port in ("4", "3", "5", "6", "7", "8"):
+        if port not in used:
+            return port
+    raise VMError("no free USB port")
+
+
+PORT = None
+
+
 def plug(image):
-    """Into USB port 4, so that the PC can't tell the two sticks apart."""
+    """Always into the same USB port, so that the PC can't tell the two sticks apart."""
+    global PORT
+    PORT = PORT or free_port()
     vm.nodes += 1
     node = f"swap{os.getpid()}n{vm.nodes}"
     vm.qmp("blockdev-add", {"driver": "raw", "node-name": node,
                             "file": {"driver": "file", "filename": image}})
-    vm.qmp("device_add", {"driver": "usb-storage", "bus": "xhci.0", "port": "4", "drive": node,
+    vm.qmp("device_add", {"driver": "usb-storage", "bus": "xhci.0", "port": PORT, "drive": node,
                           "id": "swap-dev", "serial": SERIAL, "removable": True})
     vm.plugged["swap-dev"] = node
     name = vm.run(f"for i in {{1..30}}; do n=$(lsblk -dnro NAME,SERIAL | awk '$2 == \"{SERIAL}\" {{print $1}}'); "

@@ -47,6 +47,9 @@ kver=$(uname -r)
 systemctl stop flint-boot-ok.service flint-graphics-watchdog.service
 cp /boot/vmlinuz-$kver /boot/vmlinuz-{OLD}
 cp /boot/initrd.img-$kver /boot/initrd.img-{OLD}
+# An older kernel that is installed has its drivers. (Without them it counts as
+# an undone one, which update-grub leaves out of the menu on purpose.)
+mkdir -p /lib/modules/{OLD}/kernel
 echo {OLD} > /var/lib/flint/kernel-ok
 grub-editenv /boot/grub/grubenv unset flint_tries
 update-grub 2>&1 | tail -n 3
@@ -71,6 +74,7 @@ sync""", timeout=180)
     vm.guest(f"""grub-editenv /boot/grub/grubenv unset saved_entry
 grub-editenv /boot/grub/grubenv unset flint_tries
 rm -f /boot/vmlinuz-{OLD} /boot/initrd.img-{OLD} /var/lib/flint/updates/notices/U-15.json
+rm -rf /lib/modules/{OLD}
 uname -r > /var/lib/flint/kernel-ok
 update-grub 2>&1 | tail -n 3""", timeout=180)
 
