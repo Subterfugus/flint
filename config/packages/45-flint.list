@@ -74,3 +74,20 @@ sbsigntool
 shim-helpers-amd64-signed
 grub-efi-amd64-bin
 grub2-common
+
+# flint-unlock (packages/flint-unlock): the password at start-up, the Password
+# app and the recovery key. ckbcomp (console-setup) and loadkeys (kbd) make the
+# start-up keyboard; python3-xkbcommon knows which characters it types;
+# python3-python-zxcvbn-rs-py judges how hard a password is to guess; PySide6
+# is the app's window.
+cryptsetup
+console-setup
+kbd
+xkb-data
+python3-gi
+python3-xkbcommon
+python3-python-zxcvbn-rs-py
+python3-pyside6.qtcore
+python3-pyside6.qtgui
+python3-pyside6.qtwidgets
+python3-pyside6.qtprintsupport

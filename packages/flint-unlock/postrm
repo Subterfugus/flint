@@ -1,0 +1,12 @@
+#!/bin/sh
+# flint-unlock: after removal. Files in /etc/flint and /var/lib/flint stay:
+# they describe how this stick is locked.
+set -e
+case "$1" in
+    remove|purge)
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            deb-systemd-helper purge flint-unlock-sync.service >/dev/null || true
+        fi
+        ;;
+esac
+exit 0

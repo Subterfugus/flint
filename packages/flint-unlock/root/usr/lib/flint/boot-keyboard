@@ -1,0 +1,246 @@
+#!/usr/bin/python3
+# =============================================================================
+#  boot-keyboard: the keyboard of the password prompt at start-up.
+#  (docs/design/password-and-unlock.md §4, §9.3, §9.4, §11.2)
+#
+#    boot-keyboard current                  prints "LAYOUT:VARIANT", e.g. "fr:"
+#    boot-keyboard set LAYOUT [VARIANT]     use it from now on (first setup; it
+#                                           rebuilds the start-up files after)
+#    boot-keyboard pending LAYOUT [VARIANT] prepare it for trying a new password:
+#                                           the one-time entry "flint-check" uses
+#                                           it, ordinary starts don't. Rebuilds
+#                                           the start-up files (1-2 minutes).
+#    boot-keyboard commit                   the pending one becomes the real one
+#    boot-keyboard abort                    forget the pending one
+#    boot-keyboard hints                    write the prompt's hint texts again
+#    boot-keyboard defaults                 English (US), if nothing is set yet
+#                                           (while the image is built)
+#
+#  Every command can be repeated, and gives exit status 0 only when all of it
+#  is on the stick. "current" changes last: until then the old keyboard counts,
+#  and a command that was cut short simply runs again.
+#
+#  The files:
+#    /etc/flint/boot-keyboard                 the truth (like /etc/default/keyboard)
+#    /etc/flint/boot-keyboard.pending         the one being tried
+#    /etc/flint/kmaps/LAYOUT[-VARIANT].kmap   console keymaps, for the initramfs
+#    /etc/default/grub.d/30-flint-keyboard.cfg  flint.kbd= for ordinary starts
+#    /etc/flint/boot-hints                    the lines under the password box
+#
+#  Plasma's keyboard settings and /etc/default/keyboard never matter here.
+# =============================================================================
+import fcntl
+import glob
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_luks as fl
+import password_rules as rules
+
+ETC = "/etc/flint"
+MAIN = ETC + "/boot-keyboard"
+PENDING = MAIN + ".pending"
+KMAPS = ETC + "/kmaps"
+HINTS = ETC + "/boot-hints"
+GRUB_CFG = "/etc/default/grub.d/30-flint-keyboard.cfg"
+REBUILD = "/usr/lib/flint/rebuild-initramfs"
+RECOVERY_FILE = "/var/lib/flint/recovery-key"
+
+
+def fail(text):
+    sys.exit(f"boot-keyboard: {text}")
+
+
+def in_chroot():
+    return subprocess.run(["systemd-detect-virt", "--quiet", "--chroot"], check=False).returncode == 0
+
+
+def read_keyboard(path):
+    """(layout, variant) from one of the two keyboard files, or None."""
+    values = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                m = re.fullmatch(r'(XKBLAYOUT|XKBVARIANT)="?([A-Za-z0-9_-]*)"?\s*', line)
+                if m:
+                    values[m.group(1)] = m.group(2)
+    except OSError:
+        return None
+    layout, variant = values.get("XKBLAYOUT", ""), values.get("XKBVARIANT", "")
+    return (layout, variant) if rules.valid_name(layout, variant) else None
+
+
+def keyboard_file(layout, variant):
+    return ("# Flint: keyboard layout for the startup password prompt.\n"
+            "# Changed only by Flint's password tools (/usr/lib/flint/boot-keyboard).\n"
+            "# Plasma's keyboard settings do NOT change this.\n"
+            'XKBMODEL="pc105"\n'
+            f'XKBLAYOUT="{layout}"\nXKBVARIANT="{variant}"\nXKBOPTIONS=""\n')
+
+
+def kmap_path(layout, variant):
+    return f"{KMAPS}/{layout}{'-' + variant if variant else ''}.kmap"
+
+
+def write_kmap(layout, variant):
+    """The console keymap the prompt reads (both the graphical and the text one)."""
+    done = subprocess.run(["ckbcomp", "-model", "pc105", "-layout", layout, "-variant", variant],
+                          capture_output=True, env=fl.clean_env(), timeout=120, check=False)
+    if done.returncode != 0 or done.stdout.count(b"keycode") < 50:
+        fail(f"ckbcomp can't make a console keymap for {layout}:{variant}")
+    os.makedirs(KMAPS, mode=0o755, exist_ok=True)
+    fl.write_file(kmap_path(layout, variant), done.stdout)
+
+
+def drop_other_kmaps(*keep):
+    wanted = {kmap_path(*k) for k in keep if k}
+    for path in glob.glob(KMAPS + "/*.kmap"):
+        if path not in wanted:
+            fl.remove_file(path)
+
+
+def write_hints(layout, variant):
+    """The prompt's hints. They end up readable on the unencrypted /boot."""
+    name = rules.layout_name(layout, variant)
+    lines = {
+        "HINT_CHANGED": "You changed your password: type the new one.",
+        "HINT_WRONG": "That didn't work. Check Caps Lock, and use the number keys above the letters.",
+        "HINT_FOREIGN": "Using a different keyboard? Press the keys where they would be "
+                        f"on your {name} keyboard.",
+        "HINT_PROOF": "Type the password you just chose, to check it works.",
+    }
+    if os.path.exists(RECOVERY_FILE):
+        lines["HINT_RECOVERY"] = "You can also type your recovery key: 24 letters in groups of 4."
+    text = "# Written by /usr/lib/flint/boot-keyboard. Read by a shell script.\n"
+    for key, value in lines.items():
+        # Inside double quotes for sh: take out the few characters that mean something.
+        value = re.sub(r'["$`\\]', "", value)
+        text += f'{key}="{value}"\n'
+    try:
+        with open(HINTS, encoding="utf-8") as f:
+            if f.read() == text:
+                return False
+    except OSError:
+        pass
+    fl.write_file(HINTS, text)
+    return True
+
+
+def write_grub_default(layout, variant):
+    kbd = layout + (":" + variant if variant else "")
+    fl.write_file(GRUB_CFG,
+                  "# Written by /usr/lib/flint/boot-keyboard. Startup password keyboard.\n"
+                  f'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX flint.kbd={kbd}"\n')
+
+
+def update_grub():
+    """GRUB's menu again; if that fails the old menu stays and we stop."""
+    if in_chroot():
+        return                      # the image build makes the menu later
+    env = {**os.environ, "FLINT_STRICT": "1"}
+    done = subprocess.run(["update-grub"], env=env, capture_output=True, text=True,
+                          errors="replace", check=False)
+    if done.returncode != 0:
+        last = (done.stderr or done.stdout).strip().splitlines()
+        fail(f"update-grub failed: {last[-1] if last else done.returncode}")
+
+
+def make_default(layout, variant):
+    """The kernel command line first, the file that says "done" last."""
+    write_grub_default(layout, variant)
+    update_grub()
+    write_hints(layout, variant)
+    fl.write_file(MAIN, keyboard_file(layout, variant))
+
+
+def wanted(args):
+    layout, variant = (args + ["", ""])[:2]
+    if not rules.valid_name(layout, variant):
+        fail("which keyboard layout?")
+    if not rules.types_a_to_z(layout, variant):
+        fail(f"{layout}:{variant} can't type all the letters a to z")
+    return layout, variant
+
+
+def refresh_in_background():
+    """The initramfs holds copies of the hints and the fallback keyboard."""
+    if not in_chroot():
+        subprocess.run(["systemctl", "start", "--no-block", "flint-unlock-initramfs.service"],
+                       check=False)
+
+
+def main(argv):
+    command, args = argv[0] if argv else "", argv[1:]
+    now = read_keyboard(MAIN)
+
+    if command == "current":
+        layout, variant = now or ("us", "")
+        print(f"{layout}:{variant}")
+        return
+
+    if os.geteuid() != 0:
+        fail("only the system may change this")
+    os.makedirs(ETC, mode=0o755, exist_ok=True)
+    os.makedirs("/run/lock", exist_ok=True)         # not there while the image is built
+    lock = open("/run/lock/flint-boot-keyboard.lock", "w", encoding="utf-8")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    now = read_keyboard(MAIN)
+
+    if command == "defaults":
+        if now is None:
+            write_kmap("us", "")
+            make_default("us", "")
+        elif not os.path.exists(kmap_path(*now)):
+            write_kmap(*now)
+        if not os.path.exists(HINTS):
+            write_hints(*(now or ("us", "")))
+
+    elif command == "set":
+        new = wanted(args)
+        write_kmap(*new)
+        make_default(*new)
+        fl.remove_file(PENDING)
+        drop_other_kmaps(new)
+
+    elif command == "pending":
+        new = wanted(args)
+        write_kmap(*new)
+        fl.write_file(PENDING, keyboard_file(*new))
+        # Both keymaps must be inside every initramfs before anything can ask
+        # for the new one.
+        done = subprocess.run([REBUILD, "--want", kmap_path(*new).lstrip("/")], check=False)
+        if done.returncode != 0:
+            fail("the start-up files couldn't be rebuilt with the new keyboard")
+
+    elif command == "commit":
+        new = read_keyboard(PENDING)
+        if new is None:
+            fail("no keyboard is waiting")
+        if not os.path.exists(kmap_path(*new)):
+            write_kmap(*new)
+        make_default(*new)
+        fl.remove_file(PENDING)
+        drop_other_kmaps(new)
+        refresh_in_background()
+
+    elif command == "abort":
+        if os.path.exists(PENDING):
+            fl.remove_file(PENDING)
+            drop_other_kmaps(now or ("us", ""))
+
+    elif command == "hints":
+        if write_hints(*(now or ("us", ""))):
+            refresh_in_background()
+
+    else:
+        fail("say current, set, pending, commit, abort, hints or defaults")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, subprocess.SubprocessError) as e:
+        fail(str(e))

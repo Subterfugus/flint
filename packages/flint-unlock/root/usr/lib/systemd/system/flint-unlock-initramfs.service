@@ -1,0 +1,12 @@
+# Started by /usr/lib/flint/boot-keyboard after the startup keyboard or the
+# prompt's hints changed. Not urgent: the menu's flint.kbd= already counts.
+[Unit]
+Description=Flint: refresh the start-up files in the background
+After=boot.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/rebuild-initramfs
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=30min

@@ -1,0 +1,62 @@
+#!/bin/sh
+# =============================================================================
+#  rebuild-initramfs: makes the start-up files (initramfs) of every installed
+#  kernel again, and checks what's inside.
+#
+#    rebuild-initramfs [--want PATH]... [--refuse PATH]...
+#
+#  --want PATH     fail unless every new initramfs contains this file
+#  --refuse PATH   fail if any new initramfs contains this file
+#  (PATH without the leading slash, as lsinitrd prints it.)
+#
+#  Exit status 0: every kernel has a new, checked initramfs on the stick.
+#  Otherwise a kernel kept its old one. flint-boot's dracut wrapper replaces
+#  each file in one step, so a power cut never leaves a broken one.
+# =============================================================================
+set -u
+
+say() { echo "rebuild-initramfs: $*" >&2; }
+
+want="" refuse=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --want)   want="$want ${2:?}"; shift ;;
+        --refuse) refuse="$refuse ${2:?}"; shift ;;
+        *) say "unknown option $1"; exit 2 ;;
+    esac
+    shift
+done
+
+. /usr/lib/flint/boot-lib.sh
+boot_is_there || { say "/boot isn't mounted"; exit 1; }
+
+status=0 kernels=0
+for vmlinuz in /boot/vmlinuz-*; do
+    [ -e "$vmlinuz" ] || continue
+    k=${vmlinuz#/boot/vmlinuz-}
+    [ -d "/usr/lib/modules/$k" ] || continue    # a removed kernel's leftover
+    kernels=$((kernels + 1))
+    img=/boot/initrd.img-$k
+    if ! dracut --force --quiet --kver "$k" "$img"; then
+        say "dracut failed for kernel $k"
+        status=1
+        continue
+    fi
+    # One look at the list of files for all the questions (it unpacks the file).
+    if ! list=$(lsinitrd "$img" 2>/dev/null) || [ -z "$list" ]; then
+        say "can't read $img back"
+        status=1
+        continue
+    fi
+    for f in $want; do
+        printf '%s\n' "$list" | grep -qE "[[:space:]]$(printf '%s' "$f" | sed 's/[.[\*^$()+?{|]/\\&/g')( -> .*)?\$" ||
+            { say "$img lacks $f"; status=1; }
+    done
+    for f in $refuse; do
+        ! printf '%s\n' "$list" | grep -qE "[[:space:]]$(printf '%s' "$f" | sed 's/[.[\*^$()+?{|]/\\&/g')( -> .*)?\$" ||
+            { say "$img still has $f"; status=1; }
+    done
+done
+[ "$kernels" -gt 0 ] || { say "no kernel found in /boot"; status=1; }
+sync -f /boot 2>/dev/null || sync
+exit "$status"

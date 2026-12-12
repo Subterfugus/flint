@@ -8,23 +8,30 @@
 #  login password ever reaches KWallet, and every one of those apps would
 #  instead pop up a "create a wallet / enter wallet password" dialog.
 #
-#  What it does: opens (or, the first time, creates) the wallet "kdewallet"
-#  with an empty wallet password, exactly the way KDE's own login module
-#  (pam_kwallet) does it: it derives the key from the password and a per-user
-#  salt and hands it to KWallet's "pamOpen" call.
+#  What it does: opens (or, the first time, creates) the wallet "kdewallet",
+#  exactly the way KDE's own login module (pam_kwallet) does it: it derives
+#  the key from a password and a per-user salt and hands it to KWallet's
+#  "pamOpen" call. The "password" is a random one that nobody ever types:
+#  /var/lib/flint/wallet/USER.key, made at start-up by flint-unlock's
+#  unlock-sync (docs/design/password-and-unlock.md §15).
 #
-#  Is that safe? The whole stick is already encrypted with the user's
-#  password (SPEC.md "Encryption"), and anyone who can reach the unlocked
-#  desktop could use the apps anyway. A second password on the wallet would
-#  only add a dialog, not protection.
+#  Why a file outside the home folder? The whole stick is encrypted with the
+#  user's password, so on the stick this adds no dialog and needs none. But a
+#  copy of the home folder on an ordinary USB drive doesn't include the key,
+#  so saved logins can't be read from such a copy. The key has nothing to do
+#  with the user's password, so changing that never touches the wallet.
 #
 #  Runs from /etc/xdg/autostart/flint-kwallet-unlock.desktop. It never touches
-#  a wallet it didn't create (marker file below). If the user later gives the
+#  a wallet it didn't create (marker files below). If the user later gives the
 #  wallet a password of their own, the key below simply won't open it and
 #  KWallet asks for that password as usual.
+#
+#  Test images made before this had wallets with an empty password. Those are
+#  opened as they are; nothing converts them.
 # =============================================================================
 import hashlib
 import os
+import pwd
 import secrets
 import subprocess
 import sys
@@ -39,10 +46,28 @@ data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/shar
 wallet_dir = os.path.join(data_home, "kwalletd")
 wallet_file = os.path.join(wallet_dir, WALLET + ".kwl")
 salt_file = os.path.join(wallet_dir, WALLET + ".salt")
-marker = os.path.join(wallet_dir, ".flint-empty-password")
+user = pwd.getpwuid(os.getuid()).pw_name
+key_file = f"/var/lib/flint/wallet/{user}.key"
+marker = os.path.join(wallet_dir, ".flint-wallet-key")          # opened with key_file
+dev_marker = os.path.join(wallet_dir, ".flint-wallet-dev-empty")  # old test images
+old_dev_marker = os.path.join(wallet_dir, ".flint-empty-password")  # its former name
 
-if os.path.exists(wallet_file) and not os.path.exists(marker):
+if os.path.exists(old_dev_marker):
+    os.replace(old_dev_marker, dev_marker)
+dev_wallet = os.path.exists(wallet_file) and os.path.exists(dev_marker)
+if os.path.exists(wallet_file) and not dev_wallet and not os.path.exists(marker):
     sys.exit(0)  # a wallet the user made (or protected) themselves: leave it alone
+
+if dev_wallet:
+    password = b""
+else:
+    try:
+        with open(key_file, "rb") as f:
+            password = f.read().strip()
+    except OSError as e:
+        sys.exit(f"kwallet-unlock: no wallet key ({e}); not creating a wallet without one")
+    if len(password) != 64:
+        sys.exit(f"kwallet-unlock: {key_file} is damaged; not creating a wallet with it")
 
 os.umask(0o077)  # wallet files are for this user's eyes only
 os.makedirs(wallet_dir, mode=0o700, exist_ok=True)
@@ -51,7 +76,12 @@ if not os.path.exists(salt_file):
         f.write(secrets.token_bytes(SALT_SIZE))
 with open(salt_file, "rb") as f:
     salt = f.read()
-key = hashlib.pbkdf2_hmac("sha512", b"", salt, ITERATIONS, KEY_SIZE)
+key = hashlib.pbkdf2_hmac("sha512", password, salt, ITERATIONS, KEY_SIZE)
+if not dev_wallet:
+    # Before the wallet exists: if power fails right after KWallet made it,
+    # the next login still knows that it's ours.
+    open(marker, "a").close()
+
 
 SERVICE, PATH, INTERFACE = "org.kde.kwalletd6", "/modules/kwalletd6", "org.kde.KWallet"
 
@@ -103,7 +133,6 @@ for attempt in range(10):
         pam_open()
         time.sleep(1)
         if is_open():
-            open(marker, "a").close()
             sys.exit(0)
     except DBUS_ERRORS:
         time.sleep(1)

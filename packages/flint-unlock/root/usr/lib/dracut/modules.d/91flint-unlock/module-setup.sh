@@ -1,0 +1,34 @@
+#!/bin/bash
+# Flint: the start-up keyboard and the hints under the password box.
+# Nothing secret goes into the initramfs here: it lies on the unencrypted /boot.
+
+check() {
+    return 0
+}
+
+depends() {
+    echo systemd plymouth
+}
+
+install() {
+    local kb=/etc/flint/boot-keyboard map
+    [[ -f $dracutsysrootdir$kb ]] || { derror "flint-unlock: $kb is missing"; return 1; }
+    # Used when the kernel command line has no flint.kbd=.
+    inst_simple "$kb"
+    # Keymaps for every keyboard this start may ask for (current and pending).
+    for map in "$dracutsysrootdir"/etc/flint/kmaps/*.kmap; do
+        [[ -f $map ]] && inst_simple "${map#"$dracutsysrootdir"}"
+    done
+    [[ -f $dracutsysrootdir/etc/flint/boot-hints ]] && inst_simple /etc/flint/boot-hints
+
+    inst_multiple loadkeys kbd_mode sed grep cat sleep mv mkdir
+    inst_script "$moddir/flint-boot-keyboard.sh" /usr/lib/flint/flint-boot-keyboard
+    inst_script "$moddir/flint-boot-hints.sh" /usr/lib/flint/flint-boot-hints
+    inst_simple "$moddir/flint-boot-keyboard.service" "$systemdsystemunitdir/flint-boot-keyboard.service"
+    inst_simple "$moddir/flint-boot-hints.service" "$systemdsystemunitdir/flint-boot-hints.service"
+    # Check starts (tries=4) restart the PC as soon as systemd-cryptsetup gives
+    # up, instead of dracut's wait of 3 minutes.
+    inst_simple "$moddir/flint-failure.conf" \
+        "$systemdsystemunitdir/systemd-cryptsetup@.service.d/flint-failure.conf"
+    $SYSTEMCTL -q --root "$initdir" enable flint-boot-keyboard.service flint-boot-hints.service
+}

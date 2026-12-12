@@ -1,0 +1,43 @@
+#!/bin/sh
+# flint-unlock: runs after install/upgrade (also in the image build's chroot).
+set -e
+
+case "$1" in
+    configure)
+        mkdir -p /etc/flint/kmaps /var/lib/flint
+        chmod 0755 /etc/flint /etc/flint/kmaps /var/lib/flint
+
+        # English (US) until setup chooses. While the image is built this has
+        # to exist before the initramfs is made (hooks/90-initramfs.sh); a
+        # stick's own choice is never touched.
+        if ! /usr/lib/flint/boot-keyboard defaults; then
+            ! systemd-detect-virt --quiet --chroot || exit 1
+            echo "flint-unlock: the startup keyboard will be set up later" >&2
+        fi
+
+        # Enabled on a first install; an upgrade keeps the stick's choice.
+        for unit in flint-unlock-sync.service; do
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
+
+        # On a running stick (an update arrived): a changed prompt must reach
+        # the initramfs. In the background, at low priority.
+        new=$(cat /usr/lib/dracut/modules.d/91flint-unlock/* \
+                  /usr/lib/dracut/dracut.conf.d/91-flint-unlock.conf | sha256sum | cut -d' ' -f1)
+        old=$(cat /var/lib/flint/unlock-module.sum 2>/dev/null || true)
+        if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot; then
+            systemctl daemon-reload || true
+            systemctl stop flint-unlock-helper.service 2>/dev/null || true
+            if [ "$new" != "$old" ]; then
+                systemctl start --no-block flint-unlock-initramfs.service || true
+            fi
+        fi
+        echo "$new" > /var/lib/flint/unlock-module.sum
+        ;;
+esac
+
+exit 0

@@ -47,6 +47,8 @@ flint-vendor-refresh.timer
 flint-scrub.timer
 flint-space-reserve.service
 flint-session-marker.service
+# flint-unlock: the account follows the password typed at start-up (decision C7).
+flint-unlock-sync.service
 # Closes the biggest app before memory runs out (flint-system, decisions G8).
 systemd-oomd.service
 systemd-oomd.socket

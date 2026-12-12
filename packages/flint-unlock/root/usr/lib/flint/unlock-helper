@@ -1,0 +1,281 @@
+#!/usr/bin/python3
+# =============================================================================
+#  unlock-helper: the part of the Password app that runs as root.
+#  (docs/design/password-and-unlock.md §9.2)
+#
+#  D-Bus system service org.flint.Unlock1, object /org/flint/Unlock1, started
+#  when the app calls it. It stops by itself after two quiet minutes.
+#
+#    Status() -> a{sv}
+#        available b          false on test images and during first setup
+#        layout s, variant s  the start-up keyboard; layout_name s in words
+#        pending b            a password change waits for a restart
+#        pending_layout s, pending_variant s     its keyboard
+#        change_unused b      this start used the old password although a
+#                             change was waiting
+#        recovery_key b, recovery_confirmed b    there is one; it was written down
+#        recovery_start b     this start used the recovery key
+#        mismatch b           something about the keyslots is unexpected
+#        generation i, busy b
+#    ChangePassword(ay current, ay new, s layout, s variant, b suggested) -> s
+#        "restart-needed". `current` may be empty only after a recovery start.
+#    UseNewPassword()         ask for the new password at the next start
+#    KeepOldPassword(ay old)  cancel a waiting change
+#    CreateRecoveryKey(ay current) -> s      the key, to show once
+#    ConfirmRecoveryKey()     the user typed its last group
+#    RemoveRecoveryKey(ay current)
+#    signal Progress(s stage) "checking", "adding", "keyboard", "finishing"
+#
+#  Errors: org.flint.Unlock1.Error.X, with a message that can be shown:
+#    NotAllowed, NotReady, Busy, WrongPassword, SamePassword, BadPassword,
+#    AlreadyPending, NotPending, NoRecoveryKey, Unexpected, Failed
+#
+#  Passwords arrive as bytes, go to cryptsetup through pipes, and never appear
+#  in a command line, a log or an error.
+# =============================================================================
+import pwd
+import os
+import socket
+import sys
+import threading
+import time
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_luks as fl
+import password_change as pc
+import password_rules as rules
+from flint_luks import log
+
+NAME, PATH = "org.flint.Unlock1", "/org/flint/Unlock1"
+ACTION = "org.flint.unlock.manage"
+IDLE_SECONDS = 120
+SETUP_ACTIVE = "/var/lib/flint/handover/active"
+
+
+class Problem(dbus.DBusException):
+    def __init__(self, code, text):
+        super().__init__(text)
+        self._dbus_error_name = f"{NAME}.Error.{code}"
+
+
+def text_of(data):
+    try:
+        return bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        raise Problem("BadPassword", "That password can't be read.") from None
+
+
+class Helper(dbus.service.Object):
+    def __init__(self, bus, loop):
+        super().__init__(dbus.service.BusName(NAME, bus, do_not_queue=True), PATH)
+        self.bus, self.loop = bus, loop
+        self.working = False
+        self.last_use = time.monotonic()
+        GLib.timeout_add_seconds(30, self.maybe_stop)
+
+    def maybe_stop(self):
+        if not self.working and time.monotonic() - self.last_use > IDLE_SECONDS:
+            self.loop.quit()
+        return True
+
+    # --- Who is asking ------------------------------------------------------------------
+
+    def allowed(self, sender):
+        """polkit: only someone sitting at this PC (and root)."""
+        authority = dbus.Interface(
+            self.bus.get_object("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority"),
+            "org.freedesktop.PolicyKit1.Authority")
+        subject = ("system-bus-name", {"name": dbus.String(sender, variant_level=1)})
+        ok, _, _ = authority.CheckAuthorization(
+            subject, ACTION, dbus.Dictionary({}, signature="ss"), dbus.UInt32(0), "",
+            signature="(sa{sv})sa{ss}us", timeout=30)
+        return bool(ok)
+
+    def in_background(self, sender, reply, error, work):
+        """Run `work` off the main loop (argon2 and the start-up files take time)."""
+        self.last_use = time.monotonic()
+        try:
+            if not self.allowed(sender):
+                raise Problem("NotAllowed", "Only the person using this PC can do that.")
+            if os.path.exists(SETUP_ACTIVE) or not fl.flint_user():
+                raise Problem("NotReady", "This stick wasn't set up by Flint's first setup, "
+                              "so its password can't be changed here.")
+            if self.working:
+                raise Problem("Busy", "Flint is still working on the last change.")
+        except dbus.DBusException as e:
+            error(e)
+            return
+        self.working = True
+
+        def run():
+            result, problem = None, None
+            try:
+                with fl.no_backup_running(), fl.luks_lock():
+                    result = work()
+            except dbus.DBusException as e:
+                problem = e
+            except pc.Refused as e:
+                problem = Problem(e.code, str(e))
+            except fl.Busy:
+                problem = Problem("Busy", "Wait until the backup has finished, then try again.")
+            except fl.LuksError as e:
+                log(f"unlock-helper: {e}")
+                problem = Problem("Failed", "That didn't work. Your password hasn't changed.")
+            except Exception as e:      # whatever it is, the app must get an answer
+                log(f"unlock-helper: {type(e).__name__}: {e}")
+                problem = Problem("Failed", "That didn't work. Your password hasn't changed.")
+            GLib.idle_add(done, result, problem)
+
+        def done(result, problem):
+            self.working = False
+            self.last_use = time.monotonic()
+            if problem is not None:
+                error(problem)
+            elif result is None:
+                reply()
+            else:
+                reply(result)
+            return False
+
+        threading.Thread(target=run, daemon=False).start()
+
+    # --- Methods ----------------------------------------------------------------------------
+
+    @dbus.service.method(NAME, in_signature="", out_signature="a{sv}")
+    def Status(self):
+        self.last_use = time.monotonic()
+        ks = fl.read_keyslots()
+        journal = pc.read_journal()
+        available = ks is not None and bool(fl.flint_user()) and not os.path.exists(SETUP_ACTIVE)
+        try:
+            layout, variant = pc.boot_keyboard_now()
+        except fl.LuksError as e:
+            log(f"unlock-helper: {e}")
+            layout, variant = "us", ""
+        return dbus.Dictionary({
+            "available": available,
+            "layout": layout, "variant": variant,
+            "layout_name": rules.layout_name(layout, variant),
+            "pending": journal is not None,
+            "pending_layout": (journal or {}).get("layout", ""),
+            "pending_variant": (journal or {}).get("variant", ""),
+            "change_unused": fl.has_flag("change-unused"),
+            "recovery_key": ks is not None and ks["recovery"] is not None,
+            "recovery_confirmed": ks is not None and bool(ks["recovery_confirmed"]),
+            "recovery_start": fl.has_flag("recovery-boot"),
+            "mismatch": fl.has_flag("keyslots-mismatch"),
+            "generation": dbus.Int32(ks["generation"] if ks else 0),
+            "busy": self.working,
+        }, signature="sv")
+
+    @dbus.service.method(NAME, in_signature="ayayssb", out_signature="s",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def ChangePassword(self, current, new, layout, variant, suggested, sender, reply, error):
+        current, new = bytes(current), bytes(new)
+        layout, variant, suggested = str(layout), str(variant), bool(suggested)
+
+        def work():
+            user = fl.flint_user()
+            try:
+                if not rules.types_a_to_z(layout, variant):
+                    raise Problem("BadPassword", "That keyboard can't be used at startup: "
+                                  "it doesn't have all the letters a to z.")
+                verdict = rules.check(text_of(new), layout, variant, self.words_of(user),
+                                      suggested=suggested)
+            except rules.UnknownKeyboard:
+                raise Problem("BadPassword", "Flint doesn't know that keyboard.") from None
+            if not verdict.ok:
+                raise Problem("BadPassword", verdict.message or "Type a new password.")
+            recovery = fl.has_flag("recovery-boot")
+            if not current and not recovery:
+                raise Problem("WrongPassword", "That isn't your current password.")
+            pc.change(user, current, new, layout, variant, recovery,
+                      lambda stage: GLib.idle_add(self.progress, stage))
+            fl.clear_flag("recovery-boot")
+            fl.clear_flag("change-unused")
+            return "restart-needed"
+
+        self.in_background(sender, reply, error, work)
+
+    @staticmethod
+    def words_of(user):
+        """Words a password shouldn't be built from: names of the user and the PC."""
+        return [user, pwd.getpwnam(user).pw_gecos.split(",")[0], socket.gethostname()]
+
+    @dbus.service.method(NAME, in_signature="", out_signature="",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def UseNewPassword(self, sender, reply, error):
+        def work():
+            pc.use_new_password()
+            fl.clear_flag("change-unused")
+        self.in_background(sender, reply, error, work)
+
+    @dbus.service.method(NAME, in_signature="ay", out_signature="",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def KeepOldPassword(self, old, sender, reply, error):
+        old = bytes(old)
+
+        def work():
+            if not old:
+                raise Problem("WrongPassword", "That isn't your old password.")
+            pc.keep_old(fl.flint_user(), old)
+            fl.clear_flag("change-unused")
+        self.in_background(sender, reply, error, work)
+
+    @dbus.service.method(NAME, in_signature="ay", out_signature="s",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def CreateRecoveryKey(self, current, sender, reply, error):
+        current = bytes(current)
+
+        def work():
+            if not current:
+                raise Problem("WrongPassword", "That isn't your current password.")
+            return pc.create_recovery_key(current)
+        self.in_background(sender, reply, error, work)
+
+    @dbus.service.method(NAME, in_signature="", out_signature="",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def ConfirmRecoveryKey(self, sender, reply, error):
+        self.in_background(sender, reply, error, pc.confirm_recovery_key)
+
+    @dbus.service.method(NAME, in_signature="ay", out_signature="",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def RemoveRecoveryKey(self, current, sender, reply, error):
+        current = bytes(current)
+
+        def work():
+            if not current:
+                raise Problem("WrongPassword", "That isn't your current password.")
+            pc.remove_recovery_key(current)
+        self.in_background(sender, reply, error, work)
+
+    @dbus.service.signal(NAME, signature="s")
+    def Progress(self, stage):
+        pass
+
+    def progress(self, stage):
+        self.Progress(stage)
+        return False
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("unlock-helper: started by the system when the Password app needs it")
+    os.umask(0o022)
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    loop = GLib.MainLoop()
+    try:
+        helper = Helper(dbus.SystemBus(), loop)
+    except dbus.exceptions.NameExistsException:
+        sys.exit("unlock-helper: already running")
+    loop.run()
+    del helper
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+# Flint: key-stretching for every keyslot a person types (password, recovery
+# key). Fixed, never benchmarked, so a stick set up on a fast PC still opens
+# on a slow 2 GB one. Change only with a new test
+# (docs/design/password-and-unlock.md §6).
+#
+# Read by shell scripts (". /usr/lib/flint/luks-params") and by
+# /usr/lib/flint/flint_luks.py. Keep each setting on one line.
+FLINT_PBKDF_ARGS="--pbkdf argon2id --pbkdf-memory 524288 --pbkdf-parallel 4 --pbkdf-force-iterations 4"
+# For keys that are long random bytes (the factory key, a backup stick's
+# pairing key): they can't be guessed, so the cheapest setting is right.
+FLINT_RANDOM_KEY_PBKDF_ARGS="--pbkdf pbkdf2 --pbkdf-force-iterations 1000"

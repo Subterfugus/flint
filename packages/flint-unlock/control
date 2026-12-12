@@ -1,0 +1,35 @@
+# flint-unlock: the password, from typing it at start-up to changing it.
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends the date and commit.)
+#
+# "Protected: yes": without this package the next initramfs would ask for the
+# password on the wrong keyboard, so apt must not remove it by accident.
+#
+#   cryptsetup, python3                       every keyslot change
+#   dracut, plymouth, kbd, console-setup      the start-up prompt and its
+#                                             keyboard (console-setup: ckbcomp)
+#   xkb-data, python3-xkbcommon               which characters a keyboard types
+#   python3-python-zxcvbn-rs-py               how hard a password is to guess
+#   python3-dbus, python3-gi, polkitd         the helper (org.flint.Unlock1)
+#   python3-pyside6.*, libnotify-bin          the Password app and its notices
+Package: flint-unlock
+Version: 1.0
+Architecture: all
+Section: admin
+Priority: important
+Protected: yes
+Maintainer: Flint <flint@localhost>
+Depends: flint-boot, cryptsetup, dracut, plymouth, kbd, console-setup, systemd, util-linux, passwd, libcrypt1, python3, python3-dbus, python3-gi, python3-xkbcommon, xkb-data, python3-python-zxcvbn-rs-py, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, python3-pyside6.qtprintsupport, polkitd, dbus, libnotify-bin, init-system-helpers
+Description: one password for Flint: start-up, lock screen and approvals
+ The password typed at start-up unlocks the stick and is the same one
+ everywhere else. This package keeps it that way:
+ .
+  * the start-up prompt uses the keyboard chosen in setup, and shows a hint
+    after a wrong try
+  * Password (in the Start menu and in Settings) changes the password. The old
+    one keeps working until the new one has been typed at a real start-up, so
+    a typing mistake or a power cut never locks anyone out
+  * an optional recovery key on paper, for a forgotten password
+  * rules that refuse passwords that are easy to guess or can't be typed at
+    start-up, and "Suggest one"
+  * a random key for KDE Wallet, where apps keep their saved logins

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Flint</vendor>
+  <!-- No extra password window: every change asks for the current password
+       itself (docs/design/password-and-unlock.md §9.2). -->
+  <action id="org.flint.unlock.manage">
+    <description>Change the password or the recovery key</description>
+    <message>Changing how this stick is locked needs permission</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

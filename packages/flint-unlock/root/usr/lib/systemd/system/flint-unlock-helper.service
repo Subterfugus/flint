@@ -1,0 +1,16 @@
+[Unit]
+Description=Flint: password and recovery key
+Documentation=file:///usr/lib/flint/unlock-helper
+After=boot.mount
+
+[Service]
+Type=dbus
+BusName=org.flint.Unlock1
+ExecStart=/usr/lib/flint/unlock-helper
+# It handles passwords: no crash files of its memory.
+LimitCORE=0
+ProtectHome=yes
+PrivateTmp=yes
+LockPersonality=yes
+# Building the start-up files can be under way when the PC is shut down.
+TimeoutStopSec=3min

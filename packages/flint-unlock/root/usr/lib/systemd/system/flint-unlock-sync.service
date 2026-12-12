@@ -1,0 +1,21 @@
+[Unit]
+Description=Flint: match the account password to the startup password
+Documentation=file:///usr/lib/flint/unlock-sync
+# /boot is mounted "nofail", so local-fs.target doesn't wait for it.
+After=local-fs.target boot.mount
+Before=display-manager.service systemd-user-sessions.service
+# First setup has no account yet and does its own checking (flint-setupd).
+ConditionPathExists=!/var/lib/flint/handover/active
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/unlock-sync
+# Without this, even root may not read the typed password from the keyring.
+KeyringMode=shared
+LimitCORE=0
+# Usually well under a second. Finishing a password change takes some seconds,
+# and more on a slow stick (it writes the start-up menu).
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

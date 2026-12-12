@@ -1,0 +1,7 @@
+Programs here run after every change to the keys that open this stick (a new
+password, a recovery key made or removed), in alphabetical order, with the
+lock /run/lock/flint-luks.lock held. A program that keeps a copy of the
+encryption header marks its copy as out of date. They get one argument, what
+changed: "password-pending", "password", "password-kept" or "recovery-key".
+This file itself isn't run: only files that are executable are.
+(docs/design/password-and-unlock.md §13.3)

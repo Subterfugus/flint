@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+# =============================================================================
+#  unlock-sync: runs once at every start, before the desktop
+#  (flint-unlock-sync.service; docs/design/password-and-unlock.md §8.2).
+#
+#   1. Makes sure each person has a random key for their KDE Wallet (saved app
+#      logins). It never depends on the password.
+#   2. Makes the account's password the one that was typed at start-up, so one
+#      password does everything: start-up, lock screen, approvals.
+#   3. Finishes a password change when the new password was typed, or sorts out
+#      a change that power loss interrupted.
+#
+#  It leaves notes for the desktop in /run/flint (they're shown after login by
+#  /usr/lib/flint/password-notice): change-finished, change-unused,
+#  change-undone, recovery-boot, keyslots-mismatch.
+#
+#  Nothing here may stop the PC from starting: every problem is logged, and the
+#  exit status only says whether something went wrong.
+# =============================================================================
+import os
+import secrets
+import stat
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_luks as fl
+import password_change
+from flint_luks import log
+
+WALLET_DIR = "/var/lib/flint/wallet"
+
+
+def wallet_keys():
+    """/var/lib/flint/wallet/USER.key: 32 random bytes as text, for that user only.
+
+    Outside /home, so a copied home folder doesn't contain it."""
+    os.makedirs(WALLET_DIR, mode=0o755, exist_ok=True)
+    os.chmod(WALLET_DIR, 0o755)
+    for person in fl.people():
+        path = f"{WALLET_DIR}/{person.pw_name}.key"
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            fl.write_file(path, secrets.token_hex(32), 0o400, person.pw_uid, person.pw_gid)
+            log(f"unlock-sync: made a wallet key for {person.pw_name}")
+            continue
+        # Put the owner right after an account got a new number (never the contents).
+        if stat.S_ISREG(info.st_mode) and info.st_uid != person.pw_uid:
+            os.chown(path, person.pw_uid, person.pw_gid)
+
+
+def match_password():
+    user = fl.flint_user()
+    if not user:
+        log("unlock-sync: this stick has no account from first setup; nothing to match")
+        return
+    if fl.started_with_key_file():
+        log("unlock-sync: started with a key file, so no password was typed")
+        return
+    with fl.luks_lock():
+        password_change.settle(user, fl.typed_password())
+
+
+def main():
+    status = 0
+    for step in (wallet_keys, match_password):
+        try:
+            step()
+        except (fl.LuksError, fl.Busy, password_change.Refused, OSError, KeyError,
+                subprocess.SubprocessError) as e:
+            log(f"unlock-sync: {step.__name__}: {e or type(e).__name__}")
+            status = 1
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
