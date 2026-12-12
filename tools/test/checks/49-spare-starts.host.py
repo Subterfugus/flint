@@ -61,9 +61,17 @@ def started(name):
     failed = guest("systemctl --failed --no-legend --plain")
     if failed:
         note(f"{name}: {failed.splitlines()[0]}")
+        print(guest(WHY_FAILED), flush=True)
     send_client()
     if guest("id -un 1000") != "flint" or not guest(f"cat '{MARK}'"):
         note(f"{name}: the user or their files are missing")
+
+
+# What the journal says about each failed unit (plymouth-start failed now and then).
+WHY_FAILED = """for u in $(systemctl --failed --plain --no-legend | awk '{print $1}'); do
+    echo "--- why $u failed:"; journalctl -q -b -u "$u" -o short-monotonic --no-pager | tail -n 20
+done
+coredumpctl list --no-pager 2>/dev/null | tail -n 5; true"""
 
 
 def still_on(boot, what):

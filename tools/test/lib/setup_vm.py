@@ -377,6 +377,9 @@ sgdisk --verify "$disk" | grep -q 'No problems found' || bad "the partition tabl
 btrfs scrub start -B / | grep -iE '^Error summary: *no errors found' || bad "the file check found errors"
 for unit in sddm NetworkManager; do systemctl is-active --quiet $unit || bad "$unit doesn't run"; done
 systemctl --failed --no-legend --plain
+for u in $(systemctl --failed --plain --no-legend | awk '{{print $1}}'); do
+    echo "--- why $u failed:"; journalctl -q -b -u "$u" -o short-monotonic --no-pager | tail -n 20
+done
 """, timeout=2100)
     for line in out.splitlines():
         if line.startswith("BAD: "):
