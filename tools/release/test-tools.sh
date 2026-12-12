@@ -17,7 +17,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 BIG=0
 [ "${1:-}" != --big ] || BIG=1
 
-WORK=$(mktemp -d)
+# /tmp is often in memory (WSL: about half the RAM), too small for --big.
+if [ "$BIG" = 1 ]; then WORK=$(mktemp -d -p "$HOME" .flint-test-tools-XXXXXX); else WORK=$(mktemp -d); fi
 WIN=""
 cleanup() {
     rm -rf --one-file-system -- "${WORK:?}"
