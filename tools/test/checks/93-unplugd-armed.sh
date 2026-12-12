@@ -1,8 +1,7 @@
 #!/bin/bash
 # flint-unplugd (packages/flint-unplugd) is running and armed: it found the USB
 # stick that holds / and will really power off when it is pulled (no test
-# mode). The real pull is the last thing the smoke test does:
-# 99-pull-stick.last.host.py.
+# mode). The real tests: 51 to 54, and the pull itself, 99-pull-stick.last.host.py.
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 state=$(systemctl is-active flint-unplugd)
@@ -12,7 +11,13 @@ echo "flint-unplugd: $state ($(systemctl is-enabled flint-unplugd 2>&1))"
 echo "=== flint-unplugd --check"
 out=$(/usr/sbin/flint-unplugd --check 2>&1); rc=$?
 echo "$out"; echo "(exit $rc)"
-[ "$rc" -eq 0 ] || fail "flint-unplugd --check exit $rc: / is not seen on a USB device"
+case $rc in
+    0) ;;
+    4) fail "flint-unplugd --check: the stick looks like another one than the one Flint started from" ;;
+    *) fail "flint-unplugd --check exit $rc: / is not seen on a USB device" ;;
+esac
+grep -q '^flint-unplugd: check after sleep: ' <<< "$out" \
+    || fail "it can't check after sleep that the stick is still the same one"
 
 # Test mode must be off: no option file, nothing on the kernel command line.
 if [ -e /etc/default/flint-unplugd ]; then
@@ -33,4 +38,4 @@ grep -E '^Vm(Lck|RSS):' "/proc/$pid/status"
 lck=$(awk '/^VmLck:/ {print $2}' "/proc/$pid/status")
 [ "${lck:-0}" -gt 0 ] || fail "it is not locked into RAM (VmLck 0)"
 
-pass "active, armed (not test mode), locked in RAM; --check: $(tail -n 1 <<< "$out")"
+pass "active, armed (not test mode), locked in RAM; $(grep -m 1 ' is on disk ' <<< "$out")"

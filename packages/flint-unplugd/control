@@ -16,6 +16,11 @@ Description: Power the PC off the moment the Flint stick is pulled out
  root filesystem and switches the PC off as soon as the kernel reports that
  device gone, so the desktop and open documents don't stay on the screen.
  .
+ It also powers off when the stick has stopped working for 10 seconds, and
+ when the PC wakes from sleep with the stick gone, with another stick in its
+ place, or with a stick another PC was started from meanwhile (going on
+ would ruin the files on it).
+ .
  It does nothing when the root filesystem is not on a USB device (for
  example in a virtual machine with a virtio disk). Boot with
  flint.unplugd=off to switch it off, or flint.unplugd=dry-run to only log.

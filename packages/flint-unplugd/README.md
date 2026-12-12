@@ -5,6 +5,15 @@ running and, without this package, Linux carries on with a root filesystem
 that can never come back: the desktop and whatever is open stay on the
 screen. `flint-unplugd` notices the pull and switches the PC off at once.
 
+It powers off in four cases:
+
+| | What happened | How it knows | How fast |
+|---|---|---|---|
+| A | The stick was pulled out | the kernel announces it | at once |
+| B | The stick is gone after sleep | it looks after every wake-up | at once |
+| C | The stick is plugged in but dead | the kernel has marked it "offline" | after 10 seconds in a row |
+| D | After sleep there is another stick in its place, or another PC was started from the stick meanwhile | it reads one small block from the stick after every wake-up | a moment after waking |
+
 ## What it does
 
 1. **At start, it finds the stick.** It follows the chain the kernel shows
@@ -18,7 +27,9 @@ screen. `flint-unplugd` notices the pull and switches the PC off at once.
    `… is not on a USB device; nothing to watch` and exits normally. It never
    powers off in that case.
 3. **It listens to the kernel's device announcements** (uevents, on a
-   netlink socket). No polling, no timers, no udev.
+   netlink socket, without udev). For cases B to D it also takes two quick
+   looks, at the stick's state in `/sys` and at the clock, every 2 seconds.
+   That happens in RAM; the stick is not read.
 4. **It only reacts to the right event:** a `remove` for the stick's whole
    disk or for something that disk hangs from (its SCSI parts, its USB
    interface, the USB device, a hub above it). Other disks, other USB sticks
@@ -30,6 +41,9 @@ screen. `flint-unplugd` notices the pull and switches the PC off at once.
    that entry in place, so it is logged and ignored.
 6. **It powers off.** `reboot(LINUX_REBOOT_CMD_POWER_OFF)` straight away. There's
    no `sync`, because the stick is gone and there's nowhere left to write.
+   Some PCs ignore a power-off request. The kernel gives up after about 10
+   seconds, and `flint-unplugd` then restarts the PC instead (through
+   `/proc/sysrq-trigger`), so that the desktop doesn't stay on the screen.
 
 ### Why there is no delay ("debounce")
 
@@ -41,13 +55,48 @@ reset that succeeds) never delete the disk, so they never set it off.
 
 ### Suspend and resume
 
-Nothing special is needed. If the stick survives the sleep, the kernel keeps
-the same disk and nothing happens. On some PCs the USB controller loses
-power during sleep and the stick has to be found again on wake-up. The
-kernel then deletes the old disk, Flint's root is dead, and the PC powers
-off. Everything saved before the sleep is safe on the stick, because systemd
-writes it out before sleeping. Work that wasn't saved is lost. Milestone 6
-records which PCs do this.
+If the stick survives the sleep, nothing happens. If it was pulled out while
+the PC slept, the PC switches off as soon as it wakes (case B). Everything
+saved before the sleep is safe on the stick, because the kernel writes it out
+before sleeping. Work that wasn't saved is lost. On a PC that loses the stick
+during every sleep, the same thing happens each time; milestone 6 records
+which PCs do this.
+
+**The wake guard (case D).** USB ports may lose power during sleep. On waking,
+the kernel takes whatever stick it finds in the same port with the same model
+and serial number for the original, and goes on writing to it. Many cheap
+sticks share one serial number or have none. The sleep experiment
+([`tools/exp/hardware/RESULTS.md`](../../tools/exp/hardware/RESULTS.md)) showed
+that a second Flint stick put in the same port is written to and ruined. The
+same goes for the right stick if another PC was started from it in between:
+the sleeping PC's idea of the files is then out of date. So right after
+waking, `flint-unplugd` reads 4 KiB from the stick, past every cache: the
+header of Flint's filesystem, through the encryption.
+
+- Another stick: the key doesn't fit, so there is no header, or the header
+  names another filesystem.
+- The right stick, but changed elsewhere, or an older copy of it: the header
+  holds a counter that goes up by one with every batch of writes. It must match
+  the kernel's own counter.
+
+It powers off only after three bad reads in a row. If the block can't be read
+at all, it tries again for a minute and then leaves it to cases A to C. A good
+result leaves one line in the log: "still the same stick".
+
+This can't be complete: a write that was already waiting can reach the wrong
+stick in the moment before the check ends. In the experiment both sticks were
+undamaged afterwards.
+
+It notices waking up by the clock jumping, or by its own 2-second pause taking
+more than 3 seconds. Setting the clock looks the same and only causes one
+extra check.
+
+### A dead stick (case C)
+
+The kernel tries hard to get a silent stick back: it repeats the request,
+resets the stick, then the port. Only when all that fails does it mark the disk
+"offline", and it never takes that back by itself. After 10 seconds of that,
+the PC powers off. A stick that is just slow or busy never gets the mark.
 
 ### Clean shutdown and reboot
 
@@ -68,6 +117,9 @@ A program that touched the missing stick would hang forever. So:
 - its last message ("powering off now") goes only to the kernel log, never
   to the journal on disk.
 
+The one thing it reads from the stick, after waking, doesn't hang if the stick
+is gone: the kernel then ends the read with an error.
+
 ## What it does not do
 
 - It is **best effort**. It switches the PC off as soon as the kernel reports
@@ -80,7 +132,9 @@ A program that touched the missing stick would hang forever. So:
   once.
 - A USB **card reader** holding Flint on an SD card is a special case. Pulling
   the *card* (not the reader) doesn't delete the disk, so the PC doesn't power
-  off. Pulling the reader does.
+  off. Pulling the reader does. After sleep, case D does notice another card.
+- Case D can't tell an exact copy of the stick, made while the PC slept, from
+  the stick itself. Nothing is lost then, because the copy is complete.
 
 ## Settings
 
@@ -93,7 +147,8 @@ A program that touched the missing stick would hang forever. So:
   `flint.unplugd=dry-run` instead to only log.
 - **Switch it off for good:** `sudo systemctl disable --now flint-unplugd`.
 - **See what it watches:** `sudo flint-unplugd --check` (exit code 0 if the
-  root is on USB, 3 if not), or `journalctl -u flint-unplugd`.
+  root is on USB, 3 if not, 4 if the stick doesn't pass the check of case D),
+  or `journalctl -u flint-unplugd`.
 
 ## Security
 
@@ -104,7 +159,10 @@ uevents needs no extra capability. It also gets:
 - its own empty network (`PrivateNetwork=yes`). Kernel device announcements
   still reach it there;
 - a read-only view of the whole filesystem, with home folders hidden;
-- only one device file, `/dev/kmsg`, writable;
+- only one device file it can write, `/dev/kmsg`, and read access to the root
+  filesystem's device (case D);
+- everything in `/sys` and `/proc/sys` read-only. `/proc/sysrq-trigger` stays
+  writable, to restart a PC that ignores the power-off;
 - a system-call allowlist.
 
 It only trusts uevents sent by the kernel itself (netlink sender id 0).
@@ -117,7 +175,12 @@ builds the package. That needs `gcc` and `libc6-dev`, and the package is
 
 ## Testing in a VM
 
-`test/` holds the tools used to test it in a Flint VM (`tools/run-vm.sh`,
+The smoke test covers it with checks 51 (quiet when nothing is wrong), 52
+(sleep: cases B and D), 53 (a dead stick: case C), 54 (not on USB), 93 (armed)
+and 99 (a real pull: case A). `test/vmstick.py` holds what 52 to 54 share. They
+have not been run yet with cases B to D in place.
+
+The rest of `test/` holds the tools used to test case A by hand in a Flint VM (`tools/run-vm.sh`,
 where the stick is a QEMU USB storage device):
 
 - `serve.py` runs on the host and serves the program and jobs to the VM;
@@ -128,7 +191,7 @@ where the stick is a QEMU USB storage device):
 - `qmp.py` pulls the virtual stick out (QMP `device_del`) and times how long
   the VM takes to switch off. It can also plug a second stick in and out.
 
-Results on 2026-12-11 (UEFI VM, 2.5 GB RAM, an image from `m2-integration`):
+Results of case A on 2026-12-11 (UEFI VM, 2.5 GB RAM, an image from `m2-integration`):
 
 | Test | Result |
 |---|---|
@@ -144,6 +207,11 @@ Results on 2026-12-11 (UEFI VM, 2.5 GB RAM, an image from `m2-integration`):
 | virtio disk (root not on USB) | "not on a USB device; nothing to watch", exit 0. `--check` exit 3 |
 | Image after two pulls | booted normally both times (btrfs mounted without errors) |
 
-Not tested yet (needs real PCs, milestone 6): real sticks and hubs, flaky
-ports, USB card readers, suspend/resume where the controller loses power,
-and how long real hardware takes to power off.
+A first version of case D was tried in the sleep experiment: it switched a VM
+off 0.7 s after waking with another stick, and 1.4 s after waking with a stick
+used in another PC meanwhile, and stayed quiet after a normal sleep.
+
+Not tested yet: case C as a whole, and the restart of a PC that ignores the
+power-off (seen on a BIOS VM after sleep). Needs real PCs (milestone 6): real
+sticks and hubs, flaky ports, USB card readers, suspend/resume where the
+controller loses power, and how long real hardware takes to power off.

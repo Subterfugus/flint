@@ -8,7 +8,7 @@
 # To switch it off for one boot, add  flint.unplugd=off  to the kernel
 # command line (or  flint.unplugd=dry-run  to only log).
 [Unit]
-Description=Power off when the Flint stick is pulled out
+Description=Power off when the Flint stick is pulled out, dies or is swapped during sleep
 Documentation=file:/usr/share/doc/flint-unplugd/README.md
 # Start early, as soon as the local filesystems are mounted, and keep running
 # until a clean shutdown or reboot starts. Then systemd stops it first, so a
@@ -31,7 +31,8 @@ RestartSec=1
 OOMScoreAdjust=-1000
 
 # --- Hardening: it can power off, lock its memory, read /sys and /proc,
-# --- listen to kernel uevents and write to the kernel log. Nothing else.
+# --- listen to kernel uevents, write to the kernel log, read the root
+# --- filesystem's device, and restart the PC. Nothing else.
 # Powers: CAP_SYS_BOOT for reboot(), CAP_IPC_LOCK for mlockall().
 CapabilityBoundingSet=CAP_SYS_BOOT CAP_IPC_LOCK
 NoNewPrivileges=yes
@@ -42,15 +43,22 @@ RestrictAddressFamilies=AF_NETLINK AF_UNIX
 # The whole filesystem is read-only for it, home folders invisible.
 ProtectSystem=strict
 ProtectHome=yes
-ProtectKernelTunables=yes
+# As ProtectKernelTunables=yes, which can't be used: it would also make
+# /proc/sysrq-trigger read-only, the way to restart a PC that ignores the
+# power-off.
+ReadOnlyPaths=/sys /proc/sys -/proc/acpi -/proc/fs -/proc/irq -/proc/latency_stats
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
-# Device files: only the kernel log, for its last message before power-off.
+# Device files: the kernel log, for its last message before power-off, and
+# reading the root filesystem's device, to check after sleep that the stick is
+# still the same one ("sd" only matters on a stick without encryption).
 DevicePolicy=closed
 DeviceAllow=/dev/kmsg w
+DeviceAllow=block-device-mapper r
+DeviceAllow=block-sd r
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

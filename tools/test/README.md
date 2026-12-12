@@ -76,6 +76,10 @@ Each check is one small file in `checks/`, run in name order:
 | `41-windows-disk-read-only.sh` | a USB disk with a hibernated Windows on it opens read-only, read-write is refused, one notice says why; a clean one opens read-write (the last part needs `--disk FILE:usb`, and erases that disk inside the VM) |
 | `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |
 | `50-usb-stick.sh` | the system runs from a removable USB drive |
+| `51-unplugd-quiet.sh` | `flint-unplugd` keeps running and stays quiet through a partition re-read, replayed events, a USB reset of the stick and a clock change |
+| `52-unplugd-sleep.last.host.py` | another USB stick is ignored; sleep and wake is harmless; after waking without the stick, or with another one in its place, the VM powers off within 8 s (restarts it twice) |
+| `53-unplugd-dead-stick.last.host.py` | a stick the kernel gave up on: power-off after about 10 s (restarts the VM) |
+| `54-unplugd-not-usb.host.py` | started from a virtio disk instead of USB, `flint-unplugd` has nothing to watch and ends without an error (its own short VM, `uefi` only) |
 | `60-zram.sh` | swap is zram only |
 | `70-packages-present.sh` | every package in `config/packages/*.list` and `config/apps/vendor.list` is installed |
 | `75-packages-blocked.py` | nothing blocked in `config/apt/*.pref` is installed |
