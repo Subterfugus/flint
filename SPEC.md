@@ -429,10 +429,11 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    It appears at each sign-in until it has been closed once, and stays in the
    Start menu.
 
-Reused sticks get a background cleaner that overwrites the grown area through
-the encryption, so the stick's old contents become unreadable. It works at half
-speed at most and waits while the PC runs on battery; low-space notices wait for
-it. A disk that isn't a USB stick or SD card keeps its size.
+After setup a background cleaner reads the rest of the stick once, gigabyte by
+gigabyte, and adds it to Flint's space. Whatever isn't empty it first overwrites
+through the encryption, so a reused stick's old contents become unreadable; a new
+stick is only read. It rests between its steps and waits with writing while the PC
+runs on battery; low-space notices wait for it. A disk that isn't a USB stick or SD card keeps its size.
 
 **Build modes.**
 - `FLINT_DEV=1`, the default for now, keeps the dev user `flint`/`flint` with

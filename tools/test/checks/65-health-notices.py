@@ -99,8 +99,8 @@ expect("cleaning, emergency space needed", run(cleaning=True, free=250 << 20,
 expect("cleaning over", run(free=400 << 20, session="s4", reserve_exists=False), ["H-3"])
 # The same, with the file the cleaner writes instead of a made-up fact.
 tail = os.path.join(tmp, "tail-state")
-for word, want in (("dirty", []), ("clean", ["H-4"]), ("counterfeit", ["H-4"]),
-                   ("blank", ["H-4"]), ("fixed", ["H-4"])):
+for word, want in (("dirty", []), ("unread", []), ("clean", ["H-4"]), ("counterfeit", ["H-4"]),
+                   ("fixed", ["H-4"])):
     with open(tail, "w") as fh:
         fh.write(word + "\n")
     fresh(); run()

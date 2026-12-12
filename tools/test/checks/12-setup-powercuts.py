@@ -134,7 +134,8 @@ def look_grown(where, action):
     offset = int(hdr["segments"]["0"]["offset"])
     if mapped != steps.device_bytes(stick.part(4)) - offset or mapped < SIZE - GiB:
         note(f"{where}: the encrypted area has {mapped} bytes")
-    if state.get("tail_state") != "blank" or steps.btrfs_bytes() // 4096 != mapped // 4096:
+    # (The file system grows only after setup: stick-grow, check 13.)
+    if state.get("tail_state") != "unread" or steps.btrfs_bytes() >= mapped:
         note(f"{where}: tail '{state.get('tail_state')}', btrfs uses {steps.btrfs_bytes()} of {mapped} bytes")
     report = ss.sh("sgdisk", "--verify", stick.loop)
     if "No problems found" not in report:

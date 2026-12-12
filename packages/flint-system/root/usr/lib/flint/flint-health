@@ -436,9 +436,9 @@ def gather():
     f["reserve_released"] = parse_time(read(f"{LIB}/health/reserve-released"))
     f["reserve_exists"] = os.path.exists(RESERVE)
     # First setup's background cleaner (flint-firstboot's stick-grow) is still
-    # adding the rest of a used stick to the file system, 1 GiB at a time. It
+    # adding the rest of the stick to the file system, 1 GiB at a time. It
     # writes "clean" (or "counterfeit": it gave up) here when it ends.
-    f["cleaning"] = read(f"{LIB}/tail-state") == "dirty"
+    f["cleaning"] = read(f"{LIB}/tail-state") in ("dirty", "unread")
     bs = read_json(f"{LIB}/backup-status.json", {}) or {}
     f["backup_last_success"] = parse_time(bs.get("last_success")) or parse_time(
         read(f"{LIB}/backup/last-success"))

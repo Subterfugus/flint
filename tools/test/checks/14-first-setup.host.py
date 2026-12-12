@@ -364,7 +364,7 @@ try:
         if interrupted() < 3:
             note("setup was too quick to be interrupted three times")
     now = wait_for(lambda p: p["Phase"] == "grown" and not p["Job"], 7200, "securing and growing")
-    if now["TailState"] != "blank":
+    if now["TailState"] != "unread":
         note(f"a new stick counts as '{now['TailState']}'")
     if MODE == "bios":
         crash()

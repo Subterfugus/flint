@@ -8,6 +8,9 @@ first-boot-handover.md §4.4 S3a, §4.5, §4.8; tests HO-3 (end), HO-10, HO-13):
     accuse a genuine one
   - a used stick: stick-grow overwrites the old contents, also when it's cut
     short, then the file system gets the space
+  - a stick that looks new, because setup's few samples all fell on empty places:
+    stick-grow finds the old contents between them too, and writes nothing where
+    the stick is really empty
   - the cleaner starts while the tidying-up after setup still runs: neither
     undoes what the other wrote into the state file
   - a re-encryption that was cut in its very last moment: luks-finish repairs it,
@@ -23,10 +26,11 @@ import sys
 
 sys.path.insert(0, os.path.join(os.environ["FLINT_REPO"], "tools", "test", "lib"))
 import scratch_stick as ss
-from scratch_stick import GiB, MiB, PowerCut, fl, steps
+from scratch_stick import GiB, MiB, PowerCut, fl, setup_state, steps
 
 PASSWORD, OLD = b"old horse 81 tusk", b"something else 9"
 PATTERN = b"LEFTOVER-OF-AN-OLD-STICK-"
+setup_state_class = setup_state.State
 stick = ss.Stick()
 problems = []
 
@@ -144,8 +148,10 @@ def count_leftovers(start, end):
     return found
 
 
-def used_stick():
-    stick.make(160, 700 * MiB, tail=leftovers)
+def set_up(size, tail):
+    """A stick of `size` bytes that has come through setup; `tail` fills what lies
+    behind the image. Returns the first and last byte of partition 4."""
+    stick.make(160, size, tail=tail)
     stick.plug_in()
     steps.prepare_check(stick.state(), PASSWORD, ss.no_progress)
     stick.power_off()
@@ -157,37 +163,62 @@ def used_stick():
     steps.secure(state, PASSWORD, ss.no_progress)
     before = steps.btrfs_bytes()
     steps.grow(state, PASSWORD, ss.no_progress)
-    if state.get("tail_state") != "dirty" or state.phase != "grown":
-        note(f"a used stick: tail '{state.get('tail_state')}', phase {state.phase}")
+    if state.phase != "grown":
+        note(f"phase {state.phase} at the end of setup")
     if steps.btrfs_bytes() != before:
-        note("a used stick: the file system grew over the leftovers before they were cleaned")
+        note("the file system grew before the rest of the stick was looked at")
     start, last, _ = steps.partition_facts(stick.loop, 4)
-    start, end = start * 512, (last + 1) * 512
-    if not count_leftovers(start, end):
-        note("the check is blind: no leftovers found before cleaning")
-
     stick.state().set(phase="done")         # as the tidying-up leaves it
+    return start * 512, (last + 1) * 512
 
+
+def cleaner_here(told):
+    """stick-grow, working on the make-believe stick."""
     cleaner = program("stick-grow")
     cleaner.GiB = 128 * MiB                 # smaller rounds for a smaller stick
     cleaner.on_battery = lambda: False
-    told = []
     cleaner.tell = lambda headline, words: told.append(headline) or True
     cleaner.log = lambda text: print(text, flush=True)
     cleaner.setup_state.active = lambda: False
-    real_state = cleaner.setup_state.State
+    real_state = setup_state_class
     # (setup_state is shared with scratch_stick, whose stick.state() passes the path.)
     cleaner.setup_state.State = lambda path=None: real_state(path or stick.state_file)
+    return cleaner
+
+
+def look_cleaned(start, end, told, first_notice):
+    left = count_leftovers(start, end)
+    if left:
+        note(f"{left} pieces of the old contents are still there")
+    if steps.btrfs_bytes() // 4096 != steps.device_bytes(ss.MAPPER) // 4096:
+        note("the file system doesn't use the whole stick after cleaning")
+    if stick.state().get("tail_state") != "clean" or told != [first_notice, "All space is available"]:
+        note(f"at the end: tail '{stick.state().get('tail_state')}', notices {told}")
+    with open(ss.TOP + "/root/file", "rb") as a, open(stick.etc + "/file", "rb") as b:
+        if a.read() != b.read():
+            note("a file changed")
+
+
+def used_stick():
+    start, end = set_up(700 * MiB, leftovers)
+    if stick.state().get("tail_state") != "dirty":
+        note(f"a used stick: tail '{stick.state().get('tail_state')}'")
+    if not count_leftovers(start, end):
+        note("the check is blind: no leftovers found before cleaning")
+
+    told = []
+    cleaner = cleaner_here(told)
     real_clean, rounds = cleaner.clean, []
 
-    def clean(fd, begin, stop):
+    def clean(fd, raw, begin, stop):
         rounds.append((begin, stop))
         if len(rounds) == 2:
             # Cut in the middle of the second round.
-            real_clean(fd, begin, begin + (stop - begin) // 2 // MiB * MiB)
+            real_clean(fd, raw, begin, begin + (stop - begin) // 2 // MiB * MiB)
             os.close(fd)
+            os.close(raw.fd)
             raise PowerCut("cleaning")
-        return real_clean(fd, begin, stop)
+        return real_clean(fd, raw, begin, stop)
     cleaner.clean = clean
     try:
         cleaner.main()
@@ -202,16 +233,48 @@ def used_stick():
     cleaner.main()
     if rounds[2][0] != rounds[1][0]:
         note(f"after a cut the cleaner carried on at {rounds[2][0]}, not at {rounds[1][0]}")
-    left = count_leftovers(start, end)
-    if left:
-        note(f"{left} pieces of the old contents are still there")
-    if steps.btrfs_bytes() // 4096 != steps.device_bytes(ss.MAPPER) // 4096:
-        note("the file system doesn't use the whole stick after cleaning")
-    if stick.state().get("tail_state") != "clean" or told != ["Flint is cleaning your stick", "All space is available"]:
-        note(f"at the end: tail '{stick.state().get('tail_state')}', notices {told}")
-    with open(ss.TOP + "/root/file", "rb") as a, open(stick.etc + "/file", "rb") as b:
-        if a.read() != b.read():
-            note("a file changed")
+    look_cleaned(start, end, told, "Flint is cleaning your stick")
+    stick.power_off()
+
+
+def almost_new_stick():
+    """Old contents only where setup doesn't look: between its samples, one every
+    16 MiB, starting right behind the image."""
+    behind = []
+
+    def patches(offset, length):
+        behind.append(offset)
+        with open(stick.disk, "r+b") as f:
+            for place, size in ((5 * MiB, 300 << 10), (200 * MiB + 8 * MiB, 8192), (length - 7 * MiB, 100)):
+                f.seek(offset + place)
+                f.write((PATTERN * (size // len(PATTERN) + 1))[:size])
+
+    # Big enough for one of capacity-probe's own test blocks (at 1 GiB).
+    start, end = set_up(1400 * MiB, patches)
+    if stick.state().get("tail_state") != "unread":
+        note(f"the check is blind: the samples hit the old contents (tail '{stick.state().get('tail_state')}')")
+    if not count_leftovers(start, end):
+        note("the check is blind: no old contents found before cleaning")
+    told, on_battery = [], []
+    cleaner = cleaner_here(told)
+    cleaner.on_battery = lambda: on_battery.append(1)
+    real_pwritev, places = os.pwritev, []
+
+    def pwritev(fd, buffers, offset):
+        places.append(offset)
+        return real_pwritev(fd, buffers, offset)
+    os.pwritev = pwritev
+    try:
+        cleaner.main()
+    finally:
+        os.pwritev = real_pwritev
+    look_cleaned(start, end, told, "Flint is getting the rest of your stick ready")
+    # Three patches and what the image left at its end (its second partition table).
+    print(f"writes of up to 4 MiB: {len(places)}")
+    if not 3 <= len(places) <= 6:
+        note(f"{len(places)} pieces were written, though only 4 weren't empty")
+    if on_battery:
+        note("a stick that is almost new waits for mains power")
     stick.power_off()
 
 
@@ -335,7 +398,7 @@ def finisher():
 
 
 try:
-    for part in (finisher, housekeeping, fakes, used_stick):
+    for part in (finisher, housekeeping, fakes, used_stick, almost_new_stick):
         ss.open_scratch()
         try:
             part()
@@ -351,5 +414,6 @@ finally:
 if problems:
     print(f"{len(problems)} problem(s), the first: {problems[0]}"[:300])
     sys.exit(1)
-print("fake sticks are noticed and genuine ones aren't accused; a used stick is cleaned, also after a cut; "
+print("fake sticks are noticed and genuine ones aren't accused; a used stick is cleaned, also after a cut, "
+      "and so is an almost new one; "
       "a re-encryption cut in its last moment is repaired")

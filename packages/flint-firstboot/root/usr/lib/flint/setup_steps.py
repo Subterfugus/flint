@@ -795,6 +795,12 @@ def btrfs_bytes():
     return int(sizes[0])
 
 
+# What lies behind the file system still has to be read and, where it isn't
+# empty, overwritten (stick-grow). "dirty": setup saw old contents there.
+# "unread": it saw none, but it looked at a small part only.
+TAIL_WAITS = ("dirty", "unread")
+
+
 def set_tail(state, value, **more):
     fl.write_file(TAIL_FILE, value + "\n")
     state.set(tail_state=value, **more)
@@ -840,7 +846,7 @@ def grow(state, password, progress):
         # What the first look found stays: once the partition has grown, there
         # is nothing behind it to look at.
         if not state.get("tail_state"):
-            set_tail(state, "blank" if answer.get("tail") == "blank" else "dirty")
+            set_tail(state, "unread" if answer.get("tail") == "blank" else "dirty")
 
         progress("growing")
         names = ("guid_disk", "guid_p1", "guid_p2", "guid_p3", "guid_p4")
@@ -859,10 +865,8 @@ def grow(state, password, progress):
         if probe("sentinel", mapper, str(btrfs_bytes()))["verdict"] == "counterfeit":
             set_tail(state, "counterfeit", phase="grown")
             return
-        if state.get("tail_state") == "blank":
-            begin("grow 6: the file system")
-            fl.run(["btrfs", "filesystem", "resize", "max", "/"], timeout=1800)
-        # "dirty": stick-grow cleans the rest first, after setup.
+        # The file system stays as it is: stick-grow lets it grow after setup, over
+        # space that is certainly empty or cleaned.
         state.set(phase="grown")
 
 
@@ -1171,9 +1175,9 @@ def housekeeping(state):
             fl.remove_file(path)
     # The cleaner starts only after "done" is written; if that is cut off, it
     # starts at the next start, because it's switched on already.
-    cleaner = state.get("tail_state") == "dirty"
+    cleaner = state.get("tail_state") in TAIL_WAITS
     if cleaner:
-        begin("clean the rest of the stick in the background")
+        begin("get the rest of the stick ready in the background")
         fl.run(["systemctl", "enable", "flint-grow.service"], timeout=120)
     state.set(phase="done")
     if cleaner:

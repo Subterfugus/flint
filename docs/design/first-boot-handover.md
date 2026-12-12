@@ -90,9 +90,9 @@ stick at the real start-up prompt.
    the personal questions and holds the answers in memory. If the stick is pulled
    or the power fails, the next start asks for the password and carries on.
 5. **Grow.** Check the stick isn't counterfeit, then grow the partition and the
-   encryption mapping to fill the stick. The filesystem grows at once on a new
-   stick. On a reused stick it grows step by step behind a background wipe of the
-   old contents.
+   encryption mapping to fill the stick. The filesystem grows after setup, step by
+   step, behind a background program that reads the new space and wipes whatever
+   isn't empty.
 6. **Apply and finish.** Create the account, apply the settings, set the start-up
    entry to normal, and restart into the desktop.
 
@@ -266,7 +266,7 @@ Fields in `S`:
 | `locale`, `kbd_layout`, `kbd_variant` | the language and keyboard choices |
 | `luks_uuid_new`, `boot_uuid_new` | the stick's own LUKS and `/boot` IDs, chosen in A3 step 3a |
 | `guid_disk`, `guid_p1` … `guid_p4` | the new partition IDs, chosen up front |
-| `tail_state` | `blank`, `dirty`, `clean`, `counterfeit` or `fixed` (not a USB stick or SD card: the size stays). Also written to `/var/lib/flint/tail-state`, which other programs may read |
+| `tail_state` | `unread` (the samples found nothing, the rest is still to be read), `dirty` (old contents found), `clean`, `counterfeit` or `fixed` (not a USB stick or SD card: the size stays). Also written to `/var/lib/flint/tail-state`, which other programs may read |
 | `clean_to` | how far the background wipe has got, in bytes |
 
 Phases, in order: `factory → locale-set → preparing → proof-pending (⇄
@@ -615,23 +615,26 @@ or `mmc`. The `MAJ:MIN` of `findmnt -no SOURCE /boot` must equal `DISK`
 partition 3, and of `/boot/efi` partition 2. `P4` must be partition 4. A disk that is
 neither USB nor an SD card keeps its size (`tail_state=fixed`) and setup goes on.
 
-**G2. Read-only capacity check and blank check** (helper code, `O_DIRECT` reads
+**G2. Read-only capacity check and first look at the contents** (helper code, `O_DIRECT` reads
 of 4 KiB, on the raw disk). Let `E` be the current end of partition 4.
 
 - **Wrap check (stride probe).** Hash every 512-byte sector of three 16 MiB
   reference windows: the start of the disk (PMBR and GPT), the start of P4
   (the LUKS2 header) and P4 + 16 MiB (the first ciphertext). Then read 4 KiB
-  every 16 MiB from `E` to the disk end (the same reads as the blank check)
+  every 16 MiB from `E` to the disk end (the same reads as the first look)
   and look each 512-byte sector up in those hashes. A hit means the stick
   wraps around: it's counterfeit. Because the stride equals the window size,
   every wrap period puts at least one sample inside each window, whatever the
   modulus. A read error counts the same. (W0.3: it caught a 12 GiB + 100 MiB
   wrap that a check at 256 MiB boundaries missed, and whose G7 sentinels then
   destroyed the root; 1.6–3.7 s on a 64 GiB fake.)
-- **Blank check.** Read one block every 16 MiB from `E` to the end. If every
-  block is all `0x00` or all `0xFF`, record `tail_state=blank`. Otherwise
+- **First look.** Read one block every 16 MiB from `E` to the end. If every
+  block is all `0x00` or all `0xFF`, record `tail_state=unread`. Otherwise
   `dirty`. A 128 GB stick needs about 7,600 reads, 10–20 s on USB 2; the wrap
-  check uses the same reads.
+  check uses the same reads. These samples are 4 KiB in every 16 MiB: enough to
+  judge the capacity, never enough to call the space empty (old files can lie
+  between them). So the word only chooses the notice; the space is read in full
+  afterwards either way (§4.8).
 - **If counterfeit:** record `tail_state=counterfeit`, skip G3 to G6, and keep
   the current size (about 1 GB free, the shipped margin plus the slack inside
   btrfs's allocated chunks). Show the "holds less than it says" screen.
@@ -689,9 +692,8 @@ kernel (W0.3). G7 is what catches a stick whose upper part reads as zeros and
 drops writes; G2 has already excluded wrapping, so its writes land beyond the
 image (W0.3 item 6).
 
-- `tail_state=blank`: `btrfs filesystem resize max /`.
-- `tail_state=dirty`: leave btrfs as it is. The background cleaner (section 4.8)
-  grows it step by step.
+btrfs stays as it is. The background cleaner (section 4.8) grows it step by step
+after setup.
 
 Record `phase=grown`.
 
@@ -758,7 +760,8 @@ Plasma desktop. The tour and the Wi-Fi hint run as first-login autostarts.
    atomically (as in step 4 of phase A). Check that `lsinitrd` lists no
    `etc/flint/factory.key` in any `/boot/initrd.img-*`. Delete stray
    `/boot/*.bak` and `*.old` (audit 1, I2).
-3. If `tail_state=dirty`, enable `flint-grow.service` (it is started in step 5).
+3. If `tail_state` is `unread` or `dirty`, enable `flint-grow.service` (it is
+   started in step 5).
 4. Record `phase=done`.
 5. If step 3 enabled the cleaner, start it. Only now: the cleaner writes to the
    same state file. (`State.set` also locks the file and changes only the given
@@ -768,19 +771,25 @@ Plasma desktop. The tour and the Wi-Fi hint run as first-login autostarts.
 This is housekeeping, not security. Once the slot is gone, the key file is
 harmless (audit I1).
 
-### 4.8 Background cleaner (only for reused sticks, `tail_state=dirty`)
+### 4.8 Background cleaner (`tail_state=unread` or `dirty`)
 
 `flint-grow.service` runs at the lowest priority on every start until it finishes. To
 keep a slow stick usable, it **rests after each write for as long as the write
-took**, and it waits while the PC runs on battery. It loops:
+took** (after each read, half as long), and it waits with writing while the PC runs
+on battery, apart from the first 64 MiB of each start. It loops:
 
-1. Write zeros through `/dev/mapper/MAP` over the next 1 GiB beyond the current
-   btrfs size `B` (`O_DIRECT`, 4 MiB blocks, `fdatasync`). Through dm-crypt the
-   zeros land on the stick as ciphertext, overwriting the old plaintext.
-2. Read back 4 random blocks of that GiB. They must decrypt to zeros. If not,
-   stop: the stick is counterfeit or failing. Notify the user and keep the
+1. Read the next 1 GiB beyond the current btrfs size `B`, in 4 MiB pieces, **raw
+   from partition 4** (`O_DIRECT`; through the mapper empty space would look like
+   random data). A piece of only `0x00` or `0xFF` blocks was never written or is
+   erased: it stays untouched, so a new stick isn't worn by a full write. G7's own
+   test block at each whole GiB doesn't count.
+2. Every other piece, also one that can't be read: write zeros over it through
+   `/dev/mapper/MAP` (`O_DIRECT`, `fdatasync`). Through dm-crypt the zeros land on
+   the stick as ciphertext, overwriting the old plaintext.
+3. Read back 4 random blocks of what was written. They must decrypt to zeros. If
+   not, stop: the stick is counterfeit or failing. Notify the user and keep the
    current size.
-3. `btrfs filesystem resize <B + 1 GiB> /`, then record `clean_to`.
+4. `btrfs filesystem resize <B + 1 GiB> /`, then record `clean_to`.
 
 When it reaches the end: `btrfs filesystem resize max /`, record
 `tail_state=clean`, and disable the service.
@@ -789,13 +798,18 @@ When it reaches the end: `btrfs filesystem resize max /`, record
   partition (the gap before the backup partition table), and, on a counterfeit stick,
   everything beyond the image.
 - **Interruptions:** each GiB is redone at most once.
+- **A new stick** is read once, about 4 MiB are written (the image's own second
+  partition table), and it takes about one and a half times as long as reading it:
+  a quarter of an hour for 64 GB at 100 MB/s, an hour at 30 MB/s. Until then
+  there is less free space than the stick has.
 - **What the user sees:** one notification at the start and one at the end, or "This
   stick holds less than it says" if what was written doesn't come back.
 - **Free space** is never below the build margin (256 MiB, plus the slack
   inside btrfs's allocated chunks: about 1 GB in all) plus what has been
   cleaned. KDE's own low-space notifier is off (`clock-power-health.md` §4),
   and `flint-health` holds back its low-space notices while the cleaner runs
-  (`/var/lib/flint/tail-state` says `dirty`); test HO-10 checks that none appears.
+  (`/var/lib/flint/tail-state` says `unread` or `dirty`); test HO-10 checks that none
+  appears.
 
 This overwrites the logical blocks only. Copies the flash controller has
 remapped can't be reached by any software (section 9).
@@ -881,9 +895,10 @@ offered during setup; the desktop has them.
 **The first desktop:** `flint-welcome` shows four cards: Wi-Fi, a recovery key (opens
 the Password app), a backup stick (only if Back up Flint is installed) and Help. It
 appears at each sign-in until it has been closed once, and stays in the Start menu. It
-never appears on a test image. On a reused stick, two notifications frame the
-background cleaning: "Flint is cleaning your stick" and "All space is available" (exact
-texts: `clock-power-health.md` §4.3).
+never appears on a test image. Two notifications frame the background work on the rest
+of the stick: "Flint is getting the rest of your stick ready" (on a reused stick "Flint
+is cleaning your stick") and "All space is available" (exact texts:
+`clock-power-health.md` §4.3).
 
 **Securing time** (journal mode, the shipped root of about 6 GB; W0.3 in QEMU
 throttled to measured stick speeds, scaled from its 7.25 GiB test root; the
@@ -902,8 +917,8 @@ cheap stick in a USB 2 port under 30 minutes in journal mode: it writes every
 block twice, and 2 × 6 GB at 5 MB/s is 40 minutes of writes alone. That is
 why the Check screen offers to move the stick first.
 
-The background cleaner (reused sticks only) writes 1 GiB in 10 s to 3 min and rests
-as long again, so it takes from a few minutes up to a day or more of use on a large
+The background cleaner reads 1 GiB of empty space in 10 to 40 s. On a reused stick
+it writes 1 GiB in 10 s to 3 min and rests as long again, so it takes from a few minutes up to a day or more of use on a large
 slow stick. No one waits for it.
 
 The wizard shows `eta_ms` from `--progress-json` once 2 % is done. Before that
@@ -1057,10 +1072,10 @@ the root: before then setup writes only the locale, the state file and the
 keymap configuration (the initramfs goes to `/boot`), and the space reserve
 (`clock-power-health.md` §4) is created only when more than 4 GiB is free.
 Two places live with the smaller margin: a counterfeit stick (not grown)
-keeps about 1 GB free instead of about 1.9 GB, and a reused stick reaches its
+keeps about 1 GB free instead of about 1.9 GB, and every stick reaches its
 first desktop with about 1 GB free until the cleaner's first steps (§4.8),
 so `flint-health` holds back its low-space notices while
-`tail_state=dirty`.
+`tail_state` is `unread` or `dirty`.
 
 `build.sh` shrinks btrfs to what is allocated plus `ROOT_FREE`, rounded up to 256 MiB,
 then ends partition 4 there, cuts the file off and writes the backup partition table at
@@ -1302,7 +1317,7 @@ real sticks (W5.2).
 | HO-18 | Missing proof entry | Arm `boot-once flint-proof` with `05_flint`'s output removed from `grub.cfg`. | `boot-once` regenerates `grub.cfg` and the proof entry boots; with `05_flint` broken so it never emits the id, `boot-once` refuses and setup shows an error instead of restarting (W0.2 Q7.2) |
 | HO-8 | Grow on an in-use disk | Run G4 on a 32 GiB, a 64 GiB and a 256 GiB virtual stick. Check the exit codes of `sgdisk` and `partx`, `lsblk` sizes, `cryptsetup status` and `btrfs filesystem show`. Power-cut between every command, 5 runs. | sizes are right after every resume; the backup GPT is at the end (`sgdisk -v`); 4 KiB alignment holds |
 | HO-9 | Writing to the mapping while mounted | `grep BLK_DEV_WRITE_MOUNTED /boot/config-*` on the image, then run the G7 sentinel test. | `=y`, and the test passes. If `=n`: switch the cleaner to a fill file with a reserve and redesign 4.8 |
-| HO-10 | Reused stick | Prefill a 32 GiB raw file with a text pattern, `dd` the image over its start, and run setup. Check KDE's low-space notifier threshold. | `tail_state=dirty`; the cleaner finishes; `grep -c PATTERN` on the raw file returns 0; free space grows; no low-space warning. A zero-filled file gives `blank` and an immediate full grow |
+| HO-10 | Reused stick | Prefill a 32 GiB raw file with a text pattern, `dd` the image over its start, and run setup. Check KDE's low-space notifier threshold. | `tail_state=dirty`; the cleaner finishes; `grep -c PATTERN` on the raw file returns 0; free space grows; no low-space warning. A zero-filled file gives `unread`, next to no writes and the whole size after one read; one old file between the samples is found and wiped (check 13) |
 | HO-11 | Kiosk | Boot the setup. Try Alt+Tab, Alt+F2, Meta, Ctrl+Alt+T, Ctrl+Alt+F2 to F6 (login with any name), and killing the wizard (it must restart and resume). | no shell, no other app, no login; the wizard resumes at the right screen |
 | HO-12 | Setup-mode generator | With `A` present, boot the normal entry. | whatever `systemctl get-default` says, the running target is `flint-setup.target`, and `NetworkManager` and `sddm` are inactive. Without `A`, `graphical.target` |
 | HO-13 | Counterfeit stick | Give QEMU a `dmsetup` device that wraps (a 16 GiB loop file mapped 4 times as a 64 GiB linear table), one that wraps at a modulus that is not a multiple of 256 MiB (12 GiB + 100 MiB shown as 64 GiB), then one whose tail drops writes (a dm `zero` target for the upper part), and a genuine 64 GiB control. | G2 detects both wrapping fakes; G7 detects the third; the size isn't grown and "This stick holds less than it says" is shown; the image region is unharmed (HO-0 and scrub pass); the control grows |

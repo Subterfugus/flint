@@ -266,11 +266,17 @@ is decided. If you disagree with one, say which, by number.
   - **Decided:**
     - After growing, a background cleaner overwrites the new space through the
       encryption, at low priority. It is resumable and pauses on battery.
+    - **Changed 2026-12-12** (review finding 16): setup's quick samples no longer
+      decide that a stick is new. The cleaner reads all of the new space on every
+      stick and overwrites only what isn't empty. A new stick isn't worn by it,
+      but its full size is there only after the first quarter of an hour to an
+      hour of use.
     - If test HO-9 shows the mapper overwrite is impractical, the fallback is a
       no-copy-on-write fill file (UC §7).
     - There's no "secure erase". (HO decision 4)
   - **Why:** closes H-06 (old contents readable).
-  - **You'll notice:** nothing. A reused stick's old files become unreadable
+  - **You'll notice:** two notices, when it starts and when it's done; free
+    space grows in between. A reused stick's old files become unreadable
     within the first hours of use.
 - **B9. Q:** What happens if the stick is fake (it reports more space than it has)?
   - **Decided:** the stick is checked before growing, with the stride probe

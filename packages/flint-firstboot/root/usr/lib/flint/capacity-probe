@@ -19,8 +19,9 @@
 #        after "stride" was fine.
 #
 #  Prints one line: verdict=ok or verdict=counterfeit, then details. "stride"
-#  adds tail=blank (a new stick: only zeros or ones behind partition 4, or
-#  nothing) or tail=dirty. Exit status: 0 ok, 1 counterfeit, 2 trouble.
+#  adds tail=dirty (there are old contents behind partition 4) or tail=blank
+#  (none in the places it read, which is 4 KiB in every 16 MiB: stick-grow has to
+#  read the rest before it counts as empty). Exit status: 0 ok, 1 counterfeit, 2 trouble.
 # =============================================================================
 import hashlib
 import mmap

@@ -1,9 +1,9 @@
-# Cleans and adds the rest of a stick that was used before, in the background
-# (/usr/lib/flint/stick-grow). Switched on by handover-finish only for such
-# sticks; switches itself off when it's done. Minutes to hours; every start
-# carries on.
+# Reads the rest of the stick after first setup, cleans what isn't empty and adds
+# it, in the background (/usr/lib/flint/stick-grow). Switched on by
+# handover-finish; switches itself off when it's done. Minutes to hours; every
+# start carries on.
 [Unit]
-Description=Flint: clean the rest of the stick and use it
+Description=Flint: get the rest of the stick ready and use it
 ConditionPathExists=!/var/lib/flint/handover/active
 
 [Service]

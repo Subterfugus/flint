@@ -357,15 +357,27 @@ loginctl list-sessions --no-legend | grep -qw {user} || bad "{user} isn't signed
 [ "$(cat /var/lib/flint/user)" = {user} ] || bad "the account isn't on record"
 id -nG {user} | grep -qw sudo || bad "{user} has no admin rights"
 [ "$(readlink -f /etc/localtime)" = /usr/share/zoneinfo/{zone} ] || bad "the time zone is $(readlink /etc/localtime)"
-[ "$(cat /var/lib/flint/tail-state)" = blank ] || bad "the rest of the stick counts as $(cat /var/lib/flint/tail-state)"
-used=$(btrfs filesystem show --raw / | awk '$1 == "devid" {{print $4}}')
-[ "$used" -gt {(size - 4) * GiB} ] || bad "the file system has only $used bytes"
+# The rest of the stick is read (a stick full of zeros: seconds per GiB) and added.
+# Of a very big one, the first 48 GiB are enough here.
+used() {{ btrfs filesystem show --raw / | awk '$1 == "devid" {{print $4}}'; }}
+enough={min(size - 4, 48) * GiB}
+for i in $(seq 900); do
+    grep -qx unread /var/lib/flint/tail-state || break
+    [ {size} -gt 64 ] && [ "$(used)" -gt "$enough" ] && break
+    systemctl is-failed --quiet flint-grow.service && break
+    sleep 1
+done
+[ "$(cat /var/lib/flint/tail-state)" = clean ] || [ {size} -gt 64 ] \\
+    || {{ bad "the rest of the stick counts as $(cat /var/lib/flint/tail-state)"; journalctl -b -u flint-grow --no-pager | tail -n 20; }}
+grep -qx clean /var/lib/flint/tail-state && systemctl is-enabled --quiet flint-grow.service \\
+    && bad "the cleaner is still switched on"
+[ "$(used)" -gt "$enough" ] || bad "the file system has only $(used) bytes"
 disk=$(/usr/lib/flint/own-disk)
 sgdisk --verify "$disk" | grep -q 'No problems found' || bad "the partition table has problems"
 btrfs scrub start -B / | grep -iE '^Error summary: *no errors found' || bad "the file check found errors"
 for unit in sddm NetworkManager; do systemctl is-active --quiet $unit || bad "$unit doesn't run"; done
 systemctl --failed --no-legend --plain
-""", timeout=1200)
+""", timeout=2100)
     for line in out.splitlines():
         if line.startswith("BAD: "):
             note(line[5:])

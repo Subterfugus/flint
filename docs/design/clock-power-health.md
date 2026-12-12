@@ -452,7 +452,7 @@ together.
 - **If Back up Flint isn't installed**, *Back up now* becomes *Open Files* and the
   text says to copy important files to another drive instead.
 - While first setup's background cleaner still runs (`/var/lib/flint/tail-state` says
-  `dirty`), H-3 and H-4 are held back: free space is then about 1 GB by design
+  `unread` or `dirty`), H-3 and H-4 are held back: free space is then about 1 GB by design
   and grows by itself (`first-boot-handover.md` §4.8).
 - Nothing is shown during first setup.
 
@@ -526,8 +526,9 @@ each; U-9a is a question, not a notice, and is there)
 |---|---|---|
 | `flint-hostguard` | A Windows disk is opened that Windows didn't fully shut down | **This Windows disk is read-only** — This Windows disk is read-only here, because Windows wasn't fully shut down. You can open and copy files from it. To change files on it, start Windows, hold Shift while you click Shut down, then plug the disk in again. |
 | `flint-hostguard` | A Windows drive is opened that was unplugged without *Eject* | **This Windows drive is read-only** — This drive is read-only here, because Windows hasn't finished with it. You can open and copy files from it. To change files on it, plug it into the Windows computer, right-click the drive in File Explorer and choose Eject, then plug it in here again. |
-| `flint-firstboot` (cleaner, reused sticks only) | First sign-in after setup | **Flint is cleaning your stick** — It is clearing leftovers from this stick's earlier use. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
-| the same | Cleaning is finished | **All space is available** — Flint has finished cleaning your stick. |
+| `flint-firstboot` (cleaner, a stick that seems new) | First sign-in after setup | **Flint is getting the rest of your stick ready** — It checks the space it hasn't used yet. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
+| `flint-firstboot` (cleaner, a reused stick) | First sign-in after setup | **Flint is cleaning your stick** — It is clearing leftovers from this stick's earlier use. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
+| the same | Cleaning is finished | **All space is available** — Flint can now use the whole stick. *(On a reused stick:* Flint has finished cleaning your stick.*)* |
 | the same | What was written doesn't come back | **This stick holds less than it says** — Part of it doesn't keep what is written there, so Flint won't use more of it. Your files are safe in the part that works. Consider moving to a stick from a known brand. |
 | `password-notice` (`flint-unlock`, once per sign-in; app name "Password") | The password change was finished at start-up | **Your new password is set** — Your backup sticks still open with your old password until you next back up to them. *(If the old start-up keyboard was kept:* Your startup keyboard is still {keyboard}: that's the one you typed it on. …*)* |
 | the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — Your old password still works until then. |
