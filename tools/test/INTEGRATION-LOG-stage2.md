@@ -96,8 +96,28 @@ Flint (luks-...):" (known); CUPS starts during setup (QEMU's printer port).
 - My helper scripts are in `%TEMP%\claude\...\scratchpad`; nothing depends on
   them.
 
+- Release image with all fixes up to `00a2d5f`: built 01:14,
+  `~/flint-final2/out/flint-20261212-010752.img` (6 min). Not set up yet.
+
+### 7. E, checks inside a VM, `uefi` (02:10)
+- **`35ff9f1` CODE, serious: a backup could silently contain files without
+  their contents.** btrfs receive calls a copy complete while the contents are
+  still on their way; pulled out then, the next backups built on it and
+  reading back found nothing. Found by 47, which failed for four reasons:
+  reading the spare counted as using it (check, `f425ced`), its main stick was
+  never saved before the "cut" (check), and this, twice.
+- 47 PASS (4.5 min) and 12 PASS (5 min) now. 12 needed three repairs of the
+  check itself (`1d2e481` and after): start-up partition still open after the
+  uncut run; the "stop" signal came before cryptsetup listened, so stopping
+  re-encryption in the middle was never tested (now 8 stops, each resumed
+  fine); a wrong keyslot number.
+- 56: the update and the soft restart work; the check failed because
+  PackageKit forgot the prepared update (`c05b859`) and because the test agent
+  didn't come back after a soft restart (`8926098`, dev images only).
+
 ## Next
-- Release image with the fixes, in `~/flint-final2`: `git merge --ff-only`,
-  then `sudo FLINT_DEV=0 ALLOW_EXPIRING_KEYS=1 SKIP_COMPRESS=1 ./build.sh`;
-  set it up once more without pushing any file.
-- Rerun check 12 (dev image built from `51e6a91` or later, `bios`), then E.
+- 56 again (dev image from `8926098` or later), then 14, 15, 48 in `uefi`,
+  19 and 49 in `uefi-sb`: each alone, with a dev image from the head
+  (`sudo FLINT_DEV=1 SKIP_COMPRESS=1 ./build.sh` in `~/flint-final2`), e.g.
+  `tools/test/smoke.py --modes uefi --stage 2 --only 14- --image IMAGE`
+  with `FLINT_IMAGE` set to the same image.
