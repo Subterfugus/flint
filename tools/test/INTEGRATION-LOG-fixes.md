@@ -13,17 +13,17 @@ origin/m2-integration`); dev build `nice -n 10` with
 scratchpad, run with `wsl.exe -d Debian --cd '~' -e bash -l FILE`.
 Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
-Budget: 5 hours (started 06:32, so ends 11:30) and 6 image builds.
+Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 0, VM starts 0, smoke runs 0.
+Counts: builds 1, VM starts 0, smoke runs 1 (running).
 
 ## Steps
 
-### 1. Start (2026-12-12 06:32)
+### 1. Start (2026-12-12 06:20)
 Head `405f6ed`, 19 fix commits after the last tested `8ac0c4d`. Nothing runs
 in WSL. WSL 56 GB free, C: 102 GB free.
 
-### 2. Static sweep (06:35 to 06:50): clean
+### 2. Static sweep (06:22 to 06:31): clean
 - `bash -n`, `shellcheck -S warning`, `py_compile` on every file under
   `packages/`, `tools/` changed since `8ac0c4d`: no real fault. Left as they are
   (false positives): SC2154 for dracut's own variables in `module-setup.sh`;
@@ -46,6 +46,28 @@ Stop: the build ends (image or error). Budget: 15 min.
 Before: deleted `~/flint-final/out/flint-DEV-*.img`, `out/test/*`, `out/vm/*`
 (results of 8ac0c4d's runs are in INTEGRATION-LOG.md); kept `cache`, `test-disks`.
 
+Result (06:33 to 06:38, 5.5 min): **built**,
+`~/flint-final/out/flint-DEV-20261212-063309.img`, from `b034cc3` (code as
+`405f6ed`). Its initramfs (listed from the image's /boot, 3552 files) has
+`usr/lib/flint/flint-spare-switch`, `flint-spare-start`, `usr/bin/exch`,
+`btrfs`, and `flint-spare.service` in `initrd.target.wants`, next to
+`flint-undo.service` and `flint-clock-at-start.service` as before.
+
+Note (coordinator, 07:05): a second agent fixes the security review's eight
+findings, code only, in the same checkout (flint-backup, flint-boot,
+flint-unlock, checkers). Each later build notes which of its commits it has.
+
+### 4. Run 1: uefi, start-up and agent B's list
+Question: does the image start to the desktop with no failed unit (10, 20), and
+do B's checks pass: 12, 13, 36-start-file-check, 41, 55, 57, 58-after-undo,
+58-undo-copies, 65, 83-format-drive-swap?
+Command: `smoke.py --modes uefi --memory 2560 --stage 2 --disk
+out/test-disks/usb-stick.img:usb --only` each of them; results
+`~/flint-final/out/test/run1`.
+Stop: the run ends; or the desktop doesn't come within 10 min (then look at
+the screenshots). Budget: 100 min (12 alone may take 40).
+
 ## Now / Next
-Now: build 1 runs in `~/flint-final` (log `~/flint-fixes-build1.out`).
-Next: lsinitrd look; start in uefi (desktop, checks 10, 20).
+Now: run 1 (section 4) in uefi; read its first failures as they come
+(`~/flint-fixes-run1.out`, `out/test/run1/uefi/checks/*.log`).
+Next: stage-2 check 56 in uefi; then 14 in uefi; then agent A's list.
