@@ -63,7 +63,25 @@ def window(kind, seconds, gone=False):
            f"{'||' if gone else '&&'} exit 0; sleep 0.5; done; pgrep -a -x kdialog; "
            f"echo 'Format drive: --{kind} {'stayed open' if gone else 'never came'}'; exit 1", timeout=seconds + 20)
     if not gone:
-        time.sleep(1.5)                 # until it is drawn and listens to the keyboard
+        time.sleep(1.5)                 # until it is drawn
+        vm.run(FOCUS)                   # and listens to the keyboard
+
+
+# Started here without a click, the window gets no activation token, so KWin
+# doesn't give it the keyboard (started from Files, it would): give it the
+# keyboard the way a click on it would.
+FOCUS = r"""f=$(mktemp /tmp/flint-focus-XXXXXX.js); chmod 644 "$f"
+echo 'for (const w of workspace.windowList()) if (w.caption.indexOf("Format drive") >= 0) workspace.activeWindow = w;' > "$f"
+mapfile -d '' e < /proc/$(pgrep -o -x plasmashell)/environ
+u=$(ps -o user= -p $(pgrep -o -x plasmashell))
+k() { runuser -u "$u" -- env -i "${e[@]}" busctl --user "$@"; }
+name=flint-focus-$RANDOM
+id=$(k call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss "$f" "$name" | awk '{print $2}')
+k call org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script run > /dev/null
+sleep 0.5
+k call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s "$name" > /dev/null
+rm -f "$f"
+true"""
 
 
 def press(*combos):

@@ -122,6 +122,10 @@ sleep 3
 udisks_unmount
 
 # ---- 4: no answer ---------------------------------------------------------------------
+# The notice comes once per plugging in: its unit stays active until the disk goes
+# (BindsTo, RemainAfterExit). This is the same disk, never unplugged, so end the unit
+# as unplugging it would; the next disk event starts it again, as a new plug-in does.
+as_user systemctl --user stop "$unit"
 before=$(notices)
 for how in "exec sleep 300" "echo 'something is wrong' >&2; exit 18"; do
     printf '#!/bin/sh\n%s\n' "$how" > "$tmp/probe"; chmod 755 "$tmp" "$tmp/probe"
