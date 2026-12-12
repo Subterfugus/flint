@@ -36,6 +36,7 @@ LIB = "/usr/lib/flint"
 FACTORY_KEY = "/etc/flint/factory.key"
 FACTORY_KEY_CONF = "/etc/dracut.conf.d/90-flint-factory-key.conf"
 ROOT_CFG = "/etc/default/grub.d/20-flint-root.cfg"
+FSTAB = "/etc/fstab"
 GRUB_CFG = "/boot/grub/grub.cfg"
 GRUB_ENV = "/boot/grub/grubenv"
 BOOT_LOCK = "/run/flint/boot.lock"
@@ -865,7 +866,7 @@ def grow_partition(state, disk, p4):
 def own_partition_ids(state):
     """G5: /etc/fstab finds /boot and the EFI partition by the new IDs. (nofail
     is there from the start, so a cut just before this does no harm.)"""
-    with open("/etc/fstab", encoding="utf-8") as f:
+    with open(FSTAB, encoding="utf-8") as f:
         lines = f.read().splitlines()
     numbers = {"/boot": 3, "/boot/efi": 2}
     for i, line in enumerate(lines):
@@ -877,7 +878,7 @@ def own_partition_ids(state):
             lines[i] = "  ".join(words)
     if numbers:
         raise fl.LuksError("/etc/fstab lacks " + " and ".join(numbers))
-    fl.write_file("/etc/fstab", "\n".join(lines) + "\n")
+    fl.write_file(FSTAB, "\n".join(lines) + "\n")
 
 
 # --- C: the person ---------------------------------------------------------------------------------------------------
