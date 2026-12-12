@@ -74,9 +74,13 @@ results `~/flint-final/out/test/full-MODE`.
 Question: does 39-failed-starts pass with the fixed read? Stop: run ends.
 Budget: 12 min.
 
+Result (11:29 to 11:33): **39-failed-starts PASS.** So in uefi too, every check
+that applies passes on build 1 (the fix is in the check, not in the image).
+
 ## Now / Next
-Now: run uefi-39.
-Next: section 5's run in bios, then step 5 of the brief (release image).
+Now: section 5's run in bios (since 11:33).
+Next: step 5 of the brief (release image): build, then first setup by hand in
+uefi on the image as it is (it has no test agent; check 14 needs one).
 
 ## Open
 - `grub-common.service` (Debian's) does nothing Flint needs (`recordfail` isn't
