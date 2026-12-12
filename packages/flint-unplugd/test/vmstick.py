@@ -52,6 +52,7 @@ class VM:
         self.mode = mode or os.environ["FLINT_MODE"]
         self.overlay = os.path.join(VMDIR, f"{self.mode}.qcow2")
         self.nodes = 0
+        self.plugged = {}               # device -> its image (QEMU's node name), from plug()
 
     # --- QEMU ---------------------------------------------------------------
     def qmp(self, command, arguments=None):
@@ -132,6 +133,10 @@ class VM:
         with vmctl.QMP(self.mode) as q:
             q.cmd("device_del", {"id": device})
             q.wait_event("DEVICE_DELETED", {"device": device})
+            # QEMU closes the image of the stick it started with by itself, but
+            # not one that plug() opened.
+            if device in self.plugged:
+                q.cmd("blockdev-del", {"node-name": self.plugged.pop(device)})
 
     def plug(self, image, image_format="qcow2", device="stick-dev", bootindex=0):
         """Plug in a USB stick with this image. In place of the Flint stick
@@ -157,6 +162,7 @@ class VM:
         if bootindex is not None:
             arguments["bootindex"] = bootindex
         self.qmp("device_add", arguments)
+        self.plugged[device] = node
 
     def start_again(self, replug):
         """After a power-off caught by catch_power_off(): put the Flint stick
