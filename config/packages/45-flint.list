@@ -101,3 +101,15 @@ util-linux-extra
 gpg
 distro-info-data
 pkexec
+
+# flint-firstboot (packages/flint-firstboot): first setup's engine. It checks
+# the stick's size and fills it (gdisk), adds languages (locales), offers its
+# service over D-Bus (python3-gi with GLib's description) and shows notices
+# while it cleans a used stick (notify-send). The rest is in 20-boot.list.
+gdisk
+e2fsprogs
+locales
+tzdata
+python3-gi
+gir1.2-glib-2.0
+libnotify-bin

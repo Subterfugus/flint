@@ -16,7 +16,8 @@ until the desktop has settled, so apps that start by themselves after login
 are running when the checks look, then about 45 s for `apt-get update` in
 `76-vendor-pins` and a minute for starting the five apps in `97-apps-start`),
 plus about 15 minutes for the checks that rebuild the start-up files or start
-VMs of their own (35 to 39; not measured yet).
+VMs of their own (35 to 39), and one to two hours per mode for first setup (12,
+14 and 15). None of these are measured yet. To run only some checks, use `--only`.
 The full run, with the test disks attached (`sudo tools/test/make-test-disks.sh`
 makes them):
 
@@ -70,6 +71,11 @@ Each check is one small file in `checks/`, run in name order:
 | File | Checks that |
 |---|---|
 | `10-desktop-session.sh` | the dev user is logged in to Plasma on Wayland |
+| `11-setup-files.sh` | first setup is complete and asleep: nothing of it runs, no one can call it, no trace in the start-up files; a stick with setup's marker would start setup |
+| `12-setup-powercuts.py` | (up to 40 minutes) on a scratch disk: a power cut before every single step of preparing the password check, removing the public key, re-encrypting and filling the stick; always a way in, and setup reaches its end |
+| `13-setup-sticks.py` | on scratch disks: fake sticks are noticed and genuine ones aren't accused; a used stick is cleaned, also after a cut; a re-encryption cut in its last moment is repaired |
+| `14-first-setup.host.py` | (20 to 40 minutes per mode, its own VMs, up to 25 GiB in `out/vm`) the whole of first setup on a stick as fresh as a release image, with the password typed at the real prompt: three wrong passwords, power cuts, a crash; then nothing is readable with the public key. `FLINT_SETUP_CUTS=10 FLINT_SETUP_RESTARTS=10` for the long run before a release |
+| `15-two-sticks.host.py` | (about 30 minutes, its own VMs, `uefi` and `bios`) two sticks from one image, set up and started next to each other, are never mixed up; a missing menu entry stops setup with an error |
 | `20-failed-units.sh` | no system or user services failed |
 | `21-startup-keyboard.sh` | the start-up keyboard, the hints and "restart after a failed check start" are in the initramfs; Debian's `console-setup` is not; the menu names the keyboard |
 | `22-password-rules.py` | which keyboards can be the start-up keyboard, which characters and passwords are refused, "Suggest one" is strong |
