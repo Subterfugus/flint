@@ -442,7 +442,7 @@ def repair(job, disk, password):
             try:
                 inside.set_up()
                 job.watch.mounts = [inside.root, inside.root + "/boot"]
-                lost = rebuild(job, disk, inside, keep)
+                lost, kept, retired = rebuild(job, disk, inside, keep)
                 fs.sync_fs(job, inside.root)
                 inside.tear_down()
                 # A last look, at what's really on the stick now.
@@ -455,10 +455,25 @@ def repair(job, disk, password):
                 job.watch = None
         for code, _, names in left:
             log(f"rescue: after the repair: {code}: {' '.join(names)[:2000]}")
-        if left and not (lost and all(code in ("missing", "changed") for code, _, _ in left)):
+        if still_wrong(left, retired):
             raise Problem("not-repaired", "The repair didn't work: some start-up files are still wrong. The stick may be "
                           "worn out. Copy your files from it, and use a new stick.")
-        return {"lost": lost}
+        return {"lost": lost, "kept": kept}
+
+
+def still_wrong(left, retired):
+    """What the last look found that the repair should have put right. Only the
+    kernel and image files of versions taken out on purpose (`retired`) may be
+    missing; anything else, of any kind, is wrong (review finding 9)."""
+    gone = {f"boot/{name}-{v}" for v in retired for name in ("vmlinuz", "initrd.img")}
+    wrong = []
+    for code, words, names in left:
+        if code == "missing":
+            names = [n for n in names if n not in gone]
+            if not names:
+                continue
+        wrong.append((code, words, names))
+    return wrong
 
 
 def rebuild(job, disk, inside, keep=None):
@@ -519,7 +534,7 @@ def rebuild(job, disk, inside, keep=None):
     # The notice "start-up files changed outside Flint" has been dealt with.
     with contextlib.suppress(FileNotFoundError):
         os.unlink(f"{root}/var/lib/flint/updates/notices/U-17.json")
-    return lost
+    return lost, good, sorted({*lost, *kernels} - set(good))
 
 
 # --- Repair the lock -----------------------------------------------------------------------------------------

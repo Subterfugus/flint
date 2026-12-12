@@ -884,8 +884,14 @@ class Window(QStackedWidget):
                   "nothing on it."]))
 
     def repaired(self, result):
-        more = ["An older version of Flint's core on that stick couldn't be repaired and was taken out. That's "
-                "harmless."] if result["lost"] else []
+        more = []
+        if result["lost"]:
+            # Which one was lost says nothing about its age (review finding 9).
+            lost, kept = ", ".join(result["lost"]), ", ".join(result.get("kept") or [])
+            more = [f"Flint's core on that stick in version {lost} couldn't be put back, because this stick "
+                    f"doesn't have it, so it was taken out of its start-up menu. That stick now starts with "
+                    f"version {kept}. If it doesn't work well with it, copy your files from it and "
+                    "make a new spare on it."]
         self.show_page(MessagePage(
             self, "The stick is repaired", "Shut down, unplug this stick, and start your PC from the repaired one.\n\n"
             "If you can't explain why its start-up files were damaged, don't use it on computers you don't know.",

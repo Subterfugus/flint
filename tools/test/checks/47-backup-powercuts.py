@@ -946,6 +946,28 @@ def boot_part_doubt():
         shutil.rmtree(system, ignore_errors=True)
 
 
+def repair_last_look():
+    """Review finding 9: after a repair that had to take a kernel out, only that
+    kernel's own files may be missing; anything else still fails the repair."""
+    words = "Some of the files it starts with are missing."
+    cases = (
+        ("only the retired kernel's files", [("missing", words, ["boot/vmlinuz-1.0", "boot/initrd.img-1.0"])], False),
+        ("a retired kernel and a missing EFI file",
+         [("missing", words, ["boot/vmlinuz-1.0", "esp/EFI/BOOT/BOOTX64.EFI"])], True),
+        ("a retired kernel and the remaining one damaged",
+         [("missing", words, ["boot/vmlinuz-1.0"]), ("changed", "damaged", ["boot/vmlinuz-2.0"])], True),
+        ("a retired kernel and the remaining one's image missing",
+         [("missing", words, ["boot/initrd.img-2.0"])], True),
+        ("a retired kernel and a damaged menu", [("menu", "damaged", ["boot/grub/grub.cfg"])], True),
+        ("a retired kernel and an unreadable part", [("part2", "can't be read", [])], True),
+    )
+    for name, left, wrong in cases:
+        if bool(rescue.still_wrong(left, ["1.0"])) != wrong:
+            note(f"after a repair, {name}: counted as {'repaired' if wrong else 'still wrong'}")
+    if not rescue.still_wrong([("missing", words, ["boot/vmlinuz-1.0"])], []):
+        note("after a repair that took nothing out, a missing kernel counts as repaired")
+
+
 def put_away():
     fb.Places.fault = None
     fs.clean_up_leftovers()
@@ -966,7 +988,7 @@ began = time.monotonic()
 try:
     set_up()
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, passwords, lock_repair, spare_recovery_key,
-                 bad_blocks, older_lock, boot_part_doubt):
+                 bad_blocks, older_lock, boot_part_doubt, repair_last_look):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()
