@@ -1982,8 +1982,9 @@ rest, and **5, 6 and 8 are open**. Each item ends with its state.
    field for large text, high contrast or the screen reader chosen during setup
    (HO §4.6, §7.2). A blind user then meets a silent first desktop. *Suggest:*
    add the field to the engine and the screens.
-   → **Done** (`e138f58`, `be4810d`): text size, high contrast, the screen
-   reader and the on-screen keyboard go with the answers. Check 14.
+   → **Done** (`e138f58`, `be4810d`): text size, high contrast and the
+   screen reader go with the answers and reach the first desktop. (The on-screen
+   keyboard can't: the desktop has none, L4.) Check 14.
 3. **The account picture in the Start menu opens nothing useful.** Plasma's
    launcher always opens KDE's Users page, which `flint-theme` blocks
    (`kcm_users=false`, PW §9.7). *Suggest:* ship a small `kcm_users`

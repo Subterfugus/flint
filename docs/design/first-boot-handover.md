@@ -1,13 +1,12 @@
 # First-boot encryption handover (milestone 4)
 
-> **Status (2026-12-11): written, not yet run.** `flint-firstboot` implements this
-> document: the engine (task W2.3, head `d5a1a7e`), the setup screens (W2.4,
-> `a360885`) and the small factory image (W2.6, `7950112`). `flint-welcome` is the tour
-> afterwards (W2.5, `54a4738`). The checks 11–19 and 45–46 have never run on an
-> image; only parts were tried alone (the screens against a pretend engine, the
-> header repair on a scratch file). The re-encryption itself, its interruptions and
-> the IDs were proven earlier in a virtual machine (experiments W0.2 and W0.3). Real
-> sticks come in W5.2.
+> **Status (2026-12-12): built, and run in virtual PCs.** `flint-firstboot`
+> implements this document: the engine (task W2.3), the setup screens (W2.4) and the
+> small factory image (W2.6). `flint-welcome` is the tour afterwards (W2.5). The
+> whole of setup, with power cuts in every part, passes in all three start modes
+> (check 14), and so do a cut before every single step (12), reused and fake sticks
+> (13) and two sticks from one image (15). Real flash drives, and so the real times,
+> come in W5.2.
 >
 > Where this document and `docs/decisions.md` differ, `decisions.md` wins.
 > This document **owns** the handover state machine, the setup engine
@@ -49,7 +48,10 @@ input.
    interrupted, those few questions are asked again.
 4. **If the stick was used before, Flint wipes the old leftovers in the
    background after setup, and free space grows as it goes.** *Recommended: yes.*
-   New sticks are detected and skip this.
+   **Changed 2026-12-12** (code review, finding 16): was "New sticks are detected and
+   skip this". A few samples can't prove that a stick is new, so every stick is read
+   once in full and only what isn't empty is overwritten. A new stick gets its full
+   size that way too, within the first quarter of an hour to an hour of use (§4.8).
 5. **Each stick gets its own IDs during setup.** The encryption (LUKS) and
    `/boot` IDs change in phase A, before the password check and before anything
    personal exists; the partition IDs change in the grow step, and `/boot` and
@@ -323,7 +325,6 @@ more. It publishes the answer as the property `SlowPort` (§7.2), and as `SlowSt
 stick itself only knows USB 2, so another port wouldn't help. The Check
 screen (section 6) then says so before the user
 presses **Restart now**, when moving the stick costs nothing but a restart.
-*(Seen only against a pretend engine so far.)*
 
 **A3. Password.** The password design's pages produce a passphrase that has
 passed its checks. The wizard calls `PrepareCheck(passphrase)`. The helper then
@@ -361,26 +362,37 @@ runs the following steps, each one idempotent.
     stick (W0.3). Its `/boot` and ESP are partitions 3 and 2 of that disk.
     Choose the new LUKS UUID and `/boot` UUID once and record them in `S`
     (`luks_uuid_new`, `boot_uuid_new`), so a repeat uses the same values. Then,
-    in this order:
+    in an order in which **every cut leaves a stick that starts**:
     1. write the ESP's `EFI/BOOT/grub.cfg` stub to search the new `/boot`
        UUID and fall back to the old one (two `search` commands with a test
        between them, because GRUB's language has no `||`), temp file and rename;
-    2. `tune2fs -U NEW` on the unmounted `/boot`;
-    3. `cryptsetup luksUUID --uuid NEW P4`, then rewrite `rd.luks.uuid` and
-       `search --fs-uuid` in `/boot/grub/grub.cfg` (temp file and rename);
-    4. rewrite `/etc/default/grub.d/20-flint-root.cfg`;
-    5. `install-bootloader --self --force` (the BIOS core embeds the `/boot`
-       UUID).
+    2. rewrite `/boot/grub/grub.cfg` the same way: every entry searches for both
+       `/boot` UUIDs. GRUB can't see the encrypted partition's ID, so the menu
+       tries the **old LUKS UUID at one start and the new one at the next**
+       (`flint_id_try` in `grubenv`). The final menu, with only the new IDs, is
+       written ready beside it (`grub.cfg.flint-ids`);
+    3. `tune2fs -U NEW` on the unmounted `/boot`;
+    4. `cryptsetup luksUUID --uuid NEW P4`, and at once the ready menu is renamed
+       into place;
+    5. rewrite `/etc/default/grub.d/20-flint-root.cfg`;
+    6. `install-bootloader --self --force` (the BIOS core embeds the `/boot`
+       UUID) and `update-grub`, then record `ids_done`.
 
     The initramfs takes the LUKS UUID from the command line, so it needs no
-    change for this. The proof boot then proves the new IDs. Nothing personal
-    exists yet: a crash between step 3's two writes, a few thousandths of a second,
-    leaves a stick that can't start and must be written again. That is the one known
-    moment in all of setup with no automatic way back. This step runs here, before S2, because `luksUUID` writes the
+    change for this. The proof boot then proves the new IDs.
+
+    **A cut between step 4's two writes** costs one slow start: the first start
+    after it looks for the old ID in vain and restarts the PC by itself after about
+    4 minutes, the second one tries the new ID and works, and setup carries on.
+    *(Changed 2026-12-12, `7c150b8`: before, such a cut left a stick that had to be
+    written again. The design called it a matter of milliseconds; a test's random
+    cut hit it.)*
+
+    This step runs here, before S2, because `luksUUID` writes the
     LUKS2 header that S2 holds, and before anything else writes to `/boot` or
     the ESP, so those writes go to this stick. W0.3 proved the step itself
-    (4 of 4 clean starts next to another stick, both firmware orders); its own
-    crash windows and the BIOS path are tested in HO-17.
+    (4 of 4 clean starts next to another stick, both firmware orders). Check 12 cuts
+    before every one of its writes, check 14 exactly between step 4's two.
 4. Rebuild the initramfs for every installed kernel, **atomically**. dracut
    writes its output in place, so build to a temporary name and rename:
 
@@ -707,11 +719,10 @@ The screens have collected these during phase S, in memory only (decision 3):
 - country (confirmed), and with it the time zone, paper size and the way dates and
   numbers look;
 - light or dark look;
-- privacy summary (read only).
-
-Accessibility choices made during setup (large text, screen reader) are **not** in
-this list: the engine has no field for them, so the new account starts without them
-(`decisions.md`, "For the integration task to check").
+- privacy summary (read only);
+- the accessibility choices made during setup: text size, high contrast, screen
+  reader. The new account starts with them, the screen reader included. (The
+  on-screen keyboard is setup's own; the desktop has none in this version.)
 
 `Finish` is refused until `phase ≥ grown`. Then the helper does the
 following, each step idempotent:
@@ -730,7 +741,9 @@ following, each step idempotent:
    not this design's.
 3. **Look:** write `/var/lib/flint/first-login/<user>.conf` with `look=dark` or
    `light`. Flint's first-login script (`/usr/lib/flint/user-setup`) runs
-   `flint-look` from it in the user's session.
+   `flint-look` from it in the user's session. High contrast travels the same way
+   (`high_contrast=yes`). Larger text and the screen reader are written into the
+   account's own settings, where Settings can change them.
 The recovery key isn't offered here but on the first desktop (decisions C8).
 
 Record `phase=configured`.
@@ -829,7 +842,7 @@ on it is the normal entry (password prompt). In both cases setup mode runs while
 |---|---|---|---|
 | First start, before any answer | as built | setup entry | wizard from the start |
 | A1/A2 (writing locale or keyboard) | maybe partial locale files | setup entry | `phase=factory` or `locale-set`: rewrite both, idempotent |
-| A3 steps 1–4 (`preparing`) | maybe a user slot; maybe new IDs, partly written (step 3a); maybe a new initramfs (old one intact thanks to rename) | setup entry; if step 3a was cut between its writes, the stub falls back to the old `/boot` UUID, and a stick whose LUKS UUID no longer matches `grub.cfg` waits at start-up: power off and write Flint to the stick again (nothing personal exists) | the password was only in RAM: the wizard asks again. Step 2 removes stale user slots with the factory key, then redoes steps 3–5; step 3a compares each ID with the recorded new one and finishes the writes it finds missing |
+| A3 steps 1–4 (`preparing`) | maybe a user slot; maybe new IDs, partly written (step 3a); maybe a new initramfs (old one intact thanks to rename) | setup entry; `/boot` is found by its old or new UUID. If step 3a was cut right between the encrypted partition's new ID and the new menu, this start waits in vain and restarts the PC by itself after about 4 minutes; the one after it tries the other ID and works | the password was only in RAM: the wizard asks again. Step 2 removes stale user slots with the factory key, then redoes steps 3–5; step 3a compares each ID with the recorded new one and finishes the writes it finds missing |
 | After `proof-pending` was recorded, before `boot-once` ran | the check isn't armed | setup entry (key used) | sees `proof-pending` and that the key was used, records `proof-failed`: "Flint didn't get to check your password. Restart to try again, or choose a different one." |
 | Proof boot, at the prompt (pulled, powered off, 3 wrong tries) | `next_entry` already used up by GRUB | setup entry | same as the row above |
 | Proof boot, unlocked, before `proof-ok` recorded | same | setup entry | same. The user types the password once more on the next attempt. Harmless |
@@ -843,7 +856,7 @@ on it is the normal entry (password prompt). In both cases setup mode runs while
 | G2 (reading) | nothing written | normal entry, password | redo G2 |
 | G4 (GPT) | one GPT copy has the old or new layout, both valid | normal entry, password | redo G4 with the recorded GUIDs (idempotent). `/boot` uses `nofail` if its PARTUUID isn't there yet |
 | G5/G6/G7 | fstab via rename; resize only changes the in-memory mapping; btrfs resize is transactional | normal entry, password | redo them all. They re-check the sizes |
-| Phase C apply | account half made, or files written by rename | normal entry, password | the wizard asks the personal questions again (RAM was lost), then re-applies (`useradd` becomes `usermod`) |
+| Phase C apply | account half made, or files written by rename | normal entry, password | the wizard asks the personal questions again (RAM was lost), then re-applies; a half-made account is removed and made again (§4.6) |
 | Phase F, before step 4 | autologin file may exist, `A` still exists | normal entry, password, setup mode | redo F from step 1 |
 | Phase F, after step 4 (`A` gone) | `phase=configured` or `finalized` | normal entry, normal desktop | `flint-handover-finish` sees `phase` not `done` and finishes F idempotently, then the housekeeping |
 | Housekeeping or cleaner | initramfs written by rename; cleaner progress recorded | normal desktop | rerun |
@@ -921,7 +934,7 @@ why the Check screen offers to move the stick first.
 
 The background cleaner reads 1 GiB of empty space in 10 to 40 s. On a reused stick
 it writes 1 GiB in 10 s to 3 min and rests as long again, so it takes from a few minutes up to a day or more of use on a large
-slow stick. No one waits for it.
+slow stick. On a new stick it only reads: about a quarter of an hour for 64 GB at 100 MB/s, an hour at 30 MB/s (§4.8). No one waits for it.
 
 The wizard shows `eta_ms` from `--progress-json` once 2 % is done. Before that
 it shows "about 5–30 minutes" (USB 3) or "about an hour" (USB 2 port).
@@ -934,7 +947,7 @@ it shows "about 5–30 minutes" (USB 3) or "about an hour" (USB 2 port).
 
 | Process | Runs as | Started by | Can |
 |---|---|---|---|
-| `flint-setup-ui.service`: the window manager `kwin_wayland` plus this one program (Python, PySide6/QML) | `flint-setup` (no password, no `sudo`, `HOME=/run/flint-setup` on tmpfs) | `flint-setup.target` | draw the UI; call the helper over D-Bus; power off or restart through logind |
+| `flint-setup-ui.service`: the window manager `kwin_wayland` plus this one program (Python, PySide6/QML); with basic graphics an X server and `kwin_x11` instead (decisions K7) | `flint-setup` (no password, no `sudo`, `HOME=/run/flint-setup` on tmpfs) | `flint-setup.target` | draw the UI; call the helper over D-Bus; power off or restart through logind |
 | `flint-setupd.service`, the handover engine and D-Bus API `org.flint.Setup1` | root | `flint-setup.target` at boot (D-Bus `Type=dbus`; it stays D-Bus-activatable), so it reads the keyring cache early (P2) | everything in section 4, using fixed binaries with argument lists and no shell |
 | `flint-handover-finish.service`, `flint-grow.service` | root | the normal boot, conditioned on the state | the housekeeping in 4.7 and the cleaner in 4.8 |
 
@@ -1000,7 +1013,9 @@ engine loads it when it starts, and it describes every call, error and phase. In
 | `PowerOff()`, `Restart()` | any | – | – |
 
 - `SetPersonal` needs `full_name`, `user_name`, `timezone` and `look`; `country`,
-  `formats` and `formats_time` are optional. Password strength is the screens' job.
+  `formats` and `formats_time` are optional, and so are the accessibility choices:
+  `text_size` (`normal`, `large`, `largest`) and the yes/no answers `high_contrast`,
+  `screen_reader` and `touch_keyboard`. Password strength is the screens' job.
 - Every method answers at once; the work goes on as a job, one at a time, and ends with
   one `JobFinished(job, ok, message)`. Any job can also fail with `failed`.
 - Errors (`org.flint.Setup1.Error.…`): `NotAllowed`, `WrongPhase`, `Busy`, `BadValue`,
@@ -1038,8 +1053,7 @@ was mounted.
 - A dev build also:
   - keeps `rd.luks.key=` in `20-flint-root.cfg` (it auto-unlocks, as today);
   - writes `phase=done` and no `A` (so no setup mode);
-  - adds a "DEV BUILD" watermark (Plymouth text) and the image name suffix
-    `-dev`.
+  - shows a "development build" notice, and its image is called `flint-DEV-…`.
 - Root is locked in every build.
 - Release-build assertions are listed in section 8.1.
 
