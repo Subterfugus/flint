@@ -184,10 +184,13 @@ old key refused. Screenshots `f-bios-*`.
   disk. Reading the whole stick and restarting, by hand: 49 s. Probably the
   build PC's disk; the next run goes alone.
 
+- **14 PASS in `uefi-sb`** (third run, alone, 20 min; the last restart took 10 s).
+  So 14 passes in all three modes.
+
 ## Next
 - Dev image `out/flint-DEV-20261212-031428.img` (7c150b8; lacks only the
   flint_sticks.py fix).
-- Running since 04:54: 14 in `uefi-sb` alone (`~/f2dev/e14-uefi-sb.out`).
-- Then 15 in `uefi`; 49 in `uefi-sb`:
-  e.g. `tools/test/smoke.py --modes uefi --stage 2 --only 15- --image IMAGE`
-  with `FLINT_IMAGE` set to the same image. Then tidy up and report.
+- Running since 05:14: 49 in `uefi-sb` (`~/f2dev/e49-uefi-sb.out`) and 15 in `uefi`
+  (`~/f2dev/e15-uefi.out`).
+- Then one release image from head (`ALLOW_EXPIRING_KEYS=1 FLINT_DEV=0`), a short
+  look that it starts into setup, tidy up and report.
