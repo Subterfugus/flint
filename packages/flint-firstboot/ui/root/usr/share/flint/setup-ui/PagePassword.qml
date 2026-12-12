@@ -34,8 +34,8 @@ Question {
             text: used ? Texts.passwordSuggestAgain : Texts.passwordSuggest
             onClicked: {
                 used = true
-                suggested.visible = true
-                first.text = page.setup.suggest()
+                suggested.words = page.setup.suggest()
+                first.text = suggested.words
                 first.shown = true
                 second.text = ""
                 first.input.Accessible.announce(first.text)
@@ -75,7 +75,8 @@ Question {
     }
     Words {
         id: suggested
-        visible: false
+        property string words: ""
+        visible: words !== "" && first.text === words
         text: Texts.passwordSuggestNote
         color: Theme.dim
     }
