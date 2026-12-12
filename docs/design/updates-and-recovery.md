@@ -1533,6 +1533,13 @@ prevents:
   setup or a repair. Its first run after setup makes the list. On a mismatch it
   posts U-17 and **puts Flint's own start-up files back** from the installed
   packages; a changed kernel can't be put back this way.
+- **A missing file counts like a changed one** if it should be there: the menu,
+  anything of GRUB and the ESP, and the kernel or initramfs of a kernel whose package
+  is installed and whose modules are in `/lib/modules`. It stays on the list until
+  it's back, so it's reported at every start until then. A missing initramfs is built
+  again; a missing kernel can't be (the next kernel update ends it) and is left out
+  of the menu. Only the files of a kernel that was really removed go off the list
+  silently.
 - Honest limit, said in Help: a skilled attacker who changes the initramfs can
   also fake this check, because the check runs after that initramfs. It
   catches damage and careless tampering. A trustworthy check runs from the
@@ -1578,7 +1585,7 @@ Test UP-25.
 | ID | Test | Pass |
 |---|---|---|
 | UP-23 | Secure Boot variants (a) to (g) of §16.1 (check 38; scripts `tools/exp/secureboot/`; needs `python3-virt-firmware`, `sbsigntool` and `qemu-utils` with `nbd` on the test host) | Starts in (a)–(d); refused in (e) with the firmware's message, in (f) with "Security Policy Violation" then power-off, in (g) with "Verification failed: (0x1A) Security Violation"; single-signed shim copies refused where their certificate is missing and started where it is present; firmware variables: shim's `SbatLevel` written only when missing or older, PK/KEK/db/dbx/MokList unchanged, no Flint boot entry (the firmware's own `Boot####`/`ConOut`/… bookkeeping is ignored). **Passed once as an experiment** (W0.7); the permanent check hasn't run |
-| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image | U-17 appears after the next start and `grubx64.efi` is Flint's own again; nothing appears after a normal kernel update |
+| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image; delete an initramfs, a kernel, GRUB's core and the menu | U-17 appears after the next start and Flint's own files are back; a deleted kernel is out of the menu and stays on the list; a kernel that was really removed goes off it without a notice; nothing appears after a normal kernel update |
 | UP-25 | Stale sources (§16.5): serve a vendor repo whose `InRelease` `Date:` is 150 days old; put a Flatpak on an EOL runtime | U-12b names the app; About → Software updates lists it |
 | UP-26 | `boot-once` (§7.7): arm an id missing from `grub.cfg`; arm an id `05_flint` never emits; grep Flint packages for direct `grub-reboot` calls | Regenerates and boots the first; refuses the second without restarting; no direct calls |
 | UP-27 | Dormant stick catch-up: start an image built 6 months earlier, with an expired vendor key and an older shim, under OVMF with a newer `SbatLevel` with Secure Boot off; update; then Secure Boot on | Catches up in one Update; starts under Secure Boot afterwards; the stale-key notice appears and clears |

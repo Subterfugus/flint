@@ -2,8 +2,10 @@
 # Are changes to the start-up files noticed (packages/flint-boot,
 # flint-boot-verify; updates-and-recovery.md §16.3, test UP-24)? One byte is
 # changed in the initramfs and in GRUB: the notice comes and both are put right
-# again. Flint's own changes must not raise it.
-# smoke-timeout: 1500
+# again. The same for files that are gone, which must not just drop off the list.
+# Flint's own changes must not raise it, and neither must a kernel that was really
+# removed.
+# smoke-timeout: 2100
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
@@ -91,5 +93,54 @@ touch -d '8 days ago' $NOTICE
 verify "a week later"
 [ ! -e $NOTICE ] || note "the notice never goes away"
 
+# ---- Files that are gone ------------------------------------------------------------------------
+damaged=yes
+core=/boot/grub/i386-pc/core.img
+rm "$img" $core /boot/grub/grub.cfg
+verify "after three files were deleted"
+[ -s $NOTICE ] || note "no notice after start-up files were deleted"
+for file in "$img" $core /boot/grub/grub.cfg; do
+    grep -qx "boot/${file#/boot/}" "$LOG" || note "the missing $file was not noticed"
+    [ -s "$file" ] || note "$file was not put back"
+    grep -q "  boot/${file#/boot/}\$" $LIST || note "$file fell off the list"
+done
+lsinitrd "$img" > /dev/null 2>&1 || note "the new initramfs can't be read"
+grep -q "/initrd.img-$kver" /boot/grub/grub.cfg || note "the new menu doesn't start this kernel"
+rm -f $NOTICE
+
+# A second kernel that only looks like one: the menu needs a kernel and an
+# initramfs, the check its modules and its package.
+old=0.0.1-flint-test
+pretend=$(mktemp -d)
+cleanup_old() {
+    rm -rf /boot/vmlinuz-$old /boot/initrd.img-$old /lib/modules/$old "$pretend"
+    ! dpkg-query -W linux-image-$old > /dev/null 2>&1 || dpkg --purge linux-image-$old > /dev/null
+    /usr/lib/flint/boot-files record boot/vmlinuz-$old boot/initrd.img-$old
+    update-grub > /dev/null 2>&1
+}
+trap 'cleanup_old; cleanup' EXIT
+mkdir -p "$pretend/DEBIAN" /lib/modules/$old/kernel
+printf 'Package: linux-image-%s\nVersion: 1\nArchitecture: all\nMaintainer: Flint\nDescription: check 36\n' $old > "$pretend/DEBIAN/control"
+dpkg-deb --build "$pretend" "$pretend.deb" > /dev/null && dpkg -i "$pretend.deb" > /dev/null || note "the pretend kernel can't be installed"
+rm -f "$pretend.deb"
+cp "/boot/vmlinuz-$kver" /boot/vmlinuz-$old; cp "$img" /boot/initrd.img-$old
+/usr/lib/flint/boot-files record boot/vmlinuz-$old boot/initrd.img-$old
+update-grub > /dev/null 2>&1
+grep -q vmlinuz-$old /boot/grub/grub.cfg || note "the check is blind: the pretend kernel isn't in the menu"
+rm /boot/vmlinuz-$old
+verify "after a kernel was deleted from outside"
+[ -s $NOTICE ] || note "no notice after a kernel was deleted"
+grep -q "  boot/vmlinuz-$old\$" $LIST || note "the deleted kernel fell off the list"
+! grep -q vmlinuz-$old /boot/grub/grub.cfg || note "the menu still offers the deleted kernel"
+grep -q "vmlinuz-$kver" /boot/grub/grub.cfg || note "the menu lost the good kernel"
+rm -f $NOTICE
+# The same kernel, really removed: nothing to report.
+dpkg --purge linux-image-$old > /dev/null
+rm -rf /lib/modules/$old /boot/initrd.img-$old
+verify "after a kernel was removed"
+[ ! -e $NOTICE ] || note "removing a kernel raised the notice"
+! grep -q -- "-$old\$" $LIST || note "the removed kernel is still on the list"
+if /usr/lib/flint/boot-files compare; then damaged=no; else note "different after all that"; fi
+
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
-pass "changed start-up files are noticed and put right; Flint's own changes and a cut-off one raise no notice"
+pass "changed and missing start-up files are noticed and put right; Flint's own changes and a cut-off one raise no notice"

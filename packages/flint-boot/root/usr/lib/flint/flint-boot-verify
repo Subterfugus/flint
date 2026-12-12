@@ -4,8 +4,10 @@
 # priority; docs/design/updates-and-recovery.md §16.3, decisions D8.)
 #
 # The start-up files aren't encrypted, so someone with the stick in their hands
-# could change them, and a failing stick can damage them. A change is told to
-# the user (notice U-17), and then Flint puts its own files back.
+# could change or delete them, and a failing stick can damage them. That is told
+# to the user (notice U-17), and then Flint puts its own files back. A file that
+# should be there and isn't counts the same as a changed one; it stays on the list
+# until it's back. Only a kernel that was really removed goes off the list.
 #
 # What this can't do: someone skilled who changes the start-up files can make
 # them hide that from this check, which runs on top of them. Only the check from
@@ -49,6 +51,28 @@ files() {
     umount $ESP
     return $status
 }
+# Is $1, which is on the list but gone, a file that should be there?
+expected() {
+    local kernel state
+    case "$1" in
+        boot/vmlinuz-*) kernel=${1#boot/vmlinuz-} ;;
+        boot/initrd.img-*) kernel=${1#boot/initrd.img-} ;;
+        # The menu, GRUB and the EFI partition: whatever of Flint removes one of
+        # them takes it off the list itself.
+        *) return 0 ;;
+    esac
+    # Removing a kernel takes its package and its drivers away as well.
+    [ -d "/lib/modules/$kernel/kernel" ] || return 1
+    state=$(dpkg-query -W -f '${db:Status-Abbrev}\n' "linux-image-$kernel" "linux-binary-$kernel" 2> /dev/null)
+    grep -q '^[ih]i' <<< "$state"
+}
+# Of the files that "compare" ($result) says are missing, those that shouldn't be.
+lost() {
+    local name
+    while read -r name; do
+        if expected "$name"; then echo "$name"; fi
+    done < <(sed -n 's/^missing //p' <<< "$result")
+}
 bootloader() { $LIB/install-bootloader --self --quiet "$@" || say "the start-up files could not be refreshed"; }
 
 # ---- The very first time: what is there now is what later starts are compared with ----------
@@ -71,7 +95,7 @@ fi
 
 # ---- Compare ------------------------------------------------------------------------------------
 result=$(files compare); status=$?
-if [ $status = 1 ]; then
+if [ $status = 1 ] || { [ $status = 0 ] && [ -n "$(lost)" ]; }; then
     # An update may be changing them at this very moment: look again while
     # nothing else can.
     exec 9>/run/flint/initramfs.lock
@@ -85,33 +109,50 @@ fi
 [ $status -le 1 ] || { say "could not compare the start-up files"; bootloader; exit 0; }
 
 changed=$(sed -n 's/^changed //p' <<< "$result")
+gone=$(lost)
 # Files that came or went without changing a known one: kernels, GRUB modules.
 mapfile -t moved < <(sed -n -e 's/^missing //p' -e 's/^new //p' <<< "$result" | grep '^boot/')
 
-if [ -n "$changed" ]; then
-    say "changed since Flint wrote them:"
-    printf '%s\n' "$changed" >&2
+if [ -n "$changed$gone" ]; then
+    if [ -n "$changed" ]; then say "changed since Flint wrote them:"; printf '%s\n' "$changed" >&2; fi
+    if [ -n "$gone" ]; then say "missing, although they should be there:"; printf '%s\n' "$gone" >&2; fi
     mkdir -p "${NOTICE%/*}"
     # A new date makes flint-health show it again: one notice per start.
     printf '{"id": "U-17", "created": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > $NOTICE.new
     chmod 0644 $NOTICE.new
     mv -f $NOTICE.new $NOTICE
 
-    # Put Flint's own back. (A kernel can't be: it stays on the list as changed
-    # until an update replaces it. Secure Boot checks the kernel by itself.)
-    case "$changed" in *esp/*|*disk/*|*boot/grub/*/*) bootloader --check --force ;; esac
+    # Put Flint's own back. (A kernel can't be: it stays on the list as changed or
+    # missing until an update replaces it. Secure Boot checks the kernel by itself.)
+    menu=no without=""
+    case "$changed
+$gone" in *esp/*|*disk/*|*boot/grub/*/*) bootloader --check --force ;; esac
     while read -r name; do
         case "$name" in
             boot/initrd.img-*)
                 kernel=${name#boot/initrd.img-}
                 [ -d "/lib/modules/$kernel" ] || continue
-                dracut --force --quiet --kver "$kernel" "/boot/initrd.img-$kernel" < /dev/null \
-                    || say "could not build $name again" ;;
-            boot/grub/grub.cfg)
-                # (update-grub leaves a menu alone that is the same already.)
-                update-grub < /dev/null > /dev/null 2>&1 || say "could not make the start-up menu again" ;;
+                # (Without the kernel itself it would be of no use.)
+                [ -s "/boot/vmlinuz-$kernel" ] || continue
+                if ! dracut --force --quiet --kver "$kernel" "/boot/initrd.img-$kernel" < /dev/null; then
+                    say "could not build $name again"
+                    [ -s "/boot/initrd.img-$kernel" ] || without="$without $kernel"
+                fi
+                # While it was missing, the menu may have been made without it.
+                menu=yes ;;
+            boot/vmlinuz-*)
+                [ -s "/boot/${name#boot/}" ] || { without="$without ${name#boot/vmlinuz-}"; menu=yes; } ;;
+            boot/grub/grub.cfg) menu=yes ;;
         esac
-    done <<< "$changed"
+    done <<< "$changed
+$gone"
+    # Last: the menu, without the kernels that can't start now, so that nobody is
+    # sent to one of them. (update-grub leaves a menu alone that is the same
+    # already, and keeps the old one if there would be no kernel left.)
+    if [ $menu = yes ]; then
+        FLINT_STRICT=1 FLINT_WITHOUT="$without" update-grub < /dev/null > /dev/null \
+            || say "could not make the start-up menu again"
+    fi
 else
     say "the start-up files are as Flint wrote them"
     # Everything is right again: after a week, stop saying so.
