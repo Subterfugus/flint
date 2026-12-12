@@ -553,6 +553,8 @@ check_release_state() {
   - /var/lib/flint/handover/state does not say phase=factory"
     [ -e "$state/active" ] || problems="$problems
   - /var/lib/flint/handover/active is missing (setup would never start)"
+    [ -f "$ROOTFS/usr/lib/systemd/system/flint-setup-ui.service" ] || problems="$problems
+  - there are no setup screens (flint-setup-ui.service)"
     for f in var/lib/systemd/random-seed var/lib/systemd/credential.secret \
              var/lib/NetworkManager/secret_key; do
         [ ! -e "$ROOTFS/$f" ] || problems="$problems
