@@ -23,9 +23,9 @@
   drive. Until that has happened (milestone 7), no real passwords or files go on
   a Flint stick (decision Q4).
 - **Waits for the owner:** real PCs and sticks, the release key and the update
-  source's key (O3, W4.3), and O8 before anything is published. A release image
-  also needs new signing keys from Proton VPN and Element: the ones in the image
-  expire in March 2027, within the build's 120 days.
+  source's key (O3, W4.3), and O8 before anything is published. The signing
+  keys of Proton VPN and Element in the image expire in March 2027; the build
+  warns about them and stops only when a key has less than 45 days left.
 - **Not built:** Flint's own update source (W4.3), the newer kernel (W3.3), and a
   few small items listed in `docs/build-plan.md`.
 
@@ -709,7 +709,8 @@ first login.
   - Keys are renewed by their keyring packages and by
     `/usr/lib/flint/vendor-keys-refresh`. It accepts a key only with the
     fingerprint Flint already trusts, and only if it lasts at least as long.
-  - The build fails if a trusted key expires within 120 days; dev builds warn.
+  - The build fails if a trusted key expires within 45 days (dev builds warn)
+    and warns below 120 days.
 - **Proton Mail and Pass update through the Update button.**
   - Proton has no apt repo for them. A root timer
     (`/usr/lib/flint/proton-apps-update`, 10 minutes after start, then every
@@ -1224,7 +1225,7 @@ distro (`tools/wsl-setup.sh` sets it up):
     present;
   - `grub.cfg` has the hostguard options;
   - no `fbx64.efi`;
-  - vendor keys valid for 120 days;
+  - vendor keys valid for 45 days (a warning below 120);
   - no world-writable files under `/usr`, `/opt` or `/etc`;
   - the shim's signatures (`sbverify --list`), and an initramfs without
     `setupcon`.

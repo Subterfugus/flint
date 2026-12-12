@@ -22,10 +22,10 @@ they touch are being repeated now (`tools/test/INTEGRATION-LOG-fixes.md`).
 - publishing, after O8 (the bundled apps' terms) is settled;
 - points 5, 6 and 8 at the end of `decisions.md`.
 
-**A release image can't be built for publishing at the moment:** the signing keys of
-Proton VPN (until 2027-03-03) and Element (until 2027-03-15) in the image expire
-within 120 days, and the build refuses that. It needs the makers' new keys, or a
-decision to change the 120 days.
+**Signing keys of app makers:** those of Proton VPN (until 2027-03-03) and Element
+(until 2027-03-15) in the image expire within 120 days. Since 2026-12-12 the build
+only warns about that and refuses a release when a key has less than 45 days left
+(for Proton VPN from 2027-01-17), so a release needs the makers' new keys by then.
 
 | State | Tasks |
 |---|---|

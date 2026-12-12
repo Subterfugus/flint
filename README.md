@@ -87,8 +87,8 @@ near the top of `build.sh`) and fails if anything dev-like, such as a user
 account or a user-owned system file, is still in the system. Such an image has
 no user account: it starts with first setup, which asks for a password, encrypts
 the stick and makes the account. It also fails while an app maker's signing key
-in it expires within 120 days (`ALLOW_EXPIRING_KEYS=1` is for tests only; such an
-image can't be released).
+in it expires within 45 days, and warns below 120 (`ALLOW_EXPIRING_KEYS=1` is for
+tests only; such an image can't be released).
 
 ### If a build was stopped
 

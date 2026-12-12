@@ -1028,7 +1028,8 @@ logind usually isn't running, and then nothing happens on lid close at all.
 - **Build gate** (`build.sh`). For every
   `Signed-By` keyring and the Flathub key it runs `gpg --show-keys
   --with-colons`. A release build fails if a signing-capable key expires within
-  120 days; dev builds only warn.
+  45 days (dev builds only warn); below 120 days every build warns. Until
+  2026-12-12 the one limit was 120 days.
   - On 2026-12-11 this **fails** for Proton VPN (82 days) and warns for Element and
     Flathub.
   - The fix is to fetch each vendor's refreshed key and record it in

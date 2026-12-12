@@ -69,7 +69,7 @@
 #    ALLOW_2023_ONLY_SHIM=1  accept a shim that older PCs (only Microsoft's 2011
 #                     Secure Boot certificate) refuse, see check_shim_signatures
 #    ALLOW_EXPIRING_KEYS=1  TESTS ONLY: a non-dev build goes on although an app
-#                     maker's signing key expires within KEY_MIN_DAYS days
+#                     maker's signing key expires within KEY_MIN_DAYS (45) days
 #                     (check_vendor_keys). The image is marked as a test
 #                     build in build-info (FLINT_TEST_ONLY), and
 #                     tools/export-image.sh refuses to make a release of it.
@@ -109,9 +109,13 @@ DEV_ONLY_FILES=(etc/sddm.conf.d/zz-flint-dev-autologin.conf
                 etc/systemd/system/flint-test-agent-again.service
                 etc/systemd/system/multi-user.target.wants/flint-test-agent-again.service
                 etc/udev/rules.d/90-flint-test-agent.rules)
-# Vendor signing keys must stay valid at least this long after the build
-# (check_vendor_keys): a warning in dev builds, a failure otherwise.
-KEY_MIN_DAYS=120
+# Vendor signing keys must stay valid at least KEY_MIN_DAYS after the build
+# (check_vendor_keys): a warning in dev builds, a failure otherwise. A key with
+# less than KEY_WARN_DAYS left only gets a warning in every build. It was one
+# limit of 120 days until 2026-12-12; makers renew their keys only weeks before
+# they expire, so that blocked every release for months (docs/decisions.md).
+KEY_MIN_DAYS=45
+KEY_WARN_DAYS=120
 
 log()  { echo -e "\n\033[1;33m==> $*\033[0m"; }
 warn() { echo -e "\033[1;35mWARNING: $*\033[0m" >&2; }
@@ -619,11 +623,13 @@ $dupes"
 # accepting that maker's updates, so a stick would quietly stop getting them
 # (vendor-keys-refresh renews keys on the stick, but only once the maker
 # publishes an extended key; config/apt/keys/README). Dev builds warn;
-# other builds stop.
+# other builds stop. Between KEY_MIN_DAYS and KEY_WARN_DAYS every build goes
+# on with a warning that names the keys and their dates.
 check_vendor_keys() {
-    local limit now key keys problems="" tmp
+    local limit warn_limit now key keys problems="" soon="" tmp
     now=$(date +%s)
     limit=$(( now + KEY_MIN_DAYS * 86400 ))
+    warn_limit=$(( now + KEY_WARN_DAYS * 86400 ))
     tmp=$ROOTFS/tmp/flint-keycheck
     remove_work_dir "$tmp"
     mkdir -p "$tmp/home"
@@ -644,6 +650,9 @@ check_vendor_keys() {
         while read -r fpr until; do
             if [ "$until" != 0 ] && [ "$until" -lt "$limit" ]; then
                 problems="$problems
+  - $key: key $fpr expires $(date -u -d "@$until" +%Y-%m-%d)"
+            elif [ "$until" != 0 ] && [ "$until" -lt "$warn_limit" ]; then
+                soon="$soon
   - $key: key $fpr expires $(date -u -d "@$until" +%Y-%m-%d)"
             fi
         done < <(in_chroot "$ROOTFS" gpg --homedir /tmp/flint-keycheck/home --batch \
@@ -666,6 +675,9 @@ check_vendor_keys() {
             END { done_key() }')
     done
     remove_work_dir "$tmp"
+    [ -z "$soon" ] || warn "vendor signing keys expire within $KEY_WARN_DAYS days. The build goes on (the
+         limit is $KEY_MIN_DAYS days); look for the makers' renewed keys before the next
+         release (config/apt/keys/README):$soon"
     [ -n "$problems" ] || { echo "vendor keys: all valid for at least $KEY_MIN_DAYS more days"; return 0; }
     if [ "$FLINT_DEV" = 1 ]; then
         warn "VENDOR SIGNING KEYS EXPIRE SOON (within $KEY_MIN_DAYS days). A release build

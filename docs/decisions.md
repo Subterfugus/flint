@@ -855,6 +855,12 @@ is decided. If you disagree with one, say which, by number.
       carries replacement keys.
     - A release build fails if any trusted key expires within 120 days. Dev
       builds only warn. This settles UP's "90 days" against the built "120 days".
+      **Changed 2026-12-12:** the limit is 45 days, and between 45 and 120 days
+      every build goes on with a warning that names the keys. Reason: makers
+      renew their keys only weeks before they expire (Proton VPN's runs to
+      2027-03-03, Element's to 2027-03-15), so 120 days blocked every release
+      for months at a time, while a stick renews a maker's key by itself
+      (`vendor-keys-refresh`) once the maker publishes it.
     - The daily health check shows a plain notice when any source has failed
       to update for 30 days. That's the gap analysis's "show which apps stopped
       getting updates". (UP §9)
