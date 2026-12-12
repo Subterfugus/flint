@@ -168,9 +168,9 @@ keyboard.
 
 ## Which PCs can start Flint
 
-not a promise for every PC: it hasn't been tried on real PCs yet, and a list
-of the PCs it has been tried on will be added here when it has.
-in [hardware-tested.md](hardware-tested.md), and grows as more are tried.
+Flint aims to start on most 64-bit PCs from about the last ten years. It is
+not a promise for every PC: it hasn't been tried on real PCs yet. A list of
+the PCs it has been tried on will be added to this guide once it has.
 
 These **can't** start Flint:
 
