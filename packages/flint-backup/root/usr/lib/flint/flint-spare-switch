@@ -1,0 +1,50 @@
+#!/bin/sh
+# flint-spare-switch TOP N: on a spare stick, before its system is mounted
+# (dracut module 91flint-spare; the checks call it too). TOP: the stick's whole
+# btrfs file system, mounted. N: the copy its start-up menu names (flint.gen=N).
+#
+# The menu is the one thing that says which backup the spare is. GRUB has just
+# loaded that copy's kernel; this makes @ and @home that copy's system and files
+# too, from @.new and @home.new, where Back up Flint prepared them. So the spare
+# starts one whole backup even if the main stick was cut off in the middle of
+# the switch, and even if the main stick is gone for good
+# (docs/design/backup.md §8.7). Each step is one exchange of names: a power cut
+# leaves both as they were or both swapped, and the next start does the rest.
+#
+# Exit status: 0 = the copy is in place; 1 = it isn't (the system starts with
+# what is there, and says so in the journal); 2 = usage.
+set -u
+[ $# -eq 2 ] || { echo "usage: flint-spare-switch TOP N" >&2; exit 2; }
+top=$1
+n=$2
+case $n in ''|*[!0-9]*) echo "flint-spare-switch: not a copy number: $n" >&2; exit 2 ;; esac
+say() { echo "flint-spare-switch: $*" >&2; }
+
+# field SUBVOLUME NAME: one line of `btrfs subvolume show` ("" if none)
+field() {
+    [ -d "$1" ] || return 0
+    btrfs subvolume show "$1" 2>/dev/null | sed -n "s/^[[:space:]]*$2:[[:space:]]*//p" | head -n 1
+}
+
+status=0
+for kind in home root; do
+    if [ $kind = home ]; then live=@home; else live=@; fi
+    want=$(field "$top/.flint-backup/$kind-$n" UUID)
+    case $want in
+        ''|-) say "copy $n of $live is not on this stick"; status=1; continue ;;
+    esac
+    [ "$(field "$top/$live" 'Parent UUID')" = "$want" ] && continue
+    if [ "$(field "$top/$live.new" 'Parent UUID')" != "$want" ]; then
+        say "neither $live nor $live.new is copy $n"
+        status=1
+        continue
+    fi
+    if [ -d "$top/$live" ]; then
+        exch "$top/$live.new" "$top/$live" || { say "could not exchange $live"; status=1; continue; }
+    else
+        mv "$top/$live.new" "$top/$live" || { say "could not rename $live.new"; status=1; continue; }
+    fi
+    btrfs filesystem sync "$top" >/dev/null || status=1
+    say "copy $n of $live is in place"
+done
+exit $status

@@ -14,9 +14,16 @@ case "$1" in
         done
         # On a running stick (an update arrived). A backup that is going on isn't
         # touched: it ends by itself, and the next one uses the new version.
-        if [ -d /run/systemd/system ] && ! systemd-detect-virt --quiet --chroot; then
-            systemctl daemon-reload || true
-            udevadm control --reload || true
+        # (While the image is being built, its last step makes the initramfs.)
+        if ! systemd-detect-virt --quiet --chroot; then
+            # The spare's start-up step (dracut module flint-spare) is part of
+            # the initramfs that backups copy: build that again, once, at the
+            # end of this installation.
+            dpkg-trigger --no-await update-initramfs || true
+            if [ -d /run/systemd/system ]; then
+                systemctl daemon-reload || true
+                udevadm control --reload || true
+            fi
         fi
         ;;
 esac

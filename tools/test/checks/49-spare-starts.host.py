@@ -139,8 +139,17 @@ done
 cat /var/lib/flint/spare-proven
 [ ! -e /var/lib/flint/backup/boot-pending ] || { echo "the spare didn't make its own start-up menu"; exit 1; }
 /usr/lib/flint/check-grub-cfg /boot/grub/grub.cfg
-! grep -E 'flint-undo|rd.luks.key' /boot/grub/grub.cfg
-[ -z "$(ls -d /boot/.flint-staging-* 2>/dev/null)" ]""", timeout=450)
+! grep -E 'flint-undo|rd.luks.key|flint[.]gen=|[.]flint-staging-' /boot/grub/grub.cfg
+[ -z "$(ls -d /boot/.flint-staging-* 2>/dev/null)" ]
+# The first start used the menu the backup wrote, which names the copy; the
+# initramfs has the step that puts that copy in place, and it ran.
+grep -q 'flint[.]gen=[0-9]' /proc/cmdline || { echo "the spare's first start didn't use the copied menu"; exit 1; }
+lsinitrd "/boot/initrd.img-$(uname -r)" | grep -q 'usr/lib/flint/flint-spare-switch' \
+    || { echo "the initramfs has no flint-spare-switch"; exit 1; }
+journalctl -b -o cat -u flint-spare.service | grep -q 'copy as a whole' \
+    || { echo "flint-spare.service didn't run in the initramfs"; exit 1; }
+! journalctl -b -o cat -u flint-spare.service | grep -q 'flint-spare-switch: ' \
+    || { journalctl -b -o cat -u flint-spare.service; exit 1; }""", timeout=450)
     if not client("print(json.dumps(c.state()['here']))"):
         note("Flint doesn't know that it runs from a spare")
 

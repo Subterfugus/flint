@@ -12,16 +12,23 @@ On the real stick nothing but those files is changed.
 (cp --reflink), WITHOUT telling the file systems on them. Such a copy has what
 they had sent to the sticks by then, and nothing that was still on its way. (Not
 covered: a stick that loses what it had already accepted.) Then, for each copy:
-  - the spare must open with the password and hold the old or the new backup,
-    complete (every file compared), with a start-up menu whose files are there;
-  - the next backup must work, and not take the spare for one that was used.
+  - the spare is started ALONE, the main stick gone, as a PC would: GRUB's view
+    of its menu and kernel (debugfs -c: without the journal, as GRUB reads it),
+    its initramfs step (the real flint-spare-switch), then @ and @home. Kernel,
+    initramfs, system and files must be ONE backup, the old or the new one,
+    complete (every file compared), and the system must have that kernel's
+    modules. No retry before this;
+  - then, separately, on the copy as it was at the cut: the next backup must
+    work, and not take the spare for one that was used.
 The real thing, with real start-ups: 48 and 49."""
+import contextlib
 import glob
 import hashlib
 import json
 import os
 import pwd
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -103,6 +110,7 @@ def manifest(folder):
 class Main:
     loop = None
     mapping = tag + "-main"
+    default = None              # the kernel the menu starts
 
     @classmethod
     def make(cls):
@@ -162,6 +170,7 @@ class Main:
 \tinitrd\t/initrd.img-{v}
 }}
 """ for v in versions)
+        cls.default = versions[0]
         write(f"{BOOT}/grub/grub.cfg", entries + f"menuentry 'Undo the last update' --id flint-undo {{\n"
               f"\tlinux\t/vmlinuz-{versions[0]} x\n\tinitrd\t/initrd.img-{versions[0]}\n}}\n")
 
@@ -197,6 +206,7 @@ class Main:
     def kernel(version):
         write(f"{BOOT}/vmlinuz-{version}", os.urandom(3 * MiB))
         write(f"{BOOT}/initrd.img-{version}", os.urandom(9 * MiB))
+        write(f"{ROOT}/usr/lib/modules/{version}/modules.dep", f"modules of {version}\n")
 
     @classmethod
     def change(cls):
@@ -212,6 +222,7 @@ class Main:
         cls.kernel("3.0")
         for n in ("vmlinuz-1.0", "initrd.img-1.0"):
             os.unlink(f"{BOOT}/{n}")
+        shutil.rmtree(f"{ROOT}/usr/lib/modules/1.0")
         write(f"{BOOT}/initrd.img-2.0", os.urandom(9 * MiB))      # made anew: same name
         cls.menu("3.0", "2.0")
         sh("sync")
@@ -255,6 +266,74 @@ def plain(found):
 
 def now_here():
     return plain(manifest(ROOT)), manifest(HOME)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def whole_here():
+    """What the spare must start as one: the kernel the menu starts, its
+    initramfs, the system and the files."""
+    v = Main.default
+    return (v, sha(content(f"{BOOT}/vmlinuz-{v}")), sha(content(f"{BOOT}/initrd.img-{v}")), *now_here())
+
+
+def alone(path, password=PASSWORD):
+    """Start the spare on its own, the main stick gone, as a PC would, on a copy
+    of it: GRUB reads the menu and loads its first entry's kernel and initramfs,
+    from /boot as GRUB sees it (without the journal); the initramfs unlocks the
+    stick and runs flint-spare-switch with the copy the menu names; then @ and
+    @home are mounted. Returns (kernel, its checksums, files of @, files of
+    @home), "broken" if it can't start, or None if it has no system at all."""
+    copy, where, mapping = f"{path}.alone", f"{run}/alone", tag + "-alone"
+    out = f"{run}/grub-read"
+    sh("cp", "--reflink=always", path, copy)
+    os.makedirs(where, exist_ok=True)
+    loop = attach(copy)
+    try:
+        def grub(name):
+            """A file of /boot as GRUB reads it, or None."""
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(out)
+            subprocess.run(["debugfs", "-c", "-R", f"dump -p {name} {out}", f"/dev/{loop}p3"], capture_output=True)
+            return content(out) if os.path.isfile(out) else None
+        menu = grub("/grub/grub.cfg")
+        if not menu:
+            return None
+        entries = ("\n" + menu.decode()).split("\nmenuentry ")
+        if len(entries) < 2:
+            return "broken"
+        entry = entries[1]              # (GRUB's default: the first entry)
+        linux = re.search(r"^\s*linux\s+(\S+)(.*)$", entry, re.MULTILINE)
+        initrd = re.search(r"^\s*initrd\s+(\S+)", entry, re.MULTILINE)
+        if not linux or not initrd:
+            return "broken"
+        kernel, image = grub(linux.group(1)), grub(initrd.group(1))
+        version = linux.group(1).rpartition("/vmlinuz-")[2]
+        if not kernel or not image or initrd.group(1).rpartition("/initrd.img-")[2] != version:
+            return "broken"
+        write(f"{run}/pw3", password)
+        if subprocess.run(["cryptsetup", "open", "--key-file", f"{run}/pw3", f"/dev/{loop}p4", mapping],
+                          capture_output=True).returncode:
+            return "broken"
+        sh("mount", "-o", "subvolid=5,noatime", f"/dev/mapper/{mapping}", where)
+        gen = re.search(r"\sflint\.gen=(\d+)", linux.group(2))
+        if gen:
+            done = subprocess.run(["/usr/lib/flint/flint-spare-switch", where, gen.group(1)], capture_output=True,
+                                  text=True)
+            if done.returncode:
+                note(f"flint-spare-switch: {done.stderr.strip()}")
+        if not os.path.isdir(where + "/@") or not os.path.isdir(where + "/@home"):
+            return "broken"
+        if not os.path.isfile(f"{where}/@/usr/lib/modules/{version}/modules.dep"):
+            note(f"the spare starts kernel {version}, but its system has no modules for it")
+        return version, sha(kernel), sha(image), plain(manifest(where + "/@")), manifest(where + "/@home")
+    finally:
+        subprocess.run(["umount", where], capture_output=True)
+        subprocess.run(["cryptsetup", "close", mapping], capture_output=True)
+        detach(loop)
+        os.unlink(copy)
 
 
 def look(path=SPARE, password=PASSWORD):
@@ -314,6 +393,9 @@ def settled(path=SPARE, password=PASSWORD):
             left = [p for p in os.listdir(s.boot) if "staging" in p or p.endswith(".flint-new")]
             if left:
                 note(f"left over in /boot: {left}")
+            menu = content(s.boot + "/grub/grub.cfg").decode()
+            if fb.menu_copy(s.boot) != n or ".flint-staging-" in menu:
+                note(f"the spare's finished menu doesn't name copy {n} with the files in /boot itself")
             if os.listdir(s.top + "/@snapshots"):
                 note("the spare still has its own undo copies")
             ks, here, dev = fl.read_json(s.top + "/@/var/lib/flint/keyslots.json"), fl.read_keyslots(), disk.part(4)
@@ -351,21 +433,25 @@ def with_cuts(work, name):
 
 
 def after_cut(cut, allowed):
-    """`allowed`: what the spare may hold: states, or None (no system yet). Then
-    the next backup, from the main stick as it was at the cut."""
+    """`allowed`: what the spare may start as (whole_here()), or None (no system
+    yet). First the spare alone; then, on the spare as it was at the cut, the
+    next backup, from the main stick as it was at the cut."""
     where, main, spare = cut
     before = len(problems)
-    systems, homes = [s[0] for s in allowed if s], [s[1] for s in allowed if s]
     Main.detach()
     try:
-        Main.attach(main)
-        found = look(spare)
+        found = alone(spare)
         if found is None:
             if None not in allowed:
-                note(f"{where}: the spare doesn't open any more")
-        # (Between the two exchanges the new files are next to the old system.)
-        elif found[0] not in systems or found[1] not in homes:
-            note(f"{where}: the spare holds neither the old nor the new backup")
+                note(f"{where}: started alone, the spare has no start-up menu")
+        elif found == "broken":
+            note(f"{where}: started alone, the spare doesn't start")
+        elif found not in allowed:
+            which = [n for n, part in enumerate(("kernel", "kernel", "initramfs", "system", "files"))
+                     if not any(s and s[n] == found[n] for s in allowed)]
+            mixed = "a mix of the old and the new backup" if not which else "neither the old nor the new backup"
+            note(f"{where}: started alone, the spare has {mixed} (kernel {found[0]})")
+        Main.attach(main)
         back_up(spare, plan=None if None in allowed else "update")
         if look(spare) != now_here():
             note(f"{where}: after the next backup the spare isn't a copy of the main stick")
@@ -444,7 +530,7 @@ def fake_stick():
 
 def power_cuts():
     """BK-2 to BK-5: the first backup and an update, cut at every point."""
-    first_state = now_here()
+    first_state, first_whole = now_here(), whole_here()
     with open(SPARE, "wb") as f:
         f.truncate(3 * GiB)
     first = with_cuts(lambda: back_up(plan="format"), "first")
@@ -453,17 +539,19 @@ def power_cuts():
         note("the first backup isn't a copy of the main stick")
     back_up(plan="update")          # nothing changed; and the spare doesn't count as used
     Main.change()
-    second_state, result = now_here(), {}
+    second_state, second_whole, result = now_here(), whole_here(), {}
     update = with_cuts(lambda: result.update(back_up(plan="update")), "update")
     if result["bytes"] > 45 * MiB:      # (everything: more than 60)
         note(f"an update sent {result['bytes']} bytes: not only what changed")
     settled()
     if look() != second_state:
         note("the update isn't a copy of the main stick")
+    if first_whole[0] != "2.0" or second_whole[0] != "3.0" or first_whole[2] == second_whole[2]:
+        note("the test's two backups don't differ in their kernel")
     for cut in first:
-        after_cut(cut, [None, first_state])
+        after_cut(cut, [None, first_whole])
     for cut in update:
-        after_cut(cut, [first_state, second_state])
+        after_cut(cut, [first_whole, second_whole])
     Main.attach()
 
 
@@ -597,7 +685,7 @@ def bad_blocks():
 def put_away():
     fb.Places.fault = None
     fs.clean_up_leftovers()
-    for name in ("lookboot", "look", "boot", "snaps", "home", "root"):
+    for name in ("alone", "lookboot", "look", "boot", "snaps", "home", "root"):
         subprocess.run(["umount", f"{run}/{name}"], capture_output=True)
     for path in glob.glob(f"/dev/mapper/{tag}-*"):
         subprocess.run(["dmsetup", "remove", "--retry", os.path.basename(path)], capture_output=True)

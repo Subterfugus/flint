@@ -551,6 +551,8 @@ swap_ids $TOP/@.new/etc/fstab \
          $TOP/@.new/etc/default/grub.d/20-flint-root.cfg \
          [$TOP/@.new/etc/crypttab if it exists] \
          $BOOTM/.flint-staging-$N/grub/grub.cfg
+mark that menu as copy N (flint.gen=N), and write grub.cfg.flint-switch next to
+    it: the same, loading the kernels from /.flint-staging-$N/ (§8.7)
 write $TOP/@.new/var/lib/flint/backup/origin.json
 touch $TOP/@.new/var/lib/flint/backup/boot-pending
 first run:  /usr/lib/flint/install-bootloader --disk $T --boot $BOOTM --esp $ESPM --force
@@ -616,50 +618,70 @@ packages that match the snapshot just taken.
 
 ### 8.7 Phase C: switch (the commit)
 
+**Rule (changed 2026-12-12, review finding 2):** at every moment a spare that
+is started on its own, with the main stick gone for good, starts **one whole
+backup**: kernel, initramfs, system and files of the previous copy, or all of
+copy N. There is one durable pointer, the spare's start-up menu
+(`$BOOTM/grub/grub.cfg`); nothing else says which copy is the spare's.
+
 ```sh
-1. for each file in $BOOTM/.flint-staging-$N/ (except grub/grub.cfg) whose name
-   is NOT yet in $BOOTM:  ln it into $BOOTM               # additive; old copy unaffected
-   sync -f $BOOTM
-2. first run:   mv $TOP/@home.new $TOP/@home ; mv $TOP/@.new $TOP/@
-   later runs:  exch $TOP/@home.new $TOP/@home
-                exch $TOP/@.new $TOP/@                    # ← COMMIT POINT
-   btrfs filesystem sync $TOP
-3. for each staged file whose name exists in $BOOTM but differs: mv -f into $BOOTM
-   mv -f $BOOTM/.flint-staging-$N/grub/grub.cfg $BOOTM/grub/grub.cfg
-   sync -f $BOOTM
-4. rm $TOP/@/var/lib/flint/backup/boot-pending ; btrfs filesystem sync $TOP
+# prepared in phase P, next to the copy's files in $BOOTM/.flint-staging-$N:
+#   grub/grub.cfg              the final menu: kernels in /boot, flint.gen=N on every kernel line
+#   grub/grub.cfg.flint-switch the same, but loading every kernel and initramfs
+#                              from /.flint-staging-$N/ (where they already are)
+1. new empty grubenv; sync -f $BOOTM; fsfreeze -f/-u $BOOTM   # GRUB can see the folder
+2. ln grub.cfg.flint-switch → $BOOTM/grub/grub.cfg (rename)   # ← COMMIT POINT
+   sync -f; fsfreeze -f/-u $BOOTM
+3. first run:  mv $TOP/@home.new $TOP/@home ; mv $TOP/@.new $TOP/@
+   later runs: exch $TOP/@home.new $TOP/@home ; exch $TOP/@.new $TOP/@   (each synced)
+4. link every staged file into $BOOTM (in one step each); sync; fsfreeze
+5. ln the final menu → $BOOTM/grub/grub.cfg; sync; fsfreeze
+6. rm what is in $BOOTM but not staged (the previous copy's kernels);
+   mv staging → staging-done; sync; rm -rf
+7. btrfs subvolume delete $TOP/@.new $TOP/@home.new                 # the previous copy
 ```
 
+- **Why one pointer is enough.** Before step 2 nothing the spare starts from has
+  changed: the old menu, the old kernels (staging only adds a folder) and the
+  old `@`/`@home`. From step 2 on, GRUB loads copy N's kernel and initramfs
+  (from its folder until step 5, from `/boot` itself after), and the kernel
+  line says `flint.gen=N`. The initramfs of every Flint has the step
+  `flint-spare-switch` (dracut module `91flint-spare`, package flint-backup):
+  when the kernel line names a copy, it makes `@` and `@home` that copy, from
+  `@.new`/`@home.new`, before anything is mounted, by subvolume IDs (`@`'s
+  Parent UUID is `.flint-backup/root-N`'s UUID). So steps 3 to 7 can be cut
+  anywhere: the spare still starts copy N as a whole, and its own first start
+  (`flint-backup-finish-boot.service`: moves copy N's files into `/boot`,
+  removes the previous copy's kernels, makes its own menu with `update-grub`,
+  and only then removes the folder) finishes the job. The next run from the
+  main stick finishes it the same way, from the real state.
+- **GRUB reads ext4 without its journal.** After a plain `sync` the menu's
+  rename may be in the journal only, and GRUB would still see the old menu, or
+  a folder that isn't there yet. `fsfreeze` empties the journal into place, so
+  GRUB sees exactly what Linux sees at each step that matters. (If power is
+  lost between the rename and the freeze, GRUB starts the old copy as a whole,
+  and that copy's first start puts its own menu back.)
+- **No mixed states, and no extra space.** The folder and `@.new`/`@home.new`
+  were needed before too; the switch adds two `fsfreeze` calls and one small
+  file. Same-name files (an initramfs rebuilt for the same kernel) no longer
+  matter: the switch menu loads copy N's own.
 - `exch` (util-linux 2.41, package `util-linux-extra` in trixie, so it must be
   added to the image) "atomically exchanges oldpath and newpath" with
   `renameat2(RENAME_EXCHANGE)` (`exch(1)`). btrfs supports `RENAME_EXCHANGE`,
   and exchanging two subvolumes is explicitly allowed ("two subvolumes can be
   exchanged from any parents", from the 2021 stable fix "btrfs: prevent rename2
   from exchanging a subvol with a directory from different parents"). After the
-  exchange, `@.new` holds the **previous** copy, which step 5 deletes. Test BK-14.
-- **Why `/boot` cannot go wrong in a harmful way.** Kernel files have versioned
-  names, so step 1 only adds files and the previous copy still boots. A file
-  with the same name but different content (an initramfs rebuilt for the same
-  kernel, or a Debian revision with the same ABI name) is harmless in either
-  combination, because Debian changes the ABI name whenever modules stop being
-  compatible. The one window that remains is between step 2 and step 3 (well
-  under a second): the new `@` with the previous `grub.cfg`. If the kernel set
-  changed, the default entry may then be a kernel whose modules the new `@` no
-  longer has. That still boots and unlocks (storage, USB, crypto and btrfs are
-  in the initramfs), and then `flint-backup-finish-boot.service`
-  (`ConditionPathExists=/var/lib/flint/backup/boot-pending`) runs `update-grub`
-  on the backup stick itself and asks for a restart. So even a pull inside that
-  window gives a working backup stick.
-- Between the two exchanges the stick has new home and old system, or the
-  reverse; both boot. The next run finishes the job (§8.8).
+  exchange, `@.new` holds the **previous** copy, which step 7 deletes. Test BK-14.
+- Check 47 starts the spare **alone** after every cut, before any retry:
+  GRUB's view of the menu and kernel (`debugfs -c`, without the journal), the
+  real `flint-spare-switch`, then `@` and `@home`; kernel, initramfs, system
+  and files must be one of the two backups. The retry is tested separately.
 
 ### 8.8 Phase X: clean up, record, eject
 
 ```sh
-btrfs subvolume delete --commit-after $TOP/@.new $TOP/@home.new      # the previous copy
+(the previous copy, its kernels and the folder are gone with §8.7 steps 6 and 7)
 btrfs subvolume delete $TOP/.flint-backup/{root,home}-<k> for every k != N
-rm kernel files in $BOOTM (vmlinuz-*, initrd.img-*, config-*, System.map-*) not in staging
-rm -rf $BOOTM/.flint-staging-$N
 update the password slot if needed (§13)
 read Generation of $TOP/@ and $TOP/@home → pair record; last_ok; last_scrub
 btrfs subvolume delete $FB/snap/$U/{root,home}-<k> for every k != N   # main stick
@@ -689,11 +711,11 @@ replace this if test BK-12 shows the simple probe misses a case.
 
 ### 8.10 Points the code settles
 
-- **Commit marker.** When everything for copy N is on the spare, the engine
-  writes `.flint-backup/commit`. Before that marker an interrupted run is
-  undone (the new parts are thrown away); after it, it is completed. Which of
-  `@home` and `@` were already exchanged is read from their subvolume IDs, not
-  from a note, so a cut between the two exchanges is finished correctly.
+- **The commit point is the spare's menu** (§8.7): when it names copy N
+  (`flint.gen=N`) and anything of N is not yet in place, an interrupted run is
+  completed; otherwise the new parts are thrown away. Which of `@home` and `@`
+  were already exchanged is read from their subvolume IDs, not from a note.
+  (The `.flint-backup/commit` note of earlier builds is read once and removed.)
 - **Start-up code** is written in full only for a spare's first copy; later
   runs check it and repair what is old or damaged (`install-bootloader
   --check`, §8.6). On its first start each new copy makes its own start-up menu
@@ -1127,14 +1149,14 @@ SIGTERM.
 | V: verifying | Complete `root-N`/`home-N` | Yes, N−1 | Delete them and start over (re-verify is as costly as resend for small deltas; keeps the logic simple) |
 | P: `@.new`, `@home.new`, fix-ups | `@.new` whose Parent UUID is `root-N` | Yes, N−1 | Delete `@.new`/`@home.new` (rule: a `.new` whose parent is newer than the live one is unfinished) |
 | P: `install-bootloader` interrupted (rare: only when GRUB/shim changed) | Old kernels, half-written core or EFI file | UEFI or BIOS may fail until next run; the other path still works in most cases | Re-run `install-bootloader` |
-| C1: additive `/boot` files | Old + new kernel files | Yes, N−1 | Continue from C2 if all of `root-N`… exist, else roll back |
-| Between `@home` and `@` exchange | New home, old system | Yes (mixed, both valid) | Roll forward: exchange `@`, then C3 |
-| After `@` exchange, before `grub.cfg` | New `@`, previous `grub.cfg`, `boot-pending` set | Yes, N (possibly fewer drivers until `flint-backup-finish-boot` runs `update-grub` and asks for a restart) | Roll forward: C3, C4 |
-| X: cleanup | N committed, leftovers | Yes, N | Delete leftovers |
+| C1: before the switch menu is in place | Old menu, old kernels, old `@`/`@home`; N prepared next to them | Yes, N−1 as a whole | Roll back: delete `@.new`/`@home.new` and the folder |
+| C2–C3: switch menu in place, `@home`/`@` not (all) exchanged | Menu names N and loads N's kernels from its folder | Yes, N as a whole (the initramfs exchanges what is left first) | Roll forward from the real state |
+| C4–C6: N's files moving into `/boot`, final menu, old kernels going | Menu names N; its files in the folder or in `/boot` | Yes, N as a whole (its first start finishes `/boot` and makes its own menu) | Roll forward |
+| X: cleanup | N switched, leftovers | Yes, N | Delete leftovers |
 | Main stick pulled at any point | As the row for that phase | As that row | As that row; the main stick's `run.json` is advisory, the spare's real state decides |
 
-The helper decides from the real state on the stick (subvolume UUIDs, Parent
-UUIDs, Received UUIDs, the `boot-pending` file), not from `run.json`, which is
+The helper decides from the real state on the stick (the copy its menu names,
+subvolume UUIDs, Parent UUIDs, Received UUIDs), not from `run.json`, which is
 kept only to show "Your last backup didn't finish" and for logs. Every step is
 idempotent.
 

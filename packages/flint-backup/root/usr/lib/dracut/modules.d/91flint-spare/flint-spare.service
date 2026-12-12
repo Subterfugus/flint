@@ -1,0 +1,18 @@
+# In the initramfs only (dracut module 91flint-spare): on a spare stick whose
+# menu names a copy (flint.gen=N), puts that copy's system and files in place
+# after the stick was unlocked and before they are mounted
+# (docs/design/backup.md §8.7).
+[Unit]
+Description=Flint: start the spare stick's copy as a whole
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+ConditionKernelCommandLine=flint.gen
+After=cryptsetup.target
+Before=sysroot.mount initrd-root-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/flint-spare-start
+TimeoutStartSec=10min

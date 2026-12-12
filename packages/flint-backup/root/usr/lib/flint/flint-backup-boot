@@ -5,8 +5,9 @@
 #   start    (each start) adds a line to /var/lib/flint/boots.log. A new copy on a
 #            spare has no such file, so if there is one, the spare was used
 #   stop     (shutting down) adds the time to that line
-#   finish   (first start of a new copy on a spare) makes the spare's own
-#            start-up menu
+#   finish   (first start of a new copy on a spare, or one whose menu still
+#            names a copy) puts that copy's start-up files into /boot if a
+#            backup was cut off before, and makes the spare's own start-up menu
 #   proven   (flint-boot-ok has finished) notes the first time a spare started
 #            well, in /var/lib/flint/spare-proven. The main stick reads it at the
 #            next backup: "Started OK on ..."
@@ -47,6 +48,38 @@ stop)
 finish)
     is_spare || { rm -f "$DIR/backup/boot-pending"; exit 0; }
     mountpoint -q /boot || { echo "flint-backup-boot: /boot is not mounted" >&2; exit 1; }
+    # The copy this system is. Its initramfs made sure that it is the one the
+    # start-up menu names (flint-spare-switch).
+    mine=$(sed -n 's/.*"gen": *\([0-9][0-9]*\).*/\1/p' "$DIR/backup/origin.json" | head -n 1)
+    menu=no
+    [ ! -e "$DIR/backup/boot-pending" ] || menu=yes
+    # A menu that names a copy, or loads files from a copy's folder: the spare
+    # makes its own instead, from what is in /boot.
+    ! grep -q -e 'flint\.gen=' -e '/\.flint-staging-' /boot/grub/grub.cfg 2>/dev/null || menu=yes
+    staged=/boot/.flint-staging-$mine
+    if [ -n "$mine" ] && [ -f "$staged/grub/grub.cfg" ]; then
+        # The backup was cut off after the switch, before it had put this copy's
+        # start-up files into /boot itself: do that now. Each file in one step;
+        # the menu in place still loads them from their folder.
+        ( cd "$staged" && find . ! -type d ! -path ./grub/grub.cfg ! -name '*.flint-switch' ) | while IFS= read -r f; do
+            f=${f#./}
+            [ ! "$staged/$f" -ef "/boot/$f" ] || continue
+            mkdir -p "/boot/$(dirname "$f")"
+            ln -P "$staged/$f" "/boot/$f.flint-new"
+            mv -f "/boot/$f.flint-new" "/boot/$f"
+        done
+        sync -f /boot
+        # Kernels of the copy before: their modules aren't in this system.
+        for f in /boot/vmlinuz-* /boot/initrd.img-* /boot/config-* /boot/System.map-*; do
+            [ -e "$f" ] && [ ! -e "$staged/${f#/boot/}" ] || continue
+            rm -f "$f"
+        done
+        menu=yes
+    fi
+    if [ $menu = yes ]; then
+        update-grub
+        sync -f /boot
+    fi
     # What an interrupted backup may have left there. First out of the way in one
     # step: a half-deleted folder must not be taken for a complete one.
     for d in /boot/.flint-staging-*; do
@@ -55,7 +88,6 @@ finish)
         sync -f /boot
         rm -rf "$d"
     done
-    update-grub
     rm -f "$DIR/backup/boot-pending"
     ;;
 proven)

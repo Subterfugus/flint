@@ -8,22 +8,30 @@ What a spare looks like inside its encrypted part:
   @  @home  @snapshots       the spare's own system, files and undo copies
   .flint-backup/root-N       read-only copies as they came from the main stick
   .flint-backup/home-N       (number N); @ and @home are made from them
-  @.new  @home.new           the next copy while it's being prepared
+  @.new  @home.new           the next copy while it's being prepared, and the
+                             previous one for a moment after the switch
   .flint-backup/arriving     the copy that isn't completely on the stick yet; it
                              is never trusted, however complete it looks
-  .flint-backup/commit       "everything for copy N is ready": from here on an
-                             interrupted run is completed, not undone
+  /boot/.flint-staging-N     copy N's start-up files (kernels, initramfs, menu)
 
-Why a power cut or a pulled stick never costs the spare its last good copy:
+Why the spare always starts ONE whole copy (kernel, system and files of the same
+backup), even after a power cut or a pulled stick, and even with no main stick:
 
-  1. Everything new is written next to the old copy. Until `commit` is on the
-     stick, the next run simply throws the new parts away.
-  2. After that, @home and @ are exchanged with the new ones, each in one step
-     of the file system. The next run looks at which of them already changed
-     places (by their IDs, not by a note) and does the rest.
-  3. Kernels have their version in their name, so the new ones are added before
-     the exchange and the old ones removed after it. The old and the new system
-     both find theirs at any moment.
+  1. Everything new is written next to the old copy. The spare keeps starting
+     the old one, untouched, until the switch.
+  2. The switch is one step: the spare's start-up menu (/boot/grub/grub.cfg) is
+     replaced by one that names copy N (flint.gen=N) and loads N's kernels from
+     N's own folder. That menu is the only thing that says which copy is the
+     spare's; there is no other note.
+  3. When the spare starts, its initramfs (flint-spare-switch, before anything
+     is mounted) makes @ and @home the copy the menu names, from @.new and
+     @home.new. So the kernel GRUB loaded, the system and the files always
+     belong together, whether the main stick got to exchanging them or not.
+  4. After the switch the main stick exchanges @home and @ itself (by their
+     IDs), moves N's files into /boot and puts the final menu in place. A run
+     cut off after the switch is finished by the next run, or by the spare's
+     own first start (flint-backup-boot finish); one cut off before it is
+     thrown away.
 
 The main stick keeps the read-only snapshots the copy was made from
 (/.snapshots/flint-backup). With them, `btrfs send` sends only what changed.
@@ -272,15 +280,23 @@ def used_since(pair, top):
     """Was the spare started, or changed, since the copy was made?"""
     if os.path.exists(top + "/@/var/lib/flint/boots.log"):
         return True
-    if os.path.exists(top + "/.flint-backup/commit"):
-        return False        # the last run was interrupted while changing over
     known, (number, _) = pair["generations"] or {}, live_copy(top)
     if not number:
         return True         # it became a main stick of its own
     if known.get("n") != number:
         return False        # the last run was interrupted at its very end
-    return (Subvolume(top + "/@").generation > known.get("root", 0)
-            or Subvolume(top + "/@home").generation > known.get("home", 0))
+    later = [int(m.group(1)) for n in os.listdir(top + "/.flint-backup")
+             if (m := re.fullmatch(r"home-(\d+)", n)) and int(m.group(1)) > number] \
+        if os.path.isdir(top + "/.flint-backup") else []
+    for live, kind in (("@", "root"), ("@home", "home")):
+        now = Subvolume(f"{top}/{live}")
+        if now.generation <= known.get(kind, 0):
+            continue
+        # (A run cut off during the switch: this one is already the next copy, unused.)
+        if now.parent and any(now.parent == Subvolume(f"{top}/.flint-backup/{kind}-{k}").uuid for k in later):
+            continue
+        return True
+    return False
 
 
 def need_new_password(pair, top):
@@ -555,11 +571,59 @@ def capacity_probe(job, disk):
 BOOT_OWN = ("lost+found", "efi", "grub/grubenv", "grub/i386-pc", "grub/x86_64-efi", "grub/fonts",
             "grub/flint-bios.version")
 STAGING = ".flint-staging-"
+# In copy N's folder: the menu that switches the spare to N. It loads N's kernels
+# from that folder, so it is right before they are in /boot itself.
+SWITCH_MENU = "grub/grub.cfg.flint-switch"
+MENU_COPY = re.compile(r"[ \t]+flint\.gen=\S*")
 
 
 def boot_own(name):
-    return (name.startswith(STAGING) or name.endswith((".flint-new", ".new"))
+    return (name.startswith(STAGING) or name.endswith((".flint-new", ".new", ".flint-switch"))
             or any(name == own or name.startswith(own + "/") for own in BOOT_OWN))
+
+
+def mark_menu(text, n, folder=None):
+    """A copied start-up menu that names copy n (flint.gen=n on each kernel's line;
+    flint-spare-switch reads it). folder: its kernels and initramfs files are
+    loaded from that folder of /boot."""
+    changed = []
+
+    def line(m):
+        lead, command, rest = m.groups()
+        rest = MENU_COPY.sub("", rest).rstrip()
+        if folder:
+            if command.startswith("linux"):
+                rest, k = re.subn(r"^(\s+)/(?=\S)", rf"\1/{folder}/", rest, count=1)
+            else:
+                rest, k = re.subn(r"(\s)/(?=\S)", rf"\1/{folder}/", rest)
+            changed.append(k)
+        if command.startswith("linux"):
+            rest += f" flint.gen={n}"
+        return lead + command + rest
+    text = re.sub(r"^([ \t]*)((?:linux|initrd)(?:efi|16)?)([ \t][^\n]*)$", line, text, flags=re.MULTILINE)
+    if folder and not all(changed):
+        raise Problem("failed", "The copy's start-up menu couldn't be prepared.")
+    return text
+
+
+def menu_copy(boot):
+    """The copy that a spare's start-up menu names (flint.gen), or 0: a menu the
+    spare made itself, or none."""
+    found = re.search(r"[ \t]flint\.gen=(\d+)\b", read_text(os.path.join(boot, "grub/grub.cfg")))
+    return int(found.group(1)) if found else 0
+
+
+def settle_boot(job, path):
+    """Everything written to an ext4 /boot is in its final place on the stick.
+    (GRUB reads it without its journal: after a mere sync, a power cut could
+    leave GRUB seeing older files than Linux does. Freezing it empties the
+    journal.)"""
+    fs.sync_boot(job, path)
+    with job.step():
+        try:
+            fl.run(["fsfreeze", "--freeze", path], timeout=600)
+        finally:
+            fl.run(["fsfreeze", "--unfreeze", path], timeout=120, ok=ANY)
 
 
 def tree(top):
@@ -640,10 +704,6 @@ class Backup:
     @property
     def received(self):
         return self.stick.top + "/.flint-backup"
-
-    @property
-    def marker(self):
-        return self.received + "/commit"
 
     @property
     def arriving(self):
@@ -857,13 +917,17 @@ class Backup:
         """Finish or undo what an earlier, interrupted run left on the spare."""
         job = self.job
         os.makedirs(self.received, mode=0o700, exist_ok=True)
-        note = fl.read_json(self.marker)
-        if note and isinstance(note.get("gen"), int):
-            log(f"backup: finishing copy {note['gen']}, which was interrupted")
-            self.roll_forward(note["gen"])
+        # The menu says which copy is the spare's (see the top of this file).
+        n = menu_copy(self.stick.boot)
+        old = fl.read_json(self.received + "/commit")       # (the note of Flint before 2026-12-12)
+        if not n and old and isinstance(old.get("gen"), int):
+            n = old["gen"]
+        if n and self.unfinished(n):
+            log(f"backup: finishing the switch to copy {n}, which was interrupted")
+            self.roll_forward(n)
         else:
-            fl.remove_file(self.marker)
             self.throw_away_new()
+        fl.remove_file(self.received + "/commit")
         live = fl.read_json(self.top + "/@/var/lib/flint/keyslots.json") or {}
         if self.pair["adding"] and (isinstance(live.get("password"), int) or not Subvolume(self.top + "/@").exists):
             self.drop_slots([s for s in self.pair["adding"]
@@ -894,6 +958,18 @@ class Backup:
         if proven:
             self.pair.save(proven=proven)
 
+    def unfinished(self, n):
+        """The spare was switched to copy n (its menu says so): is anything of that
+        switch still to do?"""
+        if os.path.isdir(self.staging(n)):
+            return True
+        for live, kind in (("@home", "home"), ("@", "root")):
+            want = Subvolume(f"{self.received}/{kind}-{n}").uuid
+            if want and Subvolume(f"{self.top}/{live}").parent != want \
+                    and Subvolume(f"{self.top}/{live}.new").parent == want:
+                return True
+        return False
+
     def throw_away_new(self):
         for name in ("@.new", "@home.new", "@snapshots.new"):
             fs.delete_subvolume(self.job, f"{self.top}/{name}")
@@ -909,8 +985,8 @@ class Backup:
             return              # (committed: the next run finishes it)
         was, job.cancelled = job.cancelled, False
         try:
-            if os.path.exists(self.marker):
-                return
+            if menu_copy(self.stick.boot) == self.number:
+                return          # (switched over already: the next run finishes it)
             self.throw_away_new()
             self.drop_slots(self.added_slots)
             fs.sync_fs(job, self.top)
@@ -1164,7 +1240,7 @@ class Backup:
         with job.step():
             os.makedirs(target, mode=0o755, exist_ok=True)
         rules = [f"--exclude=/{n}" for n in BOOT_OWN] + [f"--exclude=/{STAGING}*", "--exclude=*.flint-new",
-                                                        "--exclude=*.new"]
+                                                        "--exclude=*.new", "--exclude=*.flint-switch"]
         try:
             job.run(["rsync", "-aHx", "--delete", "--numeric-ids", *rules, f"--link-dest={self.stick.boot}/",
                      f"{Places.boot}/", f"{target}/"], timeout=3600)
@@ -1211,6 +1287,7 @@ class Backup:
         if set(old_ids.values()) & set(new_ids.values()):
             raise Problem("same-stick", "The two sticks have the same IDs. Erase the spare and start again.")
         self.give_ids(new, old_ids, new_ids)
+        self.write_menus()
         self.forget_this_stick(new)
         self.sync_keys(new)
         self.keep_header(mine, fl.device(), old_ids["luks"], f"{new}/var/lib/flint/sticks", own_fs)
@@ -1283,6 +1360,21 @@ class Backup:
         must(new + "/etc/default/grub.d/20-flint-root.cfg", "luks")
         must(menu, "luks", "filesystem", "boot")
         job.run(["/usr/lib/flint/check-grub-cfg", menu], env={"FLINT_BOOT": self.staging()})
+
+    def write_menus(self):
+        """Copy N's two menus. Both name N (flint.gen=N). The switch puts the first
+        in place: it loads N's kernels from N's folder, where they are already. The
+        second is the final one, for when they are in /boot itself."""
+        staging, n = self.staging(), self.number
+        menu = staging + "/grub/grub.cfg"
+        found = os.lstat(menu)
+        with open(menu, encoding="utf-8") as f:
+            text = f.read()
+        for path, folder in ((staging + "/" + SWITCH_MENU, os.path.basename(staging)), (menu, None)):
+            with self.job.step():
+                fl.write_file(path, mark_menu(text, n, folder), stat.S_IMODE(found.st_mode), found.st_uid,
+                              found.st_gid)
+            self.job.run(["/usr/lib/flint/check-grub-cfg", path], env={"FLINT_BOOT": staging})
 
     def rewrite(self, path, text, old_ids, new_ids):
         found = os.lstat(path)
@@ -1431,25 +1523,35 @@ class Backup:
     # ---- Changing over ----------------------------------------------------------------------------------
 
     def commit(self):
-        job = self.job
+        """The switch: from here on the spare starts copy N, whatever happens."""
+        job, boot = self.job, self.stick.boot
         fs.sync_fs(job, self.top)
-        fs.sync_boot(job, self.stick.boot)
+        # No start to remember, no failed starts: they were the old copy's. (Fine
+        # for the old copy too, if the switch doesn't happen.)
+        with job.step():
+            empty = boot + "/grub/grubenv.flint-new"
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(empty)
+            fl.run(["grub-editenv", empty, "create"], timeout=60)
+            os.replace(empty, boot + "/grub/grubenv")
+        # GRUB must find everything the new menu names before it can find the menu.
+        settle_boot(job, boot)
         self.committed = True           # from here on nothing may be undone
         with job.step():
-            fl.write_json(self.marker, {"gen": self.number})
-        fs.sync_fs(job, self.top)
-        point("marked")
+            put_link(f"{self.staging()}/{SWITCH_MENU}", boot + "/grub/grub.cfg")
+        point("menu-written")
+        settle_boot(job, boot)
+        point("switched")
         self.roll_forward(self.number)
 
     def roll_forward(self, n):
-        """Put copy N in place. Every step can be repeated; after a power cut the
-        next run comes here again."""
+        """Put copy N in place, after the switch. Every step can be repeated; after
+        a power cut the next run comes here again. At every moment the spare
+        starts copy N as a whole: until the final menu is in place it starts N's
+        kernels from N's folder, and its initramfs puts N's @ and @home in place
+        if this didn't get to it."""
         job, top = self.job, self.top
         staging = self.staging(n)
-        staged = os.path.isdir(staging) and os.path.isfile(staging + "/grub/grub.cfg")
-        if staged:
-            self.boot_add(staging)
-            point("boot-added")
         for live, new, kind in (("@home", "@home.new", "home"), ("@", "@.new", "root")):
             want = Subvolume(f"{self.received}/{kind}-{n}").uuid
             now, ready = Subvolume(f"{top}/{live}"), Subvolume(f"{top}/{new}")
@@ -1465,62 +1567,45 @@ class Backup:
                     os.rename(ready.path, now.path)
             fs.sync_fs(job, top)
             point(f"switched-{kind}")
-        if staged:
-            self.boot_replace(staging)
-            point("boot-replaced")
-            # Out of the way in one step first: a half-deleted folder must never be
-            # taken for the list of what belongs into /boot.
-            with job.step():
-                os.rename(staging, staging + "-done")
-            fs.sync_boot(job, self.stick.boot)
-            point("boot-done")
+        if os.path.isfile(staging + "/grub/grub.cfg"):
+            self.boot_settle(staging)
         with job.step():
             for path in glob.glob(f"{glob.escape(self.stick.boot)}/{STAGING}*"):
                 shutil.rmtree(path)
-        with job.step():
-            fl.remove_file(self.marker)
-        fs.sync_fs(job, top)
-        point("unmarked")
         for new in ("@.new", "@home.new"):      # now the previous copy
             fs.delete_subvolume(job, f"{top}/{new}")
+        point("cleaned")
 
-    def boot_add(self, staging):
-        """New names only: the old copy doesn't notice."""
-        boot = self.stick.boot
+    def boot_settle(self, staging):
+        """Copy N's start-up files from its folder into /boot itself; then its final
+        menu; then what belonged to the previous copy goes."""
+        job, boot = self.job, self.stick.boot
         folders, files = tree(staging)
-        with self.job.step():
+        with job.step():
             for name in folders:
                 os.makedirs(os.path.join(boot, name), mode=0o755, exist_ok=True)
             for name in files:
-                if not os.path.lexists(os.path.join(boot, name)):
-                    put_link(os.path.join(staging, name), os.path.join(boot, name))
-        fs.sync_boot(self.job, boot)
-
-    def boot_replace(self, staging):
-        """Files that changed; the start-up menu last; then what is gone."""
-        boot = self.stick.boot
-        folders, files = tree(staging)
-        files.sort(key=lambda n: n == "grub/grub.cfg")
-        with self.job.step():
-            for name in files:
                 a, b = os.path.join(staging, name), os.path.join(boot, name)
-                if not same_file(a, b):
-                    if name == "grub/grub.cfg":
-                        fl.run(["sync", "--file-system", boot], timeout=3600)
+                if name != "grub/grub.cfg" and not same_file(a, b):
                     put_link(a, b)
-            # No start to remember, no failed starts: they were the old copy's.
-            empty = boot + "/grub/grubenv.flint-new"
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(empty)
-            fl.run(["grub-editenv", empty, "create"], timeout=60)
-            os.replace(empty, boot + "/grub/grubenv")
-            fl.run(["sync", "--file-system", boot], timeout=3600)
+        settle_boot(job, boot)
+        point("boot-filled")
+        with job.step():
+            if not same_file(staging + "/grub/grub.cfg", boot + "/grub/grub.cfg"):
+                put_link(staging + "/grub/grub.cfg", boot + "/grub/grub.cfg")
+        settle_boot(job, boot)
+        point("boot-replaced")
+        with job.step():
             for name in set(tree(boot)[1]) - set(files):
                 os.unlink(os.path.join(boot, name))
             for name in sorted(set(tree(boot)[0]) - set(folders), reverse=True):
                 with contextlib.suppress(OSError):
                     os.rmdir(os.path.join(boot, name))
-        fs.sync_boot(self.job, boot)
+            # Out of the way in one step first: a half-deleted folder must never be
+            # taken for the list of what belongs into /boot.
+            os.rename(staging, staging + "-done")
+        fs.sync_boot(job, boot)
+        point("boot-done")
 
     # ---- Afterwards ------------------------------------------------------------------------------------------
 

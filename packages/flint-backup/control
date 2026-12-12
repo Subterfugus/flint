@@ -8,6 +8,8 @@
 #   flint-hostguard, udev, udisks2           which disk is which; switching the
 #                                            spare off when it's done
 #   btrfs-progs, rsync                       copying
+#   dracut, util-linux-extra                 the spare's start-up step in its
+#                                            initramfs (exch)
 #   gdisk, dosfstools, e2fsprogs             preparing a stick
 #   python3-dbus, python3-gi, polkitd        the service (org.flint.Backup1)
 #   python3-pyside6.*, libnotify-bin         the window and its notice
@@ -17,7 +19,7 @@ Architecture: all
 Section: admin
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: flint-boot, flint-unlock, flint-hostguard, flint-system, btrfs-progs, cryptsetup, gdisk, dosfstools, e2fsprogs, rsync, grub2-common, util-linux, coreutils, dpkg, procps, udev, systemd, udisks2, python3, python3-dbus, python3-gi, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, polkitd, dbus, libnotify-bin, xdg-utils, init-system-helpers
+Depends: flint-boot, flint-unlock, flint-hostguard, flint-system, btrfs-progs, dracut, util-linux-extra, cryptsetup, gdisk, dosfstools, e2fsprogs, rsync, grub2-common, util-linux, coreutils, dpkg, procps, udev, systemd, udisks2, python3, python3-dbus, python3-gi, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, polkitd, dbus, libnotify-bin, xdg-utils, init-system-helpers
 Description: Back up Flint to a spare stick, and repair a stick from its spare
  Plug in a second USB stick and choose Back up. The result is a spare that
  starts on its own on any PC, with everything on it and the same password.
