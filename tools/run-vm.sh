@@ -31,6 +31,17 @@
 #                   certificates the PC trusts, and so on), also with --keep.
 #                   Without it, uefi-sb is a PC that trusts only Microsoft's
 #                   2011 certificates.
+#    --apps-repo URL|off
+#                   where the makers' apps come from at the first online start
+#                   (/usr/lib/flint/first-apps, decisions O8). URL: a local
+#                   source with the build's own copies (tools/test/smoke.py
+#                   serves one at http://10.0.2.2:PORT/); honoured by DEV
+#                   images only. off: install nothing (any image). Without
+#                   it (and without FLINT_APPS_REPO in the environment, which
+#                   smoke.py sets for every VM it and its checks start), the
+#                   VM downloads them from the makers, like a real stick.
+#                   QEMU hands the value in as fw_cfg "opt/org.flint/apps-repo",
+#                   which only a VM can have.
 #
 #  The image itself is NEVER modified: the VM writes to a throwaway
 #  copy-on-write file (out/vm/MODE.qcow2) that sits on top of it.
@@ -47,7 +58,7 @@ FLINT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VMDIR=$FLINT_DIR/out/vm
 OVMF=/usr/share/OVMF
 
-usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,2\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,53p' "$0" | sed 's/^# \{0,2\}//'; exit "${1:-0}"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 MODE=${1:-}; [ -n "$MODE" ] || usage 1; shift
@@ -57,6 +68,7 @@ case "$MODE" in uefi-sb|uefi|bios) ;; -h|--help) usage ;; *) usage 1 ;; esac
 need_value() { [ "$2" -ge 2 ] || die "$1 needs a value (see: tools/run-vm.sh --help)"; }
 
 IMAGE="" HEADLESS=0 KEEP=0 MEMORY=4096 DISK=usb PCAP="" VARS_FROM="" EXTRA_DISKS=()
+APPS_REPO=${FLINT_APPS_REPO:-}
 while [ $# -gt 0 ]; do
     case "$1" in
         --image)    need_value "$1" $#; IMAGE=$(realpath "$2"); shift ;;
@@ -67,12 +79,18 @@ while [ $# -gt 0 ]; do
         --disk)     need_value "$1" $#; EXTRA_DISKS+=("$2"); shift ;;
         --pcap)     need_value "$1" $#; PCAP=$(realpath -m "$2"); shift ;;
         --vars)     need_value "$1" $#; VARS_FROM=$(realpath "$2"); shift ;;
+        --apps-repo) need_value "$1" $#; APPS_REPO=$2; shift ;;
         -h|--help)  usage ;;
         *)          die "unknown option: $1" ;;
     esac
     shift
 done
 case "$MEMORY" in ''|*[!0-9]*) die "--memory needs a number of megabytes, not '$MEMORY'" ;; esac
+case "$APPS_REPO" in
+    ''|off|http://*|https://*) ;;
+    *) die "--apps-repo needs an http:// address or 'off', not '$APPS_REPO'" ;;
+esac
+case "$APPS_REPO" in *,*) die "--apps-repo: no commas, please ('$APPS_REPO')" ;; esac
 
 if [ -z "$IMAGE" ]; then
     IMAGE=$(ls -t "$FLINT_DIR"/out/flint-*.img 2>/dev/null | head -n1 || true)
@@ -195,6 +213,12 @@ ARGS+=(
     -chardev "socket,id=agent,path=$AGENT,server=on,wait=off"
     -device virtserialport,bus=vser.0,chardev=agent,name=org.flint.test.0
 )
+
+# Where the makers' apps come from at the first online start (--apps-repo).
+if [ -n "$APPS_REPO" ]; then
+    ARGS+=(-fw_cfg "name=opt/org.flint/apps-repo,string=$APPS_REPO")
+    echo "The makers' apps: $APPS_REPO"
+fi
 
 # Firmware. UEFI needs a writable copy of the firmware's settings ("vars").
 # A fresh copy each run, except with --keep (if there is one to keep).

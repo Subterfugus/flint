@@ -47,6 +47,11 @@ vmctl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(vmctl)
 VMError = vmctl.VMError
 
+# The local source of the makers' apps (tools/test/lib/apps_repo.py).
+sys.path.insert(0, os.path.join(HERE, "lib"))
+import apps_repo  # noqa: E402
+APPS_WAIT = 1200            # seconds the first-online job may take to install them
+
 # Exit statuses a check can end with (see tools/test/lib/common.sh).
 PASS, SKIP = 0, 77
 CHECK_TIMEOUT = 120         # seconds one check may take, unless it says otherwise
@@ -307,10 +312,21 @@ def test_mode(mode, args, checks, outdir, bundle):
         screenshot(mode, os.path.join(mdir, "desktop.png"))
         say(f"[{mode}] desktop: {summary_line(out, err)}")
 
+        # --- 2a. The makers' apps arrive (first online start, decisions O8) ----------
+        t0 = time.monotonic()
+        waiter = open(os.path.join(HERE, "lib", "wait-first-apps.sh")).read()
+        status, out, err = guest(mode, f"set -- {APPS_WAIT}\n{waiter}", timeout=APPS_WAIT + 60)
+        info["makers' apps installed"] = (f"{time.monotonic() - t0:.0f} s after the desktop"
+                                          if status == 0 else "NO")
+        if status != 0:
+            save_log(os.path.join(mdir, "first-apps-wait.log"), out, err)
+        say(f"[{mode}] makers' apps: {summary_line(out, err)}")
+
         # --- 3. Checks inside the VM -----------------------------------------------
         upload_bundle(mode, bundle)
         env = (f"export FLINT_MODE={shlex.quote(mode)} FLINT_USER={shlex.quote(args.user)} "
                f"FLINT_REPO={GUEST_REPO} "
+               f"FLINT_APPS_REPO={shlex.quote(os.environ.get('FLINT_APPS_REPO', ''))} "
                f"FLINT_EXTRA_DISKS={shlex.quote(' '.join(d.partition(':')[2] or 'nvme' for d in args.disk))}\n")
         for check in checks:
             if check.on_host:
@@ -435,6 +451,11 @@ def main():
                         help="don't record the VM's network traffic")
     parser.add_argument("--user", default="flint", help="who should be logged in (default flint)")
     parser.add_argument("--out", help="results folder (default out/test/<date-time>)")
+    parser.add_argument("--apps", default="cache", choices=("cache", "real", "off"),
+                        help="where the VMs' first start gets the makers' apps (Brave, Signal, Element, "
+                             "Proton): cache (default) = the build's own copies in out/cache/apt, served "
+                             "from this PC; real = from the makers, like a real stick (600 MB per VM); "
+                             "off = not at all")
     parser.add_argument("--stage", type=int, default=1, choices=(1, 2),
                         help="1 (default): leave out the checks marked '# smoke-stage: 2' "
                              "(release image, first setup, long power-cut runs); 2: run them too")
@@ -465,6 +486,24 @@ def main():
     say(f"testing {args.image} in {', '.join(modes)}; {len(checks)} checks; results in {outdir}")
 
     bundle = make_bundle()
+    # Every VM this run starts, the checks' own too (tools/run-vm.sh reads
+    # FLINT_APPS_REPO), gets the makers' apps from the build's cache.
+    server = None
+    if args.apps == "cache":
+        repo = os.path.join(outdir, "apps-repo")
+        n = apps_repo.make(os.path.join(FLINT_DIR, "out", "cache", "apt"), repo)
+        if n:
+            server, port = apps_repo.serve(repo)
+            os.environ["FLINT_APPS_REPO"] = f"http://10.0.2.2:{port}/"
+            say(f"the makers' apps: {n} packages from out/cache/apt, served at {os.environ['FLINT_APPS_REPO']}")
+        else:
+            os.environ["FLINT_APPS_REPO"] = "off"
+            say("PROBLEM: no makers' packages in out/cache/apt (build an image first): "
+                "the VMs install no apps, and the checks that need them fail")
+    elif args.apps == "off":
+        os.environ["FLINT_APPS_REPO"] = "off"
+    else:
+        os.environ.pop("FLINT_APPS_REPO", None)
     start = time.monotonic()
     all_results, all_info, problems = {}, {}, {}
     try:
@@ -475,6 +514,9 @@ def main():
     except KeyboardInterrupt:
         say("interrupted")
         return 130
+    finally:
+        if server:
+            server.shutdown()
     failed = report(modes, checks, all_results, all_info, problems, outdir, args.image,
                     (time.monotonic() - start) / 60)
     return 1 if failed else 0
