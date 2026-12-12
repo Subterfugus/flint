@@ -43,8 +43,44 @@ Branch head at start: `727eac4`. Log created (`d656c95`).
   48, 49, 56 (they need a release image / first setup, or are the long
   power-cut runs). 13, 23, 27-29, 38, 39, 52, 53 stay in stage 1.
 
-### 4. First dev build (running, started 23:48, commit d656c95)
-Output: `~/flint-final-build.out` in WSL.
+### 4. MILESTONE: the dev image builds and reaches the desktop (00:00, 2026-12-12)
+- First build, commit `d656c95`, built on the first try in 7 min 54 s:
+  `~/flint-final/out/flint-DEV-20261211-234820.img` (log
+  `~/flint-final-build.out`). Warnings only: vendor keys of Element
+  (2027-03-15) and Proton VPN (2027-03-03) expire within 120 days, which
+  would STOP a release build (renew per `config/apt/keys/README`, stage 2);
+  sgdisk prints "Backup header: ERROR" while reading the shrunk file before it
+  moves the backup header; harmless, the build's `sgdisk --verify` passes.
+- `uefi`: agent up after 18 s, desktop after 82 s, `10-desktop-session` and
+  `20-failed-units` PASS. Screenshot
+  `C:\Users\Owner\flint\out\screenshots\integration-final\uefi-boot1-desktop.png`
+  looks right (dev notice, pinned apps, tray). Journal warnings harmless.
+- `tools/release/test-tools.sh` (no `--big`): all 43 cases ok, including the
+  Windows checker in constrained language mode. (Now stage 2's item.)
+
+### 5. First full smoke run, uefi (`~/flint-final/out/test/uefi1`, running)
+Test disks: `~/flint-final/out/test-disks` (made with make-test-disks.sh as
+root, plus `usb-stick.img` = copy of host-ext4.img). Command in the scratch
+script: `smoke.py --modes uefi --memory 2560 --disk host-ext4:nvme
+host-ntfs:sata host-lvm:nvme host-md-a:sata host-md-b:sata usb-stick:usb`.
+Failures found and fixed so far (all committed; most were the checks):
+- `b38eced` checks 11 (is-enabled is true for static units), 13 (buffered
+  loop hid the forgetful stick; monkey-patched State lost its argument), 23
+  (keyboards to try taken from an already changed world).
+- `3a33d18` 37-start-entries (`\t` in grep -E; flint.kbd is on every entry),
+  41 (hiberfil.sys written before letter.txt, ntfscp refused).
+- `c60b47e` 46 (Password app kept the `$(...)` pipe open: timeout), 51
+  (replayed "remove" events unmounted /boot for good; this broke 55, 57, 58,
+  27 and 94's /boot/efi part).
+- `751d4e3` CODE: `input-method` died under `set -u` without `$HOME` (88);
+  check 89's date regex too broad; 94: pkexec is setuid by design (Undo), the
+  per-user wallet key is the user's by design.
+- 83 fails only because the image predates `3bfb2c5` (Help text).
+Open, not yet understood: 36-bootloader (install-bootloader rewrites files
+on a fresh image every time; "mount warning: sdd2: Can't mount, would change
+RO state"; /boot/efi stays mounted 3 min after use) and 36-start-file-check
+(two outside changes not noticed): debug by hand in a VM.
 
 ## Next
-Wait for the build; fix what fails; then boot `uefi` and get to the desktop.
+Let the uefi run finish; rebuild with the fixes; debug install-bootloader by
+hand in a uefi VM; rerun uefi.
