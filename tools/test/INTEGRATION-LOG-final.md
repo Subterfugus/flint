@@ -57,7 +57,7 @@ Budget: 50 min each. Commands: `smoke.sh`, output `~/flint-pass-full-MODE.out`,
 results `~/flint-final/out/test/full-MODE`.
 
 - **uefi-sb** (09:59 to 10:46, 47 min): **everything passed**, nothing failed;
-  skipped: the 9 stage-2 checks and 54, which is for uefi only. 47-backup-window
+  88 passed; 9 skipped: the 8 stage-2 checks, and 54, which is for uefi only. 47-backup-window
   ran in it. No `plymouth-start` failure.
 
 ## Now / Next
