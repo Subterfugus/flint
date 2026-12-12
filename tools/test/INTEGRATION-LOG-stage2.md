@@ -125,12 +125,26 @@ Release image `flint-20261212-010752.img` as it is, no file pushed. Power cut at
 the files, and went on to the desktop. `check_finished`: no problems; own key,
 old key refused. Screenshots `f-bios-*`.
 
+## 8. G by hand (bios, release image 010752 as a 32 GB stick), 02:35 to 03:00
+
+- Update through the App Store: Update All, "Restart to Install Updates Now",
+  one password, desktop with the same windows. Works (g-14 to g-18).
+- Start menu, "Undo the last update": password, a plain question, restart, one
+  password, the old version is back and the update is offered again (g-19 to g-22).
+- `25b457b` **CODE**: the App Store's first page said "Unable to load applications.
+  Please verify Internet connectivity" for hours after a first sign-in with the
+  clock ahead (its empty copy of the app list counted as new). New user timer
+  flint-app-catalog in flint-apps; check 73 tests it.
+- Start-up menu, CODE, cosmetic: "Flint" and "More ways to start Flint" instead of
+  "Flint GNU/Linux"; at 640x480 the hint lay behind the third entry.
+- Check 14 in uefi had failed at its last power cut only: `ca4092c` CHECK (it asked
+  a PC that was already restarting for its boot ID).
+- "Back up Flint" to a 33 GB stick with a FAT partition: running (g-24 to g-26).
+
 ## Next
-- 14 in `uefi` is running since 02:24 (`~/f2dev/e14-uefi.out`,
-  `out/test/e14-uefi`); dev image `out/flint-DEV-20261212-020308.img`
-  (= `~/f2dev/dev.img`).
-- G by hand on the VM `bios` (finished stick, user robin, password `lazy yodel
-  58 zebra`): update through the App Store, Undo, backup to a spare, start it.
+- Dev image `out/flint-DEV-20261212-023935.img` (head ca4092c). 14 in `uefi`
+  runs since 02:47 (`~/f2dev/e14-uefi.out`).
+- G on VM `bios`: let the backup end, then start a VM from `out/spare.img`.
 - Then 15 and 48 in `uefi`, 19 and 49 in `uefi-sb`, then 14, 15, 49 in `bios`
   and 14 in `uefi-sb`: each alone, e.g. `tools/test/smoke.py --modes uefi
   --stage 2 --only 15- --image IMAGE` with `FLINT_IMAGE` set to the same image.
