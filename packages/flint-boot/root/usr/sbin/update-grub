@@ -38,5 +38,8 @@ if cmp -s "$NEW" "$CFG"; then
     exit 0
 fi
 sync "$NEW"
+# (The list of right checksums, see there; it must not stop a good menu.)
+/usr/lib/flint/boot-files expect boot/grub/grub.cfg "$NEW" || echo "flint-boot: could not note the menu's checksum" >&2
 mv -f "$NEW" "$CFG"
 sync -f /boot/grub
+/usr/lib/flint/boot-files settle boot/grub/grub.cfg || echo "flint-boot: could not note the menu's checksum" >&2

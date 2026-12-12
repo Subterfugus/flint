@@ -11,7 +11,7 @@ Section: admin
 Priority: important
 Protected: yes
 Maintainer: Flint <flint@localhost>
-Depends: bash, systemd, udev, util-linux, mount, coreutils, dpkg, debconf, dracut, grub-common, grub2-common, grub-efi-amd64-bin, grub-efi-amd64-signed, grub-pc-bin, shim-signed, shim-helpers-amd64-signed, sbsigntool, dosfstools
+Depends: bash, systemd, udev, util-linux, mount, coreutils, dpkg, debconf, dracut, grub-common, grub2-common, grub-efi-amd64-bin, grub-efi-amd64-signed, grub-pc-bin, shim-signed, shim-helpers-amd64-signed, sbsigntool, dosfstools, polkitd | policykit-1, init-system-helpers
 Description: Flint's start-up files, updated so that the stick always starts
  Debian's own tools overwrite the start-up files in place. On a USB stick that
  can be pulled out at any moment, that can leave a half-written file and a
@@ -25,6 +25,11 @@ Description: Flint's start-up files, updated so that the stick always starts
     Flint is running from (/usr/lib/flint/own-disk) and never to the PC's
     firmware settings
  .
- It also adds the start-up menu entries for first setup and for trying a new
- password, and /usr/lib/flint/boot-once, the only way to choose an entry for
+ It also adds the start-up menu entries for first setup, for trying a new
+ password, for the previous kernel, for "Undo the last update" and for basic
+ graphics, and /usr/lib/flint/boot-once, the only way to choose an entry for
  just the next start.
+ .
+ And it looks after starts that go wrong: GRUB counts them and chooses another
+ entry after two, a PC that shows no picture is restarted with basic graphics,
+ and start-up files that were changed without Flint are noticed.

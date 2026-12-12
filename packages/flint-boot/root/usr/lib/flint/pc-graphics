@@ -1,0 +1,92 @@
+#!/bin/bash
+# pc-graphics: which PCs need basic graphics (package flint-boot; decisions D5
+# and M3; docs/research/hardware-compatibility.md §1.5).
+#
+#   pc-graphics remember basic|hybrid REASON
+#                   from the next start on, this PC gets
+#                     basic   a plain picture from the PC's firmware (nomodeset)
+#                     hybrid  its graphics without the NVIDIA card
+#                             (module_blacklist=nouveau), for laptops with two
+#                   REASON: "picture" (it failed while Flint was running) or
+#                   "starts" (several starts in a row didn't work).
+#                   Exit status 3: this PC has no ID of its own
+#   pc-graphics forget       this PC gets its normal graphics again
+#   pc-graphics show         prints basic, hybrid, or nothing
+#   pc-graphics suggest      prints what to try first on this PC
+#   pc-graphics new-kernel   a new kernel gets a fresh try where only the picture
+#                            had failed. (Where Flint didn't start at all, a
+#                            fresh try costs the user two failed starts.)
+#
+# GRUB has to know before Linux runs, so this is a file in /boot, named after
+# the PC's ID: /boot/grub/flint-graphics/ID.basic or ID.hybrid
+# (/etc/grub.d/01_flint_tries looks for it). Only PCs with a graphics problem
+# are ever written down.
+set -euo pipefail
+umask 022
+
+DIR=/boot/grub/flint-graphics
+die() { echo "pc-graphics: $*" >&2; exit 1; }
+. /usr/lib/flint/boot-lib.sh
+
+# The PC's ID (SMBIOS system UUID), in the ways GRUB may write it: old PCs store
+# the first three parts the other way round, and GRUB and Linux don't agree on
+# which PCs are old. Prints nothing for an ID that many PCs share.
+ids() {
+    local id
+    [ -r /sys/class/dmi/id/product_uuid ] || return 0
+    id=$(tr 'A-F' 'a-f' < /sys/class/dmi/id/product_uuid) || return 0
+    [[ $id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 0
+    case "$id" in
+        00000000-0000-0000-*|ffffffff-ffff-ffff-*|03000200-0400-0500-0006-*|00020003-0004-0005-0006-*) return 0 ;;
+    esac
+    echo "$id"
+    echo "${id:6:2}${id:4:2}${id:2:2}${id:0:2}-${id:11:2}${id:9:2}-${id:16:2}${id:14:2}-${id:19}"
+}
+mapfile -t IDS < <(ids)
+
+forget() {
+    local id
+    for id in "${IDS[@]}"; do rm -f "${DIR:?}/${id:?}.basic" "${DIR:?}/${id:?}.hybrid"; done
+}
+
+case "${1:-}" in
+remember)
+    case "${2:-}:${3:-}" in basic:picture|basic:starts|hybrid:picture|hybrid:starts) ;; *) die "usage: remember basic|hybrid picture|starts" ;; esac
+    boot_is_there || die "/boot is not mounted"
+    [ ${#IDS[@]} -gt 0 ] || exit 3
+    mkdir -p "$DIR"
+    forget
+    for id in "${IDS[@]}"; do echo "$3" > "$DIR/$id.$2"; done
+    sync -f "$DIR"
+    ;;
+forget)
+    boot_is_there || die "/boot is not mounted"
+    forget
+    rm -f /var/lib/flint/updates/notices/U-20.json
+    sync -f /boot/grub
+    ;;
+show)
+    for id in "${IDS[@]}"; do
+        for kind in basic hybrid; do
+            if [ -e "$DIR/$id.$kind" ]; then echo $kind; exit 0; fi
+        done
+    done
+    ;;
+suggest)
+    # Two graphics chips, one of them NVIDIA's? Then it's enough to leave that
+    # one out; the other one drives the laptop's own screen.
+    nvidia=0 other=0
+    for dev in /sys/bus/pci/devices/*; do
+        case "$(cat "$dev/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+        if [ "$(cat "$dev/vendor")" = 0x10de ]; then nvidia=1; else other=1; fi
+    done
+    if [ "$nvidia$other" = 11 ]; then echo hybrid; else echo basic; fi
+    ;;
+new-kernel)
+    boot_is_there || die "/boot is not mounted"
+    for f in "$DIR"/*.basic "$DIR"/*.hybrid; do
+        [ "$(cat "$f" 2>/dev/null)" != picture ] || rm -f "${f:?}"
+    done
+    ;;
+*) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

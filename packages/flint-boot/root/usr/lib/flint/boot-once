@@ -45,7 +45,7 @@ in_menu() {
 # Was the menu made before the state its entries depend on was written?
 outdated() {
     for f in /var/lib/flint/handover/state /var/lib/flint/password-change.json \
-             /etc/flint/boot-keyboard.pending /etc/default/grub.d/*.cfg; do
+             /var/lib/flint/kernel-ok /etc/flint/boot-keyboard.pending /etc/default/grub.d/*.cfg; do
         [ ! "$f" -nt "$CFG" ] || return 0
     done
     return 1

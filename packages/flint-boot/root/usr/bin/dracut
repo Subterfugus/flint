@@ -103,5 +103,10 @@ if ! "$REAL" "${args[@]}" 9>&-; then
 fi
 [ -s "$new" ] || { say "dracut made no $out; the previous one is kept"; exit 1; }
 sync "$new"
+# (The list of right checksums, see there; a problem with it must not keep a
+# good initramfs away.)
+name=boot/${out#/boot/}
+/usr/lib/flint/boot-files expect "$name" "$new" 9>&- || say "could not note the checksum of $out"
 mv -f "$new" "$out"
 sync -f /boot
+/usr/lib/flint/boot-files settle "$name" 9>&- || say "could not note the checksum of $out"

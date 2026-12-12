@@ -1,0 +1,68 @@
+#!/bin/sh
+# What GRUB itself decides at every start (package flint-boot;
+# docs/design/updates-and-recovery.md §7.3, decisions D5 and M3):
+#
+#  1. Does this PC need basic graphics? /usr/lib/flint/pc-graphics has put a
+#     file named after the PC's ID into /boot/grub/flint-graphics then.
+#  2. How many starts in a row didn't work? Each start counts one up in
+#     /boot/grub/grubenv; flint-boot-ok.service sets it back to nothing once a
+#     start has worked. The third start in a row shows the menu for 10
+#     seconds and chooses something else: the previous kernel if there is one,
+#     otherwise basic graphics. The fourth tries the other of the two, and so on.
+#     Starts chosen with boot-once (a password check, an Undo) don't count.
+#
+# GRUB's language can't calculate, so the counter is written out.
+# This must run after 00_header, which loads grubenv and sets the default.
+set -e
+[ -r /usr/lib/flint/grub-entry.sh ] || exit 0       # flint-boot was removed
+. /usr/lib/flint/grub-entry.sh
+
+cat << 'GRUB'
+set flint_gfx=
+if smbios --type 1 --get-uuid 8 --set flint_pc; then
+	if [ -f $prefix/flint-graphics/${flint_pc}.basic ]; then
+		set flint_gfx="nomodeset flint.safegfx=1"
+	elif [ -f $prefix/flint-graphics/${flint_pc}.hybrid ]; then
+		set flint_gfx="module_blacklist=nouveau flint.safegfx=1"
+	fi
+fi
+if [ -z "${boot_once}" ]; then
+	if [ "${flint_tries}" = "1" ]; then set flint_tries=2
+	elif [ "${flint_tries}" = "2" ]; then set flint_tries=3
+	elif [ "${flint_tries}" = "3" ]; then set flint_tries=4
+	elif [ "${flint_tries}" = "4" ]; then set flint_tries=3
+	else set flint_tries=1; fi
+	if [ -n "${have_grubenv}" ]; then save_env flint_tries; fi
+	set flint_fallback=
+	if [ "${flint_tries}" = "3" ]; then set flint_fallback=first; fi
+	if [ "${flint_tries}" = "4" ]; then set flint_fallback=second; fi
+	if [ -n "${flint_fallback}" ]; then
+		set timeout_style=menu
+		set timeout=10
+GRUB
+
+if flint_in_setup; then
+    # Only first setup's own entry can unlock the stick now: the same entry,
+    # with basic graphics.
+    cat << 'GRUB'
+		set flint_gfx="nomodeset flint.safegfx=1"
+GRUB
+elif [ -n "$(flint_previous_kernel)" ]; then
+    # (If the previous kernel was already in use, it's what didn't start.)
+    cat << 'GRUB'
+		if [ "${saved_entry}" = "flint-previous" ]; then
+			if [ "${flint_fallback}" = "first" ]; then set flint_fallback=second; else set flint_fallback=first; fi
+		fi
+		if [ "${flint_fallback}" = "first" ]; then set default=flint-previous; else set default=flint-safe-graphics; fi
+GRUB
+else
+    cat << 'GRUB'
+		set default=flint-safe-graphics
+GRUB
+fi
+
+cat << 'GRUB'
+	fi
+fi
+export flint_gfx
+GRUB

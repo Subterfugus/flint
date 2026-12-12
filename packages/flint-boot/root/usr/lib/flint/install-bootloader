@@ -272,6 +272,9 @@ if [ "$ESP_READ_ONLY" = 1 ]; then
     mount -o remount,rw,noatime,umask=0077,flush "$ESP" || die "the EFI partition can't be written to"
 fi
 mkdir -p "$EFI" "$GRUBDIR/fonts" "$GRUBDIR/x86_64-efi"
+# The list of right checksums (boot-files) is only about the running stick. If
+# this is cut short, flint-boot-verify sees the note and runs this again.
+if [ "$SELF" = 1 ]; then /usr/lib/flint/boot-files busy || warn "could not note the start of the changes"; fi
 
 # put SRC DST: DST is the complete old or the complete new file at any moment.
 # (A DST.new left over from a run that was cut short is simply overwritten.)
@@ -349,6 +352,14 @@ fi
 if [ "$(stat -c %s "$GRUBDIR/grubenv" 2>/dev/null)" != 1024 ]; then
     grub-editenv "$GRUBDIR/grubenv" create
     sync -f "$GRUBDIR"
+fi
+if [ "$SELF" = 1 ]; then
+    written=(config)
+    [ "$DO_SHIM" != yes ] || written+=(shim)
+    [ "$DO_GRUB" != yes ] || written+=(grub)
+    [ "$DO_BIOS" != yes ] || written+=(bios)
+    /usr/lib/flint/boot-files bootloader --esp "$ESP" --disk "$DISK" "${written[@]}" \
+        || warn "could not note the new checksums"
 fi
 did "start-up files updated (shim $SHIM_OLD, GRUB $GRUB_OLD, BIOS code $BIOS_NEW)"
 if [ "$DO_SHIM" = keep ] || [ "$DO_GRUB" = keep ]; then

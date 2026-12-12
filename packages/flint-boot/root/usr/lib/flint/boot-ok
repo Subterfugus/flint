@@ -1,0 +1,111 @@
+#!/bin/bash
+# boot-ok: did this start work? (flint-boot-ok.service; docs/design/
+# updates-and-recovery.md §7.4, decisions D5 and E9)
+#
+# A start has worked once the sign-in screen or the desktop has been up for 2
+# minutes. Then
+#   - GRUB's count of failed starts goes back to nothing (01_flint_tries);
+#   - /var/lib/flint/kernel-ok names the kernel that is running: that one stays
+#     on the stick, and the menu offers it as "the previous version" as soon as
+#     there is a newer one;
+#   - if GRUB had gone back to the previous kernel, or had switched to basic
+#     graphics, by itself, it stays that way.
+#
+# Switching the PC off earlier doesn't count as a failure if someone had signed
+# in by then.
+set -uo pipefail
+umask 022
+
+ENVFILE=/boot/grub/grubenv
+OK=/var/lib/flint/kernel-ok
+NOTICES=/var/lib/flint/updates/notices
+WAIT=${FLINT_BOOT_OK_AFTER:-120}        # (shorter only in tests)
+. /usr/lib/flint/boot-lib.sh
+
+say() { echo "boot-ok: $*"; }
+grub_value() { grub-editenv "$ENVFILE" list 2>/dev/null | sed -n "s/^$1=//p" | tail -n 1; }
+has() { grep -qw -- "$1" /proc/cmdline; }
+notice() {
+    mkdir -p "$NOTICES"
+    printf '{"id": "%s", "created": "%s"}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$NOTICES/$1.json.new"
+    chmod 0644 "$NOTICES/$1.json.new"
+    mv -f "$NOTICES/$1.json.new" "$NOTICES/$1.json"
+}
+notice_clear() { rm -f "${NOTICES:?}/${1:?}.json"; }
+reset_tries() {
+    [ -n "$(grub_value flint_tries)" ] || return 0
+    grub-editenv "$ENVFILE" unset flint_tries && sync -f "${ENVFILE%/*}"
+}
+
+boot_is_there && [ -e "$ENVFILE" ] || { say "/boot is not mounted"; exit 0; }
+
+signed_in() {
+    local id
+    for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+        case "$(loginctl show-session "$id" -p Class -p Type 2>/dev/null | sort | xargs)" in
+            "Class=user Type=wayland"|"Class=user Type=x11") return 0 ;;
+        esac
+    done
+    return 1
+}
+
+someone=no
+stop() {
+    [ "$someone" = no ] || reset_tries
+    exit 0
+}
+trap stop TERM INT
+
+end=$((SECONDS + WAIT))
+while [ $SECONDS -lt $end ]; do
+    sleep 10 &              # ("wait" lets the trap run at once)
+    wait $!
+    if [ "$someone" = no ] && signed_in; then someone=yes; fi
+done
+trap '' TERM INT            # (what follows takes a moment and must not be halved)
+
+systemctl -q is-active display-manager.service || { say "the sign-in screen isn't running: not a good start"; exit 0; }
+
+# ---- It worked ---------------------------------------------------------------------------
+tries=$(grub_value flint_tries)
+kernel=$(uname -r)
+say "this start worked (kernel $kernel)"
+
+# Basic graphics, chosen by GRUB after failed starts (3 or 4: it was counting):
+# the right thing for this PC, so it needn't fail twice again next time.
+if has flint.safegfx=1 && [ -z "$(/usr/lib/flint/pc-graphics show)" ]; then
+    case "$tries" in
+        3|4) /usr/lib/flint/pc-graphics remember basic starts \
+                || say "this PC can't be told apart from others; the next start tries normal graphics" ;;
+    esac
+fi
+if has flint.safegfx=1 && [ -n "$(/usr/lib/flint/pc-graphics show)" ]; then
+    [ -e "$NOTICES/U-20.json" ] || notice U-20
+else
+    notice_clear U-20
+fi
+
+saved=$(grub_value saved_entry)
+if has flint.fallback=1; then
+    # Stay on the previous kernel. The next new one gets a fresh try
+    # (/etc/kernel/postinst.d/zz-flint-default).
+    if [ "$saved" != flint-previous ]; then
+        grub-editenv "$ENVFILE" set saved_entry=flint-previous
+        notice U-15
+    fi
+else
+    # (The newest one was chosen from the menu and works after all.)
+    [ "$saved" != flint-previous ] || grub-editenv "$ENVFILE" unset saved_entry
+    notice_clear U-15
+fi
+reset_tries
+
+if [ "$(cat "$OK" 2>/dev/null)" != "$kernel" ]; then
+    mkdir -p "${OK%/*}"
+    printf '%s\n' "$kernel" > "$OK.new"
+    sync "$OK.new"
+    mv -f "$OK.new" "$OK"
+    # The menu's "previous version" entry depends on it.
+    update-grub > /dev/null 2>&1 || say "the start-up menu could not be updated"
+fi
+exit 0

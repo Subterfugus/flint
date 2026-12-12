@@ -7,11 +7,23 @@
 # the disk is ready.
 set -e
 
+UNITS="flint-boot-ok.service flint-graphics-watchdog.service flint-boot-verify.timer"
+
 case "$1" in
     configure)
+        for unit in $UNITS; do
+            # Enabled on a first install; an upgrade keeps the stick's choice.
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
         if systemd-detect-virt --quiet --chroot; then
             exit 0
         fi
+        # (The services do their work once per start: nothing to start now.)
+        if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
         # "|| ...": a menu that can't be refreshed right now (the old one stays)
         # must not leave the package half installed.
         if [ -e /boot/grub/grub.cfg ]; then

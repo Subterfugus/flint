@@ -1,4 +1,4 @@
-# Shared by /etc/grub.d/05_flint and 11_flint (sh), which grub-mkconfig runs
+# Shared by Flint's scripts in /etc/grub.d (sh), which grub-mkconfig runs
 # with its GRUB_* variables set. They make start-up entries that are the same
 # as the normal one (10_linux) except for a few kernel options.
 
@@ -11,6 +11,24 @@ FLINT_ETC=${FLINT_ETC:-/etc/flint}
 # A missing entry must never pass silently: stopping here makes update-grub
 # keep the previous menu.
 flint_fail() { echo "$0: $*" >&2; exit 1; }
+
+# Is first setup still at a point where only the factory key is sure to unlock
+# the stick (the phases in which 05_flint makes its entry)?
+flint_in_setup() {
+    case "$(sed -n 's/^phase=//p' "$FLINT_VAR/handover/state" 2>/dev/null | tail -n 1)" in
+        factory|locale-set|preparing|proof-pending|proof-failed|proof-ok) return 0 ;;
+    esac
+    return 1
+}
+
+# The last kernel that started properly (flint-boot-ok writes it down), if it's
+# still here and isn't the newest one. Prints nothing otherwise.
+flint_previous_kernel() {
+    ok=$(cat "$FLINT_VAR/kernel-ok" 2>/dev/null) || return 0
+    [ -n "$ok" ] && [ "$ok" != "$(flint_newest_kernel)" ] || return 0
+    [ -s "/boot/vmlinuz-$ok" ] && [ -s "/boot/initrd.img-$ok" ] || return 0
+    printf '%s\n' "$ok"
+}
 
 # The newest kernel that has an initramfs (what 10_linux starts by default).
 flint_newest_kernel() {
@@ -38,9 +56,10 @@ flint_options_3_tries() {
     flint_options | sed 's/\(rd\.luks\.options=[^ ]*\)tries=0/\1tries=4/'
 }
 
-# flint_entry ID TITLE OPTIONS: one menu entry for the newest kernel.
+# flint_entry ID TITLE OPTIONS [KERNEL]: one menu entry, for the newest kernel
+# unless another one is named.
 flint_entry() {
-    version=$(flint_newest_kernel)
+    version=${4:-$(flint_newest_kernel)}
     [ -n "$version" ] || flint_fail "no kernel with an initramfs in /boot"
     [ -n "${GRUB_DEVICE_UUID:-}" ] || flint_fail "the system's filesystem has no ID"
     [ -n "${GRUB_DEVICE_BOOT:-}" ] || flint_fail "can't find what /boot is on"

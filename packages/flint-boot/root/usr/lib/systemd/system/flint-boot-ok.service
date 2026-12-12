@@ -1,0 +1,17 @@
+# Package flint-boot; /usr/lib/flint/boot-ok explains what it does. No timer: it
+# waits by itself, and notes when the PC is switched off before that.
+[Unit]
+Description=Flint: note that this start worked
+After=display-manager.service systemd-logind.service
+WantsMountsFor=/boot
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/flint/boot-ok
+Nice=10
+IOSchedulingClass=idle
+TimeoutStopSec=60
+KillMode=mixed
+
+[Install]
+WantedBy=graphical.target

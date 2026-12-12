@@ -1,0 +1,10 @@
+# Once per start, when the desktop is up and the stick has calmed down.
+[Unit]
+Description=Flint: check the start-up files
+
+[Timer]
+OnActiveSec=4min
+AccuracySec=30s
+
+[Install]
+WantedBy=graphical.target

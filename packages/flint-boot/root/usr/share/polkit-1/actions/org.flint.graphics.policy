@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- "Try normal graphics next time" (package flint-boot): it only forgets that
+     this PC needs basic graphics, so the person at the PC isn't asked for a
+     password. -->
+<policyconfig>
+  <vendor>Flint</vendor>
+  <action id="org.flint.graphics">
+    <description>Try normal graphics again</description>
+    <message>Enter your password to try normal graphics again</message>
+    <icon_name>video-display</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flint/pc-graphics</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">forget</annotate>
+  </action>
+</policyconfig>

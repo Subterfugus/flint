@@ -12,4 +12,14 @@ case "$1" in
         ;;
 esac
 
+case "$1" in
+    remove|purge)
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            for unit in flint-boot-ok.service flint-graphics-watchdog.service flint-boot-verify.timer; do
+                deb-systemd-helper purge "$unit" >/dev/null || true
+            done
+        fi
+        ;;
+esac
+
 exit 0

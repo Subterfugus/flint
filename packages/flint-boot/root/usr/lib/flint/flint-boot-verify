@@ -1,0 +1,122 @@
+#!/bin/bash
+# flint-boot-verify: have Flint's start-up files changed without Flint?
+# (flint-boot-verify.timer, some minutes after each start, at the lowest
+# priority; docs/design/updates-and-recovery.md §16.3, decisions D8.)
+#
+# The start-up files aren't encrypted, so someone with the stick in their hands
+# could change them, and a failing stick can damage them. A change is told to
+# the user (notice U-17), and then Flint puts its own files back.
+#
+# What this can't do: someone skilled who changes the start-up files can make
+# them hide that from this check, which runs on top of them. Only the check from
+# the spare stick is beyond that (§16.4).
+#
+# It also finishes what an interrupted install-bootloader left, and refreshes the
+# start-up files, GRUB's BIOS code included, if the packages are newer.
+set -uo pipefail
+umask 022
+
+LIB=/usr/lib/flint
+LIST=/var/lib/flint/boot-files.sha256
+BUSY=/var/lib/flint/boot-files.busy
+NOTICE=/var/lib/flint/updates/notices/U-17.json
+ESP=/run/flint/esp-check
+. $LIB/boot-lib.sh
+
+say() { echo "flint-boot-verify: $*" >&2; }
+
+boot_is_there || { say "/boot is not mounted"; exit 0; }
+DISK=$($LIB/own-disk) && ESP_DEV=$($LIB/own-disk --part 2) \
+    || { say "can't tell for sure which disk is Flint's own"; exit 0; }
+
+# In a private copy of the mount list, like install-bootloader and for the same
+# reason: /boot/efi can be another stick's.
+if [ "${FLINT_VERIFY_NS:-}" != 1 ]; then
+    FLINT_VERIFY_NS=1 exec unshare --mount --propagation private -- "$0" "$@"
+fi
+
+# boot-files ARGUMENTS, with the EFI partition open just for that long.
+files() {
+    local status
+    mkdir -p $ESP
+    if ! mount -t vfat -o ro,noatime,umask=0077 "$ESP_DEV" $ESP 2>/dev/null \
+        && ! mount -t vfat -o rw,noatime,umask=0077 "$ESP_DEV" $ESP; then
+        say "the EFI partition doesn't open"
+        return 3
+    fi
+    $LIB/boot-files "$@" --esp $ESP --disk "$DISK"
+    status=$?
+    umount $ESP
+    return $status
+}
+bootloader() { $LIB/install-bootloader --self --quiet "$@" || say "the start-up files could not be refreshed"; }
+
+# ---- The very first time: what is there now is what later starts are compared with ----------
+if [ ! -s $LIST ]; then
+    bootloader --check
+    files start || exit 0
+    say "made the list of start-up files ($(wc -l < $LIST) files)"
+    exit 0
+fi
+
+# ---- An installation of the start-up files was cut off ----------------------------------------
+if [ -e $BUSY ]; then
+    if $LIB/install-bootloader --self --check --quiet; then
+        files bootloader || exit 0
+    else
+        say "the start-up files are not complete; not checked this time"
+        exit 0
+    fi
+fi
+
+# ---- Compare ------------------------------------------------------------------------------------
+result=$(files compare); status=$?
+if [ $status = 1 ]; then
+    # An update may be changing them at this very moment: look again while
+    # nothing else can.
+    exec 9>/run/flint/initramfs.lock
+    flock -w 3600 9 || { say "a start-up file is being built; not checked this time"; exit 0; }
+    result=$(
+        take_boot_lock || exit 4
+        files compare
+    ); status=$?
+    exec 9>&-
+fi
+[ $status -le 1 ] || { say "could not compare the start-up files"; bootloader; exit 0; }
+
+changed=$(sed -n 's/^changed //p' <<< "$result")
+# Files that came or went without changing a known one: kernels, GRUB modules.
+mapfile -t moved < <(sed -n -e 's/^missing //p' -e 's/^new //p' <<< "$result" | grep '^boot/')
+
+if [ -n "$changed" ]; then
+    say "changed since Flint wrote them:"
+    printf '%s\n' "$changed" >&2
+    mkdir -p "${NOTICE%/*}"
+    # A new date makes flint-health show it again: one notice per start.
+    printf '{"id": "U-17", "created": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > $NOTICE.new
+    chmod 0644 $NOTICE.new
+    mv -f $NOTICE.new $NOTICE
+
+    # Put Flint's own back. (A kernel can't be: it stays on the list as changed
+    # until an update replaces it. Secure Boot checks the kernel by itself.)
+    case "$changed" in *esp/*|*disk/*|*boot/grub/*/*) bootloader --check --force ;; esac
+    while read -r name; do
+        case "$name" in
+            boot/initrd.img-*)
+                kernel=${name#boot/initrd.img-}
+                [ -d "/lib/modules/$kernel" ] || continue
+                dracut --force --quiet --kver "$kernel" "/boot/initrd.img-$kernel" < /dev/null \
+                    || say "could not build $name again" ;;
+            boot/grub/grub.cfg)
+                # (update-grub leaves a menu alone that is the same already.)
+                update-grub < /dev/null > /dev/null 2>&1 || say "could not make the start-up menu again" ;;
+        esac
+    done <<< "$changed"
+else
+    say "the start-up files are as Flint wrote them"
+    # Everything is right again: after a week, stop saying so.
+    if [ -e $NOTICE ] && [ -n "$(find $NOTICE -mtime +6)" ]; then rm -f $NOTICE; fi
+    [ ${#moved[@]} = 0 ] || $LIB/boot-files record "${moved[@]}" || say "could not update the list"
+    bootloader
+fi
+exit 0

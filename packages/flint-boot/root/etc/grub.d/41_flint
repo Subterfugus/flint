@@ -1,0 +1,39 @@
+#!/bin/sh
+# Start-up menu entries for when something went wrong (package flint-boot;
+# docs/design/updates-and-recovery.md §7.3):
+#
+#   flint-previous       the last kernel that started properly, while that isn't
+#                        the newest one
+#   flint-undo           "Undo the last update", while there is an undo copy
+#                        (package flint-updates: /usr/lib/flint/undo-copies)
+#   flint-safe-graphics  a plain picture that works on every PC, but slowly
+#
+# After 10_linux, so that the normal entry stays the first. Not during first
+# setup: nothing but setup's own entry can unlock the stick then.
+set -e
+[ -r /usr/lib/flint/grub-entry.sh ] || exit 0       # flint-boot was removed
+. /usr/lib/flint/grub-entry.sh
+! flint_in_setup || exit 0
+
+previous=$(flint_previous_kernel)
+if [ -n "$previous" ]; then
+    flint_entry flint-previous "Flint with the previous version of Linux ($previous)" \
+        "$GRUB_CMDLINE_LINUX flint.fallback=1" "$previous"
+fi
+
+# NAME KERNEL CREATED, or nothing.
+copy=$([ ! -x /usr/lib/flint/undo-copies ] || /usr/lib/flint/undo-copies newest 2>/dev/null) || copy=""
+if [ -n "$copy" ]; then
+    name=${copy%% *}
+    created=${copy##* }
+    kernel=${copy#* }
+    kernel=${kernel%% *}
+    # The date in numbers: the menu's font may lack the letters of some languages.
+    flint_entry flint-undo "Undo the last update (back to ${created%%T*})" \
+        "$GRUB_CMDLINE_LINUX flint.undo=$name" "$kernel"
+fi
+
+# Always the plainest picture, whatever is remembered about this PC.
+GRUB_CMDLINE_LINUX_DEFAULT=$(printf '%s\n' "${GRUB_CMDLINE_LINUX_DEFAULT:-}" | sed 's/ *\$flint_gfx//g')
+flint_entry flint-safe-graphics "Flint with basic graphics" \
+    "$GRUB_CMDLINE_LINUX nomodeset flint.safegfx=1"

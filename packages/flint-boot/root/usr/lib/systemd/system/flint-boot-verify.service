@@ -1,0 +1,16 @@
+# Package flint-boot; /usr/lib/flint/flint-boot-verify explains what it does.
+[Unit]
+Description=Flint: check the start-up files
+WantsMountsFor=/boot
+# Not before setup is finished (it changes these files), and not while an
+# interrupted update still waits for its repair.
+ConditionPathExists=!/var/lib/flint/handover/active
+ConditionPathExists=!/var/lib/flint/updates/dpkg-running
+ConditionPathExists=!/var/lib/flint/updates/repair-online
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/flint-boot-verify
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle

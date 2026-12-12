@@ -1,0 +1,217 @@
+#!/bin/bash
+# boot-files: the list of checksums of Flint's start-up files
+# (docs/design/updates-and-recovery.md §16.3, decisions D8).
+#
+# The files Flint starts from are not encrypted: they can't be. So Flint keeps
+# a list of their checksums inside the encrypted system, and flint-boot-verify
+# compares the two after each start. Every program that changes one of those
+# files keeps the list up to date with this one.
+#
+#   boot-files expect NAME FILE  FILE is about to take the place of NAME: from
+#                                now on both the old and the new one are right
+#   boot-files settle NAME       done: only the new one is right
+#   boot-files record NAME...    the files as they are now are right (one that
+#                                doesn't exist is taken off the list)
+#   boot-files busy              the programs on the EFI partition and GRUB's
+#                                own files are about to change
+#   boot-files bootloader [WHERE] [PART...]   done: what was written just now is
+#                                right. PART: shim, grub, config or bios (none =
+#                                all). Only what was really written, so that a
+#                                change made by someone else doesn't slip in
+#   boot-files names [WHERE]     every start-up file there is, by name
+#   boot-files compare [WHERE]   compares. Prints "changed NAME", "missing
+#                                NAME" (on the list, not there) and "new NAME"
+#                                (there, not on the list).
+#                                Exit status 1 if something changed, 2 if there
+#                                is no list
+#
+#   WHERE   --esp DIR    where the stick's EFI partition is mounted; without
+#                        it, the EFI partition is left out
+#           --disk DISK  the disk, for GRUB's BIOS code outside of any file;
+#                        without it, that is left out
+#           --boot DIR   another stick's /boot, and
+#           --list FILE  that stick's list (Back up Flint checks another stick)
+#
+# NAMES: boot/... (in /boot), esp/... (on the EFI partition), disk/mbr (GRUB's
+# code in the first sector) and disk/bios-boot (partition 1).
+#
+# Until the first check after setup has made the list, there is nothing to keep
+# up to date: expect, settle, record and busy then do nothing. So nothing
+# happens here while the image is being built either.
+set -euo pipefail
+
+LIST=/var/lib/flint/boot-files.sha256
+BUSY=/var/lib/flint/boot-files.busy
+BOOT=/boot
+ESP=""
+DISK=""
+
+usage() { sed -n '10,38p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -gt 0 ] || usage
+command=$1
+shift
+rest=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --esp|--disk|--boot|--list)
+            [ $# -ge 2 ] || usage
+            case "$1" in --esp) ESP=$2 ;; --disk) DISK=$2 ;; --boot) BOOT=$2 ;; --list) LIST=$2 ;; esac
+            shift ;;
+        -*) usage ;;
+        *) rest+=("$1") ;;
+    esac
+    shift
+done
+
+tmp=$(mktemp -d /run/flint-boot-files.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+
+# ---- From names to checksums ------------------------------------------------------------
+# Reads names, prints "CHECKSUM  NAME" for each one that exists.
+sums() {
+    local name path
+    : > "$tmp/names"; : > "$tmp/paths"
+    while read -r name; do
+        case "$name" in
+            boot/*) path=$BOOT/${name#boot/} ;;
+            esp/*)  [ -n "$ESP" ] || continue; path=$ESP/${name#esp/} ;;
+            disk/mbr)
+                # (The rest of the sector isn't code; Windows writes there.)
+                [ -z "$DISK" ] || echo "$(head -c 440 "$DISK" | sha256sum | cut -c1-64)  $name"
+                continue ;;
+            disk/bios-boot)
+                [ -z "$DISK" ] || echo "$(sha256sum < "$(partition_1)" | cut -c1-64)  $name"
+                continue ;;
+            *) continue ;;
+        esac
+        [ -f "$path" ] || continue
+        printf '%s\n' "$name" >> "$tmp/names"
+        printf '%s\0' "$path" >> "$tmp/paths"
+    done
+    [ -s "$tmp/names" ] || return 0
+    xargs -0 sha256sum -- < "$tmp/paths" | cut -c1-64 > "$tmp/sums"
+    # One that couldn't be read would shift all the others.
+    [ "$(wc -l < "$tmp/sums")" = "$(wc -l < "$tmp/names")" ] || { echo "boot-files: a file can't be read" >&2; return 1; }
+    paste -d' ' "$tmp/sums" "$tmp/names" | sed 's/ /  /'
+}
+partition_1() {
+    case "$DISK" in
+        /dev/disk/by-diskseq/*) echo "$DISK-part1" ;;
+        *[0-9]) echo "${DISK}p1" ;;
+        *) echo "${DISK}1" ;;
+    esac
+}
+
+# The part install-bootloader writes.
+bootloader_names() {
+    (cd "$BOOT" && find grub/i386-pc grub/x86_64-efi grub/fonts/unicode.pf2 -type f ! -name '*.new' -printf 'boot/%p\n' 2>/dev/null) || true
+    if [ -n "$ESP" ]; then
+        (cd "$ESP" && find EFI/BOOT -type f ! -name '*.new' -printf 'esp/%p\n' 2>/dev/null) || true
+    fi
+    if [ -n "$DISK" ]; then printf 'disk/mbr\ndisk/bios-boot\n'; fi
+}
+all_names() {
+    local f
+    for f in "$BOOT"/vmlinuz-* "$BOOT"/initrd.img-*; do
+        case "$f" in *.flint-new) continue ;; esac
+        [ ! -f "$f" ] || echo "boot/${f##*/}"
+    done
+    [ ! -f "$BOOT/grub/grub.cfg" ] || echo boot/grub/grub.cfg
+    bootloader_names
+}
+
+# ---- Changing the list ------------------------------------------------------------------------
+lock() {
+    [ -d /run/flint ] || install -d -m 0755 /run/flint
+    exec 7>/run/flint/boot-files.lock
+    flock -w 120 7 || { echo "boot-files: the list is in use" >&2; exit 1; }
+}
+save() {        # the new list comes from stdin; in one step
+    cat > "$LIST.new"
+    chmod 0644 "$LIST.new"
+    sync "$LIST.new"
+    mv -f "$LIST.new" "$LIST"
+}
+# The list without the names in file $1.
+without() { awk 'FILENAME == ARGV[1] {drop[$0] = 1; next} !(substr($0, 67) in drop)' "$1" "$LIST"; }
+
+case "$command" in
+expect)
+    [ ${#rest[@]} = 2 ] || usage
+    [ -e "$LIST" ] || exit 0
+    sum=$(sha256sum < "${rest[1]}" | cut -c1-64)
+    lock
+    { cat "$LIST"; echo "$sum  ${rest[0]}"; } | save
+    ;;
+settle)
+    [ ${#rest[@]} = 1 ] || usage
+    [ -e "$LIST" ] || exit 0
+    lock
+    # (The last line of a name is the newest.)
+    awk -v name="${rest[0]}" 'substr($0, 67) == name {last = $0; next} {print} END {if (last != "") print last}' "$LIST" | save
+    ;;
+record)
+    [ ${#rest[@]} -gt 0 ] || usage
+    [ -e "$LIST" ] || exit 0
+    printf '%s\n' "${rest[@]}" > "$tmp/record"
+    sums < "$tmp/record" > "$tmp/new"
+    lock
+    { without "$tmp/record"; cat "$tmp/new"; } | save
+    ;;
+busy)
+    [ -e "$LIST" ] || exit 0
+    : > "$BUSY"
+    sync "$BUSY"
+    ;;
+bootloader)
+    [ -e "$LIST" ] || exit 0
+    [ ${#rest[@]} -gt 0 ] || rest=(shim grub config bios)
+    for part in "${rest[@]}"; do
+        case "$part" in
+            shim)   echo '^esp/EFI/BOOT/(BOOTX64\.EFI|mmx64\.efi)$' ;;
+            grub)   echo '^(esp/EFI/BOOT/grubx64\.efi|boot/grub/x86_64-efi/.*|boot/grub/fonts/unicode\.pf2)$' ;;
+            config) echo '^esp/EFI/BOOT/(grub\.cfg|flint-bootloader\.txt)$' ;;
+            bios)   echo '^(boot/grub/i386-pc/.*|boot/grub/fonts/unicode\.pf2|disk/.*)$' ;;
+            *) usage ;;
+        esac
+    done > "$tmp/parts"
+    bootloader_names | { grep -E -f "$tmp/parts" || true; } > "$tmp/there"
+    sums < "$tmp/there" > "$tmp/new"
+    lock
+    # Names of these parts that don't exist any more go as well.
+    cut -c67- "$LIST" | { grep -E -f "$tmp/parts" || true; } > "$tmp/gone"
+    cat "$tmp/there" "$tmp/gone" > "$tmp/drop"
+    { without "$tmp/drop"; cat "$tmp/new"; } | save
+    rm -f "$BUSY"
+    ;;
+start)
+    # (Only flint-boot-verify: makes the first list.)
+    all_names | sums > "$tmp/new"
+    lock
+    [ -e "$LIST" ] || save < "$tmp/new"
+    rm -f "$BUSY"
+    ;;
+names)
+    all_names
+    ;;
+compare)
+    [ -s "$LIST" ] || { echo "boot-files: there is no list" >&2; exit 2; }
+    cp "$LIST" "$tmp/list"
+    cut -c67- "$tmp/list" | sort -u > "$tmp/listed"
+    all_names | sort -u > "$tmp/there"
+    sums < "$tmp/listed" > "$tmp/now"
+    awk 'FILENAME == ARGV[1] {right[$0] = 1; next} !($0 in right) {print "changed " substr($0, 67)}' "$tmp/list" "$tmp/now" > "$tmp/changed"
+    cut -c67- "$tmp/now" | sort -u | comm -23 "$tmp/listed" - | while read -r name; do
+        # What wasn't looked at isn't missing.
+        case "$name" in
+            esp/*) [ -n "$ESP" ] || continue ;;
+            disk/*) [ -n "$DISK" ] || continue ;;
+        esac
+        echo "missing $name"
+    done
+    comm -13 "$tmp/listed" "$tmp/there" | sed 's/^/new /'
+    cat "$tmp/changed"
+    [ ! -s "$tmp/changed" ] || exit 1
+    ;;
+*) usage ;;
+esac
