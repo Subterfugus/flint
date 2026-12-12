@@ -1,4 +1,16 @@
-# Lock screen (from the flint-theme package): show the dark Flint wallpaper,
+# Lock screen (from the flint-theme package): it locks after 5 minutes without
+# mouse or keyboard, and always when the PC wakes from sleep. For 5 seconds after
+# it locked by itself, moving the mouse opens it without the password. These are
+# also KDE's own defaults today; they're here so that an update can't change them.
+# What someone chooses in Settings comes first.
+[Daemon]
+Autolock=true
+Timeout=5
+LockOnResume=true
+LockGrace=5
+RequirePassword=true
+
+# The picture behind it: the dark Flint wallpaper,
 # in both light and dark mode. The lock screen's clock and text are always
 # white, so a light picture behind them would be hard to read. It also matches
 # the sign-in screen, which uses the same picture.
