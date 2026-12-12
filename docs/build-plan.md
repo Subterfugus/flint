@@ -14,7 +14,9 @@ an update with Undo, a backup with power cuts, and starting from the spare. The 
 review (W4.10) and a security review followed. Their fixes are in. With them, every
 ordinary check passes in all three modes on one image, and the long checks they
 touch passed again (`tools/test/INTEGRATION-LOG-fixes.md` and
-`INTEGRATION-LOG-final.md`).
+`INTEGRATION-LOG-final.md`). The closing pass built the final dev and release images
+from one commit (`14e3451`): the App Store's lists of apps ship in the image, and
+`grub-common.service` is masked (`INTEGRATION-LOG-closing.md`).
 
 **Waits for the owner:**
 

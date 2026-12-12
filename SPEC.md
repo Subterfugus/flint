@@ -20,7 +20,9 @@
   The fixes from the code review and the security review of 2026-12-12 are part of
   that: on the image with them, the ordinary checks pass in all three modes, and
   the long ones for first setup, updates, backups and the spare passed again, each
-  in one or two modes.
+  in one or two modes. The final dev and release images (`14e3451`, closing pass,
+  `tools/test/INTEGRATION-LOG-closing.md`) ship the App Store's lists of apps and mask
+  Debian's `grub-common.service`; first setup on the release image works by hand.
 - **Not yet a stick for real use:** nothing has run on a real PC or a real flash
   drive. Until that has happened (milestone 7), no real passwords or files go on
   a Flint stick (decision Q4).
@@ -1538,10 +1540,10 @@ switch to the new copy with power cuts, R13.)
   waiting can still reach a swapped-in stick before the check, and a swap can go
   unnoticed if both blocks it reads were waiting (decisions G11).
 - Basic graphics on a real old PC (the virtual one offers only 640×480).
-- App Store's first page on a new stick says it can't load applications when it is
-  opened before the app lists have arrived (about 2 minutes after the first
-  desktop); closing and opening it again helps
-  (`tools/test/INTEGRATION-LOG-final.md`, section 9).
+- The App Store offline: the first page shows the image's lists of apps, but Discover
+  also shows an "Update Issue" box and, faintly, "Unable to load applications" for its
+  internet-only sections; it crashed once in five offline opens
+  (`tools/test/INTEGRATION-LOG-closing.md`, section 6).
 - Three points at the end of `decisions.md`: how many notices per sign-in (5), the
   cleaner's own notices (6), and the day Debian ships a 2023-only shim (8).
 - How long an update and the background cleaner take on a cheap stick, and
