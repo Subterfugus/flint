@@ -77,10 +77,28 @@ Budget: 12 min.
 Result (11:29 to 11:33): **39-failed-starts PASS.** So in uefi too, every check
 that applies passes on build 1 (the fix is in the check, not in the image).
 
+### 7. bios, the whole smoke test (11:33 to 12:17, 44 min)
+**Everything passed**: 86 passed, none failed, 11 skipped (the 8 stage-2 checks;
+38 for uefi-sb only, 54 for uefi only, 42 has nothing to look at on a BIOS PC).
+`plymouth-start` did not fail in any start whose checks look at it, in any mode.
+
+| build 1 (`flint-DEV-20261212-095255.img`) | passed | failed | skipped |
+|---|---|---|---|
+| uefi-sb | 88 | 0 | 9 |
+| uefi | 87, and 39 in its rerun: 88 | 0 (1 before the check was fixed) | 9 |
+| bios | 86 | 0 | 11 |
+
+Step 6's document sentences are written with this (own commit).
+
+### 8. Build 2: the release image
+`sudo FLINT_DEV=0 SKIP_COMPRESS=1 nice -n 10 ./build.sh`, no ALLOW_EXPIRING_KEYS.
+Question: does it go on with the key warning, and is build-info free of
+FLINT_TEST_ONLY? Stop: build ends. Budget: 15 min. WSL 57 GB free.
+
 ## Now / Next
-Now: section 5's run in bios (since 11:33).
-Next: step 5 of the brief (release image): build, then first setup by hand in
-uefi on the image as it is (it has no test agent; check 14 needs one).
+Now: build 2 (release).
+Next: first setup by hand in uefi on it (32 GB stick), an app from the App Store,
+a restart, signing in; then test-tools.sh and export-image.sh.
 
 ## Open
 - `grub-common.service` (Debian's) does nothing Flint needs (`recordfail` isn't
