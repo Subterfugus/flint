@@ -145,6 +145,34 @@ read `/boot/grub/grub.cfg` for `recordfail` and `systemctl is-enabled grub-commo
 Screenshots `out\screenshots\closing-pass\r-*`. Stop: signed in after the restart.
 Budget: 40 min.
 
+Result (14:54 to 15:13), **all seen**, screenshots `r-*.png`:
+- "Choose your language" at 14:55 (45 s after the VM started), the six steps with English,
+  United States, English (US), a test password ("Strong"), then "Getting ready..." and the
+  restart. The password check came on the **plain text prompt** (`r-09-9.png`), the
+  known Plymouth fault; the password worked there. "Your stick is secured", name, place,
+  Dark, privacy, "All set, Sam Tester" with "Restart into my desktop" (I lost 3 minutes
+  here: I expected the desktop without that restart). Then the picture prompt, the
+  password, **the desktop at 15:08:22**: about 13 minutes from the first screen, 10 of
+  them my own pace and that wait.
+- **App Store at 10 s after the desktop** (`r-19-appstore-20s.png`, `r-20-*-45s.png`):
+  **applications on the first page**, "Most Popular" and "Editor's Choice", no message.
+- Restart from the Start menu ("Restart", "Restart Now"), the picture prompt (`r-24`), one
+  password, **the desktop again** at 15:11:34 (`r-26`).
+- The clock showed 8:11 PM right after that start and 3:12 PM a minute later
+  (`r-27`): Flint reads the PC's clock as local time (decision G1, check 61) and QEMU keeps
+  it in UTC; network time put it right. As designed, not a fault.
+- The VM didn't power down in 60 s after QEMU's power button (Plasma asks first); quit
+  then. Overlay and stick deleted.
+- `grub.cfg` of build 2 (read with `debugfs` from the image's `/boot`): `recordfail` appears
+  once, in Debian's `00_header` (`if [ "${recordfail}" = 1 ]; then set timeout=30`), but
+  `load_env` loads only `saved_entry next_entry prev_saved_entry flint_tries flint_id_try`
+  and nothing sets it: so it is never on, with or without `grub-common`. The mask is checked
+  on build 1 by 94 (same commit).
+
+### 9. Release tools: export dry run on build 2
+`tools/export-image.sh out/flint-20261212-144521.img`. Question: does it run up to the
+signing step (the expected stop: no release key)? Stop: it ends. Budget: 10 min.
+
 ## Now / Next
-Now: run R (first setup by hand on build 2, uefi).
-Next: the export dry run up to signing; then SPEC/build-plan sentences; close the log.
+Now: the export dry run.
+Next: SPEC/build-plan sentences; close the log.
