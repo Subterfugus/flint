@@ -320,14 +320,20 @@ def check_filesystem(job, disk, number, kind):
     raise Problem("unsure", UNSURE)
 
 
-def kernels_to_restore(job, disk, system, keep):
+def installed(system):
+    """The kernel versions a system has modules for, and its list of right
+    start-up files: read while it is open read-only, for kernels_to_restore."""
+    return (sorted(os.path.basename(p) for p in glob.glob(f"{glob.escape(system)}/usr/lib/modules/*")
+                   if os.path.isdir(p + "/kernel")), listed(f"{system}/{LIST}"))
+
+
+def kernels_to_restore(job, disk, wanted, keep):
     """Before the part with the start-up files is made anew: save what can still
     be read of its kernels (to `keep`, on this stick), and make sure that at least
     one kernel the system there has modules for can be put back, from there or
-    from this stick. Raises Problem("no-kernel") if not; nothing is changed then."""
-    versions = sorted(os.path.basename(p) for p in glob.glob(f"{glob.escape(system)}/usr/lib/modules/*")
-                      if os.path.isdir(p + "/kernel"))
-    theirs, ours = listed(f"{system}/{LIST}"), listed("/" + LIST)
+    from this stick. `wanted`: installed(its system). Raises Problem("no-kernel")
+    if not; nothing is changed then."""
+    (versions, theirs), ours = wanted, listed("/" + LIST)
     os.makedirs(keep, mode=0o700, exist_ok=True)
     where = os.path.join(fs.Paths.work, "old-boot")
     os.makedirs(where, mode=0o700, exist_ok=True)
@@ -353,16 +359,16 @@ def kernels_to_restore(job, disk, system, keep):
     return back
 
 
-def repair_filesystems(job, disk, system, keep):
+def repair_filesystems(job, disk, wanted, keep):
     """The two unencrypted parts. One that is beyond repair is made anew: all
     that belongs on it can be made again. But never on a doubt (a read or a
     check that failed), and the start-up part only once a kernel for the
-    system there is sure to be put back (`system`: its files, read-only)."""
+    system there is sure to be put back (`wanted`: installed(its system))."""
     for number, kind in ((3, "ext4"), (2, "vfat")):
         if probe(job, disk, number, kind) and check_filesystem(job, disk, number, kind):
             continue
         if number == 3:
-            kernels_to_restore(job, disk, system, keep)
+            kernels_to_restore(job, disk, wanted, keep)
         log(f"rescue: partition {number} is beyond repair; making it anew")
         disk.check()
         if number == 3:
@@ -433,9 +439,10 @@ def repair(job, disk, password):
                     if not os.path.isfile(f"{system}/{name}"):
                         raise Problem("no-system", "There is no complete Flint system on this stick, so it can't be "
                                       "repaired. You can copy your files from it, and then use it as a new spare.")
-                job.stage("rescue-disks")
-                disk.check()
-                repair_filesystems(job, disk, system, keep)
+                wanted = installed(system)
+            job.stage("rescue-disks")
+            disk.check()
+            repair_filesystems(job, disk, wanted, keep)
             open_stick(stick, ident, password)
             inside = Inside(job, stick)
             job.watch = fs.Watch(disk)

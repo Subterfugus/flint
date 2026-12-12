@@ -991,10 +991,10 @@ def boot_part_doubt():
             if not rescue.probe(fs.Job(), disk, 3, "ext4"):
                 note("a failed and an unclear look at the start-up part count as 'beyond repair'")
             blkid(["unclear"])
-            expect("unsure", lambda: rescue.repair_filesystems(fs.Job(), disk, system, keep),
+            expect("unsure", lambda: rescue.repair_filesystems(fs.Job(), disk, rescue.installed(system), keep),
                    "repair when blkid never gives a clear answer")
             fl.run = real
-            expect("unsure", lambda: rescue.repair_filesystems(Checker(), disk, system, keep),
+            expect("unsure", lambda: rescue.repair_filesystems(Checker(), disk, rescue.installed(system), keep),
                    "repair when the file system checker can't do its work")
             if uuid() != before:
                 note("the start-up part was made anew on a doubt")
@@ -1014,7 +1014,7 @@ def boot_part_doubt():
             real_probe = rescue.probe
             rescue.probe = lambda job, d, number, kind: number != 3     # "certainly beyond repair"
             try:
-                expect("no-kernel", lambda: rescue.repair_filesystems(fs.Job(), disk, system, keep),
+                expect("no-kernel", lambda: rescue.repair_filesystems(fs.Job(), disk, rescue.installed(system), keep),
                        "making the start-up part anew though no kernel for its system can be put back")
             finally:
                 rescue.probe = real_probe
@@ -1025,7 +1025,7 @@ def boot_part_doubt():
                 os.makedirs(f"{system}/usr/lib/modules/{v}/kernel")
             write(f"{system}/{rescue.LIST}", f"{there[good]}  boot/vmlinuz-{good}\n{'0' * 64}  boot/vmlinuz-{bad}\n")
             shutil.rmtree(keep, ignore_errors=True)
-            back = rescue.kernels_to_restore(fs.Job(), disk, system, keep)
+            back = rescue.kernels_to_restore(fs.Job(), disk, rescue.installed(system), keep)
             if back != [good] or sorted(os.listdir(keep)) != [f"vmlinuz-{good}"]:
                 note(f"kept kernels: {sorted(os.listdir(keep))}, can be put back: {back}; expected only {good}")
             elif fb.digest(f"{keep}/vmlinuz-{good}") != there[good]:
