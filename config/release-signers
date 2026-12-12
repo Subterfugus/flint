@@ -1,0 +1,16 @@
+# The public half of the key that signs Flint's releases. Safe to publish.
+#
+# THERE IS NO KEY YET. The owner makes it once, on their own PC:
+#
+#     tools/sign-release.sh --new-key
+#
+# That writes the public half here (one line starting with "flint-release") and
+# keeps the secret half in the owner's home folder in WSL, never in this
+# repository. Then commit this file.
+#
+# tools/export-image.sh copies the line into "Check Flint image.cmd", which is how
+# the checker on a stranger's PC recognises a genuine release. During a change of
+# keys this file can hold two lines, the old key's and the new one's.
+#
+# Format: OpenSSH "allowed signers" (see ssh-keygen(1)). The key is RSA, because
+# that is what Windows' own tools can check on every Windows 10 and 11 PC.

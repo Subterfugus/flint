@@ -1,0 +1,180 @@
+<!doctype html>
+<!--
+  The Flint card: print it and keep it with the stick, but not on it. It is
+  needed exactly when the stick doesn't start or is lost (decisions M6, N7).
+  tools/export-image.sh puts a copy into every release. Plain HTML, nothing
+  loaded from the internet, so it opens the same on any PC.
+  The long version is docs/how-to-start-flint.md; keep the two in step.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flint card</title>
+<style>
+  :root { --ink: #1b1b1b; --soft: #555; --line: #c9c9c9; --mark: #b3261e; --tint: #f3f3f3; }
+  * { box-sizing: border-box; }
+  html { background: #e9e9e9; }
+  body { margin: 0; color: var(--ink); background: #e9e9e9;
+         font: 10.5pt/1.38 "Segoe UI", system-ui, -apple-system, "Noto Sans", Arial, sans-serif; }
+  .sheet { background: #fff; width: 210mm; max-width: 100%; min-height: 287mm; margin: 12px auto;
+           padding: 12mm 13mm; box-shadow: 0 1px 4px rgba(0, 0, 0, .2); }
+  h1 { font-size: 17pt; margin: 0 0 1mm; }
+  h1 small { font-size: 10.5pt; font-weight: normal; color: var(--soft); }
+  h2 { font-size: 12pt; margin: 5mm 0 1.5mm; padding-bottom: 1mm; border-bottom: 1.5px solid var(--ink); }
+  h3 { font-size: 10.5pt; margin: 3mm 0 .5mm; }
+  p, ul, ol { margin: 0 0 1.5mm; }
+  ul, ol { padding-left: 5mm; }
+  li { margin-bottom: .6mm; }
+  table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; }
+  th, td { text-align: left; padding: .8mm 2mm; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--tint); }
+  .box { border: 1.5px solid var(--ink); padding: 2.5mm 3.5mm; margin: 2mm 0; }
+  .warn { border-color: var(--mark); }
+  .warn strong:first-child { color: var(--mark); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7mm; }
+  .note { color: var(--soft); font-size: 9pt; }
+  .fill { display: inline-block; min-width: 55mm; border-bottom: 1px solid var(--ink); }
+  .print { display: block; margin: 12px auto 0; font: inherit; font-size: 11pt; padding: 8px 18px; cursor: pointer; }
+  @media (max-width: 720px) { .cols { grid-template-columns: 1fr; } .sheet { padding: 16px; min-height: 0; } }
+  @page { size: A4; margin: 0; }
+  @media print {
+    html, body { background: #fff; }
+    .sheet { margin: 0; box-shadow: none; width: auto; min-height: 0; page-break-after: always; break-after: page; }
+    .sheet:last-of-type { page-break-after: auto; break-after: auto; }
+    .print { display: none; }
+  }
+</style>
+</head>
+<body>
+<button class="print" type="button" onclick="window.print()">Print this card</button>
+
+<!-- ======================= Page 1: starting Flint ======================= -->
+<section class="sheet">
+  <h1>Flint <small>&nbsp;Keep this page with your stick, not on it.</small></h1>
+  <p>Flint is a whole computer system on a USB stick. You start a PC from it; it never
+  reads or changes the PC's own disk, and nothing you do in Flint affects Windows.</p>
+
+  <div class="box warn">
+    <strong>Before the first start on any PC:</strong> if the PC uses BitLocker (Windows'
+    disk lock, switched on by itself on many new PCs), have its <strong>recovery key</strong>
+    on another device, such as your phone, or on paper. For a personal Microsoft account
+    it is at <strong>aka.ms/myrecoverykey</strong>. On a work or school PC, ask IT first.
+    Always use the <strong>one-time</strong> start menu described below; never change the
+    PC's permanent start-up order or its security settings.
+  </div>
+
+  <h2>Starting a PC from Flint</h2>
+  <p>Plug Flint <strong>straight into the computer</strong>, not into a hub, dock or
+  keyboard. A blue port, or one marked "SS", is faster.</p>
+
+  <div class="cols">
+    <div>
+      <h3>Way 1: from Windows (easiest)</h3>
+      <ol>
+        <li>Plug in Flint.</li>
+        <li>Hold <strong>Shift</strong> and click <strong>Start &rarr; Power &rarr; Restart</strong>.
+            Keep holding Shift until a blue screen appears.</li>
+        <li>Click <strong>Use a device</strong>, then pick the stick. It may be called
+            "UEFI:" and the stick's brand name.</li>
+      </ol>
+      <p>No "Use a device"? Use Way 2.</p>
+    </div>
+    <div>
+      <h3>Way 2: the start menu key</h3>
+      <ol>
+        <li>Plug in Flint, then <strong>Restart</strong> the computer. (Restart, not
+            Shut down: after a Shut down, Windows may skip the menu.)</li>
+        <li>As soon as the screen goes dark, <strong>tap the key</strong> below over and over.</li>
+        <li>Choose the line with <strong>"UEFI"</strong> and your stick's name.</li>
+      </ol>
+    </div>
+  </div>
+
+  <table>
+    <tr><th>PC maker</th><th>Key to tap</th><th>PC maker</th><th>Key to tap</th></tr>
+    <tr><td>Dell</td><td>F12</td><td>ASUS</td><td>Esc (laptops), F8 (desktops)</td></tr>
+    <tr><td>HP</td><td>Esc, then F9</td><td>MSI</td><td>F11</td></tr>
+    <tr><td>Lenovo</td><td>F12, or the small "Novo" pinhole button; ThinkPad: Enter, then F12</td><td>Gigabyte</td><td>F12</td></tr>
+    <tr><td>Acer</td><td>F12</td><td>Surface</td><td>Hold Volume Down, press Power</td></tr>
+    <tr><td>Intel Mac (2017 or older)</td><td>Hold Option (&#x2325;) while it starts</td><td>Other</td><td>Try F12, then Esc, F10, F11, F9</td></tr>
+  </table>
+
+  <h3>What you'll see</h3>
+  <ul>
+    <li><strong>The first time:</strong> Flint opens its setup. While it says
+        <strong>"Securing your stick"</strong>, don't unplug the stick; on a laptop, plug in
+        the charger.</li>
+    <li><strong>Every time after:</strong> the Flint logo, then it asks for your password.</li>
+    <li><strong>When you're done:</strong> shut down from Flint's Start menu, or just pull the
+        stick out: Flint notices and shuts down safely.</li>
+  </ul>
+
+  <h3>PCs that can't start Flint</h3>
+  <p>Apple Macs with Apple's own chips (M1 and later), Windows laptops with ARM chips
+  (such as Snapdragon), Chromebooks, and small tablets with 32-bit start-up firmware.
+  Intel Macs from 2018 to 2020 (with Apple's T2 chip) are not supported. Flint aims to
+  start on most other 64-bit PCs from about the last ten years.</p>
+
+  <p class="note">The full guide: "How to start Flint on a PC" (how-to-start-flint.md in
+  Flint's source code). Your spare stick: <span class="fill"></span></p>
+</section>
+
+<!-- ================== Page 2: problems, safety, loss ================== -->
+<section class="sheet">
+  <h1>Flint <small>&nbsp;If something goes wrong</small></h1>
+
+  <h2>Flint doesn't start</h2>
+
+  <h3>The stick isn't in the list</h3>
+  <p>Try another port, ideally on the back or side of the computer, straight into the PC.
+  In a PC with an old-style start-up screen, a black (USB 2) port is often better. Some PCs
+  have a "USB boot" setting that is off; only change it on your own PC, with the BitLocker
+  key at hand (page 1).</p>
+
+  <h3>Windows starts instead</h3>
+  <p>You missed the key. Restart and try again, tapping as soon as the screen goes dark,
+  or use Way 1 from Windows.</p>
+
+  <h3>The screen talks about security</h3>
+  <p>For example "Security Policy Violation", "Verification failed: Security Violation",
+  "Access Denied", "Secure Boot Violation" or "Invalid signature". This PC's security check
+  refused Flint's start-up code. Your files are fine; nothing on the stick or the PC was
+  changed.</p>
+  <ol>
+    <li>Switch the PC off: hold the power button for a few seconds. If a blue screen says
+        <strong>"Shim UEFI key management"</strong> or <strong>"MOK management"</strong>,
+        <strong>don't press any keys in it</strong>: it can't fix this.</li>
+    <li><strong>If Flint updated itself recently and this PC is a few years old:</strong> the
+        PC needs its own updates. Start Windows, let Windows Update finish (restart when it
+        asks), then try Flint again. Updating Flint doesn't help in this case.</li>
+    <li><strong>Otherwise:</strong> start Flint on another computer, connect to the internet
+        and let it install updates; afterwards it starts on this PC again. Or start from your
+        spare stick.</li>
+  </ol>
+  <p>Last resort, and only on your own PC: switch Secure Boot off for one start. Windows
+  will then ask for its BitLocker recovery key until Secure Boot is back on, so have the key
+  ready and switch Secure Boot on again afterwards.</p>
+
+  <h3>The Flint logo appears, then the screen goes black</h3>
+  <p>Wait two minutes: Flint usually notices and restarts with basic graphics by itself. If
+  not, restart, and in the menu that shows for a few seconds choose
+  <strong>"Flint with basic graphics"</strong> (arrow keys, then Enter).</p>
+
+  <h3>The keyboard does nothing at the password box</h3>
+  <p>Some tablets and Surface keyboards don't work there. Plug in a USB keyboard.</p>
+
+  <h2>Keep yourself safe</h2>
+  <div class="box">
+    <p><strong>Use Flint on computers you trust.</strong></p>
+    <p>If someone may have tampered with your stick, <strong>don't type your password into
+    it</strong>: start from your spare.</p>
+    <p style="margin:0">If you lose your stick: remove it from <strong>Signal's linked
+    devices</strong> on your phone, <strong>sign out of other sessions</strong> in Proton's
+    settings, and <strong>make a new spare</strong> from your remaining one.</p>
+  </div>
+  <p class="note">Your files on a lost stick stay locked without your password. The steps
+  above stop the stick from still being signed in to your accounts.</p>
+</section>
+</body>
+</html>
