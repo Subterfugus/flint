@@ -1,12 +1,13 @@
 # Design: Back up Flint (milestone 5)
 
-> **Status (2026-12-11): written, not yet run.** Package `flint-backup` (tasks W4.1
-> and W4.4) implements this document: `flint-backupd`, the app, rescue from the
-> spare and checks 47–49, none of which has run on a real or virtual stick. The
-> experiment meant to prove the copy-and-swap under power cuts (W0.6) **never
-> ran**, so the claims in §8.7 and §15 that rest on it (BK-14) are reasoned from
-> documentation, not tested. §8.10 lists where the code settles points this
-> text left open.
+> **Status (2026-12-12): built, and run in virtual PCs.** Package `flint-backup`
+> (tasks W4.1 and W4.4) implements this document: `flint-backupd`, the app and
+> rescue from the spare. Power cuts through a backup (check 47), a real backup
+> (48) and starting from the spare, repairing with it and updating it again (49)
+> passed. The code and security reviews then changed the switch (§8.7), the
+> password rules (§8.10) and Repair; those checks are being repeated. The
+> experiment W0.6 never ran; check 47 does its job. Real flash drives: W5.2.
+> §8.10 lists where the code settles points this text left open.
 > Scope: the "Back up Flint" app, its privileged helper, the on-stick
 > bookkeeping, restore, reminders and tests. It answers audit findings
 > `4-unbuilt-design.md` H4, M2 (spare part), L3, L4 and `security-sol.md` D3, D5,
@@ -57,7 +58,9 @@ what the rest of this document assumes.
 2. **When to ask for the password.** Ask only the first time a stick is used and
    after you change your password; ordinary updates of a known backup stick need
    just one click. *Recommended: yes* (the alternative is to ask on every
-   backup).
+   backup). **Changed 2026-12-12** (security review, finding 5): the password is
+   also asked before a spare that was used on its own is replaced, and before a
+   spare is forgotten.
 3. **Reminders.** Remind after 14 days without a backup, then once a week until
    you back up. *Recommended: 14 days, then weekly.*
 4. **Plugging in your backup stick.** Plugging in a known backup stick shows
@@ -92,8 +95,8 @@ what the rest of this document assumes.
 - Flint only writes to a stick without asking when it is **this stick's own
   backup stick and nobody has used it since the last backup**. Every other case
   (a blank stick, a stick with photos, another Flint stick, a backup stick that
-  was started on its own) needs a clear "Erase this stick?" or "Replace its
-  contents?" confirmation that names the stick and says what is on it. Disks
+  was started on its own) needs your password and a clear "Erase this stick?" or
+  "Replace its contents?" confirmation that names the stick and says what is on it. Disks
   inside the PC and the stick Flint is running from are never offered at all.
 - Flint tells you when the last backup is getting old, when a backup failed, and
   when either stick shows signs of wear.
@@ -182,7 +185,8 @@ fails if a "previously received subvolume has been changed after it was
 received"; `btrfs-subvolume(8)` SUBVOLUME FLAGS). A new writable snapshot has
 its `received_uuid` cleared (kernel commit "Btrfs: clear received_uuid field
 for new writable snapshots"), so it can never be mistaken for a parent. Test
-BK-14 is to confirm this on trixie's kernel; it has not run (W0.6 never ran).
+BK-14 is to confirm this on trixie's kernel (check 47 covers it, except for the
+1,000 random cuts).
 
 On the **main stick**, all backup bookkeeping lives in `@snapshots`, which is
 never itself backed up, so keys and parents never travel to other sticks and
@@ -293,8 +297,8 @@ the stick's own `origin.json`.
 | Class | How it's recognised | What happens |
 |---|---|---|
 | **A. My backup stick, unchanged** | A pair record and key exist for its LUKS UUID; the key opens slot 31; `@` and `@home` generations equal the ones recorded at the end of the last run (§7.4) | Update. No question asked (one click on **Back up**). |
-| **B. My backup stick, used on its own since** | As A, but a generation is higher, or the record is missing | "Your backup stick has been used on its own" (§9.4). Choices: Cancel, Open its files, Replace it. |
-| **C. My unfinished backup stick** | Pair key opens it but no generation was ever committed | Format again without asking (nothing on it has value; you already agreed to erase it). |
+| **B. My backup stick, used on its own since** | As A, but a generation is higher, or the record is missing | "Your backup stick has been used on its own" (§9.4). Choices: Cancel, Open its files, Replace it. Replacing asks for the password first. |
+| **C. My unfinished backup stick** | Pair key opens it but no generation was ever committed | Format again without the erase question (nothing on it has value; you already agreed to erase it). The password is asked, because the new copy needs it. |
 | **D. Any other stick** | Everything else: empty, other files, another Flint stick, the stick this one was copied from, a backup stick of another main stick | "Erase this stick?" with a description of what's on it (§9.3). |
 
 For class D Flint sticks, the password typed at the start of the run is tried
@@ -403,7 +407,7 @@ Preconditions (otherwise the run doesn't start, and the app says why):
 - No other backup is running (`flock /run/flint/locks/backup`).
 - `dpkg --audit` reports nothing (otherwise: "Finish installing your updates
   first", and `flint-repair` from H6 handles it).
-- For classes C and D, and when the password serial changed (§13): the password
+- For classes B, C and D, and when the password changed (§13): the password
   is verified against this stick's own LUKS: `cryptsetup open --test-passphrase
   --key-file $PW <root partition>` (`cryptsetup-open(8)` `--test-passphrase`:
   "Do not activate the device, just verify passphrase").
@@ -743,8 +747,10 @@ replace this if test BK-12 shows the simple probe misses a case.
   (`flint-backup-finish-boot.service`); until then the copied menu, with the
   spare's IDs put in, starts it.
 - **When the password is asked:** for a first copy, an unfinished first copy,
-  and after a password change. Replacing a spare that was used on its own
-  (class B) asks a question, not the password.
+  after a password change, and before a spare that was used on its own (class B) is
+  replaced. (Until 2026-12-12 class B asked only a question, which any program in
+  the session could have answered; security review, finding 5.) Forgetting a spare
+  and repairing another stick ask for it in the system's own window (§12).
 - **Not copied:** "Undo the last update" and its undo copies, updates waiting
   or under way, and every record that belongs to one stick or one start (the
   start log, the start-up file list, health and scrub results, the password
@@ -789,7 +795,7 @@ working, everything on it is gone." / "Your last backup didn't finish (Thursday)
 Your previous backup from Tuesday is still fine. Plug in the stick and try
 again."
 
-### 9.2 Password (first time with a stick, or after a password change)
+### 9.2 Password (first time with a stick, after a password change, or before replacing a used spare)
 
 > **Type your Flint password**
 > Your backup stick will open with this same password.
@@ -844,7 +850,7 @@ what is on the stick:
 "Open its files" mounts that stick's home read-only and opens it in Files, so
 you can copy anything you need across first. This is also what you see after
 starting the backup stick once to test it; then you simply choose
-"Replace it".
+"Replace it". The password page (§9.2) comes before this one.
 
 ### 9.5 Progress and results
 
@@ -993,7 +999,7 @@ started from a backup stick.
 
 As built, the window asks `GetState()` about once a second instead of listening
 for signals, and the methods are `Inspect`, `Start`, `CheckStick`, `RepairStick`,
-`RepairLock`, `CopyFiles`, `OpenFiles`, `CloseFiles`, `Cancel`, `Dismiss` and
+`RepairLock`, `RepairLockOlder`, `CopyFiles`, `OpenFiles`, `CloseFiles`, `Cancel`, `Dismiss` and
 `Forget` (the comment at the top of `flint-backupd` is the reference). The
 password travels as a byte array in the D-Bus call (`ay`), not as a file
 descriptor; the helper hands it to `cryptsetup` through a pipe. The sketch
@@ -1072,11 +1078,11 @@ reads it from the fd into a `bytearray`, passes it to `cryptsetup` as
   password (decision 2) and updates the slot.
 - **Until the next backup, the backup stick opens with the old password.** The
   password-change page says so, and §9.6 reminds the user.
-- **"Someone may know my password"**: when the password design's
-  compromised-password action runs, it marks every pair `recreate`. The next
-  backup to each stick erases and re-formats it (new volume key, new pairing key)
-  without a question, because it's that stick's own backup stick. An old copy of
-  its header then opens nothing useful.
+- **"Someone may know my password"** is **not in v1** (decisions F9). The idea: the
+  password design's compromised-password action marks every pair `recreate`, and
+  the next backup to each stick erases and re-formats it (new volume key, new
+  pairing key). An old copy of its header then opens nothing useful. Today, change
+  the password, then erase each spare and make it anew.
 - **Pairing keys never leave the main stick** (they live in `@snapshots`, §4).
 
 ### What this design needs from the other two designs
@@ -1164,7 +1170,10 @@ reasoning).
   stick's LUKS header unreadable, and the geometry matches, it offers "Repair
   the lock of your other Flint stick". It runs `luksHeaderRestore` from the
   copy after a typed password opens the copy (`cryptsetup open --test-passphrase
-  --header <copy>`).
+  --header <copy>`). Like every repair of another stick it first asks for the
+  password of the person at the PC, works only on a stick that provably belongs with
+  this one, and runs nothing from that stick (`updates-and-recovery.md` §16.4). A
+  write-protected stick can't be repaired, only checked and its files copied.
 - **A password changed after the copy (review finding 3, 2026-12-12).** Then
   the old password opens the copy but not the stick, which looks like damage.
   Before offering anything, Flint opens the stick read-only with the copy and
@@ -1237,7 +1246,7 @@ test checks at the end that the host disks' first and last MiB are unchanged
 | BK-2 | Identity: compare main and spare | All of LUKS UUID, fsid, `/boot` UUID, ESP serial, disk GUID, partition GUIDs differ; `luksDump` on the spare shows slot 0 argon2id with pinned params and slot 31 pbkdf2; volume keys differ (`luksDump --dump-volume-key`, test only) |
 | BK-3 | Incremental: change files, install an app, install a second kernel and remove the first, back up, boot the spare | Newest kernel boots with modules; changed files present; run used `-p` (helper log) |
 | BK-4 | Interruption matrix: each row of §15 × {fault-kill, `device_del` spare, `system_reset`}, 3 repeats | Spare boots to generation N−1 or N **exactly** (file list hash equals one of them); next run succeeds |
-| BK-5 | Commit window: fault between `@` exchange and `grub.cfg`, with a kernel change | Spare boots, `flint-backup-finish-boot` runs, after restart the new kernel boots |
+| BK-5 | The switch (§8.7): a cut before and after each of its steps, with a kernel change, the spare then started alone | One whole backup starts, N−1 before step 2 and N from then on; `flint-backup-finish-boot` finishes the rest (check 47) |
 | BK-6 | "Used since": boot the spare alone, log out, shut down; back up from main | Class B dialog; Cancel leaves spare generations unchanged; also: mounting top level for a run without changes leaves `@`'s Generation unchanged; Generation read twice is stable |
 | BK-7 | Direction: boot from the spare with the main stick attached; back up | Main stick shows class D with "the stick this backup was copied from" |
 | BK-8 | Two spares of one main, made Monday and Friday; boot Monday's; target Friday's | Red "newer copy" text |
@@ -1283,9 +1292,9 @@ its own on any PC. The full design is in `docs/design/backup.md`.
   holding the dpkg lock, so no update is half-installed), copies them to the
   other stick with `btrfs send | btrfs receive` (only what changed after the
   first time), reads the whole copy back with `btrfs scrub`, and then switches
-  the backup stick to the new copy in one step (`exch`, an atomic swap of
-  subvolumes). If anything interrupts it, the backup stick still starts with its
-  previous copy.
+  the backup stick to the new copy with one change of its start-up menu. If
+  anything interrupts it, the backup stick starts with one whole copy, the previous
+  or the new one. The result says up to what time your files are in it.
 - **Which way.** Always from the stick Flint is running from, to the other one.
   Flint never writes to the stick it runs from, or to the PC's own disks.
 - **Choosing the stick.** Only USB sticks and SD cards are offered, never the
@@ -1294,7 +1303,7 @@ its own on any PC. The full design is in `docs/design/backup.md`.
   without asking only to this stick's own backup stick when nobody has used it
   since the last backup. Anything else needs "Erase this stick?" (naming the
   stick and what's on it) or, for a backup stick that was used on its own,
-  "Replace it?".
+  "Replace it?", and your password.
 - **First time on a stick.** A quick check that the stick is really as big as it
   claims, then the Flint layout with new identifiers everywhere (GPT, LUKS,
   btrfs, `/boot`, ESP) and its own new encryption key. It opens with your
