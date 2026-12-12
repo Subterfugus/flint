@@ -60,6 +60,27 @@ results `~/flint-final/out/test/full-MODE`.
   88 passed; 9 skipped: the 8 stage-2 checks, and 54, which is for uefi only. 47-backup-window
   ran in it. No `plymouth-start` failure.
 
+- **uefi** (10:46 to 11:28, 42 min): 87 passed, 9 skipped (the 8 stage-2
+  checks, and 38, which is for uefi-sb only), **1 failed: 39-failed-starts**, "GRUB
+  didn't count the first start". The CHECK's fault: its read of `grubenv` gave
+  "invalid environment block" (so no value), and the next start's count was 2,
+  so GRUB had counted. Debian's `grub-common.service` ("Record successful boot")
+  writes that file anew at about 7 s of every start, and `grub-editenv` empties it
+  first. Shown directly: reading while `grub-editenv unset recordfail` runs in a
+  loop fails with the same words (2 of 376 reads). Now 39 reads again after a
+  failed read; no good read in 5 tries is still a failure.
+
+### 6. Run uefi-39: that one check again, uefi, build 1
+Question: does 39-failed-starts pass with the fixed read? Stop: run ends.
+Budget: 12 min.
+
 ## Now / Next
-Now: section 5's run in uefi (since 10:47), then bios.
-Next: failures (check the check, rerun that one), then step 5 (release image).
+Now: run uefi-39.
+Next: section 5's run in bios, then step 5 of the brief (release image).
+
+## Open
+- `grub-common.service` (Debian's) does nothing Flint needs (`recordfail` isn't
+  used), but empties and rewrites `grubenv` at every start. A power cut in that
+  moment could leave it empty; GRUB then can't count failed starts until
+  `install-bootloader` makes the file again. Worth switching off in the next
+  change of the image (not done here: it would need the whole round again).
