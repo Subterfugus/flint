@@ -97,13 +97,15 @@ class Check:
             self.stage, self.stage_why = int(found.group(1)), found.group(2).strip()
 
 
-def find_checks(only):
+def find_checks(only, skip=()):
     checks = []
     for path in sorted(glob.glob(os.path.join(CHECKS_DIR, "*"))):
         if not path.endswith((".sh", ".py")):
             continue
         check = Check(path)
         if only and not any(text in check.file for text in only):
+            continue
+        if any(text in check.file for text in skip):
             continue
         checks.append(check)
     return checks
@@ -424,6 +426,8 @@ def main():
                         help="how long to wait for the desktop after that (default 300 s)")
     parser.add_argument("--only", action="append", default=[], metavar="TEXT",
                         help="only run checks whose file name contains TEXT (can be repeated)")
+    parser.add_argument("--skip", action="append", default=[], metavar="TEXT",
+                        help="leave out checks whose file name contains TEXT (can be repeated)")
     parser.add_argument("--disk", action="append", default=[], metavar="FILE[:TYPE]",
                         help="attach an extra disk, like a PC's own drive: TYPE nvme "
                              "(default), sata, virtio or usb. Never changed. Can be repeated.")
@@ -452,7 +456,7 @@ def main():
         if not os.path.exists(disk.split(":")[0]):
             parser.error(f"no such disk file: {disk}")
 
-    checks = find_checks(args.only)
+    checks = find_checks(args.only, args.skip)
     if not checks:
         parser.error("no checks to run")
     outdir = os.path.abspath(args.out or os.path.join(
