@@ -33,7 +33,7 @@ FEATURES=/usr/share/flint/help/features
 flat() { tr -s ' \n' '  ' < "$1"; }
 #        feature   phrase that appears only with it
 feature_phrases=("password|Settings &gt; Password"
-                 "password|recovery key</strong> during setup"
+                 "password|recovery key</strong> in Password"
                  "updates|Undo the last update"
                  "updates|install the next time you restart"
                  "backup|Back up Flint"

@@ -44,9 +44,10 @@ apt-get -y install sudo ca-certificates git python3 curl less procps psmisc \
     mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
     dosfstools rsync zstd uuid-runtime grub-pc-bin grub-efi-amd64-bin \
     qemu-system-x86 qemu-system-gui qemu-utils ovmf \
-    gcc libc6-dev apt-utils python3-virt-firmware sbsigntool
+    gcc libc6-dev apt-utils python3-virt-firmware sbsigntool openssh-client
 # (gcc and libc6-dev compile flint-unplugd, see packages/flint-unplugd/prepare.sh.
-# python3-virt-firmware and sbsigntool look at and check the signed start-up files.
+# python3-virt-firmware and sbsigntool look at and check the signed start-up files;
+# openssh-client (ssh-keygen) signs and checks released images.
 # Later this should happen in a clean Debian 13 build chroot instead.)
 
 # The default user.
