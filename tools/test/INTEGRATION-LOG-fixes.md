@@ -15,7 +15,7 @@ Firm rules: one heavy job at a time (one build OR one smoke run OR one VM);
 every run has a question, stop condition and budget written here first.
 Budget: 5 hours (started 06:20, so ends 11:20) and 6 image builds.
 
-Counts: builds 3 (one running), smoke runs 7, other VM starts 1 (3 boots).
+Counts: builds 3, smoke runs 8, other VM starts 1 (3 boots).
 
 ## Steps
 
@@ -195,10 +195,20 @@ documents changed; `packages/`, `hooks/`, `config/` are the same, so 47 and 49
 from build 2 stand for it. Question: does the build print the warning for
 Proton VPN's and Element's keys and go on? Stop: build ends. Budget: 10 min.
 
+Result (08:01 to 08:07): built, `~/flint-final/out/flint-DEV-20261212-080152.img`
+from `789e895`. The vendor-key gate works: "WARNING: vendor signing keys
+expire within 120 days. The build goes on (the limit is 45 days)", naming
+Element's key (2027-03-15) and Proton VPN's (2027-03-03), then "vendor keys:
+all valid for at least 45 more days", and the build went on.
+
+### 14. Run 8: uefi-sb, stage 2, 48 and 12 (build 3)
+Question: does a backup as the window makes it work with the security fixes
+(48), and does 12 still pass? Disks: `out/test-disks/spare.img` (40 GB,
+sparse):usb, `host-ext4.img`:nvme. Stop: run ends. Budget: 30 min.
+
 ## Now / Next
-Now: build 3 (section 13).
-Next: on build 3: 48 and 12 (stage 2, uefi-sb, spare disk), the final
-uefi-sb full run (stage 1, test disks), the six by-hand looks.
+Now: run 8 (section 14): 48 and 12 in uefi-sb, build 3.
+Next: on build 3: the final uefi-sb full run (stage 1, test disks), the six by-hand looks.
 
 ## Open
 - `plymouth-start.service` failed in some starts (after Undo in run 3's 56, at
