@@ -179,7 +179,18 @@ Everything that can run passed, 38-secure-boot-variants, 28 and 29 included, but
 - `50-flint-updates.rules` (hooks/60-apps.sh): kept. Discover's button asks for
   "system-update", and stage 2's update check (56) passed with the rule there.
 
+## 10. Third whole smoke test (image 03:53, `flint-DEV-20261212-035326.img`, from `c50d93d`)
+
+- uefi-sb: **OVERALL: PASSED** (04:46). bios: **OVERALL: PASSED** (05:03).
+  Results: `~/flint-final/out/test/last-MODE.out`.
+- uefi on the image before (03:22): all passed but 52 part 4 ("never went to
+  sleep"), and 53 and 99 because of it. CHECK, fixed `316f23c`: QEMU's graphics
+  card can't handle sleep in Linux 6.12 (no support in virtio-gpu). A pointer
+  update under way at that moment waits for ever and locks up the VM. Read from
+  the hung VM's memory (kworker in `virtio_gpu_cursor_plane_update`, waiting for a
+  fence; kwin and logind behind it). The check now lets the desktop finish
+  loading before each sleep. Real PCs don't have this card.
+
 ## Next
-Fifth image building since 03:53 (from `c50d93d`). On it: the whole smoke test in
-uefi-sb and bios (`out/test/last-MODE.out`), then in uefi at least 51 to 54, 93, 99
-(only flint-unplugd changed since its whole run). Then the report.
+The whole smoke test in uefi on the same image (started 04:47,
+`out/test/last-uefi.out`), then the report. Stage 1 is done when it's green.
