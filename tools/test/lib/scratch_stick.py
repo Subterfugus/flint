@@ -150,8 +150,14 @@ class Stick:
     def plug_in(self):
         self.loop = sh("losetup", "--find", "--show", "--partscan", self.disk).strip()
         fl.Paths.device = self.part(4)
+        # After taking the disk away and connecting it again, the files in /dev of
+        # the time before may still be there and go a moment later: let udev finish.
         for _ in range(100):
-            if os.path.exists(self.part(4)):
+            sh("udevadm", "settle", "--timeout=30", ok=(0, 1))
+            if all(steps.device_number(self.part(n))
+                   and os.path.exists(self.part(n))
+                   and f"{os.major(os.stat(self.part(n)).st_rdev)}:{os.minor(os.stat(self.part(n)).st_rdev)}"
+                   == steps.device_number(self.part(n)) for n in (1, 2, 3, 4)):
                 return
             time.sleep(0.1)
         raise fl.LuksError("the scratch disk's partitions don't appear")
@@ -181,6 +187,7 @@ class Stick:
             if self.disk not in sh("losetup", "-n", "-O", "BACK-FILE", "-l"):
                 break
             time.sleep(0.1)
+        sh("udevadm", "settle", "--timeout=30", ok=(0, 1))
         self.loop = ""
 
     # --- What the start-up needs ---------------------------------------------------------------
