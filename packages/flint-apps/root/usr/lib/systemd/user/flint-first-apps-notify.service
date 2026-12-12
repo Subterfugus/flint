@@ -1,0 +1,19 @@
+# Flint (flint-apps): the notices about the apps that arrive from their makers
+# the first time the stick is online: "Installing your apps (...)" when it
+# starts, "Your apps are ready" when it's done, and on a connection that may
+# charge for data, a notice with an "Install now" button
+# (/usr/lib/flint/first-apps-notify). Ends when every app is there.
+[Unit]
+Description=Flint: notices about the apps arriving from their makers
+# Only for people: not for first setup's screens or the sign-in screen.
+ConditionUser=!@system
+ConditionPathExists=!%S/flint/first-apps-finished
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/flint/first-apps-notify
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

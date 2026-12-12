@@ -1,0 +1,29 @@
+# Flint: installs Brave, Signal, Element and Proton's apps from their makers
+# the first time the stick is online (docs/decisions.md O8;
+# /usr/lib/flint/first-apps says how). Started at every start-up, by
+# NetworkManager when a connection works (dispatcher.d/90-flint-first-apps)
+# and by flint-first-apps.timer to retry a maker that failed. Once every app
+# has arrived, the "done" note stops all of that. First setup has no network,
+# so this never runs during setup.
+[Unit]
+Description=Flint: install the apps from their makers (first time online)
+ConditionPathExists=!/var/lib/flint/first-apps/done
+ConditionPathExists=!/var/lib/flint/handover/active
+# After the repair of an installation that a pulled stick cut off.
+After=flint-update-repair.service NetworkManager.service
+
+[Service]
+# exec, not oneshot: nothing waits for this.
+Type=exec
+ExecStart=/usr/lib/flint/first-apps
+# Gently, next to whatever the person is doing.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# Shutting down in the middle of installing: the program lets apt finish
+# first (a download just stops). Like flint-update-repair.
+KillMode=mixed
+TimeoutStopSec=15min
+
+[Install]
+WantedBy=multi-user.target

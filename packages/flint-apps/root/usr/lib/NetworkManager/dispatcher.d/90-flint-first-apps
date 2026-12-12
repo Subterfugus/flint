@@ -1,0 +1,17 @@
+#!/bin/sh
+# Flint (flint-apps): NetworkManager runs this, as root, on every network
+# event. When a connection reaches the internet, install the apps that come
+# from their makers if they aren't there yet (/usr/lib/flint/first-apps).
+# Must stay quick and never fail: it only asks systemd to start the job.
+[ ! -e /var/lib/flint/first-apps/done ] || exit 0
+case "$2" in
+    up|connectivity-change) ;;
+    *) exit 0 ;;
+esac
+# (On "up" the connection may not reach the internet yet: the job then just
+# notes that, and the next connectivity-change starts it again.)
+if [ "$2" = connectivity-change ] && [ "${CONNECTIVITY_STATE:-}" != FULL ]; then
+    exit 0
+fi
+systemctl start --no-block flint-first-apps.service >/dev/null 2>&1 || true
+exit 0

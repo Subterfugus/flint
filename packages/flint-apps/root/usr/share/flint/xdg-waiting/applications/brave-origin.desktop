@@ -1,0 +1,15 @@
+[Desktop Entry]
+# Flint's stand-in for Brave Origin until it arrives from its maker, the first time the
+# stick is online (docs/decisions.md O8; /usr/lib/flint/first-apps-wait). This
+# folder comes last in the desktop's search path, so the real app's own
+# brave-origin.desktop wins the moment it is installed.
+Type=Application
+Name=Brave Origin
+GenericName=Web Browser
+Comment=Installs by itself the first time Flint is online
+Icon=internet-web-browser
+Exec=/usr/lib/flint/first-apps-wait brave-origin.desktop %U
+Terminal=false
+Categories=Network;WebBrowser;
+Keywords=Browser;Internet;Web;Edge;Chrome;Brave;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

@@ -153,3 +153,10 @@ e2fsprogs
 udisks2
 procps
 xdg-utils
+
+# flint-apps: the stand-in windows of the apps that arrive the first time a
+# stick is online, and the plain page window for a Wi-Fi's sign-in page,
+# Help and links before Brave is there (decisions O8). QtWebEngine itself is
+# already in the image for Plasma; these are only its Python bindings.
+python3-pyside6.qtwebenginewidgets
+python3-pyside6.qtwebenginecore

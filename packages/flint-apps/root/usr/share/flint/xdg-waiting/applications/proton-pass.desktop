@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Flint's stand-in for Proton Pass until it arrives from its maker, the first time the
+# stick is online (docs/decisions.md O8; /usr/lib/flint/first-apps-wait). This
+# folder comes last in the desktop's search path, so the real app's own
+# proton-pass.desktop wins the moment it is installed.
+Type=Application
+Name=Proton Pass
+GenericName=Password Manager
+Comment=Installs by itself the first time Flint is online
+Icon=dialog-password
+Exec=/usr/lib/flint/first-apps-wait proton-pass.desktop
+Terminal=false
+Categories=Utility;Security;
+Keywords=Proton;Pass;Passwords;

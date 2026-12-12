@@ -42,6 +42,13 @@
 #  Usage:  proton-apps-update            (what the timer runs)
 #          proton-apps-update --offline  (no network: only tidy up the folder)
 #          proton-apps-update --build --cache DIR   (image build; errors are fatal)
+#          proton-apps-update --allow-metered   (/usr/lib/flint/first-apps after the
+#                                                user's "Install now": download
+#                                                on a metered network too)
+#
+#  An app that isn't installed counts as older than any release: that is how
+#  /usr/lib/flint/first-apps gets Proton Mail and Proton Pass onto a stick the
+#  first time it is online (no image contains them, decisions O8).
 # =============================================================================
 import argparse
 import email.utils
@@ -346,13 +353,16 @@ def main():
     parser.add_argument("--build", action="store_true",
                         help="image build: no metered check, every problem is fatal")
     parser.add_argument("--cache", help="folder of earlier downloads to reuse and fill")
+    parser.add_argument("--allow-metered", action="store_true",
+                        help="download on a metered network too (the user said so)")
     parser.add_argument("--offline", action="store_true",
                         help="don't download; only remove files that are no longer updates")
     args = parser.parse_args()
 
     os.umask(0o022)
     os.makedirs(REPO, mode=0o755, exist_ok=True)
-    offline = args.offline or (not args.build and on_metered_network())
+    offline = args.offline or (not args.build and not args.allow_metered
+                                and on_metered_network())
     if offline and not args.offline:
         log("metered network: not downloading this time")
 

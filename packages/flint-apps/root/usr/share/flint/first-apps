@@ -1,0 +1,23 @@
+# The apps every Flint stick gets from their makers the first time it is
+# online (docs/decisions.md O8, answered 2026-12-12). No Flint image contains
+# them: /usr/lib/flint/first-apps installs them on the stick, the build
+# (hooks/bootstrap/vendor-apps.sh) proves on build day that it can.
+#
+# One app per line:   Name | launcher | packages
+#   Name      what the user reads ("Installing your apps (...)", the
+#             stand-in window)
+#   launcher  the .desktop file the maker's package installs; the Start menu
+#             and the taskbar pin show Flint's stand-in of the same name
+#             (/usr/share/flint/xdg-waiting/applications) until it arrives
+#   packages  what to install. They come from the makers' sources in
+#             /etc/apt/sources.list.d, each limited to its own packages by
+#             /etc/apt/preferences.d/flint-vendors.pref. Debian packages
+#             named here (Proton VPN's tray icon) are in the image already.
+# An app counts as there when all its packages are installed.
+
+Brave        | brave-origin.desktop        | brave-keyring brave-origin
+Signal       | signal-desktop.desktop      | signal-desktop
+Element      | element-desktop.desktop     | element-io-archive-keyring element-desktop
+Proton VPN   | proton.vpn.app.gtk.desktop  | protonvpn-stable-release proton-vpn-gnome-desktop gir1.2-ayatanaappindicator3-0.1 libayatana-appindicator3-1
+Proton Mail  | proton-mail.desktop         | proton-mail
+Proton Pass  | proton-pass.desktop         | proton-pass

@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Flint's stand-in for Proton VPN until it arrives from its maker, the first time the
+# stick is online (docs/decisions.md O8; /usr/lib/flint/first-apps-wait). This
+# folder comes last in the desktop's search path, so the real app's own
+# proton.vpn.app.gtk.desktop wins the moment it is installed.
+Type=Application
+Name=Proton VPN
+GenericName=VPN
+Comment=Installs by itself the first time Flint is online
+Icon=network-vpn
+Exec=/usr/lib/flint/first-apps-wait proton.vpn.app.gtk.desktop
+Terminal=false
+Categories=Network;
+Keywords=Proton;VPN;

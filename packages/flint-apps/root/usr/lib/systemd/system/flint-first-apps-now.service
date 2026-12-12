@@ -1,0 +1,19 @@
+# Flint: the "Install now" button of the apps' notice and stand-in window, on
+# a connection that may charge for data (a phone's hotspot). Anyone at the
+# computer may start it without a password
+# (/usr/share/polkit-1/rules.d/50-flint-first-apps.rules): it installs only
+# the apps every stick gets anyway, from their makers.
+[Unit]
+Description=Flint: install the apps from their makers now, on a metered connection too
+ConditionPathExists=!/var/lib/flint/first-apps/done
+ConditionPathExists=!/var/lib/flint/handover/active
+After=flint-update-repair.service NetworkManager.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/flint/first-apps --allow-metered
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+KillMode=mixed
+TimeoutStopSec=15min

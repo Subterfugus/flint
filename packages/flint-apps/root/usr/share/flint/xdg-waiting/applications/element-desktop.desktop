@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Flint's stand-in for Element until it arrives from its maker, the first time the
+# stick is online (docs/decisions.md O8; /usr/lib/flint/first-apps-wait). This
+# folder comes last in the desktop's search path, so the real app's own
+# element-desktop.desktop wins the moment it is installed.
+Type=Application
+Name=Element
+GenericName=Messenger
+Comment=Installs by itself the first time Flint is online
+Icon=internet-chat
+Exec=/usr/lib/flint/first-apps-wait element-desktop.desktop
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=Element;Matrix;Messages;Chat;
