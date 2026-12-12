@@ -37,6 +37,12 @@ if [ -n "$root" ] && grep -q "'gnulinux-[^']*-$root'" "$NEW"; then
     [ -z "$id" ] || sed -i "s|\('gnulinux-[^']*-\)$root'|\1$id'|" "$NEW"
 fi
 
+# Plain names. (What starts an entry is its ID, not its name.)
+sed -i -E "/^[[:space:]]*(menuentry|submenu) /{
+s|Advanced options for Flint GNU/Linux|More ways to start Flint|
+s|Flint GNU/Linux|Flint|
+}" "$NEW"
+
 if ! /usr/lib/flint/check-grub-cfg "$NEW"; then
     [ -e "$CFG" ] || { echo "flint-boot: no usable start-up menu could be made" >&2; exit 1; }
     echo "flint-boot: kept the previous start-up menu; a kernel is not ready yet" >&2

@@ -26,19 +26,20 @@ terminal-border: "0"
     top = 40%-44
 }
 
-# The menu: centred, the selected entry on an ember highlight.
+# The menu: centred, the selected entry on an ember highlight. Three entries
+# must fit above the hint on the smallest screen (640x480).
 + boot_menu {
     left = 50%-260
-    top = 40%+80
+    top = 40%+64
     width = 520
     height = 25%
     item_font = "Noto Sans Regular 20"
     selected_item_font = "Noto Sans Regular 20"
     item_color = "#a69c94"
     selected_item_color = "#1a1210"
-    item_height = 44
+    item_height = 34
     item_padding = 16
-    item_spacing = 8
+    item_spacing = 22
     icon_width = 0
     icon_height = 0
     item_icon_space = 0
@@ -50,7 +51,7 @@ terminal-border: "0"
 + progress_bar {
     id = "__timeout__"
     left = 50%-120
-    top = 85%+8
+    top = 100%-10
     width = 240
     height = 4
     fg_color = "#f26b3a"
@@ -60,7 +61,7 @@ terminal-border: "0"
 }
 + label {
     left = 0
-    top = 85%-30
+    top = 100%-38
     width = 100%
     height = 24
     align = "center"

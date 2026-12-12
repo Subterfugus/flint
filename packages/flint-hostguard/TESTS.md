@@ -349,7 +349,7 @@ stick". Start the VM in `uefi-sb` (and `uefi`) with it attached
 (`tools/run-vm.sh uefi-sb --disk fake-debian-stick.img:usb`) and look at the
 start-up menu.
 
-Expected: Flint's own menu ("Flint GNU/Linux"), and Flint starts.
+Expected: Flint's own menu ("Flint"), and Flint starts.
 **Result (W1.6, uefi-sb):** Flint's menu, Flint started (screenshot 08).
 Repeat on real PCs with a real Debian installer stick in another port
 (firmware may list disks in a different order).
