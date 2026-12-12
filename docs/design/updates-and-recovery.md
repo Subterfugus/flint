@@ -1,72 +1,43 @@
 # Updates and recovery: design
 
-Status: design only, written 2026-12-11. Nothing in the repository has been
-changed. Based on the `m2-integration` worktree (SPEC.md, build.sh, config/,
-hooks/, overlay/, packages/), the four audits in `out/audit/`, the sibling
-designs in `docs/design/` (backup, clock-power-health, first-boot-handover,
-password-and-unlock, usb-creator-and-distribution), and Debian 13 sources at the
-versions listed in section 13. Anything not confirmed from a source is marked
-**needs a test**, and section 14 gives the exact test.
+Status (2026-12-11): **written, not yet run.** The packages `flint-boot` and
+`flint-updates` implement this document (build plan tasks W2.1, W3.1, W3.2 and
+the rescue part of W4.4); their checks in `tools/test/checks/` (35–39, 55–59)
+have never run on an image. The Secure Boot part was proven in a virtual machine
+(§16.1, W0.7). The apt source for Flint's own packages (§9.3) exists only as a
+design (`flint-apt-repo.md`, task W4.3). Anything not confirmed from a source or
+a test is marked **needs a test**, and section 14 gives the exact test.
 
-> **Reconciled 2026-12-11.** Where this document and `docs/decisions.md`
-> differ, `decisions.md` wins; the edits below are already applied in the text.
-> This document **owns** every mechanism that writes or chooses start-up code:
-> `own-disk`, `install-bootloader`, the `dracut`/`update-grub` wrappers,
-> `check-grub-cfg`, all Flint GRUB scripts and menu entries, the start
-> counter and `flint-boot-ok`, plus offline updates, repair, Undo and the
-> snapshot rules. Changes made in reconciliation:
->
-> 1. **Package split (decisions D1).** The start-up code moves from
->    `flint-updates` into a new package **`flint-boot`**: the two wrappers and
->    their diversions, `own-disk`, `install-bootloader`, `check-grub-cfg`,
->    `01_flint_tries`, a new `05_flint`, `41_flint`, `40-flint-updates.cfg`
->    (`GRUB_DEFAULT=saved`), `zz-flint-default`, `flint-boot-ok` and the
->    graphics watchdog. `flint-updates` keeps preflight, finish, repair,
->    Undo, retention and the daily check, and depends on `flint-boot`. The
->    handover, Change password and Back up Flint call `flint-boot`'s tools and
->    never run `grub-install` or `grub-set-default` themselves.
-> 2. **All one-time entries** (decisions D3) are listed in §7.3: `flint-setup`
->    and `flint-proof` (handover), `flint-check` (password change),
->    `flint-undo`, `flint-previous` and `flint-safe-graphics`. One mechanism:
->    `grub-reboot <id>`, always through the checked wrapper `boot-once` (§7.7).
-> 3. **Third failed start** (decisions D5): the default becomes
->    `flint-previous` if `41_flint` emits it, otherwise `flint-safe-graphics`
->    (from `research/hardware-compatibility.md` §1.5). One counter; HW's 30-s
->    counter is dropped and replaced by its graphics watchdog.
-> 4. **Key-expiry gate** (decisions E6): a release build fails at 120 days, dev
->    builds warn (as built in `ecae43e`), replacing 90/180 days.
-> 5. **Sizes** (decisions D6): `/boot` 2 GiB; shipped image about 8.7 GB
->    (system plus 256 MiB, `first-boot-handover.md` §8.1), not 12 GiB.
-> 6. **Kernels** (decisions M1): the backports kernel is the default once
->    test HW-T1 passes; Debian's 6.12 kernel stays installed and is never
->    removed by the kernel tidy; it appears under GRUB's "Advanced options".
-> 7. **Notices** U-1…U-15 go through `flint-health` (`clock-power-health.md`
->    §4), the single notifier.
-> 8. §11.4's proposals are applied in the other documents. "Repair start-up
->    files" from Windows is not in v1 (decisions N6); repairing a stick from
->    its spare is (§16.4, task W4.4).
-> 9. Test IDs `T-Un` are now `UP-n`.
->
-> **Changed after W0.2 and the gap analysis (2026-12-11).** §16 at the end
-> holds the full list; in short: every one-time start goes through
-> `/usr/lib/flint/boot-once`, which refuses an id missing from `grub.cfg`
-> (W0.2 Q7.2); the check entries use `tries=4`; W0.2 confirmed `grub-reboot`,
-> `save_env`, `load_env` and `smbios` in Debian's signed GRUB in all three
-> modes, and that a one-time entry is spent even after a power cut (HO-4,
-> PW-G1, HW-T3 passed as prototypes); the Secure Boot CA facts in §9.4 are
-> verified; a new kernel counts as *installed* after the soft restart and
-> *active* only after a full start (§16.2); a start-up file check (§16.3);
-> per-app update freshness (§16.5); new tests UP-23 to UP-28.
+This document owns every mechanism that writes or chooses start-up code, plus
+offline updates, repair, Undo and the snapshot rules. Where it differs from
+`docs/decisions.md`, that file wins; the history of changes is there too. The
+programs are in `packages/flint-boot/root` and `packages/flint-updates/root`;
+this text says what they do and why, not how each line is written.
+
+Terms used throughout:
+
+- **start-up files**: everything on the stick that runs before the encrypted
+  system opens: shim (the small program Microsoft has signed, which the PC's
+  Secure Boot accepts), GRUB (the start-up menu), the kernel (the core of Linux)
+  and the **initramfs** (the mini-system that asks for the password);
+- **ESP**: the small EFI partition a modern PC starts from;
+- **one-time entry**: a start-up menu entry GRUB is told to use for the next start
+  only (always armed through `boot-once`, §7.7);
+- **undo copy**: a read-only btrfs snapshot of the system, taken before an update;
+- **full start**: switching on through the PC's firmware and the password
+  prompt, as opposed to a **soft restart**, which keeps the encryption open.
 
 ---
 
-## 0. Decisions for the owner
+## 0.---
+
+## 0. Decisions for the owner (all taken as recommended)
 
 1. **Updates install while Flint restarts, on a "Please don't unplug" screen,
    not while you work.**
    *Recommended: yes.* This is the safest choice, because nothing else is running
-   while system files are replaced. Clicking "Update" in Discover downloads the
-   updates, and you then choose "Install Updates and Restart".
+   while system files are replaced. Clicking "Update" in the App Store (KDE's
+   program Discover, under the name Flint shows) downloads the updates, and you then choose "Install Updates and Restart".
 2. **After installing, Flint goes straight to the sign-in screen without asking
    for the disk password a second time.** A new version of Linux itself then
    starts from the next time you switch on. If that hasn't happened after a week,
@@ -111,23 +82,32 @@ versions listed in section 13. Anything not confirmed from a source is marked
   things: that it is writing to its own stick, the battery, free space, and room
   in `/boot`. It removes old kernels, then takes the undo snapshot. If anything
   is wrong, it postpones the update with an honest message.
-- **Every boot-file write is atomic.** The initramfs and `grub.cfg` are written
-  next to the old file and renamed over it. A new `grub.cfg` is refused if any
-  of its menu entries points to a kernel that has no finished initramfs.
+- **Every boot-file write is atomic.** The initramfs and `grub.cfg` (GRUB's
+  menu) are written next to the old file and renamed over it. A new `grub.cfg`
+  is refused if any of its menu entries points to a kernel that has no finished
+  initramfs.
+- **The installation itself is fast, not careful, whenever an undo copy
+  exists.** Package files are then written without forcing each one to the stick,
+  and everything is forced out once at the end. After a power cut the repair
+  checks every updated package against its list of checksums and installs the
+  damaged ones again (§3.8).
 - **One helper writes the boot code: `install-bootloader`.**
   - On the ESP it writes shim, GRUB and MokManager into `EFI/BOOT`, using the
     same atomic copy, in a safe order, and never downgrading.
-  - It refreshes the BIOS core.
+  - It refreshes the start-up code for older PCs (the BIOS core).
   - It writes only to the disk derived from the running root (`own-disk`).
   - No Debian maintainer script touches the ESP any more.
 - **Interrupted updates are repaired at the next start, with no questions.** If
   an update was cut off, `flint-update-repair` runs before the sign-in screen on
-  the next boot. It runs `dpkg --configure -a`, finishes or reinstalls
+  the next start. It runs `dpkg --configure -a`, finishes or reinstalls
   half-installed packages from the download cache, and redoes the boot files.
   If that isn't enough, it tries again online.
 - **The last resorts need no terminal.**
-  - The start-up menu falls back to the previous kernel automatically after two
-    starts that didn't finish.
+  - The third start in a row that didn't work shows the start-up menu for 10
+    seconds and picks the previous kernel, or basic graphics if there is none;
+    the fourth tries the other one (§7.3).
+  - A PC on which Flint starts without a picture is remembered by the start-up
+    menu and gets basic graphics from then on (§7.3).
   - "Undo the last update" swaps the system back to the snapshot, either from
     the start menu or from the start-up menu (the swap runs in the initramfs).
 - **Old sticks keep updating.**
@@ -166,10 +146,10 @@ this safely instead, and Debian's scripts are kept off the ESP.
 
 ### 3.1 What the user does and sees
 
-1. Discover's notifier says that updates are available, and the user clicks
-   **Update**. Discover downloads them; the desktop keeps working. Discover then
+1. The App Store's icon says that updates are available, and the user clicks
+   **Update**. The App Store downloads them; the desktop keeps working. It then
    shows "Restart to install updates" and a **Restart** button.
-2. Restart, from Discover or from the logout screen, shows Plasma's logout
+2. Restart, from the App Store or from the logout screen, shows Plasma's logout
    greeter. Its default button and countdown action are **Install Updates and
    Restart**, and it also offers **Install Updates and Shut Down**. (Plasma 6.3.6
    `Logout.qml` and `shutdowndlg.cpp`; plain "Restart" and plain "Shut Down" call
@@ -182,15 +162,20 @@ this safely instead, and Debian's scripts are kept off the ESP.
    - after "Install Updates and Restart", Flint shows the sign-in screen with no
      second password prompt (`soft-reboot`, §3.6);
    - after "Install Updates and Shut Down", the PC switches off.
+
+   One case asks for the password again: when the update replaced the files of
+   the very kernel that is running (the same version number, built again), a soft
+   restart would run the old kernel against new driver files. Flint then does one
+   full restart instead.
+
    The second path still asks for the disk password once, at step 3, because the
    installation needs the unlocked system. The "updates waiting" reminder (U-10)
    therefore points to *Restart*, which is the more natural choice.
 
 ### 3.2 Configuration
 
-`/etc/xdg/discoverrc` (owned by `flint-apps`, which already ships this file;
-two packages can't ship the same path, so the task building updates adds
-these lines to `flint-apps`' file; W1.3 left a note there saying so):
+`/etc/xdg/discoverrc` (owned by `flint-apps`; two packages can't ship the same
+path):
 
 ```ini
 [Software]
@@ -210,8 +195,8 @@ trigger, which writes `/var/lib/PackageKit/prepared-update` (`[update]
 prepared_ids=name;ver;arch;data,…`) and the `/system-update` symlink.
 PackageKit asks for no polkit authorisation for download-only transactions
 (`src/pk-transaction.c`, around line 2902). Flint's
-`/etc/polkit-1/rules.d/50-flint-updates.rules` (`hooks/60-apps.sh:53`) may
-therefore no longer be needed. **Needs a test (UP-17):** run the update with the
+`/etc/polkit-1/rules.d/50-flint-updates.rules` may therefore not be needed; it
+stays until the test has run. **Needs a test (UP-17):** run the update with the
 rule removed. If no password is asked, delete the rule. If the offline trigger
 asks for one (`org.freedesktop.packagekit.trigger-offline-update`), change the
 rule to allow exactly that action.
@@ -233,15 +218,21 @@ oneshot unit pulled in by `system-update.target`. It runs
    If the action file was absent (action UNSET), it does nothing after
    installing.
 
-Flint adds
-`/etc/systemd/system/packagekit-offline-update.service.d/flint.conf`:
+Flint adds a drop-in,
+`/usr/lib/systemd/system/packagekit-offline-update.service.d/flint.conf` (in
+`/usr/lib`, so `/etc` stays free for the user's own changes):
 
 ```ini
+[Unit]
+WantsMountsFor=/boot /.snapshots
+After=flint-update-repair.service
 [Service]
-# Flint decides what happens after the update (soft-reboot or power-off).
+# Flint decides what happens after the update (soft restart or power-off).
 FailureAction=none
 ExecStartPre=/usr/lib/flint/update-preflight
 ExecStopPost=/usr/lib/flint/update-finish
+TimeoutStartSec=infinity
+TimeoutStopSec=infinity
 ```
 
 - **Preflight exit codes.** If `update-preflight` exits 0, the update goes
@@ -267,43 +258,28 @@ from, or fails. Every boot-code writer calls it: `install-bootloader --self`,
 preflight, and Back up Flint's exclusion rule. It never uses a configured device
 name, a label or a UUID alone.
 
-```sh
-#!/bin/sh
-# own-disk: print /dev/disk/by-diskseq/<N> of the disk the running root is on.
-set -eu
-fail() { echo "own-disk: $*" >&2; exit 1; }
-dm=$(basename "$(readlink -f "$(findmnt -no SOURCE -T / | sed 's/\[.*//')")")   # dm-0
-[ "$(cat /sys/class/block/$dm/dm/uuid | cut -c1-6)" = CRYPT- ] || fail "root is not on LUKS"
-set -- /sys/class/block/$dm/slaves/*; [ $# -eq 1 ] || fail "root has $# backing devices"
-part=$(basename "$1")                                   # sdb4
-[ "$(cat /sys/class/block/$part/partition)" = 4 ] || fail "root is not partition 4"
-disk=$(basename "$(readlink -f /sys/class/block/$part/..)")   # sdb
-seq=$(cat /sys/class/block/$disk/diskseq)
-D=/dev/disk/by-diskseq/$seq
-want=$(sed -n 's/.*rd\.luks\.uuid=\(luks-\)\{0,1\}\([^ ]*\).*/\2/p' /proc/cmdline)
-[ "$(cryptsetup luksUUID "$D-part4")" = "$want" ] || fail "LUKS UUID differs from the boot command line"
-[ "$(lsblk -ndo PARTTYPE "$D-part1")" = 21686148-6449-6e6f-744e-656564454649 ] || fail "partition 1 is not BIOS boot"
-[ "$(lsblk -ndo PARTTYPE "$D-part2")" = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ] || fail "partition 2 is not an ESP"
-[ "$(findmnt -no MAJ:MIN /boot)" = "$(lsblk -ndo MAJ:MIN "$D-part3")" ] || fail "/boot is not partition 3 of this disk"
-esp=$(findmnt --fstab --evaluate -no SOURCE /boot/efi)
-[ "$(lsblk -ndo MAJ:MIN "$esp")" = "$(lsblk -ndo MAJ:MIN "$D-part2")" ] || fail "/boot/efi is not partition 2 of this disk"
-echo "$D"
-```
+It follows the kernel's own device links, never names or IDs:
+
+1. the mounted root → its encryption mapping → the one partition underneath;
+2. that partition's disk, and the kernel's per-start number for it (`diskseq`);
+3. then it refuses unless partition 1 is a BIOS boot partition, 2 an ESP, the root
+   is partition 4, and `/boot`, if mounted, is partition 3 of the same disk.
+
+It prints `/dev/disk/by-diskseq/<N>`, or with `--part 1` to `--part 4` that
+partition. `--ignore-boot` skips the `/boot` check, for callers that run while
+`/boot` is being changed. It never compares UUIDs, because two copies of one image
+have the same ones.
 
 - The disk is found from the *running* root, so a second Flint stick, a backup
   stick or the host's disk can't be chosen, even when their UUIDs are identical.
-  First-boot handover decision 5 makes them unique anyway.
 - `diskseq` is a per-boot counter the kernel never reuses, so a stick that is
   replugged gets a new number, and an old path stops working instead of pointing
   at another device (`backup.md` §6 uses the same rule).
-- The ESP check uses the fstab entry resolved by tag. If two sticks share the
-  ESP UUID, `--evaluate` can resolve to the other one, the check fails, and
-  nothing is written. That is the safe outcome.
-- **Needs a test (UP-12):**
-  - check that `/dev/disk/by-diskseq/<N>-part<K>` links exist on Debian 13 (udev
-    257 `60-persistent-storage.rules`);
-  - check that `findmnt --fstab --evaluate` resolves `UUID=` with two identical
-    sticks attached.
+- `/boot` and the ESP are found in `/etc/fstab` by `PARTUUID` (the partition's own
+  ID), which first setup makes unique per stick. `install-bootloader` doesn't rely
+  on the fstab for the ESP: it opens partition 2 of `own-disk` itself (§5.1).
+- **Needs a test (UP-12):** the `/dev/disk/by-diskseq/<N>-part<K>` links on
+  Debian 13, with one stick and with two identical ones.
 
 ### 3.5 `update-preflight`
 
@@ -314,7 +290,9 @@ any package changes. In order:
    `/var/lib/PackageKit/offline-update-action` to
    `/var/lib/flint/updates/after`, writing a temporary file, syncing it and
    renaming it. Only then does it delete PackageKit's file, so
-   `pk-offline-update` won't reboot by itself. If PackageKit's file is already
+   `pk-offline-update` won't reboot by itself. It also keeps its own copy of the
+   list of prepared packages, because PackageKit deletes its list early and the
+   repair (§6) needs it. If PackageKit's file is already
    gone (a pull during an earlier attempt), it keeps the saved value, or uses
    `reboot` if there is none.
 2. **Setup in progress.** If `/var/lib/flint/handover/active` exists
@@ -322,22 +300,20 @@ any package changes. In order:
 3. **Own disk.** It runs `own-disk`. If that fails, it postpones with P-5 and U-7.
 4. **Battery.** It reads `/sys/class/power_supply/*`. If any `type=Battery` has
    `capacity` < 30 and no `Mains` or `USB` supply is `online=1`, it postpones
-   with P-3 and U-4. A PC with no battery passes. Test builds read
+   with P-3 and U-4. Batteries of mice, keyboards and phones (`scope=Device`)
+   don't count. A PC with no battery passes. Test builds read
    `/etc/flint/test-battery` instead (UP-8).
 5. **Unfinished dpkg work.** `flint-update-repair.service` is ordered before
    this unit (§6), so dpkg is consistent here. If `dpkg --audit` still reports
    something, it postpones with U-3, because repair already failed.
 6. **Kernel tidy.** It keeps the running kernel (`uname -r`), the last kernel
-   that started properly (`/var/lib/flint/kernel-ok`), and the newest installed
-   kernel. It purges every other `linux-image-*` package:
+   that started properly (`/var/lib/flint/kernel-ok`), the newest installed
+   kernel, and the newest of Debian's standard kernels (6.12; the default kernel
+   comes from backports, and the standard one stays as a way out, decisions M1).
+   It purges every other `linux-image-*` package with `dpkg --purge`. Not with
+   `apt`: an apt run in between makes PackageKit forget the prepared update.
 
-   ```sh
-   DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef \
-       -o Dpkg::Options::=--force-confold purge <list>
-   ```
-
-   PackageKit never removes kernels, and Discover doesn't autoremove (apt's
-   `APT::NeverAutoRemove::KernelCount` only acts on `autoremove`), so without
+   PackageKit never removes kernels, and Discover doesn't autoremove, so without
    this step `/boot` fills up.
 7. **Room in `/boot`.** If the prepared update brings *k* new kernels, it needs
    `df /boot` available ≥ *k* × 180 MiB + 200 MiB. If that fails, it purges down
@@ -345,7 +321,9 @@ any package changes. In order:
    P-9 and U-6, because that is a Flint sizing fault.
 8. **Space and snapshot.** See §8.2. It takes the snapshot, installs without
    one (U-8), or postpones (P-4, U-5).
-9. It exits 0.
+9. **Fast writing.** With a snapshot, it switches on fast writing for this one
+   installation (§3.8).
+10. It exits 0.
 
 **To postpone**, preflight:
 
@@ -355,43 +333,36 @@ any package changes. In order:
 - shows the P message for 8 seconds;
 - exits 75. `update-finish` then carries out the saved action.
 
-On the next start, `flint-update-rearm.service` (`ConditionPathExists=` the rearm
-file, `After=packagekit.service`, `WantedBy=multi-user.target`) runs
-`pkcon offline-trigger` and deletes the rearm file. The logout greeter then
-offers "Install Updates and Restart" again.
-
-`pkcon offline-trigger` exists in packagekit-tools 1.3.1, and it recreates the
-trigger from the still-present `prepared-update` file. **Needs a test (UP-8):**
-confirm that the greeter offers the install buttons after a rearm.
+On the next start, `flint-update-rearm.service` (only if the rearm file exists)
+runs `update-rearm`, which puts PackageKit's two files back itself: the list of
+prepared packages from Flint's copy, and the "updates are ready" state. The logout
+greeter then offers "Install Updates and Restart" again. (`pkcon offline-trigger`
+can't do this: it needs a prepared list that PackageKit has often already
+deleted.) If the downloaded packages are gone or the list no longer fits, it
+drops the update, and the App Store offers it again as a normal update. **Needs a
+test (UP-8):** confirm that the greeter offers the install buttons after a rearm.
 
 ### 3.6 `update-finish`
 
-```sh
-#!/bin/sh
-# ExecStopPost of packagekit-offline-update.service
-after=$(cat /var/lib/flint/updates/after 2>/dev/null || echo reboot)
-rm -f /system-update /var/lib/flint/updates/after
-if [ "$SERVICE_RESULT" != success ] && [ ! -e /var/lib/flint/updates/rearm ]; then
-    /usr/lib/flint/update-repair --inline        # §6; same steps as at boot
-fi
-[ -e /var/lib/flint/updates/rearm ] || apt-get clean
-/usr/lib/flint/install-bootloader --self || true # no-op if nothing changed (§5)
-sync
-case $after in
-  power-off) plymouth display-message --text="$P7"; systemctl --no-block poweroff ;;
-  *)         plymouth display-message --text="$P8"
-             systemctl --no-block soft-reboot || systemctl --no-block reboot ;;
-esac
-```
+In order:
 
-`systemctl soft-reboot` (systemd 257, `systemd-soft-reboot.service(8)`) shuts
-down userspace and starts it again on the same kernel. It skips the firmware,
-GRUB and the initramfs, so the LUKS root stays unlocked and no password is asked
-for. `/run` survives. A new kernel runs from the next cold start. U-14 asks for
-that restart if the running kernel is older than the newest installed one for 7
-days. An update that brings a new kernel works with the old kernel in the
-meantime, because Debian keeps the old kernel's modules. The kernel tidy never
-removes the running kernel.
+1. switches fast writing off and forces everything to the stick (one `sync`);
+2. if the installation failed or stopped half-way, runs the repair (§6) straight
+   away. If some of the updates still aren't installed, it prepares them again for
+   the next "Install Updates and Restart" and posts U-19;
+3. deletes the downloaded packages after a complete run;
+4. runs `install-bootloader --self`, which does nothing if nothing changed (§5);
+5. carries out the saved choice: power-off; or a soft restart with the splash kept
+   on screen (`plymouth quit --retain-splash`, then `soft-reboot.target`); or one
+   full restart if the running kernel's own files were replaced (§3.1).
+
+A **soft restart** (systemd 257, `systemd-soft-reboot.service(8)`) shuts down
+every program and starts them again on the same kernel. It skips the firmware,
+GRUB and the initramfs, so the encrypted system stays open and no password is
+asked for. `/run` survives. A new kernel runs from the next full start. U-14 asks
+for that restart if the running kernel is older than the newest installed one for
+7 days. The old kernel works with the updated system in the meantime, because
+Debian keeps its modules and the kernel tidy never removes it.
 
 **Needs a test (UP-13):**
 
@@ -401,14 +372,14 @@ removes the running kernel.
 - check that SDDM, NetworkManager and the user session come up normally.
 
 If any of that fails, the fallback is `systemctl reboot` (one more password
-prompt) and decision 2 becomes moot.
+prompt).
 
 ### 3.7 Updates waiting, app installs and Flatpak
 
 - **Updates waiting.** A plain Restart or Shut Down cancels the prepared update,
   but it stays downloaded. If `prepared-update` is older than 7 days, the daily
   job posts U-10.
-- **App installs.** Discover installs apt apps online. That isn't an update, and
+- **App installs.** The App Store installs apt apps straight away. That isn't an update, and
   the user expects to use the app straight away. A pull during an install is
   handled by the same repair (§6).
 - **Flatpak.** Discover's Flatpak backend updates online even in offline mode.
@@ -416,8 +387,30 @@ prompt) and decision 2 becomes moot.
   deployment in one rename, so a pull leaves either the old or the new version.
   **Needs a test (UP-16):** kill the VM during a Flatpak runtime update, then
   check `flatpak repair --system --dry-run` and that the app starts. If it
-  breaks, add `flatpak repair --system` to the repair service, gated on the
-  unclean-shutdown marker from clock-power-health §8.4.
+  breaks, `flatpak repair --system` must be added to the repair (§6); nothing
+  repairs a half-written Flatpak app today.
+
+### 3.8 Fast writing during the installation
+
+`dpkg` (Debian's installer) normally forces every file to the disk before it goes
+on. On a cheap USB stick that makes an ordinary update take many times longer, and
+each forced write wears the flash. So:
+
+- **Only during the installation at start-up, and only if an undo copy was just
+  made,** preflight puts `force-unsafe-io` into dpkg's configuration (a
+  temporary file, `95flint-fast`). Installing an app from the desktop always uses
+  the careful way.
+- At the end, `update-finish` forces everything out once and removes the file.
+- **If the power goes or the stick is pulled meanwhile,** files can be missing or
+  empty although dpkg lists them as installed. A note on the stick (`fast`) says
+  so. At the next start the repair compares every package of that update with its
+  checksums (`dpkg --verify`) and installs the damaged ones again from the
+  downloaded packages, or online if they are gone.
+- The start-up files are not part of this: the wrappers in §4.3 and
+  `install-bootloader` always force their files out before renaming them.
+
+How long an update takes on a cheap stick has not been measured yet (test UP-1 on
+a real stick, W5.2).
 
 ---
 
@@ -450,9 +443,9 @@ prompt) and decision 2 becomes moot.
 
 ### 4.2 The kernel-ok record
 
-`flint-boot-ok.service` (§7.4) writes `/var/lib/flint/kernel-ok` with
-`uname -r` once a start reached the sign-in screen and stayed up for 2 minutes.
-The kernel tidy (§3.5 step 6) never removes that kernel.
+`flint-boot-ok.service` (§7.4) writes the running kernel's name to
+`/var/lib/flint/kernel-ok` once a start has worked. The kernel tidy (§3.5 step 6)
+never removes that kernel.
 
 ### 4.3 Atomic initramfs and `grub.cfg` (H6, M3)
 
@@ -470,13 +463,10 @@ The kernel tidy (§3.5 step 6) never removes that kernel.
   `cat grub.cfg.new > grub.cfg` (`util/grub-mkconfig.in`), which is also an
   in-place rewrite.
 
-**Fix: two wrappers installed with `dpkg-divert`** by `flint-updates`' preinst,
-and removed again in its postrm:
-
-```sh
-dpkg-divert --package flint-updates --rename --divert /usr/bin/dracut.distrib --add /usr/bin/dracut
-dpkg-divert --package flint-updates --rename --divert /usr/sbin/update-grub.distrib --add /usr/sbin/update-grub
-```
+**Fix: two wrappers** in the package `flint-boot`, which takes the two names over
+with `dpkg-divert` (Debian's way for one package to move another's file aside) and
+gives them back when it is removed. Debian's own programs become
+`/usr/bin/dracut.distrib` and `/usr/sbin/update-grub.distrib`.
 
 Debian's `/etc/kernel/postinst.d/dracut` runs `dracut -q --force
 $bootdir/initrd.img-$version $version` through `PATH`. `zz-update-grub` (shipped
@@ -485,36 +475,11 @@ also ends with `update-grub` (`debian/postinst.in` line 791). So every Debian
 path, plus `flint-theme`'s `update-boot-splash` and `update-boot-menu` and the
 build hook `90-initramfs.sh`, goes through the wrappers.
 
-`/usr/bin/dracut` (Flint wrapper):
-
-```sh
-#!/bin/sh
-# Builds /boot/initrd.img-* as <file>.flint-new, then renames it into place.
-set -eu
-REAL=/usr/bin/dracut.distrib
-out=
-first=1
-for a do
-  [ $first = 1 ] && { set --; first=0; }
-  case $a in /boot/initrd.img-*[!w]) out=$a; a=$a.flint-new ;; esac   # not *.flint-new
-  set -- "$@" "$a"
-done
-[ -n "$out" ] || exec "$REAL" "$@"
-if [ "$(stat -c %d:%i /)" = "$(stat -Lc %d:%i /proc/1/root 2>/dev/null)" ]; then
-  mountpoint -q /boot || { echo "flint: /boot is not mounted; not building $out" >&2; exit 1; }
-fi
-rm -f "$out.flint-new"
-old=$(stat -c %s "$out" 2>/dev/null || echo 157286400)
-need=$(( old * 13 / 10 / 1024 ))
-avail=$(df -Pk /boot | awk 'NR==2 {print $4}')
-[ "$avail" -ge "$need" ] || { echo "flint: not enough room in /boot for $out" >&2; exit 1; }
-if ! "$REAL" "$@" || [ ! -s "$out.flint-new" ]; then
-  rm -f "$out.flint-new"; exit 1
-fi
-sync "$out.flint-new"
-mv -f "$out.flint-new" "$out"
-sync -f /boot/
-```
+**`/usr/bin/dracut`** builds `/boot/initrd.img-X` as `initrd.img-X.flint-new`,
+after checking that `/boot` is mounted and has room (1.3 times the old file),
+forces it to the stick, and renames it over the old one. Only one build runs at a
+time (`/run/flint/initramfs.lock`). Any other use of `dracut` is passed straight
+through.
 
 - The previous initramfs is never deleted or truncated: if anything fails, the
   old file stays, and the script exits non-zero.
@@ -523,29 +488,14 @@ sync -f /boot/
 - `/boot` is ext4 with the default `data=ordered`. `rename(2)` over an existing
   file is atomic, and the explicit `sync` of the new file before the rename makes
   the new contents durable first.
-- The case pattern `*[!w]` excludes names that already end in `.flint-new`.
 
-`/usr/sbin/update-grub` (Flint wrapper):
-
-```sh
-#!/bin/sh
-set -eu
-cfg=/boot/grub/grub.cfg
-new=$cfg.flint-new
-if [ "$(stat -c %d:%i /)" = "$(stat -Lc %d:%i /proc/1/root 2>/dev/null)" ]; then
-  mountpoint -q /boot || { echo "flint: /boot is not mounted" >&2; exit 1; }
-fi
-rm -f "$new"
-grub-mkconfig -o "$new"
-if ! /usr/lib/flint/check-grub-cfg "$new"; then
-  rm -f "$new"
-  echo "flint: kept the previous start-up menu; a kernel is not ready yet" >&2
-  exit 0
-fi
-sync "$new"
-mv -f "$new" "$cfg"
-sync -f /boot/grub/
-```
+**`/usr/sbin/update-grub`** writes the new menu to `grub.cfg.flint-new`, has
+`check-grub-cfg` judge it, forces it out and renames it into place. If anything is
+wrong it keeps the old menu, says so in the log and still reports success, because
+a failed status would make Debian's package scripts stop half-way. A caller that
+must know sets `FLINT_STRICT=1` and then gets exit code 4 (the handover and
+`boot-once` do). One lock, `/run/flint/boot.lock`, keeps menu changes, one-time
+starts and `install-bootloader` from overlapping.
 
 **`check-grub-cfg`** is a short awk script. It accepts the file only if every
 `menuentry` that has a `linux /vmlinuz-X` line also has an `initrd
@@ -565,11 +515,18 @@ postinst (`postinst.d` runs in name order: `dracut` before `zz-update-grub`).
 
 ### 5.1 One writer: `/usr/lib/flint/install-bootloader`
 
-This is the same helper `backup.md` §8.6 asks for, with these modes:
+Back up Flint uses the same helper (`backup.md` §8.6). Modes:
 
 - `--self`: the running stick, via `own-disk`.
-- `--disk D --boot B --esp E`: build and backup.
-- `--force`: rewrite everything, used by repair and the build.
+- `--disk D --boot B --esp E`: the build, Back up Flint and the rescue.
+- `--check`: compares every start-up file on the stick with the package's file and
+  rewrites only what differs.
+- `--force`: rewrites everything.
+
+The ESP isn't mounted anywhere other programs can see while this runs: the helper
+mounts partition 2 privately (`/run/flint/esp`, in its own mount namespace), so a
+half-written ESP is never visible and the automount in §5.4 isn't involved. If the
+ESP won't mount, it runs `fsck.fat -a` on it once and tries again.
 
 **Keeping Debian's scripts off the ESP.**
 
@@ -581,6 +538,8 @@ This is the same helper `backup.md` §8.6 asks for, with these modes:
 - shim-signed's postinst acts only if `/boot/efi/EFI/$bootloader_id` exists,
   that is `EFI/flint` (shim-signed 1.51~1+deb13u1 `debian/postinst`).
   `install-bootloader` deletes `EFI/flint/` if present.
+- `debconf` keeps `grub2/update_nvram` and `grub2/force_efi_extra_removable` at
+  "false", set at build and again by `flint-boot`'s own package script.
 - Debian's scripts then never write the ESP. Debian keeps only
   `/boot/grub/unicode.pf2` and `update-grub`, which the wrappers make safe.
 
@@ -594,31 +553,22 @@ one path the firmware boots.
 **What it does:**
 
 ```text
-1. T=$(own-disk) (or --disk). ESP=/boot/efi (automounted, §5.4), BOOT=/boot.
-2. Verify source files: dpkg --verify shim-signed shim-helpers-amd64-signed
-   grub-efi-amd64-signed grub-efi-amd64-bin grub-pc-bin  → must print nothing.
-3. Versions now:  shim=$(dpkg-query -W -f '${Version}' shim-signed)
-                  grub=$(dpkg-query -W -f '${Version}' grub-efi-amd64-signed)
-   Versions on the stick: $ESP/EFI/BOOT/flint-bootloader.txt (shim=…, grub=…).
-   Copy only if a file is missing, --force is given, or the package version is
-   newer (dpkg --compare-versions gt). Never downgrade (after an Undo, §7).
-4. Secure Boot CA check (usb-creator design item 5): if the shim on the ESP has a
-   signature chaining to "Microsoft UEFI CA 2023" (sbverify --list), refuse a
-   new shim that lacks it, and post U-3.
-5. Copy, each as: cp SRC DST.new; sync DST.new; mv -f DST.new DST; sync -f DIR
-   a. /usr/lib/grub/x86_64-efi/*.mod,*.lst → /boot/grub/x86_64-efi/  (minus core.efi)
-      /usr/share/grub/unicode.pf2         → /boot/grub/fonts/unicode.pf2
-   b. /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed → EFI/BOOT/grubx64.efi
-   c. /usr/lib/shim/mmx64.efi.signed                    → EFI/BOOT/mmx64.efi
-   d. generated stub                                    → EFI/BOOT/grub.cfg
-        search.fs_uuid <findmnt -no UUID /boot> root
-        set prefix=($root)'/grub'
-        configfile $prefix/grub.cfg
-   e. /usr/lib/shim/shimx64.efi.signed                  → EFI/BOOT/BOOTX64.EFI   (last)
-   f. rm -f EFI/BOOT/fbx64.efi EFI/BOOT/BOOTX64.CSV; rm -rf EFI/flint
-   g. write EFI/BOOT/flint-bootloader.txt (same .new/rename)
-6. BIOS (§5.3).
-7. Re-assert debconf: grub2/update_nvram=false, grub2/force_efi_extra_removable=false.
+1. Find the target: own-disk, or the disk given. Take /run/flint/boot.lock.
+2. Check that the source packages are installed and undamaged (dpkg --verify:
+   shim-signed, shim-helpers-amd64-signed, grub-efi-amd64-signed,
+   grub-efi-amd64-bin, grub-pc-bin).
+3. Compare the packages' versions with the record on the ESP,
+   EFI/BOOT/flint-bootloader.txt. Copy if a file is missing or different, or the
+   package is newer. Never go back to an older version (after an Undo, §7).
+4. If the shim on the stick carries Microsoft's 2023 signature, refuse a new one
+   that lacks it (U-3). If the new one lacks the 2011 signature and the old one
+   had it, take it and post U-18 (§16.1).
+5. Copy, each as file.new → force out → rename, in this order:
+   GRUB's modules and font (on /boot), grubx64.efi, mmx64.efi (MokManager),
+   the three-line EFI/BOOT/grub.cfg that finds /boot, and BOOTX64.EFI (shim) last.
+   Then remove fbx64.efi, BOOTX64.CSV and EFI/flint, and write the record.
+6. BIOS start-up code (§5.3).
+7. Update the list of checksums (§16.3).
 ```
 
 - **Order.** GRUB goes first and shim last. A pull between the two leaves a new
@@ -630,7 +580,7 @@ one path the firmware boots.
   durable. **Needs a test (UP-14):** use `dm-log-writes` (or a kill loop with the
   QMP `quit` command) during step 5e to check that `BOOTX64.EFI` is always
   either the old or the new file, never missing. If a gap is found, the recovery
-  is starting from a spare stick and updating (reconciled: "Repair start-up files" is not in v1, decisions N6). The risk window is
+  is starting from a spare stick and repairing the main one from there (§16.4). The risk window is
   milliseconds, a few times a year.
 - **No NVRAM writes.** The helper never runs a command that writes NVRAM.
   `fbx64.efi` is absent, so shim's fallback never creates a `Boot####` entry on
@@ -644,26 +594,21 @@ one path the firmware boots.
 
 | When | How |
 |---|---|
-| After every dpkg run | `/etc/apt/apt.conf.d/80flint-updates`: `DPkg::Post-Invoke { "/usr/lib/flint/install-bootloader --self --quiet \|\| true"; };` Exits in well under a second if nothing changed |
+| After every dpkg run | `/etc/apt/apt.conf.d/80flint-boot` (package `flint-boot`) runs `install-bootloader --self --quiet`. Done in well under a second if nothing changed; a failure never fails the update |
 | After an offline update | `update-finish` (§3.6) |
-| At every start, before the sign-in screen | `flint-update-repair.service` (§6) runs `install-bootloader --self --check`: it compares the versions file and the presence of each file, and repairs if anything is wrong |
-| At build | `build.sh` runs `install-bootloader --disk $LOOP --boot $MNT/boot --esp $MNT/boot/efi --force` inside the chroot (§11) |
+| After an interrupted update | `update-repair` (§6) runs `install-bootloader --self --check` before the sign-in screen |
+| 4 minutes after each start, in the background | `flint-boot-verify` (§16.3) finishes an interrupted run and puts Flint's files back if any of them changed |
+| At build | `build.sh`, with `--disk … --boot … --esp … --force` |
 | Back up Flint | `backup.md` §8.6, with `--disk` |
 
 ### 5.3 BIOS core (L3)
 
-Step 6 of `install-bootloader`:
+Step 6 of `install-bootloader` runs `grub-install --target=i386-pc` when
+`/boot/grub/flint-bios.version` doesn't match. That record holds the version of
+`grub-pc-bin` **and** the ID of the `/boot` filesystem, because the BIOS code has
+that ID built in and first setup changes it.
 
-```sh
-v=$(dpkg-query -W -f '${Version}' grub-pc-bin)
-if [ "$(cat /boot/grub/flint-bios.version 2>/dev/null)" != "$v" ] || [ "$FORCE" ]; then
-  grub-install --target=i386-pc --boot-directory=/boot --no-floppy "$T"
-  printf '%s\n' "$v" > /boot/grub/flint-bios.version.new && sync /boot/grub/flint-bios.version.new
-  mv -f /boot/grub/flint-bios.version.new /boot/grub/flint-bios.version && sync -f /boot/grub/
-fi
-```
-
-- **Target.** `$T` is `/dev/disk/by-diskseq/<N>` from `own-disk`, never `/dev/sdX`
+- **Target.** The disk is `/dev/disk/by-diskseq/<N>` from `own-disk`, never `/dev/sdX`
   or a debconf device list.
 - **What it writes.** `grub-install` writes `boot.img` into the protective MBR's
   first 440 bytes, `core.img` into partition 1, and modules into
@@ -672,7 +617,7 @@ fi
 - **Risk window.** A pull during these roughly 2 seconds can leave old core and
   new modules, which breaks only BIOS starts. UEFI starts still work and repair
   the BIOS core.
-- **Pin.** `config/apt/flint.pref` gains:
+- **Pin.** `config/apt/flint.pref` has:
 
   ```text
   Package: grub-pc
@@ -685,11 +630,12 @@ fi
 
 ### 5.4 Mount options (L4)
 
-`build.sh` fstab lines 182–183 become:
+`/etc/fstab` (written by `build.sh`, and again by first setup with the stick's own
+IDs):
 
 ```text
-UUID=<boot>  /boot      ext4  noatime,nofail                                                         0 2
-UUID=<esp>   /boot/efi  vfat  umask=0077,noatime,flush,noauto,nofail,x-systemd.automount,x-systemd.idle-timeout=60  0 2
+PARTUUID=<boot>  /boot      ext4  noatime,nofail                                                         0 2
+PARTUUID=<esp>   /boot/efi  vfat  umask=0077,noatime,flush,noauto,nofail,x-systemd.automount,x-systemd.idle-timeout=60  0 2
 ```
 
 - The ESP is mounted only while something touches it, and is unmounted (clean
@@ -698,12 +644,6 @@ UUID=<esp>   /boot/efi  vfat  umask=0077,noatime,flush,noauto,nofail,x-systemd.a
   shell.
 - Because of `nofail`, every writer checks `mountpoint -q /boot` before writing
   (§4.3).
-- **Needs a test (UP-12):** check that `grub-install --target=i386-pc` and
-  `install-bootloader` trigger the automount correctly, and that
-  `findmnt --fstab` matching still works.
-
-The first-boot handover (usb-creator design, line 515) regenerates fstab with
-`PARTUUID` tags. It must keep these options.
 
 ---
 
@@ -711,51 +651,32 @@ The first-boot handover (usb-creator design, line 515) regenerates fstab with
 
 ### 6.1 What marks an interruption
 
-`/etc/apt/apt.conf.d/80flint-updates` also has:
-
-```text
-DPkg::Pre-Invoke  { "mkdir -p /var/lib/flint/updates && touch /var/lib/flint/updates/dpkg-running && sync"; };
-DPkg::Post-Invoke { "rm -f /var/lib/flint/updates/dpkg-running"; };
-```
+`/etc/apt/apt.conf.d/80flint-updates` makes every dpkg run leave a marker,
+`/var/lib/flint/updates/dpkg-running`, and removes it at the end.
 
 apt runs these around its dpkg calls (`apt-pkg/deb/dpkgpm.cc`, `RunScripts`).
 PackageKit's apt backend uses the same libapt-pkg package manager, so the hooks
 run for Discover too. **Needs a test (UP-17).** `Post-Invoke` is not run when
 dpkg fails, so the marker stays, which is the intended behaviour.
 
-`flint-update-repair.service` runs if **any** of these holds:
+`flint-update-repair.service` runs only if **one** of these exists, so a normal
+start costs nothing:
 
-- the marker exists;
-- `dpkg --audit` prints anything;
-- `/var/lib/dpkg/updates/` holds a file whose name is all digits. This is the
+- the marker;
+- the "fast writing" note (§3.8);
+- PackageKit's results file, and it says the run didn't complete;
+- a file whose name is all digits in `/var/lib/dpkg/updates/`. This is the
   test apt 3.0.4 uses before refusing with "dpkg was interrupted, you must
-  manually run 'dpkg --configure -a'" (`apt-pkg/deb/debsystem.cc`, `Lock`);
-- PackageKit's results file says `Success=false` with the "did not complete"
-  text;
-- `install-bootloader --self --check` fails.
+  manually run 'dpkg --configure -a'" (`apt-pkg/deb/debsystem.cc`, `Lock`).
+
+The slower full check (`dpkg --audit`) is part of the daily job. Damaged start-up
+files without an interrupted update are found by `flint-boot-verify` (§16.3).
 
 ### 6.2 The unit
 
-`/usr/lib/systemd/system/flint-update-repair.service`:
-
-```ini
-[Unit]
-Description=Flint: finish an interrupted update
-DefaultDependencies=no
-Requires=sysinit.target local-fs.target
-After=sysinit.target local-fs.target systemd-tmpfiles-setup.service
-Before=display-manager.service systemd-user-sessions.service packagekit-offline-update.service packagekit.service
-ConditionPathExists=!/etc/initrd-release
-
-[Service]
-Type=oneshot
-ExecStart=/usr/lib/flint/update-repair --boot
-TimeoutStartSec=infinity
-StandardOutput=journal
-
-[Install]
-WantedBy=multi-user.target system-update.target
-```
+`/usr/lib/systemd/system/flint-update-repair.service` runs after the filesystems are
+mounted and after `flint-after-undo`, and before the sign-in screen, PackageKit and
+the offline update. It has no time limit.
 
 ### 6.3 What `update-repair` does
 
@@ -764,27 +685,27 @@ All steps are non-interactive (`DEBIAN_FRONTEND=noninteractive`,
 transactions do):
 
 ```text
-0. If no condition from 6.1 holds: install-bootloader --self --check; exit 0.
-1. plymouth change-mode --system-upgrade; plymouth display-message --text="$P2"
-2. dpkg --configure -a
-3. dpkg packages whose wanted state is remove/purge but are half-done (dpkg-query
-   -W -f '${db:Status-Abbrev} ${Package}\n' | awk '$1 ~ /^[rp]/')  → dpkg --purge/--remove
-4. apt-get -y --no-download -f install
-5. Packages in state half-installed, unpacked, half-configured, triggers-awaited,
-   triggers-pending (status letters H U F W t) or reinst-required (R):
-   apt-get -y --no-download install --reinstall <list>   (from /var/cache/apt/archives)
-6. dpkg --configure -a; dpkg --audit must now be empty
-7. install-bootloader --self --force ; update-grub
-8. rm -f /var/lib/PackageKit/offline-update-competed /var/lib/flint/updates/dpkg-running
-9. If PackageKit's prepared-update still lists versions that aren't installed
-   (pkcon offline-get-prepared), touch /var/lib/flint/updates/rearm (§3.5).
-10. Notice U-1.
+1. Show P-2.
+2. dpkg --configure -a: finish what was unpacked.
+3. Finish half-done removals.
+4. apt-get --no-download -f install, then install again every package that is
+   half-installed, from the downloaded files.
+5. dpkg --configure -a again.
+6. If fast writing was on (§3.8): check every package of this update against its
+   checksums and install the damaged ones again. Also when the files are empty
+   settings files.
+7. dpkg --audit must now be clean. If not: U-2, and try again online.
+8. Build any missing initramfs, update-grub, install-bootloader --check.
+9. Remove the markers and PackageKit's results file.
+10. If some of the prepared updates still aren't installed, prepare them again
+    (§3.5) for the next "Install Updates and Restart". Otherwise delete the
+    downloads, and post U-1 if anything had been cut off.
 ```
 
 - **Why steps 2–5.** PackageKit's own "Repair System" (the button in Plasma's
   "Failed Offline Update" notice) only runs apt's problem resolver (`fixBroken`
   in the apt backend). It never runs `dpkg --configure -a`, so it can't fix the
-  usual case. Flint deletes the results file in step 8, so that notice doesn't
+  usual case. Flint deletes the results file in step 9, so that notice doesn't
   appear after Flint has repaired things.
 - **Where the packages come from.** The packages being installed are still in
   `/var/cache/apt/archives`, because the install never finished and the clean
@@ -808,18 +729,12 @@ transactions do):
 
 ### 7.1 The snapshot
 
-Preflight (§3.5 step 8) runs:
+Preflight (§3.5 step 8) runs `undo-copies create`. It makes a read-only snapshot of
+`/` named `/.snapshots/updates/update-<date>-<time>`, writes `<name>.info` beside it
+(the running kernel and the time), and runs `update-grub`, which adds the Undo
+entry (§7.3).
 
-```sh
-n=update-$(date -u +%Y%m%d-%H%M%S)
-mkdir -p /.snapshots/updates
-btrfs subvolume snapshot -r / /.snapshots/updates/$n
-printf 'kernel=%s\ncreated=%s\n' "$(uname -r)" "$(date -u +%FT%TZ)" > /.snapshots/updates/$n.info.new
-sync /.snapshots/updates/$n.info.new && mv /.snapshots/updates/$n.info.new /.snapshots/updates/$n.info
-update-grub        # adds the Undo entry (§7.3)
-```
-
-- `@snapshots` is already mounted at `/.snapshots` (`build.sh:277`). A snapshot
+- `@snapshots` is already mounted at `/.snapshots` (from `build.sh`). A snapshot
   without its `.info` file is incomplete and is deleted by the tidy (§8.1).
 - The snapshot is taken *after* the kernel tidy, so it matches `/boot` at that
   moment.
@@ -842,32 +757,17 @@ The same script runs in two places:
 - from the start menu, as `boot-once flint-undo` followed by `systemctl
   reboot`, so it uses the same initramfs path.
 
-```sh
-#!/bin/sh
-# flint-undo-swap <top-level mount> <snapshot name>
-set -eu
-T=$1; s=$2
-case $s in update-[0-9]*-[0-9]*) ;; *) exit 0 ;; esac
-[ -d "$T/@snapshots/updates/$s" ] && [ -e "$T/@snapshots/updates/$s.info" ] || exit 0
-[ -e "$T/@snapshots/updates/$s.used" ] && exit 0
-btrfs subvolume delete "$T/@.undo" 2>/dev/null || true
-btrfs subvolume snapshot "$T/@snapshots/updates/$s" "$T/@.undo"      # writable copy
-for f in passwd group shadow gshadow subuid subgid; do cp -a "$T/@/etc/$f" "$T/@.undo/etc/$f"; done
-rm -rf "$T/@.undo/etc/NetworkManager/system-connections"
-cp -a "$T/@/etc/NetworkManager/system-connections" "$T/@.undo/etc/NetworkManager/"
-rm -rf "$T/@.undo/var/lib/flint"; cp -a "$T/@/var/lib/flint" "$T/@.undo/var/lib/"
-printf '%s\n' "$s" > "$T/@.undo/var/lib/flint/updates/undone"
-btrfs filesystem sync "$T"
-exch "$T/@.undo" "$T/@"                       # util-linux exch: RENAME_EXCHANGE, one step
-btrfs filesystem sync "$T"
-mv "$T/@.undo" "$T/@snapshots/updates/undone-$(date -u +%Y%m%d-%H%M%S)"
-: > "$T/@snapshots/updates/$s.used"
-btrfs filesystem sync "$T"
-```
+In order: it refuses a copy that doesn't exist, is incomplete or was already used;
+leaves a note (`undo-started`) so a cut-off Undo is tidied later; makes a writable
+copy of the snapshot beside the current system; carries over the things below;
+swaps the two in **one** step (`exch`); keeps the undone system as
+`undone-<date>` for 7 days; and marks the copy as used.
 
-- **What is carried over.** Accounts and passwords, Wi-Fi networks and all of
-  Flint's own state (handover, backup, health) are copied from the current
-  system into the restored one. `@home` is a separate subvolume and is never
+- **What is carried over.** Accounts and passwords, Wi-Fi networks, Bluetooth
+  pairings, the keyboard layout, the time zone and clock setting, `/etc/flint` and
+  all of Flint's own state in `/var/lib/flint` (handover, backup, health) are
+  copied from the current system into the restored one. Waiting updates are not:
+  the App Store offers them again. `@home` is a separate subvolume and is never
   touched. Snapshot keys for Back up Flint live in `@snapshots` and are kept.
 - **`exch`** comes from util-linux-extra, which `backup.md` §13 already ships;
   coreutils 9.7 `mv --exchange` is equivalent. Renaming or moving a subvolume's
@@ -880,115 +780,96 @@ btrfs filesystem sync "$T"
   is in place. The pending `mv` and `.used` are finished by `flint-after-undo`,
   which sees a leftover `@.undo`.
 
-**dracut module** `/usr/lib/dracut/modules.d/91flint-undo/`:
-
-- `module-setup.sh`:
-  - `check()` returns 255, so the module is included only on request;
-  - `depends()` echoes `systemd crypt btrfs`;
-  - `install()` installs `btrfs`, `exch`, `cp`, `mv`, `date` and the script,
-    plus the unit below, with `$systemctl -q --root "$initdir" add-wants
-    initrd.target flint-undo.service`.
-- `flint-undo.service`:
-
-  ```ini
-  [Unit]
-  DefaultDependencies=no
-  ConditionKernelCommandLine=flint.undo
-  After=cryptsetup.target
-  Before=sysroot.mount
-  [Service]
-  Type=oneshot
-  ExecStartPre=/bin/plymouth display-message --text=Undoing the last update…
-  ExecStart=/bin/sh -c 'd=/dev/mapper/luks-$(sed -n "s/.*rd\.luks\.uuid=\(luks-\)\{0,1\}\([^ ]*\).*/\2/p" /proc/cmdline); mkdir -p /run/flint-top && mount -o subvolid=5 "$d" /run/flint-top && /usr/lib/flint/flint-undo-swap /run/flint-top "$(sed -n "s/.*flint\.undo=\([^ ]*\).*/\1/p" /proc/cmdline)"; umount /run/flint-top'
-  ```
-
-- `/etc/dracut.conf.d/20-flint-undo.conf`: `add_dracutmodules+=" flint-undo "`.
+**In the initramfs:** the dracut module `91flint-undo` adds `flint-undo.service`,
+which runs only with `flint.undo=<name>` on the kernel command line, after the
+encryption is open and before the system is mounted. It shows P-6, finds the
+encrypted container from the command line and runs `flint-undo-swap` on it.
 
 **Needs a test (UP-9):** check the unit's ordering in the trixie initramfs: the
 LUKS device is open, and `sysroot.mount` waits for the swap.
 
 ### 7.3 Start-up menu entries
 
-`/etc/grub.d/41_flint` (in `flint-updates`) adds two top-level entries after
-Debian's `10_linux` entries. It reuses `10_linux`'s way of building the entry:
-`prepare_grub_to_access_device` for `/boot`, `root=` from `GRUB_DEVICE_UUID`,
-`rootflags=subvol=@`, and `GRUB_CMDLINE_LINUX` plus
-`GRUB_CMDLINE_LINUX_DEFAULT`.
+All entries are written by `flint-boot`'s scripts in `/etc/grub.d`. They build the
+entry the way Debian's `10_linux` does (the same `/boot` search, the same kernel
+options), through the shared `grub-entry.sh`.
 
-- **`menuentry 'Flint with the previous version of Linux (<ver>)' --id flint-previous`.**
-  `<ver>` is the kernel in `/var/lib/flint/kernel-ok`, if it differs from the
-  newest. The entry adds `flint.fallback=1`.
-- **`menuentry 'Undo the last update (back to <YYYY-MM-DD>)' --id flint-undo`.**
-  It uses the newest snapshot in `/.snapshots/updates/` that has `.info`, no
-  `.used`, is at most 30 days old, and whose `kernel=` still has a `vmlinuz` and
-  an `initrd.img` in `/boot`. The entry boots that kernel and adds
-  `flint.undo=<name>`. The date is shown numerically because GRUB's font may lack
-  other scripts.
-
-`/etc/grub.d/01_flint_tries` keeps a start counter in `grubenv`. `/boot` is
-ext4, so GRUB's `save_env` works. GRUB script has no arithmetic, so the counter
-uses fixed values:
-
-```sh
-cat <<'EOF'
-if [ -s $prefix/grubenv ]; then load_env flint_tries; fi
-if   [ "${flint_tries}" = "2" ]; then set flint_tries=3
-elif [ "${flint_tries}" = "1" ]; then set flint_tries=2
-elif [ "${flint_tries}" = "3" ]; then set flint_tries=3
-else set flint_tries=1; fi
-save_env flint_tries
-if [ "${flint_tries}" = "3" ]; then set default=$FALLBACK; set timeout=10; fi
-EOF
-```
-
-**Reconciled (decisions D5):** `01_flint_tries` (in `flint-boot`) writes
-`FALLBACK=flint-previous` when `41_flint` will emit that entry (the same test:
-`/var/lib/flint/kernel-ok` names an installed kernel other than the newest),
-and `FALLBACK=flint-safe-graphics` otherwise.
-
-**All Flint entries** (one list; every one-time start uses `boot-once <id>`, §7.7):
-
-| ID | Emitted by | When | Adds to the normal command line |
+| ID | Written by | When | Adds to the normal command line |
 |---|---|---|---|
-| `flint-setup` | `05_flint` | handover phases `factory` … `proof-ok` | `rd.luks.key=U=/etc/flint/factory.key flint.setup=factory` |
-| `flint-proof` | `05_flint` | phase `proof-pending` | `tries=4` instead of `tries=0` (3 typed attempts; W0.2), `flint.proof=handover` |
-| `flint-check` | `05_flint` | a password change is pending | `tries=4` instead of `tries=0`, `flint.proof=change flint.hint=changed`, `flint.kbd=<new>` if the layout changes |
-| `flint-previous` | `41_flint` | `kernel-ok` differs from the newest kernel | `flint.fallback=1` |
-| `flint-undo` | `41_flint` | a usable update snapshot exists | `flint.undo=<name>` |
-| `flint-safe-graphics` | `41_flint` | always (shown as "Flint with basic graphics") | `nomodeset` (or `module_blacklist=nouveau` on a PC remembered as hybrid), `flint.safegfx=1`; `gfxpayload=keep` |
+| `flint-setup` | `05_flint` | first setup, until the new password is proven | `rd.luks.key=…:/etc/flint/factory.key`, `flint.setup=factory` |
+| `flint-proof` | `05_flint` | first setup is waiting for the password to be typed | `tries=4` (3 typed attempts; W0.2), `flint.proof=handover` |
+| `flint-check` | `11_flint` | a password change is waiting for its check | `tries=4`, `flint.proof=change flint.hint=changed`, `flint.kbd=<new>` if the layout changes |
+| `flint-previous` | `41_flint` | `kernel-ok` names an installed kernel older than the newest | that kernel, `flint.fallback=1` |
+| `flint-undo` | `41_flint` | a usable undo copy exists: complete, unused, at most 30 days old, its kernel still in `/boot` | that kernel, `flint.undo=<name>` |
+| `flint-safe-graphics` | `41_flint` | always ("Flint with basic graphics") | `nomodeset` (or `module_blacklist=nouveau` on a PC remembered as having two graphics chips), `flint.safegfx=1` |
 
-If no `flint-previous` entry exists (the newest kernel is also the last good
-one), GRUB treats the unknown default as entry 0 and starts normally.
-`/etc/default/grub.d/40-flint-updates.cfg` sets `GRUB_DEFAULT=saved`. With no
-`saved_entry` set, that is the first entry (the newest kernel), as today. The
-script is generated only when `/var/lib/flint/handover/state` has `phase=done`,
-so setup restarts aren't counted.
+`flint-check` comes after the normal entry on purpose: in `05_flint` it would be the
+first entry and so the default. `flint-setup` is the default during first setup by
+name: the shipped image has `saved_entry=flint-setup`. The titles say
+"Flint with the previous version of Linux (<version>)" and "Undo the last update
+(back to <date>)", with the date in figures because GRUB's font may lack other
+scripts. `/etc/default/grub.d/40-flint-boot.cfg` sets `GRUB_DEFAULT=saved` for
+good. With no `saved_entry`, that is the first entry (the newest kernel).
+
+**The start counter.** `01_flint_tries` counts starts in GRUB's small settings file
+(`grubenv`); a start that works sets it back (§7.4). GRUB's language can't
+calculate, so the steps are written out:
+
+| Start | What GRUB does |
+|---|---|
+| 1st and 2nd | starts as usual |
+| 3rd in a row that didn't work | shows the menu for 10 seconds, then starts `flint-previous`, or `flint-safe-graphics` if there is no previous kernel |
+| 4th | the other of the two; after that they alternate |
+
+- If Flint is already staying on the previous kernel, the order is swapped: that
+  kernel is the one that isn't starting.
+- Starts armed with `boot-once` (a password check, an Undo) don't count.
+- During first setup the counter runs too, and its fallback is setup's own entry
+  with basic graphics, because no other entry can open the stick yet.
+- A start abandoned at the password prompt counts as one that didn't work.
+
+**Basic graphics per PC.** GRUB reads the PC's own ID (the SMBIOS UUID, a number
+the maker stores in the firmware) and looks in `/boot/grub/flint-graphics/` for
+`<ID>.basic` or `<ID>.hybrid`. If one exists, every normal, previous and setup
+entry gets basic graphics. `pc-graphics` writes and removes these files:
+
+- The graphics watchdog (`research/hardware-compatibility.md` §1.5) writes one when
+  Flint started but showed no picture, and then restarts the PC. On a laptop with
+  two graphics chips, one of them NVIDIA, it first tries `hybrid` (only the NVIDIA
+  driver off), then `basic`.
+- A start that succeeded only through `flint-safe-graphics` writes one too.
+- PCs with an ID that is empty, all zeros, all ones or known to be shared by many
+  PCs are never stored. They get the one-time fallback only.
+- `/boot` isn't encrypted, so the ID of a PC that **needed basic graphics** can be
+  read by whoever finds the stick. No other PC is ever recorded.
+- "Try normal graphics next time" in notice U-20 removes the PC's file. After a new
+  kernel arrives, PCs where only the picture had failed get a fresh try by
+  themselves; PCs where Flint hadn't started at all do not.
 
 ### 7.4 Marking a good start: `flint-boot-ok`
 
-`flint-boot-ok.timer` is wanted by `graphical.target`, with `OnActiveSec=2min`.
-It starts `flint-boot-ok.service` (oneshot), which runs:
+`flint-boot-ok.service` starts with the desktop, waits 120 seconds, and counts the
+start as good if the sign-in screen or a session is still there. A PC that is
+switched off earlier also counts as good if someone had signed in. It then:
 
-```sh
-systemctl is-active -q display-manager.service || exit 0
-grub-editenv /boot/grub/grubenv unset flint_tries
-uname -r > /var/lib/flint/kernel-ok.new && mv /var/lib/flint/kernel-ok.new /var/lib/flint/kernel-ok
-if grep -qw flint.fallback=1 /proc/cmdline; then
-  grub-editenv /boot/grub/grubenv set saved_entry=flint-previous   # stay on it
-  post notice U-15
-fi
-```
+- sets the start counter back;
+- writes `kernel-ok`;
+- if the start came through `flint-previous`, makes that the default until the next
+  kernel arrives (`saved_entry=flint-previous`) and posts U-15;
+- if it came through `flint-safe-graphics`, remembers this PC (§7.3) and posts U-20;
+- runs `update-grub` if any of that changes the menu.
 
-`/etc/kernel/postinst.d/zz-flint-default` runs `grub-editenv … unset
-saved_entry` whenever a kernel newer than every installed one arrives, so each
-new kernel gets a fresh try.
+`/etc/kernel/postinst.d/zz-flint-default` clears `saved_entry` whenever a kernel
+newer than every installed one arrives, so each new kernel gets a fresh try.
 
 What the user sees in each case:
 
-- **The newest kernel fails on this PC** (black screen, no USB): two starts
+- **The newest kernel fails on this PC** (it hangs, or no USB): two starts
   don't finish, the third start picks the previous kernel by itself after a
   visible 10-second menu, and Flint keeps using it until the next kernel update
   (U-15).
+- **Flint starts but the screen stays black:** the watchdog restarts the PC within
+  about 90 seconds and Flint comes back with basic graphics (U-20).
 - **Two starts abandoned at the password prompt** count the same way. The user
   then simply runs one kernel version older until the next update. That is the
   accepted cost of a rule that needs no expert.
@@ -997,15 +878,15 @@ What the user sees in each case:
 
 ### 7.5 Start menu: "Undo the last update"
 
-There is a `.desktop` entry in the System category, shown only while an Undo
-snapshot is available (`flint-health` toggles `NoDisplay` in
-`~/.local/share/applications`). It runs `pkexec /usr/lib/flint/undo-request`
-(polkit action `org.flint.undo`, `auth_admin_keep`, so the user's own password
-is asked). The script:
+`undo-copies` puts the entry (`/usr/local/share/applications/org.flint.undo.desktop`)
+into the Start menu while a usable undo copy exists, and takes it away afterwards.
+It runs `pkexec /usr/lib/flint/undo-request` (polkit action `org.flint.undo`,
+`auth_admin_keep`, so the user's own password is asked). The script:
 
 1. shows a `kdialog` confirmation (U-9a);
 2. runs `boot-once flint-undo` (§7.7);
-3. runs `systemctl reboot`.
+3. takes waiting updates off the next start, and restarts through the desktop, so
+   open programs can ask about unsaved work.
 
 ### 7.6 After an Undo: `flint-after-undo.service`
 
@@ -1019,12 +900,10 @@ It runs at the next start, before the display manager, with
    package dpkg no longer lists (`dpkg-query -S /boot/vmlinuz-X` fails). Those
    files came from the undone update;
 4. builds any missing initramfs (via the atomic wrapper) and runs `update-grub`;
-5. runs `install-bootloader --self --check`. The ESP stays at its newer version
+5. runs `install-bootloader --self`. The ESP stays at its newer version
    because the helper never downgrades, and a newer shim and GRUB boot an older
    system fine;
 6. sets the notice U-9 and removes the `undone` marker.
-
----
 
 ### 7.7 `boot-once`: the only way to arm a one-time start (W0.2)
 
@@ -1034,16 +913,17 @@ GRUB silently starts the default. W0.2 hit exactly this: six "proof" starts
 were really factory-key starts. `/usr/lib/flint/boot-once <id>` (package
 `flint-boot`):
 
-1. takes the `flint-boot` lock;
-2. if `grep -q -- "--id $id" /boot/grub/grub.cfg` fails, runs the
-   `update-grub` wrapper once and checks again;
-3. if the id is still missing, exits 3 with "start-up entry <id> is missing"
-   and does **not** arm anything; the caller shows an error instead of
-   restarting;
-4. otherwise runs `grub-reboot "$id"` and checks `grub-editenv list` shows
-   `next_entry=$id`.
+1. takes the lock `/run/flint/boot.lock`;
+2. runs `update-grub` if the entry is missing from `grub.cfg` or the menu is older
+   than the state it depends on;
+3. if the entry is still missing, exits 3 and does **not** arm anything; the caller
+   shows an error instead of restarting;
+4. otherwise arms it and reads `grubenv` back to be sure (exit 0; exit 1 means the
+   settings file couldn't be written).
 
-Callers: the handover (`flint-proof`), Change password (`flint-check`), Undo
+`boot-once --clear` takes an armed entry back.
+
+Callers: the handover (`flint-setup`, `flint-proof`), Change password (`flint-check`), Undo
 (`flint-undo`). Nobody calls `grub-reboot` directly; a smoke check greps the
 Flint packages for it (UP-26).
 
@@ -1051,10 +931,12 @@ Flint packages for it (UP-26).
 
 ### 8.1 Retention
 
-`flint-updates-daily.timer` (system, `OnCalendar=daily`, `Persistent=true`,
-`RandomizedDelaySec=30min`) runs `flint-updates-daily`. It touches only names
-under `/.snapshots/updates/`. It never touches `flint-space-reserve` or
-`flint-backup/` (clock-power-health §4.2, `backup.md` §4).
+`undo-copies tidy` does this. It runs in preflight and in `flint-updates-daily`,
+which starts 10 minutes after each start and then every 4 hours (Flint may be on
+for only an hour a day, so a fixed time of day wouldn't do) and knows what it has
+already done today. It touches only names under `/.snapshots/updates/`. It never
+touches `flint-space-reserve` or `flint-backup/` (clock-power-health §4.2,
+`backup.md` §4).
 
 It deletes:
 
@@ -1063,6 +945,9 @@ It deletes:
 - `undone-*` older than 7 days;
 - everything except the newest `update-*` when free space is below 3 GiB;
 - everything when free space is below 1.5 GiB.
+
+**Except** the newest undo copy while the newest kernel hasn't had a good full start
+yet (§16.2). Then it stays, and U-16 asks for a restart.
 
 It deletes with `btrfs subvolume delete --commit-after`, then runs
 `update-grub`.
@@ -1115,26 +1000,31 @@ logind usually isn't running, and then nothing happens on lid close at all.
 
 ### 9.2 Build gate and daily check
 
-- **Build gate** (`build.sh`, new step after sources are installed). For every
+- **Build gate** (`build.sh`). For every
   `Signed-By` keyring and the Flathub key it runs `gpg --show-keys
   --with-colons`. A release build fails if a signing-capable key expires within
-  120 days; dev builds only warn (reconciled; as built in `ecae43e`).
-  - Today this **fails** for Proton VPN (82 days) and warns for Element and
+  120 days; dev builds only warn.
+  - On 2026-12-11 this **fails** for Proton VPN (82 days) and warns for Element and
     Flathub.
   - The fix is to fetch each vendor's refreshed key and record it in
     `config/apt/keys/README`.
-- **Daily check** (`flint-updates-daily`):
+- **Daily check** (`flint-updates-daily`; the parts that need the internet at most
+  once a day):
   - `gpg --show-keys` on each source's keyrings: if all of a source's keys
-    expire within 30 days, it posts U-11 (with a not-yet-expired wording).
-  - For each source, the age of its `/var/lib/apt/lists/*InRelease`: if
-    Debian's lists are fresh (under 3 days) and a vendor's are over 30 days old,
-    it posts U-12. This is what security-sol I1 asks for: "Discover visibly
-    reports stale sources". It doesn't depend on Discover, which doesn't show
-    per-source failures. **Needs a test (UP-11):** what Discover and PackageKit
-    show when a source fails verification.
-  - `flatpak remote-ls --system flathub --cached` age: the same rule.
+    have expired or expire within 30 days, it posts U-11.
+  - It asks each source separately, with apt in a temporary folder, whether it
+    still answers with a valid signature. (The age of apt's own list files says
+    nothing: apt leaves the date alone when nothing is new.) A source that failed on
+    3 different days **and** hasn't worked for 30 days gets U-12.
+  - Flathub's apps: §16.5.
+  - **Needs a test (UP-11):** what the App Store shows when a source fails
+    verification.
 
 ### 9.3 `flint-vendor-keys` (decision 5)
+
+Not built yet: it needs Flint's own package source and the owner's signing key (task
+W4.3, design in `flint-apt-repo.md`). The app makers' `.sources` files already list
+the second keyring.
 
 - **The package.** A small Flint package in Flint's own apt source, signed with
   Flint's own archive key (Ed25519; no expiry, or 10 years). Its keyring
@@ -1157,7 +1047,7 @@ logind usually isn't running, and then nothing happens on lid close at all.
 - **Risk.** Flint's archive key becomes a root of trust for every stick. Keep it
   offline (on the owner's PC, never in CI), and sign with a passphrase.
 - **What else it fixes.** The same source can deliver fixes to `flint-updates`,
-  `flint-theme` and `flint-system` (from clock-power-health), which today only
+  `flint-theme` and Flint's other packages, which until then only
   change with a new image.
 
 **Needs a test (UP-11):** with `-rtc base=2027-03-10` on a stick that has the
@@ -1177,16 +1067,26 @@ Flint stick. The U-11 text then says so honestly.
   Secure Boot turned off or in legacy/BIOS mode, connect to the internet, and
   run Update. `install-bootloader` installs the current shim and GRUB
   (Debian publishes them through stable updates), and the stick starts
-  everywhere again.
-- **The spare path** *(replaces the USB Creator proposal, decisions N6)*:
-  start from the spare, then Back up Flint's "Repair a Flint stick that won't
+  everywhere again. Exception: when the stick carries a shim signed only by
+  Microsoft's 2023 certificate (after Debian's first such shim, §16.1) and the PC
+  never got that certificate, updating Flint changes nothing; the PC needs Windows
+  Update or its maker's firmware update, or Secure Boot off (proven in W0.7).
+- **The spare path:** start from the spare, then Back up Flint's "Repair a Flint stick that won't
   start" writes current start-up code to the main stick (§16.4).
-- **Wording.** The user guide and the "Security Policy Violation" page carry the
-  wording in §10.3.
+- **Wording.** Help's section "When a computer won't start Flint" carries the
+  wording in §10.3. Three different screens lead there (W0.7 §5): the firmware's
+  own refusal (in the test PC: "Access Denied"), shim's "SBAT self-check failed:
+  Security Policy Violation" followed by power-off, and shim's "Verification
+  failed: (0x1A) Security Violation" box followed by a countdown that comes back
+  again and again (MokManager, shim's own key tool).
 - **L6.** Booting Flint's shim on a PC with an *older* `SbatLevel` raises that
   PC's level. This is inherent to shim and can't be avoided while keeping Secure
-  Boot support. Document it in SPEC "Host disks: hands off" as the one known
-  host change, and measure it in UP-15.
+  Boot support. SPEC "Host disks: hands off" names it as the one known
+  host change, and UP-15 measures it. MokManager (`mmx64.efi`, shipped with shim)
+  appears after a refused GRUB and would write `MokList` variables if the user
+  enrolled anything there; Help tells the user not to press keys in it. Removing
+  `mmx64.efi` would make shim fail in a different way that hasn't been tested, so it
+  stays.
 - **The Microsoft 2023 CA** (verified 2026-12-11, §16.1). The 2011 UEFI CA
   expired in June 2026. Existing signatures still verify (UEFI doesn't check
   time), but some 2024+ PCs trust only the 2023 CA (Debian bug #1112197).
@@ -1214,12 +1114,10 @@ design doesn't give.
 
 ### 10.1 Start-up screen (Plymouth)
 
-`flint.plymouth` (in `flint-theme`) needs two changes:
-
-- a `[system-upgrade]` section, used for repair and Undo, with `Title` and
-  `SubTitle` as below and `SuppressMessages=false`;
-- `SuppressMessages=false` in `[boot-up]`, so the postpone lines can be shown
-  with `plymouth display-message`.
+`flint.plymouth` (in `flint-theme`) has a section for each: `[updates]` (P-1),
+`[system-upgrade]` (P-2, the repair), `[firmware-upgrade]` (P-6, Undo: Flint never
+updates firmware, so the name is free), and `[boot-up]`, which shows the
+"updates will wait" lines for 8 seconds.
 
 **Needs a test (UP-13):** confirm visually that the lines appear and that no
 systemd status text leaks through.
@@ -1231,54 +1129,71 @@ systemd status text leaks through.
 | P-3 | Postponed: battery | Updates will wait: the battery is low. Plug in the charger and restart to install them. |
 | P-4 | Postponed: space | Updates will wait: your Flint stick is too full. Flint will tell you how much space to free. |
 | P-5 | Postponed: other stick | Updates will wait: Flint couldn't be sure which stick it is running from. Unplug other USB sticks and restart. |
-| P-6 | Undo (`[system-upgrade]`, title replaced) | **Undoing the last update** — Please don't unplug Flint or turn off the computer. |
+| P-6 | Undo (`[firmware-upgrade]`) | **Undoing the last update** — Please don't unplug Flint or turn off the computer. |
 | P-7 | Done, power-off | Updates installed. Switching off… |
 | P-8 | Done, back to Flint | Updates installed. Starting Flint… |
 | P-9 | Postponed: `/boot` | Updates will wait because of a fault in Flint's start-up area. Flint will explain after you sign in. |
 
 ### 10.2 Desktop notices
 
-Notices are delivered through `flint-health`, the per-user notifier in
-clock-power-health §4. Root writes `/var/lib/flint/updates/notices/<id>.json`
-(mode 0644, no secrets: `{"id","urgent","created","args"}`). `flint-health`
-shows each notice under its rules: at most one non-urgent notice per session,
-and ⚠ notices every login until resolved. It records what it has shown in
-`~/.local/state/flint/health.json`. Root deletes a notice when its cause is gone.
-"Stick almost full" is already H-3 and H-4 in that design and isn't repeated
-here.
+Every notice, with its exact text and buttons, is in **one table:
+`clock-power-health.md` §4.3**. The ones about updates are U-1 to U-20 (with U-12b).
+Root programs post them by writing `/var/lib/flint/updates/notices/<id>.json` (mode
+0644, no secrets: `{"id","created","args"}`) and delete the file when the cause is
+gone; `flint-health` shows them and remembers what it has shown.
 
-| # | When | Text | Buttons |
-|---|---|---|---|
-| U-1 | Repair finished | **Flint finished installing an update that was interrupted.** Everything is up to date. | OK |
-| U-2 ⚠ | Repair failed offline; online retry pending | **Flint couldn't finish an interrupted update yet.** It will try again when you're connected to the internet. Your files are safe. | OK |
-| U-3 ⚠ | Online retry failed, or preflight found dpkg still broken | With an Undo copy: **Flint couldn't finish an update.** Some programs may not work properly. You can undo the last update: Flint will restart and go back to how it was on {date}. Your files are kept. Without one: **Flint couldn't finish an update.** Some programs may not work properly. Back up your files to another drive, then get help or a new Flint stick. | Undo the last update · Later / Open Files |
-| U-4 | Postponed: battery | **Updates weren't installed because the battery was low.** Plug in the charger, then restart Flint to install them. | OK |
-| U-5 | Postponed: space | **Updates weren't installed because your Flint stick is too full.** Free up {n} GB, then restart Flint to install them. | Open Files |
-| U-6 ⚠ | Postponed: `/boot` | **Updates weren't installed because Flint's start-up area is full.** This is a fault in Flint, not something you did. Flint keeps working, but it can't install updates until Flint itself is fixed. | OK |
-| U-7 | Postponed: own-disk check | **Updates weren't installed because Flint couldn't be sure which stick it was running from.** Unplug other USB sticks and drives, then restart Flint to install them. | OK |
-| U-8 | Installed without a snapshot | **Updates were installed, but there wasn't room to keep an undo copy this time.** | OK |
-| U-9 | After Undo | **Flint is back to how it was on {date}.** Your files, passwords and Wi-Fi networks were kept. Apps installed since then are gone. Discover will offer the newer updates again. If they caused the problem, wait a few days before installing them. | OK |
-| U-9a | Undo confirmation (kdialog, before Undo) | **Undo the last update?** Flint will restart and go back to how its programs and settings were on {date}. Your files, passwords and Wi-Fi networks are kept. Apps installed since then will be removed. | Undo and restart · Cancel |
-| U-10 | Prepared updates waiting ≥ 7 days | **Updates have been waiting for {n} days.** To install them, choose Restart and then "Install Updates and Restart". It takes a few minutes. | OK · Remind me tomorrow |
-| U-11 ⚠ | A source's key has expired, or expires within 30 days | **{App} can't get updates any more because its security key has expired.** {App} still works, but without security fixes. Install Flint's updates in Discover. If this message comes back, you need a newer Flint stick. (Before expiry: "…will stop getting updates on {date}…") | OK |
-| U-12 | A source has been stale for 30 days | **{App} hasn't received updates for {n} days.** Flint is checking. If this message stays for another two weeks, you may need a newer Flint stick. | OK |
-| U-13 ⚠ | 90 days before Debian LTS ends | **This version of Flint stops getting security updates on {date}.** Get a newer Flint stick before then. | OK |
-| U-14 | Running kernel older than newest for 7 days | **Restart Flint to finish a security update.** | Restart now · Later |
-| U-15 | Fallback kernel used | **Flint started with the previous version of its system core**, because the newest one didn't start properly on this computer. Everything works as before. Flint will try the newest one again after the next update. | OK |
+| Posted by | Notices |
+|---|---|
+| `update-preflight` | U-3, U-4, U-5, U-6, U-7 |
+| `update-finish` | U-8, U-19 |
+| `update-repair` (and its online run) | U-1, U-2, U-3 |
+| `after-undo` | U-9 |
+| `flint-updates-daily` | U-10 to U-14, U-12b, U-16 |
+| `flint-boot-ok` | U-15, U-20 |
+| `flint-boot-verify` | U-17 |
+| `install-bootloader` | U-3 (a new shim without the 2023 signature), U-18 |
 
-### 10.3 Help text (user guide and the "Security Policy Violation" page)
+One text is a question, not a notice, and belongs here. **U-9a**, before an Undo:
 
-> **"Security Policy Violation" when starting Flint.** This PC has blocked an
-> older part of Flint's start-up code, or its list of trusted makers is out of
-> date. Your files are fine. Start Flint on another computer, connect to the
-> internet and install updates; afterwards Flint starts on this PC again. Or
-> start from your spare Flint stick. If the PC is yours and runs Windows, let
-> Windows Update finish: it brings the PC's newer trust list.
+> **Undo the last update?** Flint will restart and go back to how its programs and
+> settings were on {date}. Your files, passwords and Wi-Fi networks are kept. Apps
+> installed since then will be removed.
 >
-> Turning Secure Boot off for one start also works, **but on a PC with
-> BitLocker, Windows then asks for its BitLocker recovery key** the next time
-> it starts, until Secure Boot is back on. Have that key ready (it's in the
-> owner's Microsoft account) and turn Secure Boot on again afterwards.
+> Apps that were updated since then may have changed their own data. Usually they
+> still open it; if one doesn't, install the updates again.
+>
+> [Undo and restart] [Cancel]
+
+### 10.3 Help text (user guide and Help's "When a computer won't start Flint")
+
+> **Flint doesn't start, and the screen talks about security.** You may see
+> "Security Policy Violation", "Verification failed: Security Violation", "Access
+> Denied", "Secure Boot Violation" or "Invalid signature", or the PC may skip the
+> stick and start Windows. This PC's security check refused Flint's start-up code.
+> Your files are fine, and nothing on the stick or the PC was changed.
+>
+> First switch the PC off: hold the power button for a few seconds. If a blue screen
+> says "Shim UEFI key management" or "MOK management", don't press any keys in it:
+> it can't fix this, and the message just comes back.
+>
+> Then:
+> - **If Flint updated itself recently and this PC is a few years old**, the PC's
+>   list of trusted makers is out of date. If the PC is yours and runs Windows,
+>   start Windows, let Windows Update finish (restart when it asks), then try Flint
+>   again. The PC maker's "BIOS" or "firmware" update also brings the new list.
+>   Updating Flint does not help in this case.
+> - **Otherwise**, this PC has blocked an older part of Flint's start-up code. Start
+>   Flint on another computer, connect to the internet and let it install updates;
+>   afterwards Flint starts on this PC again. Or start from your spare Flint stick.
+>
+> Turning Secure Boot off for one start also works, **but on a PC with BitLocker,
+> Windows then asks for its BitLocker recovery key** the next time it starts, until
+> Secure Boot is back on. Have that key ready (it's in the owner's Microsoft
+> account) and turn Secure Boot on again afterwards.
+
+Help's current text is shorter than this and leaves out the first case and the blue
+screen; bringing it in line is on the integration task's list (`decisions.md`,
+"For the integration task to check").
 
 > **Flint doesn't start after an update.** Restart and watch the menu that
 > appears for a few seconds. Choose "Undo the last update". Flint goes back to
@@ -1288,96 +1203,30 @@ here.
 
 ## 11. Required changes
 
-### 11.1 Partition layout and `build.sh`
+These changes are made; this section only says where they live.
 
-| Where | Change |
+| Part | Where |
 |---|---|
-| `build.sh:43` | (reconciled, decisions D6) image = root of system + 256 MiB, plus the 2 GiB `/boot` |
-| `build.sh:243` | `--new=3:0:+2GiB` |
-| `build.sh:182–183` (fstab) | The lines in §5.4 |
-| After the subvolumes are created (`build.sh:277`) and the rootfs is copied (`:292`) | `rm -rf $MNT/var/cache/apt/archives && btrfs subvolume create $MNT/var/cache/apt/archives && mkdir $MNT/var/cache/apt/archives/partial` |
-| `build.sh:300` and `:304` | Replace both `grub-install` calls with `chroot $MNT /usr/lib/flint/install-bootloader --disk /dev/disk/by-diskseq/$(cat /sys/class/block/$(basename $LOOP)/diskseq) --boot /boot --esp /boot/efi --force` (the loop device is bind-mounted as today) |
-| `build.sh:308` | `update-grub` stays (now the atomic wrapper) |
-| `build.sh:320` | Replace the silent `rm` of `fbx64.efi` with checks: `[ ! -e …/EFI/BOOT/fbx64.efi ] \|\| die`, `[ ! -e …/EFI/flint ] \|\| die`, `[ ! -e $MNT/boot/grub/x86_64-efi/core.efi ] \|\| die`, and `flint-bootloader.txt` and `flint-bios.version` present |
-| New step after sources | Key-expiry gate (§9.2) |
-| New | `FLINT_TEST=1`: adds `/usr/lib/flint/test-point`, `/etc/flint/test-battery` support and serial-console logging. A release build refuses it, like `FLINT_DEV` (first-boot-handover decision 7) |
-| New | `DEBIAN_SNAPSHOT=<timestamp>`: builds from `snapshot.debian.org` for the old-stick tests |
+| Partition sizes, `fstab`, the nested downloads subvolume, the key-expiry gate, the two-signature shim check, the "no `fbx64.efi`, no `EFI/flint`, no `core.efi`" checks, the test-only switches | `build.sh` |
+| `force_efi_extra_removable` and `update_nvram` = false | `config/debconf.preseed`, and `flint-boot`'s package script |
+| `grub-pc` pin, second keyring per app maker | `config/apt/` |
+| Plymouth screens | `packages/flint-theme` |
+| `UseOfflineUpdates` | `packages/flint-apps` (`/etc/xdg/discoverrc`) |
+| Wrappers, `own-disk`, `install-bootloader`, `boot-once`, `boot-files`, `boot-ok`, `graphics-watchdog`, `pc-graphics`, `flint-boot-verify`, the GRUB scripts | `packages/flint-boot` |
+| Preflight, finish, rearm, repair, Undo (`undo-copies`, `flint-undo-swap`, `undo-request`, `after-undo`, dracut module `91flint-undo`), the daily job, the update lines in About this System | `packages/flint-updates` |
+| Showing the notices | `packages/flint-system` (`flint-health`) |
 
-### 11.2 Config and hooks
+`build.sh` accepts a shim without Microsoft's 2011 signature only with
+`ALLOW_2023_ONLY_SHIM=1`, which the owner sets on the day Debian ships one (§16.1).
 
-- `config/debconf.preseed`: `grub2/force_efi_extra_removable` becomes **false**.
-  Keep `grub2/update_nvram false`.
-- `config/apt/flint.pref`: add the `grub-pc` pin (§5.3).
-- `config/apt/keys/README` and the vendor `.sources` files: second `Signed-By`
-  keyring (§9.3), and refreshed Proton VPN, Element and Flathub keys before
-  release.
-- `hooks/60-apps.sh:53`: the polkit rule is changed or removed after UP-17.
-- `hooks/90-initramfs.sh:10`: unchanged. It now goes through the wrapper, which
-  skips the mount check in a chroot.
-- `packages/flint-theme`: Plymouth sections (§10.1). `update-boot-splash` and
-  `update-boot-menu` need no change, because they call the wrapped commands.
-
-### 11.3 New packages `flint-boot` and `flint-updates`
-
-**Reconciled (decisions D1):** the lines for the wrappers and diversions,
-`own-disk`, `install-bootloader`, `check-grub-cfg`, `flint-boot-ok`,
-`40-flint-updates.cfg` (renamed `40-flint-boot.cfg`), `01_flint_tries`,
-`41_flint`, the new `05_flint` and `zz-flint-default` belong to **`flint-boot`**.
-The rest stays in `flint-updates`, which depends on `flint-boot`.
-
-```text
-DEBIAN/preinst   dpkg-divert --add for /usr/bin/dracut and /usr/sbin/update-grub
-DEBIAN/postrm    dpkg-divert --remove (on remove/purge)
-DEBIAN/postinst  systemctl enable units; rebuild initramfs for all kernels (adds 91flint-undo); update-grub
-usr/bin/dracut                         wrapper (§4.3)
-usr/sbin/update-grub                   wrapper (§4.3)
-usr/lib/flint/own-disk                 (§3.4)
-usr/lib/flint/install-bootloader       (§5.1)
-usr/lib/flint/check-grub-cfg           (§4.3)
-usr/lib/flint/update-preflight         (§3.5)
-usr/lib/flint/update-finish            (§3.6)
-usr/lib/flint/update-repair            (§6.3)
-usr/lib/flint/flint-undo-swap          (§7.2)
-usr/lib/flint/undo-request             (§7.5)
-usr/lib/flint/flint-updates-daily      (§8.1, §9.2, U-10, U-14)
-usr/lib/systemd/system/flint-update-repair.service
-usr/lib/systemd/system/flint-update-repair-online.service
-usr/lib/systemd/system/flint-update-rearm.service
-usr/lib/systemd/system/flint-after-undo.service
-usr/lib/systemd/system/flint-boot-ok.{service,timer}
-usr/lib/systemd/system/flint-updates-daily.{service,timer}
-etc/systemd/system/packagekit-offline-update.service.d/flint.conf
-etc/apt/apt.conf.d/80flint-updates     (Pre/Post-Invoke, §5.2, §6.1)
-(etc/xdg/discoverrc is flint-apps'; §3.2)
-etc/default/grub.d/40-flint-updates.cfg  GRUB_DEFAULT=saved
-etc/grub.d/01_flint_tries, etc/grub.d/41_flint
-etc/kernel/postinst.d/zz-flint-default
-etc/dracut.conf.d/20-flint-undo.conf
-usr/lib/dracut/modules.d/91flint-undo/{module-setup.sh,flint-undo.service}
-usr/share/polkit-1/actions/org.flint.undo.policy
-usr/share/applications/org.flint.undo.desktop
-Depends: btrfs-progs, coreutils (>= 9.5), util-linux-extra, packagekit-tools,
- libnotify-bin, gpg, sbsigntool, distro-info-data, dracut, grub2-common,
- grub-efi-amd64-signed, shim-signed, grub-pc-bin, kdialog, polkitd
-```
-
-`flint-health` (clock-power-health) gains the notices reader (§10.2) and the
-`NoDisplay` toggle for the Undo launcher. Add `flint-updates` to the package
-list, and `flint-archive-keyring` too if decision 5 is taken.
-
-### 11.4 Changes to the other designs
-
-These are proposals only; this task writes no other file.
-
-- **`backup.md` §8.6.** Use `install-bootloader --disk … --force` instead of the
-  inline `grub-install --removable` lines. A backup stick then gets the same
-  ESP layout (no `EFI/flint`, versions file) as a main stick.
-- **`first-boot-handover.md` and the USB Creator design (line 392).** The
-  "EFI stub" step after changing IDs becomes `install-bootloader --self --force`.
-  The fstab it regenerates keeps the §5.4 options.
-- **The USB Creator design** adds "Repair start-up files" (§9.4).
-- **clock-power-health.** `flint-unplugd` already powers the PC off on a pull.
-  Nothing more is needed: a pull is treated as a power loss throughout §12.
+`flint-updates` also answers one of Debian's questions for its packages.
+`shim-signed` refuses to install if the PC it runs on wouldn't accept the new shim.
+That makes sense for a computer with its own disk; Flint's stick moves from PC to PC,
+and one old PC must not stop every update. So while packages are being installed, a
+small stand-in for `mokutil` (`/usr/lib/flint/dpkg-path/`) reports "no Secure Boot".
+What goes onto the stick is decided by `install-bootloader` alone. **The consequence**
+is listed in `decisions.md`, "For the integration task to check": the user's own old
+PC could be one that refuses.
 
 ---
 
@@ -1391,29 +1240,30 @@ back and the PC switched on.
 
 | # | Stage | What is on the stick | Next start | What the user sees |
 |---|---|---|---|---|
-| S0 | Discover downloading | Partial files in `/var/cache/apt/archives/partial` | Normal | Nothing; Discover downloads again (apt resumes partial files) |
+| S0 | The App Store downloading | Partial files in `/var/cache/apt/archives/partial` | Normal | Nothing; the App Store downloads again (apt resumes partial files) |
 | S1 | Restarted, at the password prompt | `/system-update` and the action file exist | The offline update runs | "Installing updates" after the password |
 | S2 | Preflight: action saved, checks running | `/var/lib/flint/updates/after` written; PackageKit action file maybe deleted | Preflight runs again and reads the saved action | Same as S1 |
 | S3 | Kernel tidy (apt purges an old kernel) | dpkg run cut off: the old kernel half-removed; marker present. The running and newest kernels are untouched, and the `grub.cfg` default entry is still valid (the check refuses a menu with missing files) | `flint-update-repair` runs first (P-2): purges the half-removed kernel, then the offline update runs | "Finishing an update", then "Installing updates" |
 | S4 | Snapshot being taken | Snapshot either exists or doesn't (one btrfs transaction); `.info` missing | Preflight takes a new snapshot; the daily tidy deletes the incomplete one | Same as S1 |
-| S5 | `pk-offline-update` started: trigger and action deleted, dummy "did not complete" result written, nothing installed yet | `prepared-update` still present | Normal start (no trigger). Repair sees the dummy result: dpkg is clean, so it only re-arms the update and deletes the result (§6.3 steps 8–9) | Sign-in screen as usual. The updates are offered at the next Restart |
+| S5 | `pk-offline-update` started: trigger and action deleted, dummy "did not complete" result written, nothing installed yet | `prepared-update` still present | Normal start (no trigger). Repair sees the dummy result: dpkg is clean, so it only prepares the update again and deletes the result (§6.3 steps 9–10) | Sign-in screen as usual. The updates are offered at the next Restart |
 | S6 | dpkg unpacking `linux-image-NEW` | `/boot/vmlinuz-NEW` maybe present; `NEW` half-installed; `grub.cfg` unchanged (its default is still the old kernel) | The old kernel starts. Repair: `dpkg --configure -a`, reinstall `NEW` from the cache, kernel postinst → dracut (atomic) → update-grub (atomic) → install-bootloader | "Finishing an update", sign-in screen, U-1 |
+| S6a | Between two packages, with fast writing on (§3.8) | Packages dpkg lists as installed may have missing or empty files; the "fast" note is present | The repair compares every package of this update with its checksums and installs the damaged ones again | "Finishing an update" (longer than usual), sign-in screen, U-1 |
 | S7 | Another package's postinst runs `update-grub` while `NEW` is unpacked but not configured | — | `check-grub-cfg` refused that menu, so the old `grub.cfg` is still in place | As S6 |
 | S8 | dracut building `initrd.img-NEW.flint-new` | Partial `.flint-new`; no `initrd.img-NEW`; old `grub.cfg` | As S6; the wrapper deletes the stale `.flint-new` first | As S6 |
 | S9 | dracut trigger rebuilding the *current* kernel's initramfs (new systemd) | Old `initrd.img-OLD` intact; partial `.flint-new` | The old kernel starts with its old, complete initramfs. Repair reruns the trigger | As S6 |
 | S10 | `mv` of an initramfs or `grub.cfg` | Either old or new (`rename(2)` on ext4) | Either is consistent with the menu | As S6 |
-| S11 | `install-bootloader`: ESP `.new` files being written | Old `BOOTX64.EFI` and `grubx64.efi` intact; stray `.new` files | Repair: `install-bootloader --check` sees the old versions file and copies again | As S6 |
+| S11 | `install-bootloader`: ESP `.new` files being written | Old `BOOTX64.EFI` and `grubx64.efi` intact; stray `.new` files | Repair: `install-bootloader --check` compares every file and copies again | As S6 |
 | S12 | ESP renames between `grubx64.efi` (new) and `BOOTX64.EFI` (old) | New GRUB behind the old shim | Boots (old shim verifies Debian-signed GRUB; **UP-14**). The check finishes the shim | As S6 |
 | S13 | BIOS `grub-install` (2 s window) | Possibly old core with new modules | A UEFI start works and repairs the BIOS core. A BIOS-only PC may fail to start until then | On a BIOS-only PC: the stick doesn't start there until it has been started once on a UEFI PC (rare: GRUB updates a few times a year) |
 | S14 | `update-finish`: `apt-get clean` or soft-reboot | Update complete | Normal | Sign-in screen; the next cold start uses `NEW` |
-| S15 | First start of `NEW` fails on this PC (driver regression) | — | Starts 1 and 2 don't finish. Start 3 picks "previous version" automatically (10 s menu) | U-15. If programs misbehave as well, the user can use "Undo the last update" |
+| S15 | First start of `NEW` fails on this PC (driver regression) | — | Starts 1 and 2 don't finish. Start 3 picks "previous version" automatically (10 s menu); if that fails too, start 4 picks basic graphics | U-15. If programs misbehave as well, the user can use "Undo the last update" |
 | S16 | Pull during Undo (any step) | Before `exch`: old `@` intact. After: restored `@` | Boots whichever `@` is in place. `flint-after-undo` finishes the bookkeeping | The Undo either happened (U-9) or not. Choosing Undo again works, because `.used` isn't written until the end |
-| S17 | Pull during online app install (Discover) | As S6, for that app | Repair at the next start | U-1 |
+| S17 | Pull during an app install from the App Store | As S6, for that app | Repair at the next start | U-1 |
 | S18 | Pull during Flatpak update | OSTree objects written; the deployment switch is one rename | Old or new app (**UP-16**) | Nothing |
 | S19 | Pull during repair itself | dpkg still incomplete; marker still present | Repair runs again (it can be run any number of times) | P-2 again |
 
 The one path with no automatic fix is S13 on a BIOS-only PC. That stick needs
-one start on any UEFI PC, or a start from a spare stick (reconciled: decisions N6). Every
+one start on any UEFI PC, or a start from a spare stick (decisions N6). Every
 other stage ends with a working Flint at the next start, with no input beyond
 the disk password.
 
@@ -1453,6 +1303,9 @@ Audits: 4-unbuilt-design H6, M7 and T1–T13; 2-supply-chain M2, M3 and I4;
 
 ---
 ## 14. QEMU test plan
+
+None of these has run. The checks written for them are `tools/test/checks/35–39`
+and `55–59`; the single integration task runs them (`docs/build-plan.md` §4).
 
 ### 14.1 Tools needed
 
@@ -1499,7 +1352,7 @@ Audits: 4-unbuilt-design H6, M7 and T1–T13; 2-supply-chain M2, M3 and I4;
 
 | ID | What | Steps | Pass |
 |---|---|---|---|
-| UP-1 | Happy path | T0 image → Discover Update → Install Updates and Restart, in each of `uefi-sb`, `uefi`, `bios` | Healthy; one password prompt; P-1 shown; sign-in screen after soft-reboot; `uname -r` = old, newest kernel present; after power-off and start, `uname -r` = new |
+| UP-1 | Happy path | T0 image → App Store, Update → Install Updates and Restart, in each of `uefi-sb`, `uefi`, `bios` | Healthy; one password prompt; P-1 shown; sign-in screen after soft-reboot; `uname -r` = old, newest kernel present; after power-off and start, `uname -r` = new |
 | UP-2 | Cut at every stage | For each test point and each dpkg state in §12 (S2–S14), run the update and send QMP `quit` when the line appears. Repeat each with `device_del` (pull → `flint-unplugd`) | Next start: Healthy, with no input except the password; P-2 shown where §12 says; U-1 shown after sign-in |
 | UP-3 | Random cuts | 50 runs; cut at a random time 0–T after `Installing updates` appears (T = measured install time); restore the qcow2 overlay each run | All 50 Healthy. Record any start that needed more than one repair |
 | UP-4 | Repair from cache and online | At S6, cut; then before the next start delete `/var/cache/apt/archives/*.deb` in one variant (from a rescue boot) | With the cache: repaired offline. Without: U-2, then repaired after network; U-1 |
@@ -1510,15 +1363,15 @@ Audits: 4-unbuilt-design H6, M7 and T1–T13; 2-supply-chain M2, M3 and I4;
 | UP-9 | Undo | (a) start menu → Undo; (b) start-up menu → Undo; (c) cut at `undo-pre-exch` and `undo-post-exch`; (d) change the user password and add a Wi-Fi network after the update, then Undo | Back to the snapshot's package versions; `@home` files, the new password and the Wi-Fi network kept; `/boot` holds no kernels dpkg doesn't list; Healthy; U-9; the Undo entry is gone (`.used`). The initramfs unit order is checked with `systemd-analyze` in the initramfs (`rd.break` variant) |
 | UP-10 | Old stick | Image from `DEBIAN_SNAPSHOT` about 18 months before T1, started with `--rtc` = now; update | Healthy; Debian keys still valid; vendor sources behave as UP-11 predicts |
 | UP-11 | Expired vendor key | `--rtc 2027-03-10` on today's image; `apt update`; open Discover; wait for the daily job; then install `flint-vendor-keys` (local test copy) | Record exactly what apt, PackageKit and Discover show. U-11 for Proton VPN; after `flint-vendor-keys`, Proton VPN updates again. Flathub: try a key rotation with and without `--gpg-import` |
-| UP-12 | Device paths | `ls -l /dev/disk/by-diskseq/`; `own-disk` with one and two sticks; `findmnt --fstab --evaluate -no SOURCE /boot/efi` with two identical sticks; `install-bootloader --self --force` with the ESP automount idle | Links exist with `-partN`; `own-disk` prints the running stick or fails (never the other stick); automount triggers and unmounts after 60 s |
+| UP-12 | Device paths | `ls -l /dev/disk/by-diskseq/`; `own-disk` with one and two sticks; `install-bootloader --self --force` while the ESP is mounted and while it isn't | Links exist with `-partN`; `own-disk` prints the running stick or fails (never the other stick); the ESP isn't left mounted |
 | UP-13 | Soft-reboot and screens | After UP-1, check `journalctl -b` (boot ID kept or not), `systemctl --failed`, Wi-Fi, sound, sign-in; take screenshots of P-1 to P-9 | No failed units; no password prompt; all texts legible and no stray systemd text |
 | UP-14 | ESP order and FAT | (a) cut at `bootloader-esp-shim` (new GRUB, old shim) under Secure Boot; (b) 200 cuts at random times inside step 5e; (c) Secure Boot off with `set debug=modules` in the stub | (a) boots; (b) every start finds `BOOTX64.EFI` (old or new) and boots; (c) record which modules are loaded from disk |
-| UP-15 | SBAT | OVMF with an `SbatLevel` newer than the image's shim (set with `virt-fw-vars`); and one with an older level | Newer: "Security Policy Violation"; start the same stick with Secure Boot off, update, Secure Boot on → boots. Older: record `SbatLevel` before and after one Flint start (L6) |
+| UP-15 | SBAT | OVMF with an `SbatLevel` newer than the image's shim (set with `virt-fw-vars`); and one with an older level | Newer, revoking shim: "Security Policy Violation", then the PC powers off; newer, revoking GRUB: the "Verification failed: (0x1A) Security Violation" box and a MokManager loop (both seen in W0.7). Then start the same stick with Secure Boot off, update, Secure Boot on → boots. Older: record `SbatLevel` before and after one Flint start (L6) |
 | UP-16 | Flatpak cut | Update a Flatpak runtime in Discover; cut at a random point during the deploy | App starts afterwards; `flatpak repair --system --dry-run` is clean |
 | UP-17 | Permissions and hooks | Remove `50-flint-updates.rules`; run UP-1 as the desktop user; `strace -f -e trace=execve` PackageKit during an online app install | Record whether any password is asked and for which action; `dpkg-running` marker created and removed by PackageKit transactions |
 | UP-18 | Electron updaters | Signal and Element with `--rtc` +60 days and a newer version in their source | No update banner, no download outside apt |
 | UP-19 | NVRAM | `sha256sum` of the OVMF vars file before and after UP-1 and UP-2 | Unchanged; no `fbx64.efi` anywhere |
-| UP-20 | Kernel fallback | Test-only kernel hook makes `NEW`'s initramfs stop before `sysroot.mount`; start three times | Starts 1–2 fail, start 3 uses `flint-previous` after a 10 s menu; U-15; later starts stay on it; installing a newer kernel clears `saved_entry` |
+| UP-20 | Kernel fallback | Test-only kernel hook makes `NEW`'s initramfs stop before `sysroot.mount`; start three times; then break the previous kernel too | Starts 1–2 fail, start 3 uses `flint-previous` after a 10 s menu; U-15; later starts stay on it; with both broken, start 4 uses basic graphics; installing a newer kernel clears `saved_entry` |
 | UP-21 | Atomic initramfs | Note the inode and `sha256` of `initrd.img-OLD`; cut during the systemd trigger rebuild (S9) | After the cut the file has the old inode and old checksum; after repair it has a new inode |
 | UP-22 | Retention | Fake `created=` dates in `.info`; run `flint-updates-daily` | At most two `update-*`; nothing older than 30 days; `flint-space-reserve` and `flint-backup/` untouched; Undo menu entry follows |
 
@@ -1540,15 +1393,15 @@ covers every possible cut, not a sample.
 | `apt-get --no-download install --reinstall` uses the cached `.deb` files | UP-4 |
 | What apt, PackageKit and Discover show for an expired vendor key | UP-11 |
 | Flathub key rotation without an explicit import | UP-11 |
-| `/dev/disk/by-diskseq/*-partN` links; `findmnt --fstab --evaluate` with identical sticks | UP-12 |
-| ESP automount with `grub-install` and `install-bootloader` | UP-12 |
+| `/dev/disk/by-diskseq/*-partN` links, with two identical sticks | UP-12 |
+| Fast writing really leaves nothing damaged behind after a cut (§3.8) | UP-2, UP-3 (check 57 covers the repair with made damage) |
 | Which modules signed GRUB loads from `/boot/grub/x86_64-efi` | UP-14 (c) |
 | An old shim with a new GRUB under Secure Boot | UP-14 (a) |
 | Exact `/etc/kernel/postinst.d` contents and order on the built image (`dracut`, `zz-flint-default`, `zz-update-grub`) | `ls /etc/kernel/postinst.d` in UP-1 |
 | Signal and Element show no update banner | UP-18 |
 | The initramfs Undo unit runs after unlock and before `sysroot.mount` | UP-9 |
 | `DPkg::Pre-Invoke`/`Post-Invoke` run for PackageKit transactions | UP-17 |
-| The logout greeter offers the install buttons after `pkcon offline-trigger` | UP-8 |
+| The logout greeter offers the install buttons after `update-rearm` | UP-8 |
 | Plymouth shows `display-message` text with the changed sections | UP-13 |
 | Flatpak is safe against a cut | UP-16 |
 | shim raises an older `SbatLevel` (L6) | UP-15 |
@@ -1559,7 +1412,7 @@ covers every possible cut, not a sample.
 - **S13.** The BIOS core can be cut mid-write: a 2-second window, a few times a
   year, affecting BIOS-only PCs until one UEFI start.
 - **FAT rename.** The ESP rename window (UP-14). The fallback is starting from a spare
-  stick (reconciled: decisions N6).
+  stick.
 - **Kernel fallback.** Two starts abandoned at the password prompt make Flint
   use the previous kernel until the next kernel update. This is harmless but
   surprising.
@@ -1570,84 +1423,18 @@ covers every possible cut, not a sample.
 
 ---
 
-## 15. Replacement text for SPEC.md
+## 15. What SPEC.md says
 
-### 15.1 "Disk layout": replace the table and its bullets
-
-```markdown
-## Disk layout
-
-GPT, in this order:
-
-| # | Size | Type | Holds |
-|---|---|---|---|
-| 1 | 1 MiB | BIOS boot | GRUB's core for BIOS PCs |
-| 2 | 512 MiB | EFI system (FAT32) | `EFI/BOOT/`: shim (`BOOTX64.EFI`), GRUB (`grubx64.efi`), MokManager, a three-line `grub.cfg` stub, `flint-bootloader.txt` |
-| 3 | 2 GiB | ext4, `/boot` | Linux versions and their initramfs (at most four at once), the GRUB menu, theme and `grubenv` |
-| 4 | rest | LUKS2 → btrfs | Subvolumes `@` (/), `@home`, `@snapshots` (`/.snapshots`) |
-
-- `/boot`: `noatime,nofail`. `/boot/efi`: `umask=0077,noatime,flush,noauto,nofail,x-systemd.automount,x-systemd.idle-timeout=60`, so it is mounted only while something uses it.
-- `/var/cache/apt/archives` is a nested subvolume, so update snapshots never keep downloaded packages.
-- Update snapshots: `/.snapshots/updates/` (see Updates).
-- Only `install-bootloader` writes partitions 1 and 2, and only on the disk the running root is on. `own-disk` finds that disk from the running root, checks the partition types, the LUKS UUID on the kernel command line and the `/boot` and ESP mounts, and writes through `/dev/disk/by-diskseq/<N>`.
-- Image size: about 8.7 GB before first-boot growth (system plus 256 MiB, and the 2 GiB `/boot`).
-```
-
-### 15.2 "Booting": replace the UEFI and BIOS bullets and add two
-
-```markdown
-- **UEFI:** the firmware starts `EFI/BOOT/BOOTX64.EFI` (shim, Microsoft-signed) → Debian-signed GRUB → `grub.cfg` on `/boot`. Works with Secure Boot on or off. Flint never writes NVRAM and ships no `fbx64.efi`, so host PCs get no boot entries. After an update that brings a newer shim or GRUB, `install-bootloader` writes each file beside the old one and renames it into place, GRUB first and shim last, and never downgrades. Debian's own scripts never touch the ESP: there is no `EFI/flint/` and no `core.efi`.
-- **BIOS:** GRUB's core in partition 1, refreshed by `install-bootloader` whenever `grub-pc-bin` changes (`grub-install --target=i386-pc`, only on the running stick). `grub-pc` is pinned out (priority −1).
-- **Start-up menu** (shown for 3 s): Flint; "Flint with the previous version of Linux"; "Undo the last update (back to <date>)" while an undo copy exists; Debian's "Advanced options". After two starts that didn't finish, the third start chooses the previous version by itself (10 s menu) and stays on it until the next Linux update.
-- **Safe boot-file writes:** `dracut` and `update-grub` are wrapped (`dpkg-divert`) to build beside the old file and rename it into place. A menu with an entry whose initramfs isn't finished is never installed.
-```
-
-### 15.3 "Updates": replace the whole section
-
-```markdown
-## Updates
-
-Full design: `docs/design/updates-and-recovery.md`.
-
-- **How.** Discover (PackageKit for apt, plus Flatpak). The user clicks Update and Discover downloads. The updates install at the next "Install Updates and Restart" (or "…and Shut Down"), on the "Installing updates — Please don't unplug Flint" screen. Set by `/etc/xdg/discoverrc`: `[Software] UseOfflineUpdates[$i]=true`. Nothing downloads or installs without a click (`UseUnattendedUpdates=false`). Flatpak updates and app installs still happen straight away.
-- **After installing**, Flint returns to the sign-in screen with `systemctl soft-reboot`, so the disk password isn't asked twice. A new Linux version starts at the next cold start. Flint asks for a restart if that hasn't happened within 7 days.
-- **Before installing** (`update-preflight`), Flint:
-  - confirms that it is on its own stick;
-  - waits if the battery is under 30 % without a charger, or if the stick is too full, and says how many GB to free;
-  - removes old Linux versions, keeping the running one, the last that started properly and the newest;
-  - takes the undo snapshot.
-- **Interrupted updates** (stick pulled, power lost) are finished automatically at the next start, before the sign-in screen. `flint-update-repair` runs `dpkg --configure -a`, reinstalls half-installed packages from the download cache, redoes the boot files, and tries again online if needed. No terminal, no questions.
-- **Undo the last update.** Before each update round, Flint keeps a read-only snapshot of `@` in `/.snapshots/updates/`: at most two, at most 30 days old, deleted first when space runs short. When there's too little space for one, Flint says so. "Undo the last update", in the start menu or the start-up menu, restores the snapshot in the initramfs with one atomic subvolume swap. Files (`@home`), accounts, passwords, Wi-Fi networks and Flint's own state are kept, and `/boot` is tidied afterwards.
-- **Keys and old sticks.** The build fails if a repository key expires within 120 days. A daily check tells the user in plain words when an app's key has expired, a source has gone stale, or Debian support is ending. Flint's own signed package source carries renewed vendor keys (`flint-vendor-keys`).
-- **Secure Boot revocations.** A stick refused with "Security Policy Violation" is fixed by one update started on another PC (or with Secure Boot off), or by starting from a spare stick.
-```
-
-### 15.4 Smaller edits
-
-- **"Decisions at a glance", Updates row:**
-  `| Updates | Discover; install at restart, back to the desktop without a second password; automatic repair after a pull; "Undo the last update" (2 snapshots, 30 days) |`
-- **"Non-goals":** replace "Rollback/A-B system updates" with:
-  "A/B system images and a rollback history. Flint keeps only 'Undo the last
-  update' (see Updates)."
-- **"Flint's own packages":** add:
-  "`flint-updates`: update safety (preflight, repair, Undo, the atomic `dracut`
-  and `update-grub` wrappers, `install-bootloader`, `own-disk`, daily checks)."
-  With decision 5, also add: "`flint-archive-keyring`, `flint-vendor-keys`:
-  Flint's package source key and renewed app-maker keys."
-- **"Host disks: hands off":** add:
-  "One known exception: starting Flint's shim on a PC whose Secure Boot
-  revocation level (`SbatLevel`) is older than shim's raises it. This is inherent
-  to shim. It can stop an outdated Linux on that PC from starting under Secure
-  Boot."
-
+`SPEC.md` ("Disk layout", "Booting", "Updates", "Host disks: hands off") holds the
+short version of this document. Change both together.
 
 ---
 
-## 16. Changes after W0.2 and the gap analysis (2026-12-11)
+## 16. Secure Boot, start-up file checks, rescue and stale apps
 
 Sources: `tools/exp/boot-unlock/RESULTS.md` (W0.2) and
-`docs/research/portable-os-gap-analysis.md`; decisions E9–E13 and D8–D9 in
-`docs/decisions.md`.
+`docs/research/portable-os-gap-analysis.md`, `tools/exp/secureboot/RESULTS.md`
+(W0.7); decisions E7, E9–E13 and D8–D9 in `docs/decisions.md`.
 
 ### 16.1 Secure Boot certificates: what was verified and what Flint does
 
@@ -1670,19 +1457,35 @@ Verified on 2026-12-11:
   bug [#1112197](https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1112197)).
 
 What Flint does:
-- **Build check** (task W2.1, check in `tools/test/checks/3[5-9]-*`): the
+- **Build check** (`build.sh`): the
   removable `EFI/BOOT/BOOTX64.EFI` must carry two signatures, one chaining to
-  "Microsoft Corporation UEFI CA 2011" and one to "Microsoft UEFI CA 2023"
-  (`sbverify --list`), and its `.sbat` section is recorded in
+  "Microsoft Corporation UEFI CA 2011" and one to "Microsoft UEFI CA 2023":
+  `sbverify --list` shows exactly two signatures, and `sbverify --cert` succeeds
+  with each of the two certificates. (`sbverify` warns "data remaining … gaps
+  between PE/COFF sections?" on Debian's shim; that is harmless.) The shim's version
+  and its `.sbat` section (the list PCs use to block old versions) are recorded in
   `/etc/flint/build-info`.
-- **VM proof** (new experiment W0.7, then UP-23 as a permanent test): the
-  image starts under OVMF with (a) Microsoft 2011 + 2023 in db, (b) only 2011,
-  (c) only 2023, (d) Secure Boot off, and is refused with a dbx/`SbatLevel`
-  that revokes its shim. OVMF variable files are made with `virt-fw-vars`.
+- **VM proof** (done in W0.7, `tools/exp/secureboot/RESULTS.md`; permanent as check
+  38): the image starts on a test PC that trusts (a) both certificates, (b) only
+  2011, (c) only 2023, and (d) with Secure Boot off. It is refused (e) when the
+  PC's block list (`dbx`) names its shim (firmware: "Access Denied"), (f) when the
+  PC's `SbatLevel` blocks its shim (shim: "SBAT self-check failed: Security Policy
+  Violation", then power-off), and (g) when `SbatLevel` blocks its GRUB (shim:
+  "Verification failed: (0x1A) Security Violation"). Copies of the same shim with
+  only one signature prove that the firmware checks each certificate: 2011-only is
+  refused on (c), 2023-only on (b). The test PCs' settings are made with
+  `python3-virt-firmware`'s library (`tools/exp/secureboot/make-vars.py`), not
+  Debian's `OVMF_VARS_4M.ms.fd`, which holds **only** the 2011 certificates. So the
+  smoke test's `uefi-sb` mode is a 2011-only PC.
 - **When Debian ships a 2023-only shim**, Flint takes it (security fixes and
-  SBAT revocations come that way). `install-bootloader` then posts U-3 once:
-  "Flint's start-up code was updated. Very old PCs that haven't had Windows or
-  firmware updates may refuse it; see Help." Flint never writes the PC's db.
+  blocked-version updates come that way), once `build.sh` has been told to
+  (`ALLOW_2023_ONLY_SHIM=1`); on sticks already in use it arrives as an ordinary
+  update. `install-bootloader` then posts **U-18** once. An old PC that never got
+  the 2023 certificate refuses Flint from then on (proven in W0.7,
+  `next-shim-on-2011pc`). Flint never writes the PC's own list. The release notes
+  for that update must say the same. Whether Back up Flint should leave a spare on
+  the old shim for a while, so that it still starts on old PCs, is an untested
+  suggestion and not built.
 - **Firmware variables:** read-only efivarfs starts only after shim has run;
   shim's own `SbatLevel` write stays the one documented exception (H3).
 
@@ -1690,14 +1493,16 @@ What Flint does:
 
 A soft restart after updates (decisions E2) runs the new user space on the old
 kernel. So:
-- The App Store's update history and `flint-health` say "A new start-up
-  version is installed. It will be used the next time you start the PC"
-  until `kernel-ok` (§4.2) names the newest kernel.
+- Settings → About this System has a "Start-up version" line. Until `kernel-ok`
+  (§4.2) names the newest kernel it says that a new version is installed and will be
+  used the next time the PC is switched on.
 - The newest pre-update snapshot and the previous kernel are never deleted
   until the new kernel has had one good **full** start (`kernel-ok` equals the
   newest kernel). Retention (§8.1) skips them; under space pressure it asks for
-  a full restart first (U-16, new: "Restart your PC to finish the update").
-- Shim, GRUB and initramfs changes count the same way.
+  a full restart first (U-16).
+- Shim, GRUB and initramfs changes count the same way: the repair and the update
+  compare a fingerprint of the start-up files before and after and leave a note
+  (`need-start`) if they changed.
 
 ### 16.3 Start-up file check (decisions D8)
 
@@ -1705,56 +1510,62 @@ The initramfs is outside Secure Boot's signature (decisions A3), and a signed
 unified kernel image is not achievable for a stick that must start on any PC
 without enrolling keys (decisions D8). v1 therefore detects, rather than
 prevents:
-- `install-bootloader` and the `dracut`/`update-grub` wrappers record SHA-256
-  sums of every file they write on the ESP and `/boot` in
-  `/var/lib/flint/boot-files.sha256` (inside the encryption).
-- `flint-boot-verify.service` (after the desktop starts, idle priority)
-  compares them. A mismatch posts U-17: "Flint's start-up files changed
-  outside Flint. If you didn't expect this, stop using this stick on unknown
-  computers, start from your spare and use Back up Flint → Repair."
+- `boot-files` keeps SHA-256 sums (checksums that change if one byte changes) of
+  everything in `/boot`, the ESP, the BIOS start-up code and its partition in
+  `/var/lib/flint/boot-files.sha256`, inside the encryption. Every Flint writer
+  updates the list in the same step; a `.busy` file beside it marks a write that was
+  cut off.
+- `flint-boot-verify` runs 4 minutes after the desktop, at idle priority, not during
+  setup or a repair. Its first run after setup makes the list. On a mismatch it
+  posts U-17 and **puts Flint's own start-up files back** from the installed
+  packages; a changed kernel can't be put back this way.
 - Honest limit, said in Help: a skilled attacker who changes the initramfs can
   also fake this check, because the check runs after that initramfs. It
   catches damage and careless tampering. A trustworthy check runs from the
   spare (§16.4).
-- Owner: `flint-boot` part 2 (task W3.1). Test UP-24.
+- Test UP-24.
 
 ### 16.4 Rescue from the spare (decisions N6, changed)
 
 A spare made by Back up Flint has its own start-up chain, so it is the
 independent rescue medium the gap analysis asks for. From the spare, Back up
 Flint offers **"Check or repair another Flint stick"**:
-1. **Check:** unlock the other stick (pairing key or password), compare its
-   ESP and `/boot` against its own `boot-files.sha256`, and report. This check
-   is trustworthy because it runs on the spare's chain.
-2. **Repair start-up files:** mount the other stick's root read-write, and run
-   its own `update-grub`, `dracut` and `install-bootloader --self --force`
-   inside a chroot (its kernel and packages, not the spare's).
+1. **Check:** open the other stick (pairing key or password) and compare its ESP,
+   `/boot` and BIOS code with the list stored inside its own encryption
+   (`boot-files compare`). This check is trustworthy because it runs on the spare's
+   start-up chain.
+2. **Repair start-up files:** run the other stick's own `dracut`, `update-grub` and
+   `install-bootloader` inside its own system (its kernel and packages, not the
+   spare's). Start-up partitions that were wiped are made anew.
 3. **Copy my files to this spare first** if the stick shows read errors.
-Owner: task W4.4 (after W4.1). Tests BK-25 to BK-27 (broken ESP, missing
-initramfs, damaged `grub.cfg`; and a scrub-error stick).
+
+The details and the screens are in `backup.md` §8.9 and §9.6. Tests BK-25 to BK-27.
 
 ### 16.5 Which apps have stopped getting updates (decisions E10)
 
 `flint-updates-daily` extends §9.2:
-- For each apt source, besides the age of the downloaded lists, it reads the
+- For each apt source it also reads the
   `Date:` field of the source's `InRelease`. A source whose newest `Date:` is
   over 120 days old while downloads work is treated as **abandoned by its
   maker** (U-12b: "<App> hasn't received updates from its maker for 4 months").
 - The Proton local repository counts its last accepted release the same way.
-- Flatpak apps on an end-of-life runtime (`flatpak list --columns=application,options`
-  plus `flatpak remote-info` end-of-life fields) post the same notice.
-- **Settings → About this System → "Software updates"** lists each source with
-  "Last update check" and "Newest version from its maker", so the owner can see
-  any app falling behind without a terminal.
-Owner: task W3.2. Test UP-25.
+- Flatpak apps that Flathub or their maker has marked as no longer maintained
+  (`end-of-life`) post the same notice. Apps a user installed for themselves only
+  aren't looked at.
+- **Settings → About this System** has lines for this ("Software updates"): when
+  Flint last checked, and for each source the newest version from its maker, so the
+  owner can see an app falling behind without a terminal. They are lines on the
+  existing page, not a page of their own, because Plasma's settings pages must be
+  compiled programs.
+Test UP-25.
 
-### 16.6 New tests
+### 16.6 More tests
 
 | ID | Test | Pass |
 |---|---|---|
-| UP-23 | Secure Boot trust variants (§16.1): OVMF db with 2011+2023, 2011 only, 2023 only; Secure Boot off; a dbx/`SbatLevel` revoking the shim | Starts in the first four; refused in the last with the firmware's message; host variables unchanged apart from shim's `SbatLevel` |
-| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image | U-17 appears after the next start; nothing appears after a normal kernel update |
+| UP-23 | Secure Boot variants (a) to (g) of §16.1 (check 38; scripts `tools/exp/secureboot/`; needs `python3-virt-firmware`, `sbsigntool` and `qemu-utils` with `nbd` on the test host) | Starts in (a)–(d); refused in (e) with the firmware's message, in (f) with "Security Policy Violation" then power-off, in (g) with "Verification failed: (0x1A) Security Violation"; single-signed shim copies refused where their certificate is missing and started where it is present; firmware variables: shim's `SbatLevel` written only when missing or older, PK/KEK/db/dbx/MokList unchanged, no Flint boot entry (the firmware's own `Boot####`/`ConOut`/… bookkeeping is ignored). **Passed once as an experiment** (W0.7); the permanent check hasn't run |
+| UP-24 | Start-up file check (§16.3): change one byte in an initramfs and in `grubx64.efi` on a test image | U-17 appears after the next start and `grubx64.efi` is Flint's own again; nothing appears after a normal kernel update |
 | UP-25 | Stale sources (§16.5): serve a vendor repo whose `InRelease` `Date:` is 150 days old; put a Flatpak on an EOL runtime | U-12b names the app; About → Software updates lists it |
 | UP-26 | `boot-once` (§7.7): arm an id missing from `grub.cfg`; arm an id `05_flint` never emits; grep Flint packages for direct `grub-reboot` calls | Regenerates and boots the first; refuses the second without restarting; no direct calls |
 | UP-27 | Dormant stick catch-up: start an image built 6 months earlier, with an expired vendor key and an older shim, under OVMF with a newer `SbatLevel` with Secure Boot off; update; then Secure Boot on | Catches up in one Update; starts under Secure Boot afterwards; the stale-key notice appears and clears |
-| UP-28 | Undo after an app moved its data forward: update Brave Origin and Element to a newer major version, use them, then Undo | Undo restores the system only; each app either opens its newer data or says plainly that it must reset its settings; no files in Home change. Help's Undo page says this (task W3.2) |
+| UP-28 | Undo after an app moved its data forward: update Brave Origin and Element to a newer major version, use them, then Undo | Undo restores the system only; each app either opens its newer data or says plainly that it must reset its settings; no files in Home change. The Undo question (U-9a) and Help say this |
