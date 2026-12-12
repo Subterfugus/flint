@@ -128,12 +128,13 @@ if [ -n "$ESP_DEV" ]; then
     mkdir -p "$ESP"
     # Read-only to look (mounting a FAT partition for writing already writes to
     # the stick). If something has it open for writing (/boot/efi), that fails
-    # and it's mounted for writing here too.
+    # and it's mounted for writing here too. (mount prints its complaint about
+    # that to its ordinary output.)
     mount_esp() {
-        if mount -t vfat -o ro,noatime,umask=0077 "$ESP_DEV" "$ESP" 2>/dev/null; then
+        if mount -t vfat -o ro,noatime,umask=0077 "$ESP_DEV" "$ESP" >/dev/null 2>&1; then
             ESP_READ_ONLY=1
         else
-            mount -t vfat -o rw,noatime,umask=0077,flush "$ESP_DEV" "$ESP" 2>/dev/null
+            mount -t vfat -o rw,noatime,umask=0077,flush "$ESP_DEV" "$ESP" >/dev/null 2>&1
         fi
     }
     if ! mount_esp; then
@@ -188,7 +189,9 @@ decide() {
 state_of() {
     local state=ok
     while [ $# -gt 0 ]; do
-        if [ ! -s "$1" ]; then echo missing; return; fi
+        # (An empty file is missing too, unless the package's is empty as well:
+        # GRUB's fdt.lst is.)
+        if [ ! -e "$1" ] || { [ ! -s "$1" ] && [ -s "$2" ]; }; then echo missing; return; fi
         if [ "$CHECK" = 1 ] && ! cmp -s "$2" "$1"; then state=differs; fi
         shift 2
     done

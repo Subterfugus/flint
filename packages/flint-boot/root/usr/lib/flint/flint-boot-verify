@@ -39,7 +39,7 @@ fi
 files() {
     local status
     mkdir -p $ESP
-    if ! mount -t vfat -o ro,noatime,umask=0077 "$ESP_DEV" $ESP 2>/dev/null \
+    if ! mount -t vfat -o ro,noatime,umask=0077 "$ESP_DEV" $ESP >/dev/null 2>&1 \
         && ! mount -t vfat -o rw,noatime,umask=0077 "$ESP_DEV" $ESP; then
         say "the EFI partition doesn't open"
         return 3

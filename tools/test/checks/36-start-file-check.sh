@@ -13,13 +13,19 @@ NOTICE=/var/lib/flint/updates/notices/U-17.json
 kver=$(uname -r)
 img=/boot/initrd.img-$kver
 grub=/boot/efi/EFI/BOOT/grubx64.efi
+LOG=$(mktemp)           # everything the last run said (building an initramfs says a lot)
 verify() {
+    local cursor
     echo "--- flint-boot-verify: $1"
+    cursor=$(journalctl -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
     systemctl start flint-boot-verify.service || note "flint-boot-verify failed ($1)"
-    journalctl -u flint-boot-verify.service -n 12 -o cat --no-pager
+    journalctl --sync
+    journalctl -u flint-boot-verify.service --after-cursor="$cursor" -o cat --no-pager > "$LOG"
+    grep -v '^Creating \(user\|group\) ' "$LOG" | tail -n 30
 }
 damaged=no
 cleanup() {
+    rm -f "$LOG"
     rm -f /var/lib/flint/updates/notices/U-17.json
     [ "$damaged" = no ] && return
     # The check stopped half-way: the next ones still need a VM that starts.
@@ -72,9 +78,8 @@ flip "$grub"
 verify "after two changes from outside"
 [ -s $NOTICE ] || note "no notice after the start-up files were changed"
 python3 -c "import json; assert json.load(open('$NOTICE'))['id'] == 'U-17'" || note "the notice can't be read"
-journalctl -u flint-boot-verify.service -n 30 -o cat --no-pager > /tmp/flint-verify.log
 for name in "boot/initrd.img-$kver" esp/EFI/BOOT/grubx64.efi; do
-    grep -qx "$name" /tmp/flint-verify.log || note "the change of $name was not noticed"
+    grep -qx "$name" "$LOG" || note "the change of $name was not noticed"
 done
 cmp -s $grub /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed || note "GRUB was not put right"
 [ "$(sha256sum < "$img")" != "$bad" ] && lsinitrd "$img" > /dev/null 2>&1 || note "the initramfs was not put right"

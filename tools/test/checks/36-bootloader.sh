@@ -109,8 +109,10 @@ debconf-show grub-efi-amd64 | grep 'update_nvram\|force_efi_extra'
 [ "$(debconf-show grub-efi-amd64 | grep -c 'grub2/\(update_nvram\|force_efi_extra_removable\): false')" = 2 ] \
     || note "Debian's GRUB scripts may write to the EFI partition or the firmware"
 
-# The EFI partition closes by itself again when nothing uses it.
-timeout 180 bash -c 'while findmnt -t vfat --mountpoint /boot/efi > /dev/null; do sleep 2; done' \
+# The EFI partition closes by itself again when nothing uses it. (Read from the
+# list of mounts: findmnt --mountpoint looks at the folder itself, and that
+# counts as use, so it would stay open for as long as anybody asks.)
+timeout 180 bash -c 'while grep -q " /boot/efi .* - vfat " /proc/self/mountinfo; do sleep 5; done' \
     || note "/boot/efi is still mounted after 3 minutes without use"
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
