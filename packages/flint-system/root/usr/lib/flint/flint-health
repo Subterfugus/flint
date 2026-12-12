@@ -38,6 +38,7 @@ import fcntl
 import glob
 import hashlib
 import json
+import locale
 import os
 import secrets
 import shutil
@@ -84,6 +85,20 @@ def utc_offset(seconds):
     return f"UTC{sign}{seconds // 3600:02d}:{seconds % 3600 // 60:02d}"
 
 
+def clock_at(offset):
+    """The time now at `offset` seconds from UTC, the way the taskbar clock
+    writes it for this person: '2:05 PM' (American English) or '14:05'."""
+    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=int(offset))
+    try:
+        locale.setlocale(locale.LC_TIME, "")
+        twelve = any(c in locale.nl_langinfo(locale.T_FMT) for c in ("%I", "%l", "%r"))
+    except (locale.Error, AttributeError):
+        twelve = False
+    if twelve:
+        return f"{t.hour % 12 or 12}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
+    return f"{t.hour:02d}:{t.minute:02d}"
+
+
 def notice_text(nid, f, args):
     """Return (title, body, [(action, label), ...]) for notice nid."""
     tool = f["backup_tool"]
@@ -126,7 +141,7 @@ def notice_text(nid, f, args):
         "H-8": ("Flint wasn't shut down properly last time",
                 "The stick was removed or the power went off. Anything unsaved, "
                 "or saved in the last half minute or so, may be lost. Next time, "
-                "use Start → Power → Shut down.", [("ok", "OK")]),
+                "choose Shut Down in the Start menu first.", [("ok", "OK")]),
         "H-9": ("Your Flint stick keeps losing its connection",
                 "Try a different USB port, ideally one on the computer itself "
                 "rather than a hub or front panel. If it keeps happening, " +
@@ -139,8 +154,10 @@ def notice_text(nid, f, args):
                 "right from then on.",
                 [("tz", "Choose time zone"), ("ok", "Later")]),
         "T-2": ("Different time zone?",
-                f"This computer's clock is set for {utc_offset(a.get('pc', 0))}, "
-                f"but Flint is set to {a.get('flint', '')}.",
+                f"This computer's own clock shows {clock_at(a.get('pc', 0))}, but Flint "
+                f"shows {clock_at(f.get('zone_offset', a.get('flint_offset')) or 0)}"
+                + (f", the time in {a['city']}" if a.get("city") else "") +
+                ". Is Flint set to the wrong time zone?",
                 [("tz", "Change time zone"), ("notpc", "Not on this PC")]),
         "L-1": (f"This PC has little memory ({a.get('gb', 4)} GB)",
                 "Flint works, but keep to a few apps and browser tabs at a time. "
@@ -215,14 +232,15 @@ def notice_text(nid, f, args):
                 "newer updates again. If they caused the problem, wait a few "
                 "days before installing them.", [("ok", "OK")]),
         "U-10": (f"Updates have been waiting for {a.get('n', 7)} days",
-                 "To install them, choose Restart and then \"Install Updates and "
-                 "Restart\". It takes a few minutes.",
+                 "To install them, choose Restart in the Start menu, then "
+                 "\"Install Updates and Restart\". It takes a few minutes.",
                  [("ok", "OK"), ("snooze1", "Remind me tomorrow")]),
         "U-11": ((f"{a.get('app', 'An app')} will stop getting updates on "
                   f"{a['date']}") if a.get("date") else
                  f"{a.get('app', 'An app')} can't get updates any more",
-                 ("Its security key expires then. "
-                  if a.get("date") else "Its security key has expired. ") +
+                 ("The maker's signature that keeps its updates safe expires then. "
+                  if a.get("date") else
+                  "The maker's signature that keeps its updates safe has expired. ") +
                  f"{a.get('app', 'The app')} still works, but without security "
                  "fixes. Install Flint's updates in the App Store. If this "
                  "message comes back, you need a newer Flint stick.",
@@ -242,27 +260,28 @@ def notice_text(nid, f, args):
         "U-13": ("This version of Flint stops getting security updates on "
                  f"{a.get('date', '')}",
                  "Get a newer Flint stick before then.", [("ok", "OK")]),
-        "U-14": ("Restart Flint to finish a security update", "",
+        "U-14": ("Restart Flint to finish a security update",
+                 "The update takes effect when Flint starts again.",
                  [("restart", "Restart now"), ("ok", "Later")]),
-        "U-15": ("Flint started with the previous version of its system core",
-                 "The newest one didn't start properly on this computer. "
-                 "Everything works as before. Flint will try the newest one "
-                 "again after the next update.", [("ok", "OK")]),
+        "U-15": ("Flint is using its previous version on this computer",
+                 "The newest version didn't start properly here. Everything "
+                 "works as before. Flint will try the newest one again after "
+                 "the next update.", [("ok", "OK")]),
         "U-20": ("This PC is using basic graphics",
                  "Its normal graphics didn't work with Flint. Everything works, but it may be slower.",
                  [("ok", "OK"), ("gfx", "Try normal graphics next time")]),
-        "U-16": ("Restart your PC to finish the update",
+        "U-16": ("Restart Flint to finish the update",
                  "Your Flint stick is getting full. After a restart, Flint can "
                  "delete what it kept in case the update went wrong.",
                  [("restart", "Restart now"), ("ok", "Later")]),
-        "U-17": ("Flint's start-up files changed outside Flint",
+        "U-17": ("Something outside Flint changed how this stick starts",
                  "If you didn't expect this, stop using this stick on computers "
                  "you don't know. " +
                  ("Start from your spare stick and repair this one with Back up "
                   "Flint." if tool else "Copy your important files to another "
                   "drive, then get a new Flint stick."), [("ok", "OK")]),
-        "U-18": ("Flint's start-up code was updated",
-                 "Some older PCs that haven't had Windows or firmware updates "
+        "U-18": ("Flint has updated how it starts",
+                 "Some older PCs that haven't had Windows Update or a BIOS update "
                  "for a while may now refuse to start Flint. If that happens, "
                  "see \"When a computer won't start Flint\" in Help.",
                  [("help", "Open Help"), ("ok", "OK")]),
@@ -660,7 +679,8 @@ def decide(f, s):
             # Two different days: not just the hours after a summer-time change.
             if len(dates) >= 2:
                 normal["T-2"] = {"pc": q, "flint": zone_label(zone, f["zone_offset"]),
-                                 "kind": kind, "tzkey": tzkey}
+                                 "city": zone.rsplit("/", 1)[-1].replace("_", " "),
+                                 "flint_offset": f["zone_offset"], "kind": kind, "tzkey": tzkey}
 
     # ---- Little memory (L-1) and slow USB port (S-1, S-2): once per PC ----
     mem = f.get("mem_total") or 0
