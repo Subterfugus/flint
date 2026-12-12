@@ -11,7 +11,8 @@
 #
 #    GetState() -> s      JSON:
 #        sticks   the sticks that may be shown: id, title, note, usable, kind
-#                 ("spare", "flint", "lock", "other"), fits, spare, last_ok, proven
+#                 ("spare", "flint", "lock", "other"), fits, spare, last_ok,
+#                 proven, too_small (why it can't be backed up to, or "")
 #        job      null or: number, kind, stage, done, total, eta (seconds or
 #                 null), running, can_cancel, result, error {code, text}
 #        here     null or {"made"}: Flint is running from a spare
@@ -317,7 +318,7 @@ class Service(dbus.service.Object):
         # from; a write-protected stick is (review finding 10).
         item = {"id": disk.seq, "title": disk.title, "size": disk.size, "note": why[1] if why else "",
                 "usable": why is None, "kind": "other", "fits": disk.size >= needed, "spare": "", "last_ok": "",
-                "proven": "", "read_only": bool(why) and why[0] == "read-only",
+                "proven": "", "too_small": "", "read_only": bool(why) and why[0] == "read-only",
                 "readable": not why or why[0] == "read-only"}
         if why and why[0] not in ("in-use", "read-only"):
             return item
@@ -327,9 +328,11 @@ class Service(dbus.service.Object):
             item["kind"] = "flint" if ident else "lock" if rescue.find_header(disk) else "other"
             if pair and pair["state"] == "ready":
                 item.update(kind="spare", spare=ident, last_ok=pair.last_ok, proven=pair["proven"] or "")
+        # Only for the lists of sticks to back up to: another Flint stick that needs
+        # help may be of any size.
         if not item["fits"] and item["kind"] != "spare" and not why:
-            item["note"] = (f"Too small. Your Flint needs at least {fs.nice_size(needed)}; this stick holds "
-                            f"{fs.nice_size(disk.size)}.")
+            item["too_small"] = (f"Too small. Your Flint needs at least {fs.nice_size(needed)}; this stick holds "
+                                 f"{fs.nice_size(disk.size)}.")
         return item
 
     def let_go_of_files(self):

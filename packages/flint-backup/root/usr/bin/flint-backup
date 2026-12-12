@@ -290,8 +290,8 @@ class StickList(QListWidget):
 
     @staticmethod
     def describe(s):
-        if s["note"]:
-            return s["note"]
+        if s["note"] or s.get("too_small"):
+            return s["note"] or s["too_small"]
         if s["kind"] == "spare":
             tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
                      else "Not yet tried: start your PC from it once.")
