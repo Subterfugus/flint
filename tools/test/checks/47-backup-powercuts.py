@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# smoke-timeout: 5400
+# smoke-timeout: 7200
 # smoke-stage: 2 a long run of power cuts through backups (15 to 60 minutes)
 """Back up Flint on scratch disks (package flint-backup, flint_backup.py;
 docs/design/backup.md §8 and §15; tests BK-2, BK-3, BK-4, BK-5, BK-6, BK-12,
@@ -617,6 +617,27 @@ def saved_during_copy():
         os.unlink(saved)
 
 
+def nested_in_home():
+    """Review finding 15: a folder in Home that is a subvolume of its own can't be
+    in the copy; each backup names it as left out (the window then doesn't say
+    "everything"). Once it's an ordinary folder again, nothing is left out."""
+    nested = f"{HOME}/ann/Projects"
+    sh("btrfs", "subvolume", "create", nested)
+    sh("btrfs", "subvolume", "create", nested + "/inner")
+    try:
+        write(f"{nested}/plan.txt", "kept in a subvolume\n")
+        for which in ("a backup", "the next backup"):
+            result = back_up()
+            if result.get("left_out") != ["ann/Projects"]:
+                note(f"{which}, with a subvolume in Home: left out {result.get('left_out')}, not ann/Projects")
+    finally:
+        sh("btrfs", "subvolume", "delete", nested + "/inner")
+        sh("btrfs", "subvolume", "delete", nested)
+    result = back_up()
+    if result.get("left_out"):
+        note(f"nothing should be left out any more, but: {result.get('left_out')}")
+
+
 def expect(code, work, what):
     """`work` must be refused, for this reason."""
     try:
@@ -1064,8 +1085,9 @@ def put_away():
 began = time.monotonic()
 try:
     set_up()
-    for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, passwords, lock_repair, spare_recovery_key,
-                 bad_blocks, read_only_stick, older_lock, boot_part_doubt, repair_last_look):
+    for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home, passwords,
+                 lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
+                 repair_last_look):
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()

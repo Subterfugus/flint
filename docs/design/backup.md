@@ -505,6 +505,16 @@ release the dpkg lock
   not part of a snapshot and are not sent (`btrfs-subvolume(8)`: "The empty
   subvolume will not be sent"). Any such subvolume that holds data Flint cares
   about must be listed in the spec; today there are none.
+- The same goes for `@home`, where Flint doesn't decide what is made: a program
+  (or the owner) can keep a folder in Home as a subvolume of its own. Such a
+  folder is in the copy only as an empty folder. Just before the snapshots,
+  `nested_subvolumes()` lists them (`btrfs subvolume list -o /home`; one inside
+  another goes with the outer one); the run logs them and returns them as
+  `left_out`, and the window then says "what was saved…, except the folders
+  below" with the list, never "everything" (review finding 15). Copying them
+  as well (one more send per subvolume, placed into `@home` at the switch) was
+  left out: it would add subvolumes to the switch of §8.7, which must stay
+  one menu, two subvolumes.
 
 ### 8.4 Phase R: send and receive
 

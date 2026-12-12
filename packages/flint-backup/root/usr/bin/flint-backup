@@ -813,11 +813,22 @@ class Window(QStackedWidget):
     def backup_done(self, result):
         # What it covers is what was saved when the copy began, not when it ended
         # (review finding 14).
-        words = (f"Your spare stick now has everything that was saved up to {covered(result.get('covers'))}, "
-                 "when this backup began. What you saved after that goes on the next backup. " + (
+        # Folders kept in a way a backup can't copy: never "everything" (review
+        # finding 15).
+        left_out = result.get("left_out") or []
+        words = (f"Your spare stick now has {'what' if left_out else 'everything that'} was saved up to "
+                 f"{covered(result.get('covers'))}, when this backup began"
+                 f"{', except the folders below' if left_out else ''}. What you saved after that goes on the next "
+                 "backup. " + (
             "It's safe to unplug it." if result["switched_off"] else
             "You can unplug it when its light stops blinking.") + " " + APART)
         more = []
+        if left_out:
+            shown = [f"• {n}" for n in left_out[:10]] + (
+                [f"• and {len(left_out) - 10} more"] if len(left_out) > 10 else [])
+            more.append("These folders in Home were left out: a program keeps each of them in a special way (a "
+                        "separate part of the drive) that a backup can't copy. To have what's in them on your spare, "
+                        "copy it into an ordinary folder.\n" + "\n".join(shown))
         if result["first"]:
             more.append("Start your PC from it once, so you know it works when you need it. Your password is the same.")
         if result["slow"]:

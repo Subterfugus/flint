@@ -189,6 +189,27 @@ def origin():
     return None
 
 
+def nested_subvolumes(home):
+    """Folders in Home that are subvolumes of their own (some programs make them).
+    A snapshot of Home has them as empty folders, so a backup leaves them out:
+    [paths relative to Home] (review finding 15). Those inside them go with them."""
+    done = fl.run(["btrfs", "subvolume", "list", "-o", home], timeout=120, ok=ANY)
+    own = fl.run(["btrfs", "subvolume", "show", home], timeout=120, ok=ANY)
+    if done.returncode or own.returncode:
+        log(f"backup: can't list the subvolumes in {home}: {(done.stderr or own.stderr).strip()[-300:]}")
+        return []
+    base = own.stdout.splitlines()[0].strip().removeprefix("<FS_TREE>/").strip("/") if own.stdout else ""
+    found = []
+    for line in done.stdout.splitlines():
+        path = line.partition(" path ")[2].strip().removeprefix("<FS_TREE>/")
+        if base and path.startswith(base + "/"):
+            path = path[len(base) + 1:]
+        with contextlib.suppress(OSError):
+            if path and os.lstat(os.path.join(home, path)).st_ino == 256:
+                found.append(path)
+    return sorted(found)
+
+
 def write_status(**changes):
     """/var/lib/flint/backup-status.json: for flint-health and the window. Anyone
     may read it, so it holds no secrets."""
@@ -683,11 +704,12 @@ def parse_length(line):
 
 class Backup:
     """One backup. Make it, then call run(); it raises Problem or Cancelled, or
-    returns {"first", "bytes", "slow", "switched_off", "covers"}.
+    returns {"first", "bytes", "slow", "switched_off", "covers", "left_out"}.
 
     covers: when the copy began (just before the snapshots). The spare has what
     was saved up to then; nothing saved later. That time, not the end of the
-    run, is what the window shows and what is recorded (review finding 14)."""
+    run, is what the window shows and what is recorded (review finding 14).
+    left_out: folders in Home the copy doesn't have (nested_subvolumes)."""
 
     def __init__(self, job, disk, plan, password=None):
         self.job, self.disk, self.plan, self.password = job, disk, plan, password
@@ -699,6 +721,7 @@ class Backup:
         self.sent = 0
         self.seconds = 0.0
         self.cutoff = ""
+        self.left_out = []
 
     # Small names for the folders on the spare
 
@@ -776,6 +799,7 @@ class Backup:
         self.become_a_main_stick()
         speed = self.sent / self.seconds if self.seconds > 5 else 0
         return {"first": first, "bytes": self.sent, "switched_off": off, "name": self.pair.name, "covers": self.cutoff,
+                "left_out": self.left_out,
                 "slow": round(speed / 1e6, 1) if self.sent > 200e6 and 0 < speed < 5e6 else 0}
 
     def explain(self, error):
@@ -1014,6 +1038,9 @@ class Backup:
             # What is saved from now on may miss this copy: (a little before) here
             # is what it covers.
             self.cutoff = now_text()
+            self.left_out = nested_subvolumes(Places.home)
+            if self.left_out:
+                log(f"backup: left out, subvolumes of their own: {' '.join(self.left_out)[:2000]}")
             fs.snapshot(job, Places.root, f"{pair.snaps}/root-{n}", readonly=True)
             fs.snapshot(job, Places.home, f"{pair.snaps}/home-{n}", readonly=True)
             fs.sync_fs(job, Places.store)
