@@ -42,7 +42,24 @@ ends. Budget: 15 min. `sudo nice -n 10 ./build.sh` (SKIP_COMPRESS=1: a dev image
 only for VMs). Before: deleted the old dev image `flint-DEV-20261212-095255.img`
 (its results are in the final log).
 
+Result (13:27 to 13:34, 6 min 40 s): built, `~/flint-final/out/flint-DEV-20261212-132741.img`
+from **`14e3451`** (head; code as `fa20c33`). The lists step: Debian's DEP-11 data came
+with `apt-get update`; sizes in the system before compression: apt's lists 122 MB,
+Flathub's list (`/var/lib/flatpak/appstream`, mostly icons) 113 MB, AppStream's caches
+36 + 33 MB, Flatpak's repo 9 MB: **313 MB**. The image takes 5.3 GB on disk against
+5.1 GB for the last dev build (btrfs compresses them). The release build will give the
+compressed size. The same key warning as before; the build went on. WSL 52 GB free.
+The WSL clone stays at `14e3451` for the release build (same commit); log commits come
+after it.
+
+### 3. Run S: whole smoke test, uefi-sb, build 1
+Question: does every ordinary check pass, including 72, 73 and 94 with the new parts?
+Disks as in the final log (host-ext4:nvme, host-ntfs:sata, host-lvm:nvme, host-md-a:sata,
+host-md-b:sata, usb-stick:usb), 2560 MB, `nice`. Stop: the run ends by itself; over 90
+min: stop and think. Budget: 50 min. Output `~/flint-closing-smoke.out`, results
+`out/test/closing-uefi-sb`.
+
 ## Now / Next
-Now: build 1 (dev) runs in WSL, `~/flint-final`, output `~/flint-closing-build1.out`.
-Next: smoke `uefi-sb` whole, then stage 2 checks 48 (uefi-sb) and 49 (bios), then the App
-Store by hand (network up, then unplugged); then step 3, the release image.
+Now: run S (smoke, uefi-sb) on build 1.
+Next: stage 2 checks 48 (uefi-sb) and 49 (bios); the App Store by hand (network up, then
+unplugged); then step 3, the release image from `14e3451` (the WSL clone is there).
