@@ -32,6 +32,16 @@ Question: what does polkit really answer after Cancel, after three wrong
 passwords, and with no password window at all; and does 47-backup-window pass?
 Stop: all four answers seen. Budget: 12 min.
 
+Result (09:51 to 09:53): all seen. Plasma's window gives "no" without
+`polkit.dismissed` after Cancel and after three wrong passwords alike (it says
+"Authentication failure, please try again" each time), and "it could be asked"
+(is_challenge) only when no window can be shown. So the new code is right: the
+first two go back quietly, the last one is said. **47-backup-window PASS.**
+
+### 4. Build 1 (dev image) from head
+Question: does it build, and does `check_vendor_keys` warn about Proton VPN's and
+Element's keys and go on? Stop: build ends. Budget: 12 min. WSL 57 GB free.
+
 ## Now / Next
-Now: one VM on the current dev image with the new files, see run A.
-Next: step 3 of the brief (build), then 4, 5, 6.
+Now: build 1.
+Next: step 4 of the brief: the whole smoke test (stage 1) in uefi-sb, uefi, bios.
