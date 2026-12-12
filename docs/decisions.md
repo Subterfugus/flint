@@ -2,8 +2,12 @@
 
 **Date:** 2026-12-11, updated the same day after the start-up experiments
 (W0.2), the integrated build (W0.1), the outside gap analysis (section R), and
-the code written for waves 1–4 (the "What did building … settle?" entries; the
-code is written but has not yet run, except W1.2).
+the code written for waves 1–4 (the "What did building … settle?" entries).
+**Amended 2026-12-12**, after the first full test rounds in virtual PCs, the code
+review and the security review: such changes are marked "Changed 2026-12-12" in
+their entry. The code has now run in virtual PCs in all three start modes; on real
+PCs and flash drives, not yet. Where an entry says "not run" or "never ran", its
+dated note says what has happened since.
 **Status:** decided. The owner answered O1–O7 on 2026-12-11; one owner-only
 item, O8, is open. This file merges
 the open questions from the six design documents, two research notes, the
@@ -136,8 +140,11 @@ is decided. If you disagree with one, say which, by number.
       who secretly changes the stick's unencrypted start-up files: the
       start-up files aren't covered by Secure Boot's signature check. Flint
       checks them at each start and warns if they changed (D8), but a skilled
-      attacker can fake that check; a check from the spare can't be faked
-      (F12).
+      attacker can fake that check; ~~a check from the spare can't be faked~~
+      (F12). **Changed 2026-12-12** (security review): the check from the spare is
+      better, but not proof. It says that the start-up files match Flint's list,
+      and the list is inside the checked stick. It can be trusted only if the
+      password hasn't been typed into that stick since it was out of your hands.
     - **Sleep** keeps the stick unlocked in the PC's memory; shut down when
       you leave the PC somewhere you don't trust.
     - **A forgotten password**, with no recovery key, means the data is gone.
@@ -314,6 +321,8 @@ is decided. If you disagree with one, say which, by number.
   - **You'll notice:** nothing in normal use.
   - **Changed 2026-12-11** (W0.3): was "LUKS and `/boot` IDs stay as
     shipped".
+  - **Changed 2026-12-12** (`7c150b8`): a power cut during this change no longer costs a
+    rewrite; the second start after it carries on by itself (B12).
 - **B11. Q:** Which privileged pieces make up setup, and how are they protected?
   - **Decided:**
     - A full-screen kiosk runs as an unprivileged `flint-setup` user.
@@ -345,7 +354,18 @@ is decided. If you disagree with one, say which, by number.
       its own ID can't be repaired. The stick must be written again; nothing
       personal is on it yet. (HO §4.2, §4.8, §7.2)
   - **Why:** each point closes a case the design left open.
-  - **You'll notice:** nothing, except that very rare rewrite.
+  - **You'll notice:** nothing.
+  - **Changed 2026-12-12** (`7c150b8`): **the known gap is closed.** A test's power cut
+    hit it, so it wasn't as rare as thought. Until the new menu is in place, the
+    menu tries the old ID at one start and the new one at the next. After a cut in
+    that gap the first start waits a few minutes for a stick that isn't there and
+    restarts the PC; the second one works, and setup carries on. Checks 12 and 14
+    cut exactly there. (HO §4.2)
+  - **Changed 2026-12-12** (`983be7d`): **the cleaner** reads all of the new space, on
+    every stick, and overwrites only what isn't empty (B8). It rests after reading
+    too, half as long as the read took. On battery it waits only with writing, and
+    only after the first 64 MiB of each start, so a new stick gets its full size on
+    battery as well. (HO §4.8)
 - **B13. Q:** What did building the setup screens and the welcome tour settle?
   (W2.4, W2.5)
   - **Decided:**
@@ -482,7 +502,11 @@ is decided. If you disagree with one, say which, by number.
       number it ends up with isn't documented, so Flint reads it from the header.
     - On spares, which Flint formats itself, the layout is fixed: password in
       slot 0 or 1, recovery key in slot 30, pairing key in slot 31.
-    - All slot changes take one lock (`/run/lock/flint-luks.lock`). (PW §8.3, BK §13)
+    - All slot changes take one lock (`/run/flint/locks/luks`). (PW §8.3, BK §13)
+      **Changed 2026-12-12** (security review, `00e8955`): was
+      `/run/lock/flint-luks.lock`, which any program could open and hold. All of
+      Flint's locks are now in `/run/flint/locks`, which only root can enter, and
+      no wait for one is endless. Check 36-locks.
   - **Why:** the documents used three different numberings. The
     [cryptsetup manual](https://man7.org/linux/man-pages/man8/cryptsetup-reencrypt.8.html)
     says only that all other slots are removed after re-encryption with
@@ -558,16 +582,23 @@ is decided. If you disagree with one, say which, by number.
     test whether it can be read, not whether it is listed. (PW §3, §8.2; HO §4.3)
   - **Why:** the handover removed it while the password sync still needed it.
   - **You'll notice:** nothing.
+  - **Changed 2026-12-12** (`51e6a91`): the 2.5 minutes are counted on the clock, and the
+    clock used to jump by the time zone during start-up. West of Greenwich the
+    password ran out at once, so a password change was never finished; east of it,
+    it stayed for hours. Flint now puts the clock right earlier, with the
+    password's time stopped meanwhile. Checks 24 and 27. (PW §3, §8.2)
 
 - **C14. Q:** What did building `flint-unlock` settle? (W2.2, 2026-12-11)
   - **Decided:**
     - The recovery key counts as written down only after the person types its
-      last group; until then the Password app says it isn't.
+      last group; until then the Password app says it isn't. **Changed 2026-12-12**
+      (`e67e898`): setting a new password after a start with the recovery key asks
+      for that last group too; after three wrong tries, for the whole key.
     - If a password change that also changes the start-up keyboard is finished
       at an ordinary start, typed on the **old** keyboard, the old keyboard
       stays: the password was proven on it.
     - "Suggest one" picks four words from the EFF large word list, written
-      without hyphens (7,775 different words).
+      without hyphens (7,775 words, each once).
     - `unlock-proof` isn't a program of its own; the setup engine does that job.
     - The password-check entry `flint-check` comes after the normal entry (D10).
       (PW §7.2, §9.5, §10.3)
@@ -656,6 +687,9 @@ is decided. If you disagree with one, say which, by number.
     fight. One counter plus a fast graphics-specific watchdog covers both.
   - **You'll notice:** at worst, a 10-second menu and a slower but working
     display.
+  - **Changed 2026-12-12**: HW-T3 passed (W0.2), so the memory per PC is used. It goes
+    by the PC's maker and model, not its ID (D11), and the watchdog waits 90 seconds
+    (D11).
 - **D6. Q:** How big are `/boot` and the shipped image?
   - **Decided:**
     - `/boot` is **2 GiB** (ext4, unencrypted). That fits two backports kernels
@@ -692,8 +726,10 @@ is decided. If you disagree with one, say which, by number.
     - Instead Flint records a checksum of every start-up file it writes, and
       `flint-boot-verify` compares them after each start. A change posts
       "Flint's start-up files changed outside Flint" (UP §16.3). SPEC says
-      plainly that a skilled attacker could fake this check; the check run
-      from the spare (F12) can't be faked.
+      plainly that a skilled attacker could fake this check; ~~the check run
+      from the spare (F12) can't be faked~~. **Changed 2026-12-12**: the check from the
+      spare can be relied on only if the password hasn't been typed into the stick
+      since it was out of your hands (A3, F12).
     - Revisit when Debian ships signed unified kernel images.
   - **Why:** the gap analysis found the initramfs outside the signature. The
     honest statement plus a check is the most v1 can deliver without
@@ -764,8 +800,11 @@ is decided. If you disagree with one, say which, by number.
       where Flint didn't start at all.
     - The list of correct start-up files is made at the first check after
       setup; the check runs 4 minutes after each start (U-17).
-    - The ID of a PC that needed basic graphics is stored unencrypted in
-      `/boot`. No other PC is recorded. (UP §7.3, §7.4, §16.3; HW §1.5)
+    - ~~The ID of a PC that needed basic graphics is stored unencrypted in
+      `/boot`.~~ **Changed 2026-12-12** (`5d7ed9f`): the PC's maker and model are stored,
+      never its ID, because whoever finds the stick can read `/boot`. Every PC of
+      that model then gets basic graphics. A PC with no proper maker or model name
+      isn't remembered. No other PC is recorded. (UP §7.3, §7.4, §16.3; HW §1.5)
   - **You'll notice:** a black screen fixes itself within about 2 minutes.
 
 ## E. Updates and recovery
@@ -904,6 +943,10 @@ is decided. If you disagree with one, say which, by number.
     only. **Experiment W0.4 never ran**, so the soft restart, Undo and the
     power-cut repair rest on documentation and source code only. (UP §3, §6,
     §8, §16.5)
+  - **Changed 2026-12-12**: they have now run in virtual PCs. Check 56 does a whole
+    update with a soft restart and then an Undo; check 57 repairs what a power cut
+    leaves behind (made by hand, not by a real cut); 58 covers the copies and the
+    tidying after an Undo.
 
 ## F. Back up Flint
 
@@ -916,6 +959,14 @@ is decided. If you disagree with one, say which, by number.
       snapshots are not. (BK §2, §8)
   - **Why:** H-07.
   - **You'll notice:** "Back up Flint" in the Start menu and pinned to the taskbar.
+  - **Changed 2026-12-12** (code review, `c706171`): there were several swaps, not one, so
+    a power cut between them could leave a spare with parts of two backups. Now the
+    new copy is finished beside the old one, and **one change of the spare's
+    start-up menu** makes it the current one. A cut at any moment leaves one whole
+    backup, the old or the new. (BK §8.7)
+  - **Changed 2026-12-12**: the result says up to what time your files are in the backup:
+    the moment the copy began. Folders in Home that are btrfs subvolumes of their
+    own aren't copied; the result names them. (BK §8)
 - **F2. Q:** Does each spare get its own encryption key?
   - **Decided:** yes. It gets its own volume key, opens with your same password,
     and gets the same recovery key if you made one. (BK decision 1, C8)
@@ -925,6 +976,9 @@ is decided. If you disagree with one, say which, by number.
     password. After that, a pairing key on the main stick opens the spare.
     (BK decision 2)
   - **You'll notice:** usually just one click.
+  - **Changed 2026-12-12** (security review, `7d5239b`): also before a spare that was used
+    on its own is replaced, because that throws away what was done on it, and
+    before a spare is forgotten.
 - **F4. Q:** How do reminders work?
   - **Decided:** a reminder after 14 days without a backup, then weekly.
     Plugging in a known spare asks "Update your backup now?". Nothing starts on
@@ -974,6 +1028,16 @@ is decided. If you disagree with one, say which, by number.
     that can't be faked, because it runs on the spare), repair them from
     inside that stick's own system, or **copy my files to this spare** when
     the stick has read errors. (UP §16.4, BK "Changed after", task W4.4)
+  - **Changed 2026-12-12** (security review, `95ecba0`):
+    - "Can't be faked" was too strong. The check says that the start-up files match
+      Flint's list, and that can be trusted only if the password hasn't been typed
+      into the stick since it was out of your hands.
+    - Repair no longer runs inside the other stick's own system: someone may have
+      prepared it. The running stick's own programs do the work, and **nothing
+      from the other stick is run**.
+    - Repair asks for your password, and is offered only for a stick that belongs
+      with this one. From any other stick, files can be copied.
+    - A write-protected stick can be checked and its files copied, not repaired.
   - **Why:** the gap analysis: Undo needs the stick's own start-up menu, which
     may be what's broken.
 
@@ -998,6 +1062,13 @@ is decided. If you disagree with one, say which, by number.
       helper hands it to `cryptsetup` through a pipe. (BK §8.6–§8.10, §12)
   - **Experiment W0.6 never ran**, so the swap of copies and btrfs
     send/receive under real power cuts are untested (BK §15).
+  - **Changed 2026-12-12**:
+    - Committing a copy works differently now: the marker file and the exchange of
+      subvolumes gave way to one change of the spare's menu (F1).
+    - Replacing a used spare needs the password, not only an answer (F3).
+    - Power cuts at every step (check 47), a real backup (48) and starting from
+      the spare (49) passed in virtual PCs. They are being repeated since the
+      review fixes. On a real flash drive: W5.2.
   - **You'll notice:** Back up Flint as in BK §9.
 
 ## G. Clock, sleep and stick health
@@ -1064,8 +1135,8 @@ is decided. If you disagree with one, say which, by number.
   - **Why:** H-08. There were three separate notifiers in three documents; now
     there is one, and Back up Flint's notices go through it too.
 - **G6. Q:** What exactly makes Flint power off when the stick is pulled?
-  - **Decided:** the root stick's own disk disappearing, and (built in W1.7,
-    not yet run):
+  - **Decided:** the root stick's own disk disappearing, and (built in W1.7;
+    run in virtual PCs since 2026-12-12, checks 51–54 and 99):
     - the disk is gone after waking from sleep;
     - another stick, or the same stick changed elsewhere, is in its place after
       sleep (G11);
@@ -1133,6 +1204,13 @@ is decided. If you disagree with one, say which, by number.
     stick in the moment before that check finishes. W0.5 stopped part-way:
     the dead-stick and restart cases and its kernel part (the backports
     kernel) never ran. (CK §2.1, §8)
+  - **Changed 2026-12-12** (`c50d93d`): one block wasn't enough. If the PC falls asleep
+    in the middle of a batch of writes, the kernel finishes it on waking, before
+    the check, and so makes the wrong stick look right. `flint-unplugd` now also
+    reads the filesystem's spare copy of that block: 8 of 8 swaps caught. The limit
+    above stays, and if both blocks were still waiting to be written when the PC
+    fell asleep, the swap isn't noticed. The dead-stick case passed (check 53).
+    Real PCs: W5.1.
   - **You'll notice:** nothing, unless someone swaps sticks while the PC sleeps.
 
 ## H. Protecting the host PC
@@ -1696,7 +1774,7 @@ is decided. If you disagree with one, say which, by number.
       the guide links to `docs/hardware-tested.md`, which W5.1 writes.
       (UC §3, §6)
   - **Not run:** `tools/release/test-tools.sh` (UC-3) is for the integration
-    task.
+    task. **Changed 2026-12-12**: run; all 43 cases pass.
 
 ## P. Packaging and the Flint repository
 
@@ -1829,7 +1907,7 @@ What the builders did:
 | 2 | 256 MB of saved data may wait in memory (G4) | **Settled:** `vm.dirty_bytes` = 64 MiB (about 4–13 s on a cheap stick), so the "about 30 seconds" statement holds. W1.2's smoke test ran with it | CK §3.2, G10 |
 | 3 | Brave's profile databases flush constantly (G7) | **Nothing built.** Only Brave's cache is in memory | below |
 | 4 | 4 KiB encryption sectors (M1 deviation; R2) | **Unchanged:** `build.sh` and Back up Flint still use `--sector-size 4096` | below |
-| 5 | The background cleaner competes with the desktop (B8, HO §4.8) | **Partly built:** it rests as long as each write took (half speed at most), waits while on battery, and low-space notices wait for it. It doesn't watch whether the desktop is busy, and no screen says how long it will take | HO §4.8, B12 |
+| 5 | The background cleaner competes with the desktop (B8, HO §4.8) | **Partly built:** it rests as long as each write took (half speed at most), waits with writing while on battery, and low-space notices wait for it. It doesn't watch whether the desktop is busy, and no screen says how long it will take | HO §4.8, B12 |
 
 **Still open** (decide with W5.2's measurements on a cheap stick):
 
@@ -1884,9 +1962,11 @@ document's sub-decisions.
 
 Points where a builder's choice, or the code as committed, looks wrong against
 the owner's rules or another part of the design, with the editor's reason and a
-suggestion. None is changed in the code; the integration task (or the
-coordinator) decides. `out/integration-todo.md` has the builders' own requests;
-these are extra.
+suggestion. `out/integration-todo.md` has the builders' own requests; these are
+extra.
+
+**State on 2026-12-12:** 14 are done, 3 needs no change, 4 is done except for a
+rest, and **5, 6 and 8 are open**. Each item ends with its state.
 
 **Behaviour**
 
@@ -1897,29 +1977,47 @@ these are extra.
    `handle-lid-switch`; securing carries on after waking, like after any
    interruption. Or keep it and say on the "Almost there" screen that closing the
    lid won't pause Flint, and change G3.
+   → **Done** (`9f4c02e`): only the idle timer is stopped; a closed lid sleeps.
 2. **Accessibility choices don't reach the new account.** `SetPersonal` has no
    field for large text, high contrast or the screen reader chosen during setup
    (HO §4.6, §7.2). A blind user then meets a silent first desktop. *Suggest:*
    add the field to the engine and the screens.
+   → **Done** (`e138f58`, `be4810d`): text size, high contrast, the screen
+   reader and the on-screen keyboard go with the answers. Check 14.
 3. **The account picture in the Start menu opens nothing useful.** Plasma's
    launcher always opens KDE's Users page, which `flint-theme` blocks
    (`kcm_users=false`, PW §9.7). *Suggest:* ship a small `kcm_users`
    replacement entry that starts the Password app, or hide the picture's click.
+   → **No change needed:** Plasma 6.3.6 hides the picture when that page is
+   blocked. The Password app is in the Start menu under its own name.
 4. **After sleep, a waiting write can reach the wrong stick** in the moment
    before `flint-unplugd`'s check finishes (G11). That is the W0.5 case that
    ruined another stick. *Suggest:* freeze the root filesystem just before
    sleep (a `systemd-sleep` hook) and thaw it only after the check passes. It
    costs a few seconds before sleep on a slow stick.
+   → **Done, except for a rest** (`c50d93d`): after waking, the filesystem's
+   header and its spare copy must both fit; check 52 catches the swap. *Left:* (a) if
+   both were still waiting to be written when the PC fell asleep, the swap goes
+   unnoticed; (b) a waiting write can still reach the wrong stick before the PC is
+   off; (c) real PCs are untried (W5.1). The suggested freeze before sleep would
+   close (a) and (b) and wasn't built.
 5. **One non-urgent notice per sign-in.** With the B and U notices added, a
    person who signs in once a day can wait days for the next one. *Suggest:* show
    the next non-urgent one a few minutes after the previous one was dismissed,
    at most three per sign-in.
+   → **Open.** The code still shows one per sign-in. Deciding needs a choice
+   of how many notices per sign-in are too many, best made after some days of real
+   use (W5.3).
 6. **The cleaner's three notices** ("Flint is cleaning your stick", "All space
    is available", "This stick holds less than it says") come straight from
    `flint-firstboot`, not through `flint-health`, against G5's one notifier.
    They are one-time messages at fixed moments, so this is acceptable if they
    carry the app name "Flint" and never repeat; otherwise move them into
    `flint-health`.
+   → **Open.** They still come straight from `flint-firstboot`
+   (`stick-grow`), under the name "Flint", and don't repeat once shown; the words
+   have changed (CK §4.3). Deciding needs a yes or no: accept them as an exception
+   to G5, or move them into `flint-health`.
 
 **Privacy and security**
 
@@ -1928,12 +2026,17 @@ these are extra.
    kept, and whoever finds the stick can read `/boot`. *Suggest:* key the file on
    the PC's maker and model (GRUB's `smbios` reads both) instead of its UUID; the
    same model nearly always has the same graphics.
+   → **Done** as suggested (`5d7ed9f`, check 37-fallback-entries; D11).
 8. **The day Debian ships a 2023-only shim.** While packages install, a stand-in
    for `mokutil` tells `shim-signed` there is no Secure Boot (E11), so the
    update always goes through, and the owner's own older PC may refuse Flint from
    then on. U-18 and Help cover it, but only after the fact. *Suggest:* decide
    before setting `ALLOW_2023_ONLY_SHIM=1` whether Back up Flint should leave
    the spare on the old shim for a while (UP §16.1; untested).
+   → **Open.** Not urgent until Debian announces a shim with only the 2023
+   signature; until then the build refuses one. Deciding needs a test that a spare
+   can stay on the old shim while the main stick moves on, and then a choice: hold
+   the spare back for a while, or not. Both before `ALLOW_2023_ONLY_SHIM=1` is set.
 
 **Texts and files**
 
@@ -1943,14 +2046,19 @@ these are extra.
    *Suggest:* replace it with UP §10.3, as `docs/how-to-start-flint.md` already
    does. The two builders' texts for U-18 differ; keep the one in the code,
    which names this Help section.
+   → **Done** (`067fd21`).
 10. **The word list.** The W2.2 report calls it Debian's diceware list; the file
     is EFF's large list (CC BY 3.0), 7,776 lines of which two are the same once
     hyphens are dropped, so one word is twice as likely. *Suggest:* remove the
     duplicate line, and credit EFF in `flint-unlock`'s `copyright` file (W1.9,
     O7).
+    → **Done** (`7e3c924`): 7,775 words, each once; EFF is credited. (The
+    licence is CC BY 4.0, as the `copyright` file says, not 3.0.)
 11. **A dead link.** `docs/how-to-start-flint.md` links to
     `docs/hardware-tested.md`, which W5.1 writes. *Suggest:* a one-line page
     now ("No PCs tested yet").
+    → **Done** (`a6e7b48`, `abf03f5`): the link is gone, and the guide says
+    that no PCs have been tried yet.
 
 **Notice wording** (the one table is CK §4.3; texts as committed in
 `flint-health` and `password-notice`). Words a Windows user would stumble on, with
@@ -1960,27 +2068,36 @@ a suggested rewording:
     nothing to most people. *Suggest:* "This computer's clock shows 14:05, but
     Flint shows 13:05. Is Flint set to the wrong time zone?", keeping the city
     in the button's page.
+    → **Done** (`b28584f`); it names the city too.
 13. **U-15** "Flint started with the previous version of its **system core**".
     *Suggest:* "Flint is using its previous version on this computer — The
     newest version didn't start properly here. Everything works as before.
     Flint will try the newest one again after the next update."
+    → **Done** (`b28584f`).
 14. **U-17** "Flint's **start-up files** changed outside Flint". *Suggest:*
     "Something outside Flint changed how this stick starts", same text below.
+    → **Done** (`b28584f`).
 15. **U-18** "Flint's **start-up code** was updated … Windows or **firmware**
     updates". *Suggest:* "Flint's start-up part was updated — Some older PCs
     that haven't had Windows Update or a BIOS update for a while may now refuse
     to start Flint. …" (Windows users meet "BIOS update", rarely "firmware".)
+    → **Done** (`b28584f`), as "Flint has updated how it starts".
 16. **U-11** "Its **security key** expires then." Easily read as a hardware
     key like a YubiKey. *Suggest:* "The maker's signature that keeps its updates
     safe expires then."
+    → **Done** (`b28584f`).
 17. **U-14 and U-16** say "Restart Flint" and "Restart your PC" for the same
     action, and U-14 has no text. *Suggest:* "Restart Flint" in both, and for
     U-14: "The update takes effect when Flint starts again."
+    → **Done** (`b28584f`).
 18. **"Flint needs attention"** (M41) ends "Don't change your password until
     this is **looked at**". The owner has nobody to look at it. *Suggest:* "Back
     up Flint now, and don't change your password until this message goes
     away."
+    → **Done** (`303bdc7`).
 19. **U-10 and H-8** name menu items ("Install Updates and Restart", "Start →
     Power → Shut down"). *Check* that they match Flint's Start menu word for
     word once an image runs.
+    → **Done** (`b28584f`): the names were checked in Debian's Plasma 6.3.6
+    packages, and the texts follow them.
 
