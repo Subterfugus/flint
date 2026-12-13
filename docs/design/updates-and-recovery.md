@@ -106,7 +106,7 @@ Terms used throughout:
 - **The last resorts need no terminal.**
   - The third start in a row that didn't work shows the start-up menu for 10
     seconds and picks the previous kernel, or basic graphics if there is none;
-    the fourth tries the other one (§7.3).
+    the fourth tries the other one (§7.3). Both for that start only.
   - A PC on which Flint starts without a picture is remembered by the start-up
     menu and gets basic graphics from then on (§7.3).
   - "Undo the last update" swaps the system back to the snapshot, either from
@@ -158,7 +158,9 @@ this safely instead, and Debian's scripts are kept off the ESP.
 3. The PC restarts, GRUB starts Flint, and the user types the disk password.
 4. Plymouth shows **Installing updates / Please don't unplug Flint or turn off
    the computer** with a progress bar. This screen is P-1, the existing `[updates]`
-   section of `flint.plymouth`.
+   section of `flint.plymouth`. Below it, one line says what is going on and for how
+   long: "Getting the updates ready", "Installing updates: 37%, 6 minutes so far",
+   "Preparing Flint's start-up files" (§3.5).
 5. Then one of two things happens:
    - after "Install Updates and Restart", Flint shows the sign-in screen with no
      second password prompt (`soft-reboot`, §3.6);
@@ -172,6 +174,16 @@ this safely instead, and Debian's scripts are kept off the ESP.
    The second path still asks for the disk password once, at step 3, because the
    installation needs the unlocked system. The "updates waiting" reminder (U-10)
    therefore points to *Restart*, which is the more natural choice.
+
+**Only a choice installs updates (decisions E12).** The App Store arms the
+installation (`/system-update`) as soon as the download is done. If the stick is then
+pulled, the link is still there. So `flint-update-chosen.service` runs `update-chosen`
+while the PC shuts down: the restart screen sets the link anew for the two "Install
+Updates" choices, so a link younger than 15 minutes means "chosen", and a note
+(`/var/lib/flint/updates/chosen`) is left. Flint's own
+`/etc/systemd/system-generators/systemd-system-update-generator` stands in front of
+systemd's and makes the next start an update start only with that note. Otherwise
+Flint starts as usual and the updates stay on offer.
 
 ### 3.2 Configuration
 
@@ -239,6 +251,12 @@ TimeoutStopSec=infinity
 - **Preflight exit codes.** If `update-preflight` exits 0, the update goes
   ahead. Any other exit code postpones it: `ExecStart` doesn't run, and the unit
   fails.
+- **PackageKit's messages.** `Environment=PATH=` lets its installer find Flint's
+  `update-screen/plymouth` first. PackageKit's own lines ("Installing Updates — 37%")
+  would replace Flint's, and on a PC where the start-up screen falls back to plain
+  text nothing would say "Please don't unplug". The stand-in hands the percentage to
+  `update-progress` (a small service that preflight, the repair and `after-undo`
+  start), which writes one whole sentence and changes it at least once a minute.
 - **Why `ExecStopPost`.** It runs whether the service succeeded, failed or never
   started, with `$SERVICE_RESULT`, `$EXIT_CODE` and `$EXIT_STATUS` set
   (`systemd.service(5)`, `ExecStopPost=`: "executed even when the service failed
@@ -295,7 +313,9 @@ any package changes. In order:
    list of prepared packages, because PackageKit deletes its list early and the
    repair (§6) needs it. If PackageKit's file is already
    gone (a pull during an earlier attempt), it keeps the saved value, or uses
-   `reboot` if there is none.
+   `reboot` if there is none. It then replaces the "chosen" note with `rearm`: if
+   this start is cut off, the next one goes to the desktop and offers the updates
+   again.
 2. **Setup in progress.** If `/var/lib/flint/handover/active` exists
    (first-boot-handover), it postpones with no message.
 3. **Own disk.** It runs `own-disk`. If that fails, it postpones with P-5 and U-7.
@@ -385,6 +405,26 @@ prompt).
 - **App installs.** The App Store installs apt apps straight away. That isn't an update, and
   the user expects to use the app straight away. A pull during an install is
   handled by the same repair (§6).
+- **The makers' apps at the first online start** (decisions O8,
+  `/usr/lib/flint/first-apps`) are installed the same way: straight away, apt's
+  lock, the `dpkg-running` note, no undo copy. So "Undo the last update" never
+  removes them; an Undo to a copy from before they arrived also takes back the
+  job's notes (`/var/lib/flint/first-apps` is the one folder of Flint's own that
+  comes from the copy), and it installs them again when next online. It waits while an update
+  is armed for the restart (installing would drop it) or a backup runs.
+- **New versions of the makers' apps** (decisions E13, `/usr/lib/flint/app-updates`,
+  `flint-app-updates.timer`): Brave, Signal, Element, Proton Mail and Proton Pass
+  are updated in the background once a day, the same way: without a restart and
+  without an undo copy. "Undo the last update" stays sound: it brings back the
+  versions of the day its copy was made, and this job brings the new ones again
+  the same day (that also helps apps that refuse to open files of a newer version
+  of themselves). It does nothing while updates are downloaded, armed, postponed
+  or being repaired (installing would make PackageKit drop them, and they include
+  these apps), during a backup, on a metered connection, or with less than 3 GB
+  free. Left to the App Store and the restart: an app that is open all day
+  (except Brave, which goes on with its old version until it's restarted), an
+  update that needs other packages, and Proton VPN, whose update restarts its
+  service and would cut the connection.
 - **Flatpak.** Discover's Flatpak backend updates online even in offline mode.
   Flatpak writes objects into its OSTree repository and switches the app's
   deployment in one rename, so a pull leaves either the old or the new version.
@@ -416,7 +456,10 @@ each forced write wears the flash. So:
   `install-bootloader` always force their files out before renaming them.
 
 How long an update takes on a cheap stick has not been measured yet (test UP-1 on
-a real stick, W5.2).
+a real stick, W5.2). dpkg still waits for the stick about 15 to 20 times per package
+for its own notes, whatever this setting says, so a large update may take 5 to 20
+minutes there (an estimate). `update-finish` writes the times of each update to the
+log: `journalctl -u packagekit-offline-update | grep took`.
 
 ---
 
@@ -810,7 +853,7 @@ options), through the shared `grub-entry.sh`.
 | `flint-setup` | `05_flint` | first setup, until the new password is proven | `rd.luks.key=…:/etc/flint/factory.key`, `flint.setup=factory` |
 | `flint-proof` | `05_flint` | first setup is waiting for the password to be typed | `tries=4` (3 typed attempts; W0.2), `flint.proof=handover` |
 | `flint-check` | `11_flint` | a password change is waiting for its check | `tries=4`, `flint.proof=change flint.hint=changed`, `flint.kbd=<new>` if the layout changes |
-| `flint-previous` | `41_flint` | `kernel-ok` names an installed kernel older than the newest | that kernel, `flint.fallback=1` |
+| `flint-previous` | `41_flint` | there is a second kernel: the one `kernel-ok` names, or else the next newest (on a new stick Debian 13's own 6.12) | that kernel, `flint.fallback=1` |
 | `flint-undo` | `41_flint` | a usable undo copy exists: complete, unused, at most 30 days old, its kernel still in `/boot` | that kernel, `flint.undo=<name>` |
 | `flint-safe-graphics` | `41_flint` | always ("Flint with basic graphics") | `nomodeset` (or `module_blacklist=nouveau` on a PC remembered as having two graphics chips), `flint.safegfx=1` |
 
@@ -837,7 +880,8 @@ calculate, so the steps are written out:
 - Starts armed with `boot-once` (a password check, an Undo) don't count.
 - During first setup the counter runs too, and its fallback is setup's own entry
   with basic graphics, because no other entry can open the stick yet.
-- A start abandoned at the password prompt counts as one that didn't work.
+- A start abandoned at the password prompt counts as one that didn't work. That's
+  why nothing GRUB chooses because of the count is kept by itself (§7.4).
 - Only GRUB and `flint-boot-ok` write `grubenv` at a start: Debian's `grub-common.service`
   (it removes `recordfail`, which Flint doesn't use) is masked (`hooks/20-services.sh`).
 
@@ -852,7 +896,9 @@ files:
   Flint started but showed no picture, and then restarts the PC. On a laptop with
   two graphics chips, one of them NVIDIA, it first tries `hybrid` (only the NVIDIA
   driver off), then `basic`.
-- A start that succeeded only through `flint-safe-graphics` writes one too.
+- The person can, with "Always use basic graphics on this PC" in the notice (below).
+  A start that came through `flint-safe-graphics` by itself writes none.
+  *(Changed 2026-12-12, decisions D11.)*
 - A PC whose maker or model is empty, a placeholder ("To be filled by O.E.M.") or
   can't be a file name isn't stored. It gets the one-time fallback only.
 - All PCs of that model get basic graphics then, which is nearly always right: the
@@ -860,24 +906,51 @@ files:
 - `/boot` isn't encrypted, so whoever finds the stick can read that some PC of this
   model **needed basic graphics**. No other PC is ever recorded, and files named
   after a PC's ID by earlier builds are deleted.
-- With `nomodeset` there is no graphics driver in Debian 13's kernel, so the desktop
+- With `nomodeset` there is no graphics driver in Debian's kernels, so the desktop
   and setup's screens run on X11 for that start (`basic-session`, decisions K7).
-- "Try normal graphics next time" in notice U-20 removes the PC's file. After a new
-  kernel arrives, PCs where only the picture had failed get a fresh try by
-  themselves; PCs where Flint hadn't started at all do not.
+- After a new kernel arrives, every PC gets a fresh try by itself, except where the
+  person chose basic graphics.
+
+**The notice.** `graphics-notice` runs at every sign-in and speaks only when the start
+is different (`flint.safegfx=1` or `flint.fallback=1`). It comes a few seconds after
+the desktop and stays in the list of notifications, so the way back is always there:
+
+| This start | Says | Buttons |
+|---|---|---|
+| basic graphics, remembered | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. Everything works, but it may be slower, and only one screen can be used. … | Try normal graphics again |
+| the same, chosen by the person | **This PC is using basic graphics** — You chose that. … | Use normal graphics again |
+| basic graphics, because of the count or the menu | **Flint started with basic graphics this time** — The last starts didn't finish, or you chose it. … The next start uses normal graphics again. | Restart with normal graphics · Always use basic graphics on this PC |
+| without the NVIDIA card | **This PC's NVIDIA graphics are switched off** — They didn't work with Flint, so it uses this PC's other graphics. … | Try them again |
+| the previous kernel, though the newest has worked before | **Flint started with its previous version this time** — … The next start uses the newest version again. If that one doesn't start on this PC, keep the previous one. | Restart now · Keep the previous version |
+
+The buttons need no password (`org.flint.graphics.policy`). U-20 isn't posted any more.
+
+**Waiting for the drivers.** The start-up files have no graphics drivers, so they are
+loaded from the stick after the password. `flint-graphics-ready.service` holds back
+the sign-in and setup's screens until every graphics card has its driver, or nothing is
+being looked for any more, or 30 seconds have passed.
 
 ### 7.4 Marking a good start: `flint-boot-ok`
 
-`flint-boot-ok.service` starts with the desktop, waits 120 seconds, and counts the
-start as good if the sign-in screen or a session is still there. A PC that is
-switched off earlier also counts as good if someone had signed in. It then:
+*(Changed 2026-12-12 after the first real-PC trial, decisions D11.)*
 
-- sets the start counter back;
-- writes `kernel-ok`;
-- if the start came through `flint-previous`, makes that the default until the next
-  kernel arrives (`saved_entry=flint-previous`) and posts U-15;
-- if it came through `flint-safe-graphics`, remembers this PC (§7.3) and posts U-20;
-- runs `update-grub` if any of that changes the menu.
+`flint-boot-ok.service` starts with the desktop and looks every 3 seconds whether
+there is **a picture**: a screen is connected, and the desktop's window manager
+answers and its taskbar runs. (Where nobody is signed in by itself: the sign-in
+screen. In setup: setup's screens. With basic graphics there is no driver that knows
+whether a screen is connected.) `picture-lib.sh` holds this test; the watchdog uses it
+too.
+
+- After 15 seconds of picture it sets the start counter back. A PC that is switched
+  off properly before that counts as good if there was a picture at all. In setup it
+  also notes the kernel and ends.
+- After 2 minutes
+  - it writes `kernel-ok`;
+  - if the start came through `flint-previous` and the newest kernel **has never
+    worked**, it makes the previous one the default until the next kernel arrives
+    (`saved_entry=flint-previous`) and posts U-15. If the newest has worked before,
+    nothing is kept, and the notice in §7.3 offers it;
+  - it runs `update-grub` if any of that changes the menu.
 
 `/etc/kernel/postinst.d/zz-flint-default` clears `saved_entry` whenever a kernel
 newer than every installed one arrives, so each new kernel gets a fresh try.
@@ -886,14 +959,16 @@ What the user sees in each case:
 
 - **The newest kernel fails on this PC** (it hangs, or no USB): two starts
   don't finish, the third start picks the previous kernel by itself after a
-  visible 10-second menu, and Flint keeps using it until the next kernel update
-  (U-15).
+  visible 10-second menu. If that kernel has never worked anywhere, Flint keeps
+  using the previous one until the next kernel update (U-15); otherwise the notice
+  offers to keep it.
 - **Flint starts but the screen stays black:** the watchdog restarts the PC within
-  about 90 seconds and Flint comes back with basic graphics (U-20).
-- **Two starts abandoned at the password prompt** count the same way. The user
-  then simply runs one kernel version older until the next update. That is the
-  accepted cost of a rule that needs no expert.
-- **A failure after the sign-in screen has been up for 2 minutes** isn't
+  about 90 seconds and Flint comes back with basic graphics, and says so. If even
+  those show nothing, plain text says that Flint can't show its desktop on this PC,
+  that the files are safe, and what to try.
+- **Two starts abandoned at the password prompt** count the same way. The third then
+  runs one kernel version older, says so, and the one after that is normal again.
+- **A failure after the desktop has been up for 15 seconds** isn't
   detected. Undo remains for that case.
 
 ### 7.5 Start menu: "Undo the last update"
@@ -955,10 +1030,13 @@ Flint packages for it (UP-26).
 
 ### 8.1 Retention
 
-`undo-copies tidy` does this. It runs in preflight and in `flint-updates-daily`,
-which starts 10 minutes after each start and then every 4 hours (Flint may be on
-for only an hour a day, so a fixed time of day wouldn't do) and knows what it has
-already done today. It touches only names under `/.snapshots/updates/`. It never
+`undo-copies` does this, in preflight (right after the new copy is made) and after
+an Undo. While the person works, `flint-updates-daily` does it only if less than
+8 GiB are free: taking a whole old system apart keeps a slow stick busy all over, and
+the kernel does that work whatever priority the job has. (`flint-updates-daily`
+starts 10 minutes after each start and then every 4 hours: Flint may be on for only an
+hour a day, so a fixed time of day wouldn't do. It knows what it has already done
+today.) It touches only names under `/.snapshots/updates/`. It never
 touches `flint-space-reserve` or `flint-backup/` (clock-power-health §4.2,
 `backup.md` §4).
 
@@ -1152,7 +1230,7 @@ systemd status text leaks through.
 
 | # | When | Title / text |
 |---|---|---|
-| P-1 | Offline update installing (existing `[updates]` section) | **Installing updates** — Please don't unplug Flint or turn off the computer. *(progress bar)* |
+| P-1 | Offline update installing (existing `[updates]` section) | **Installing updates** — Please don't unplug Flint or turn off the computer. *(progress bar)* Line below: {Getting the updates ready / Installing updates: 37% / Preparing Flint's start-up files / Finishing the updates}, {n} minutes so far. Please don't unplug Flint or turn off the computer. |
 | P-2 | Repair running (`[system-upgrade]`) | **Finishing an update** — Please don't unplug Flint or turn off the computer. |
 | P-3 | Postponed: battery | Updates will wait: the battery is low. Plug in the charger and restart to install them. |
 | P-4 | Postponed: space | Updates will wait: your Flint stick is too full. Flint will tell you how much space to free. |
@@ -1177,7 +1255,7 @@ gone; `flint-health` shows them and remembers what it has shown.
 | `update-repair` (and its online run) | U-1, U-2, U-3 |
 | `after-undo` | U-9 |
 | `flint-updates-daily` | U-10 to U-14, U-12b, U-16 |
-| `flint-boot-ok` | U-15, U-20 |
+| `flint-boot-ok` | U-15 (U-20 is replaced by `graphics-notice`, §7.3) |
 | `flint-boot-verify` | U-17 |
 | `install-bootloader` | U-3 (a new shim without the 2023 signature), U-18 |
 
@@ -1269,10 +1347,11 @@ back and the PC switched on.
 | # | Stage | What is on the stick | Next start | What the user sees |
 |---|---|---|---|---|
 | S0 | The App Store downloading | Partial files in `/var/cache/apt/archives/partial` | Normal | Nothing; the App Store downloads again (apt resumes partial files) |
-| S1 | Restarted, at the password prompt | `/system-update` and the action file exist | The offline update runs | "Installing updates" after the password |
-| S2 | Preflight: action saved, checks running | `/var/lib/flint/updates/after` written; PackageKit action file maybe deleted | Preflight runs again and reads the saved action | Same as S1 |
-| S3 | Kernel tidy (apt purges an old kernel) | dpkg run cut off: the old kernel half-removed; marker present. The running and newest kernels are untouched, and the `grub.cfg` default entry is still valid (the check refuses a menu with missing files) | `flint-update-repair` runs first (P-2): purges the half-removed kernel, then the offline update runs | "Finishing an update", then "Installing updates" |
-| S4 | Snapshot being taken | Snapshot either exists or doesn't (one btrfs transaction); `.info` missing | Preflight takes a new snapshot; the daily tidy deletes the incomplete one | Same as S1 |
+| S0a | Downloaded and waiting; nobody has chosen to restart for it | `/system-update` without the "chosen" note | Normal (§3.1) | The desktop as usual. The updates are offered at the next Restart |
+| S1 | Restarted with "Install Updates", at the password prompt | `/system-update`, the action file and the "chosen" note exist | The offline update runs | "Installing updates" after the password |
+| S2 | Preflight: action saved, checks running | `/var/lib/flint/updates/after` and `rearm` written, "chosen" gone; PackageKit action file maybe deleted | Normal; `update-rearm` offers the updates again | Same as S0a |
+| S3 | Kernel tidy (apt purges an old kernel) | dpkg run cut off: the old kernel half-removed; marker present. The running and newest kernels are untouched, and the `grub.cfg` default entry is still valid (the check refuses a menu with missing files) | `flint-update-repair` runs first (P-2): purges the half-removed kernel; the updates are offered again | "Finishing an update", then the desktop |
+| S4 | Snapshot being taken | Snapshot either exists or doesn't (one btrfs transaction); `.info` missing | Normal; the next update deletes the incomplete one | Same as S0a |
 | S5 | `pk-offline-update` started: trigger and action deleted, dummy "did not complete" result written, nothing installed yet | `prepared-update` still present | Normal start (no trigger). Repair sees the dummy result: dpkg is clean, so it only prepares the update again and deletes the result (§6.3 steps 9–10) | Sign-in screen as usual. The updates are offered at the next Restart |
 | S6 | dpkg unpacking `linux-image-NEW` | `/boot/vmlinuz-NEW` maybe present; `NEW` half-installed; `grub.cfg` unchanged (its default is still the old kernel) | The old kernel starts. Repair: `dpkg --configure -a`, reinstall `NEW` from the cache, kernel postinst → dracut (atomic) → update-grub (atomic) → install-bootloader | "Finishing an update", sign-in screen, U-1 |
 | S6a | Between two packages, with fast writing on (§3.8) | Packages dpkg lists as installed may have missing or empty files; the "fast" note is present | The repair compares every package of this update with its checksums and installs the damaged ones again | "Finishing an update" (longer than usual), sign-in screen, U-1 |

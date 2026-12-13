@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Opens apps downloaded from websites: .deb files and AppImages. It asks once,
+# installs, and offers to open the app (/usr/lib/flint/install-download).
+# /etc/xdg/mimeapps.list (flint-apps) makes it the default for .deb files; the type
+# of *.AppImage files is Flint's own (flint-linux-app.xml).
+Type=Application
+Name=Install a downloaded app
+Icon=system-software-install
+Exec=/usr/lib/flint/install-download %f
+NoDisplay=true
+Terminal=false
+MimeType=application/x-flint-linux-app;application/vnd.debian.binary-package;

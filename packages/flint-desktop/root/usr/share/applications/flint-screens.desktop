@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Start > Screens: Settings' Display page under the words people look for. Somebody
+# with two screens looked for a way to choose the main one and found none (first
+# real-PC trial, 2026-12-12, point 1).
+Type=Application
+Name=Screens
+Comment=Choose the main screen, and how your screens are arranged, sized and turned
+Icon=preferences-desktop-display
+Exec=systemsettings kcm_kscreen
+Terminal=false
+Categories=Settings;
+Keywords=Monitor;Monitors;Display;Screen;Main screen;Main display;Primary;Primary display;Second screen;Dual monitor;Multiple displays;Extend;Duplicate;Resolution;Scale;Refresh rate;Projector;TV;

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # =============================================================================
 #  /usr/lib/flint/rename-apps: makes the Start menu speak plainly (from the
-#  flint-desktop package). Three jobs, all done the same way:
+#  flint-desktop package). Five jobs, all done the same way:
 #
 #  1. Plain names (decision J5). Apps get the names a Windows user looks for:
 #         Discover -> App Store, Dolphin -> Files, Gwenview -> Photos, ...
@@ -23,7 +23,13 @@
 #     a hidden window that is never drawn, and shows only a tray icon. The
 #     App Store leaves out KDE Store add-ons (see FLAGS).
 #
-#  4. Device actions: the tray's pop-up for a plugged-in drive offers
+#  4. Settings pages that Flint hides ([KDE Control Module Restrictions] in
+#     /etc/xdg/kdeglobals) lose their launcher as well (Hidden=true). Other
+#     pages link to them by that launcher: Settings' first page showed a
+#     "Global Theme" button that did nothing when clicked, because the page
+#     behind it is hidden. Without the launcher, KDE leaves such a button out.
+#
+#  5. Device actions: the tray's pop-up for a plugged-in drive offers
 #     "Download Photos with Gwenview"; the table's [solid:...] blocks rename
 #     such actions ("Import photos"), into /usr/share/flint/xdg/solid/actions.
 #
@@ -50,6 +56,7 @@ SOLID_SRC = "/usr/share/solid/actions"
 SOLID_DST = "/usr/share/flint/xdg/solid/actions"
 NAMES = "/usr/share/flint/app-names"
 HIDDEN = "/usr/share/flint/hidden-apps"
+KDEGLOBALS = "/etc/xdg/kdeglobals"
 
 # desktop file -> option added after the program on every Exec= line
 FLAGS = {
@@ -59,6 +66,8 @@ FLAGS = {
     # that can run code or undo Flint's look; ghns=false in kdeglobals
     # doesn't reach Discover's add-on backend).
     "org.kde.discover.desktop": "--backends packagekit-backend,flatpak-backend",
+    # The same program, for the file a website's "Get it on Flathub" button gives.
+    "org.kde.discover-flatpak.desktop": "--backends packagekit-backend,flatpak-backend",
 }
 
 LOCALIZED = re.compile(r"^([A-Za-z0-9-]+)\[([^\]]+)\]=(.*)$")
@@ -88,6 +97,24 @@ def read_list(path):
             if line:
                 ids.append(line)
     return ids
+
+
+def hidden_pages(path):
+    """The Settings pages switched off in kdeglobals, as launcher file names."""
+    pages, inside = set(), False
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    inside = line.startswith("[KDE Control Module Restrictions]")
+                elif inside and not line.startswith("#"):
+                    key, _, value = line.partition("=")
+                    if value.strip().lower() == "false":
+                        pages.add(re.sub(r"\[\$i\]$", "", key.strip()) + ".desktop")
+    except OSError:
+        pass
+    return pages
 
 
 def entry_value(lines, key):
@@ -230,6 +257,20 @@ def hide(lines):
     return out
 
 
+def withdraw(lines):
+    """Job 4: Hidden=true: for KDE, as if it weren't installed."""
+    out, main = [], False
+    for line in lines:
+        if main and line.startswith("Hidden="):
+            continue
+        out.append(line)
+        if line.startswith("["):
+            main = line.strip() == "[Desktop Entry]"
+            if main:
+                out.append("Hidden=true\n")
+    return out
+
+
 def add_flag(lines, flag):
     """Job 3: FLAG right after the program, on every Exec= line."""
     out = []
@@ -250,10 +291,12 @@ def main():
     names = read_names(NAMES) if os.path.exists(NAMES) else {}
     hidden = set(read_list(HIDDEN)) if os.path.exists(HIDDEN) else set()
 
+    pages = hidden_pages(KDEGLOBALS)
+
     copies = {}
     for path in sorted(glob.glob(os.path.join(SRC, "*.desktop"))):
         app = os.path.basename(path)
-        wanted = app in names or app in hidden or app in FLAGS
+        wanted = app in names or app in hidden or app in FLAGS or app in pages
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.readlines()
@@ -272,11 +315,13 @@ def main():
             lines = hide(lines)
         if app in FLAGS:
             lines = add_flag(lines, FLAGS[app])
+        if app in pages:
+            lines = withdraw(lines)
         copies[app] = "".join(lines)
 
     sync(DST, copies)
 
-    # 4. Device actions (the tray's Disks & Devices pop-up), "[solid:FILE]"
+    # 5. Device actions (the tray's Disks & Devices pop-up), "[solid:FILE]"
     #    blocks in the table: "Download Photos with Gwenview" -> "Import photos".
     actions = {}
     for key, spec in names.items():

@@ -90,6 +90,13 @@ QtObject {
     readonly property string numberPad: qsTr("Use the number keys above the letters. The number pad may not work when Flint starts.")
     readonly property string strength: qsTr("Password strength")
 
+    // ---- Before every restart: what if Windows starts (%1: the key, from setup_flow.py) ----
+    readonly property string windowsTitle: qsTr("If Windows starts instead of Flint")
+    readonly property string windowsBody: qsTr("Many PCs do that. Nothing is lost. In Windows, choose Restart, and as soon as the screen goes dark, tap %1 over and over until a menu appears. Then choose your Flint stick.")
+    readonly property string windowsOther: qsTr("Many PCs do that. Nothing is lost. In Windows, choose Restart, and as soon as the screen goes dark, tap F12 over and over until a menu appears. Then choose your Flint stick. If F12 does nothing, do the same with Esc, F10, F11 or F9.")
+    readonly property string windowsSurface: qsTr("Nothing is lost. Shut Windows down. Then hold the Volume Down button while you press the power button, until Flint starts.")
+    readonly property string windowsMac: qsTr("Nothing is lost. Restart the Mac and hold the Option (⌥) key until you see a row of disks. Then choose your Flint stick.")
+
     // ---- 5 Check ----
     readonly property string checkTitle: qsTr("Let's make sure your password works")
     readonly property string checkBody: qsTr("Flint will restart. When it starts again, type your password on the start-up screen and press Enter.\n\nIf it doesn't work after 3 tries, Flint restarts and brings you back here. Nothing is lost.")
@@ -194,7 +201,7 @@ QtObject {
     readonly property string allSetReader: qsTr("The start-up password screen can't speak. Wait about a minute after the restart, type your password and press Enter. On the desktop, Ctrl + Windows + Enter turns the screen reader on.")
     readonly property string allSetButton: qsTr("Restart into my desktop")
     readonly property string finishingTitle: qsTr("Setting things up…")
-    readonly property string finishingBody: qsTr("This takes a minute or so. Then Flint restarts, asks for your password, and opens your desktop.")
+    readonly property string finishingBody: qsTr("This takes 1 to 5 minutes. Then Flint restarts, asks for your password, and opens your desktop.\n\nPlease leave the stick plugged in until then.")
     readonly property string finishFailedBody: qsTr("Flint couldn't finish the last step. Nothing is lost. Try again, and if that doesn't help, restart.")
 
     // ---- 8 Damaged ----

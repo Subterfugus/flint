@@ -67,6 +67,11 @@ carry etc/adjtime
 # Everything Flint itself keeps: setup, password, backups, stick health.
 carry etc/flint
 carry var/lib/flint
+# But which of the makers' apps have arrived belongs to the system they are in.
+# With the newer note, apps that came after this copy would never come back.
+apps=var/lib/flint/first-apps
+rm -rf "${new:?}/${apps:?}"
+[ ! -d "$copies/$name/$apps" ] || cp -a --reflink=auto "$copies/$name/$apps" "$new/$apps"
 
 # The copy was made while the update was about to be installed. Without this,
 # it would be installed again at once.
@@ -75,7 +80,7 @@ rm -f "${new:?}/system-update" \
       "${new:?}/var/lib/PackageKit/offline-update-action" \
       "${new:?}/var/lib/PackageKit/offline-update-competed" \
       "${new:?}/etc/apt/apt.conf.d/95flint-fast"
-for f in prepared-update after rearm dpkg-running fast check-list repair-online need-start undone-seen; do
+for f in prepared-update after rearm dpkg-running fast check-list repair-online need-start undone-seen app-updates; do
     rm -f "${new:?}/var/lib/flint/updates/${f:?}"
 done
 mkdir -p "$new/var/lib/flint/updates"

@@ -10,9 +10,16 @@ umask 022
 . /usr/lib/flint/updates-lib.sh
 
 [ -e "$REARM" ] || exit 0
+# The last installation has to be repaired first; the repair then comes here.
+if [ -e "$ONLINE" ]; then
+    rm -f "${TRIGGER:?}"
+    exit 0
+fi
 forget() {
     # Not a loss: the App Store finds the same updates again by itself.
     say "$*"
+    # (Unless the App Store has prepared newer ones meanwhile.)
+    if [ ! -s "$PREPARED" ] || cmp -s "$PREPARED" "$COPY"; then rm -f "${TRIGGER:?}" "${ACTION:?}"; fi
     rm -f "${REARM:?}" "${COPY:?}"
     exit 0
 }
@@ -46,6 +53,8 @@ write_file "$COPY" "$(cat "$PREPARED")"
 rm -f "${RESULTS:?}"
 printf 'reboot' > "$ACTION" && chmod 0644 "$ACTION" || exit 1
 ln -sfn "$PREPARED" "$TRIGGER" || exit 1
+# An old date: this is an offer, not the person's choice (update-chosen).
+touch -h -d @86400 "$TRIGGER" || :
 sync "$ACTION"
 rm -f "${REARM:?}"
 say "the waiting updates are offered at the next restart"

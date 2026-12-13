@@ -1,14 +1,15 @@
-# flint-unplugd: powers the PC off the moment the Flint stick is pulled out.
+# flint-unplugd: clears the PC's memory and switches the PC off when the Flint
+# stick is pulled out.
 # See /usr/share/doc/flint-unplugd/README.md (packages/flint-unplugd/README.md
 # in Flint's source).
 #
-# To test without powering off, create /etc/default/flint-unplugd containing
+# To test without clearing or powering off, create /etc/default/flint-unplugd containing
 #     FLINT_UNPLUGD_OPTIONS=--dry-run
 # then: sudo systemctl restart flint-unplugd
 # To switch it off for one boot, add  flint.unplugd=off  to the kernel
 # command line (or  flint.unplugd=dry-run  to only log).
 [Unit]
-Description=Power off when the Flint stick is pulled out, dies or is swapped during sleep
+Description=Clear memory and power off when the Flint stick is pulled out, dies or is swapped during sleep
 Documentation=file:/usr/share/doc/flint-unplugd/README.md
 # Start early, as soon as the local filesystems are mounted, and keep running
 # until a clean shutdown or reboot starts. Then systemd stops it first, so a
@@ -30,42 +31,41 @@ RestartSec=1
 # Never killed when memory runs low.
 OOMScoreAdjust=-1000
 
-# --- Hardening: it can power off, lock its memory, read /sys and /proc,
-# --- listen to kernel uevents, write to the kernel log, read the root
-# --- filesystem's device, and restart the PC. Nothing else.
-# Powers: CAP_SYS_BOOT for reboot(), CAP_IPC_LOCK for mlockall().
-CapabilityBoundingSet=CAP_SYS_BOOT CAP_IPC_LOCK
+# --- Hardening. On a pull this program ends every other program, wipes keys,
+# --- deletes what is in memory and switches off, so it needs nearly all of
+# --- root's powers. What keeps it safe is that it takes orders from nobody:
+# --- it reads the kernel's own announcements and /sys, and opens no network.
+# SYS_BOOT: reboot(). IPC_LOCK: mlockall(). KILL: end all programs. SYS_ADMIN:
+# wipe keys, take away in-memory disks and zram. SYS_TTY_CONFIG: the screen.
+# DAC_OVERRIDE, FOWNER: delete everybody's files in memory.
+CapabilityBoundingSet=CAP_SYS_BOOT CAP_IPC_LOCK CAP_KILL CAP_SYS_ADMIN CAP_SYS_TTY_CONFIG CAP_DAC_OVERRIDE CAP_FOWNER
 NoNewPrivileges=yes
-# Its own empty network (kernel uevents still arrive there); no IP at all.
-PrivateNetwork=yes
+# No network: kernel announcements are not IP.
 IPAddressDeny=any
 RestrictAddressFamilies=AF_NETLINK AF_UNIX
-# The whole filesystem is read-only for it, home folders invisible.
-ProtectSystem=strict
-ProtectHome=yes
-# As ProtectKernelTunables=yes, which can't be used: it would also make
-# /proc/sysrq-trigger read-only, the way to restart a PC that ignores the
-# power-off.
-ReadOnlyPaths=/sys /proc/sys -/proc/acpi -/proc/fs -/proc/irq -/proc/latency_stats
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-# Device files: the kernel log, for its last message before power-off, and
-# reading the root filesystem's device, to check after sleep that the stick is
-# still the same one ("sd" only matters on a stick without encryption).
+# NOT here, on purpose: ProtectSystem=, ProtectHome=, PrivateNetwork=,
+# ProtectProc=, ProtectKernelTunables= and everything else that gives a service
+# its own view of the disks. Taking away /tmp and /run must work for the
+# whole PC, and /proc must show all programs. (Smoke check 93 looks at this.)
+# Device files: the kernel log; the root filesystem's device, read after sleep to
+# check that the stick is still the same one ("sd" only matters on a stick
+# without encryption); and for a pull (as numbers, because the watchdog's driver
+# may be loaded later than this starts) 4:0 = /dev/tty0, the screen;
+# 10:130 = /dev/watchdog; 10:236 = /dev/mapper/control, the keys.
 DevicePolicy=closed
 DeviceAllow=/dev/kmsg w
 DeviceAllow=block-device-mapper r
 DeviceAllow=block-sd r
+DeviceAllow=/dev/char/4:0 rw
+DeviceAllow=/dev/char/10:130 rw
+DeviceAllow=/dev/char/10:236 rw
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service reboot
+SystemCallFilter=@system-service reboot umount2 swapoff
 UMask=0077
 
 [Install]

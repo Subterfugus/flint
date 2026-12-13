@@ -110,7 +110,17 @@ bootloader() { $LIB/install-bootloader --self --quiet "$@" || say "the start-up 
 # ---- The very first time: what is there now is what later starts are compared with ----------
 if [ ! -s $LIST ]; then
     bootloader --check
-    files start || exit 0
+    # While nothing else changes them: setup's last job may still be building the
+    # initramfs. A checksum taken just before the swap would look like somebody
+    # else's change at the next start.
+    lock_folder || exit 1
+    exec 9>$LOCKS/initramfs
+    flock -w 3600 9 || { say "a start-up file is being built; no list made this time"; exit 0; }
+    (
+        take_boot_lock || exit 1
+        files start
+    ) || exit 0
+    exec 9>&-
     say "made the list of start-up files ($(wc -l < $LIST) files)"
     exit 0
 fi

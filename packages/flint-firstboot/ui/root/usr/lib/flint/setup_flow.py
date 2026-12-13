@@ -112,6 +112,50 @@ def securing_text(p):
     return "starting", -1, -1
 
 
+# The key for the PC's start menu: the same table as docs/how-to-start-flint.md.
+# The first word that occurs in the maker's name counts.
+START_MENU_KEYS = (
+    ("dell", "F12"), ("alienware", "F12"),
+    ("hewlett", "Esc, and then F9,"), ("hp", "Esc, and then F9,"),
+    ("thinkpad", "Enter, and then F12,"), ("lenovo", "F12"),
+    ("acer", "F12"), ("packard bell", "F12"), ("micro-star", "F11"), ("msi", "F11"), ("gigabyte", "F12"),
+)
+LAPTOPS = ("8", "9", "10", "14", "30", "31", "32")      # chassis types (SMBIOS)
+
+
+def pc_maker(folder="/sys/class/dmi/id/"):
+    """(maker, model, chassis type) as the PC's firmware says. A PC built from
+    parts has no maker, but its main board has."""
+    def read(name):
+        try:
+            with open(folder + name, encoding="utf-8", errors="replace") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+    maker = read("sys_vendor")
+    if maker.casefold() in ("", "system manufacturer", "to be filled by o.e.m.", "default string", "o.e.m."):
+        maker = read("board_vendor")
+    return maker, f"{read('product_name')} {read('product_version')}", read("chassis_type")
+
+
+def start_menu(maker, model, chassis):
+    """How to get this PC's "start from" menu: ("key", "F12"), or ("surface", ""),
+    ("mac", ""), ("other", "") for a PC that isn't in the table."""
+    name, model = maker.casefold(), model.casefold()
+    if "microsoft" in name and "surface" in model:
+        return "surface", ""
+    if name.startswith("apple"):
+        return "mac", ""
+    if "asus" in name:
+        return "key", "Esc" if chassis in LAPTOPS else "F8"
+    if "lenovo" in name and "thinkpad" in model:
+        name = "thinkpad"
+    for word, keys in START_MENU_KEYS:
+        if re.search(rf"\b{re.escape(word)}\b", name):
+            return "key", keys
+    return "other", ""
+
+
 def user_name(full_name, taken=lambda name: False):
     """An account name made from a person's name: "Zoë Müller" -> "zoe"."""
     special = str.maketrans({"ß": "ss", "ø": "o", "Ø": "o", "æ": "ae", "Æ": "ae", "œ": "oe", "ł": "l", "Ł": "l",

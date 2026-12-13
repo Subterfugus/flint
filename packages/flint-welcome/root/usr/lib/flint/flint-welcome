@@ -4,7 +4,8 @@
 #
 #  One window with a card for each thing worth knowing or doing first. Each
 #  card's button opens an app that's also in the Start menu; nothing is done here.
-#  A card whose app isn't installed is left out.
+#  A card whose app isn't installed is left out, and so is the one about the main
+#  screen when there is only one screen.
 #
 #    flint-welcome          shows it (Start > Welcome to Flint)
 #    flint-welcome --once   at login: only if it was never closed before. It's
@@ -12,12 +13,17 @@
 #                           out, so after a pulled stick it comes again.
 #                           Never on a test image (its account isn't from setup).
 # =============================================================================
+import getpass
 import os
 import sys
+import time
 
-NOTED = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
-                     "flint", "welcome-seen")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "flint")
+NOTED = os.path.join(STATE, "welcome-seen")
 BUILD_INFO = "/etc/flint/build-info"
+# (Both written by flint-firstboot: what setup chose, and "it's applied".)
+LOOK_CHOSEN = f"/var/lib/flint/first-login/{getpass.getuser()}.conf"
+LOOK_APPLIED = os.path.join(STATE, "first-login")
 
 # --- Every text of the tour ---------------------------------------------------------------
 TITLE = "Welcome to Flint"
@@ -26,9 +32,13 @@ INTRO = ("Your stick is ready. Here are a few first steps. You can do them now o
 # (the app it opens, icon, heading, text, button)
 CARDS = (
     ("flint-wifi-signin.desktop", "network-wireless", "Connect to Wi-Fi",
-     "Click the network icon at the bottom right of the screen, then choose your Wi-Fi. In a hotel or "
-     "café, a sign-in page usually opens by itself. If it doesn't, open it here.",
-     "Open the sign-in page"),
+     "Click the network icon at the bottom right of the screen, then choose your Wi-Fi. Or press the "
+     "button: it shows the networks here, or the sign-in page of a hotel or café that wants one.",
+     "Get online"),
+    ("flint-screens.desktop", "preferences-desktop-display", "Choose your main screen",
+     "More than one screen is connected. Each has its own taskbar. The main one also has the network, "
+     "sound and battery icons and the clock's notifications. If that's the wrong screen, change it here.",
+     "Choose the main screen"),
     ("flint-password.desktop", "dialog-password", "Create a recovery key",
      "If you forget your password, nobody can open this stick. A recovery key on paper can. Write it "
      "down or print it, and keep it at home, away from the stick.",
@@ -42,7 +52,10 @@ CARDS = (
      "works without the internet.",
      "Open Help"),
 )
+SCREENS = "flint-screens.desktop"   # this card only with more than one screen
 DONE = "Close"
+OPENING = "Opening…"
+OPENING_LONGEST = 20        # seconds; then the button can be pressed again
 FAILED = "That didn't open. Please look for “%s” in the Start menu."
 
 
@@ -63,14 +76,26 @@ def wanted_at_login():
 if "--once" in sys.argv[1:] and not wanted_at_login():
     sys.exit(0)             # before anything big is loaded: this runs at every login
 
+if "--once" in sys.argv[1:]:
+    # The very first login applies the look chosen in setup at the same moment
+    # (flint-firstboot's first-login). A window opened before that keeps the dark
+    # colors on a light desktop. Not worth waiting for longer than this.
+    for _ in range(60):
+        if os.path.exists(LOOK_APPLIED) or not os.path.exists(LOOK_CHOSEN):
+            break
+        time.sleep(0.25)
+
 import gi                                                   # noqa: E402
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib                         # noqa: E402
-from PySide6.QtCore import Qt                               # noqa: E402
+from PySide6.QtCore import QEvent, Qt, QTimer                # noqa: E402
 from PySide6.QtGui import QFont, QIcon                      # noqa: E402
 from PySide6.QtWidgets import (                             # noqa: E402
     QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
     QVBoxLayout, QWidget)
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_launch                                         # noqa: E402  (flint-desktop)
 
 
 def app_info(desktop_file):
@@ -113,6 +138,9 @@ class Card(QFrame):
         picture.setFixedWidth(52)
         picture.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         self.button = QPushButton(button)
+        self.says = button
+        self.waits = QTimer(self, singleShot=True, interval=OPENING_LONGEST * 1000)
+        self.waits.timeout.connect(self.opened)
         # So that a screen reader says what the button is about.
         self.button.setAccessibleDescription(f"{heading}. {text}")
         self.button.clicked.connect(self.open)
@@ -132,14 +160,26 @@ class Card(QFrame):
         whole.addLayout(right, 1)
 
     def open(self):
+        # From a slow stick the window may take a while: the button says so at once.
+        self.button.setText(OPENING)
+        self.button.setEnabled(False)
+        self.waits.start()
         try:
-            if self.info.launch([], None):
+            if flint_launch.launch(self.info):
                 return
             why = "no reason given"
         except GLib.Error as e:
             why = e.message
+        self.opened()
         log(f"{self.info.get_id()}: {why}")
         QMessageBox.warning(self, TITLE, FAILED % self.info.get_name())
+
+    def opened(self):
+        """Its window is there, or it has been long enough."""
+        if self.waits.isActive() or not self.button.isEnabled():
+            self.waits.stop()
+            self.button.setText(self.says)
+            self.button.setEnabled(True)
 
 
 class Window(QWidget):
@@ -156,6 +196,8 @@ class Window(QWidget):
             info = app_info(desktop_file)
             if info is None:
                 log(f"{desktop_file} isn't installed: no card for it")
+            elif desktop_file == SCREENS and len(QApplication.screens()) < 2:
+                continue
             else:
                 column.addWidget(Card(info, *rest))
         column.addStretch(1)
@@ -190,6 +232,13 @@ class Window(QWidget):
             self.close()
         else:
             super().keyPressEvent(event)
+
+    def changeEvent(self, event):
+        # Another window came to the front: what was opened is there.
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
+            for card in self.findChildren(Card):
+                card.opened()
+        super().changeEvent(event)
 
     def closeEvent(self, event):
         note_seen()                 # also when logging out or shutting down

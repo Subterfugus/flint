@@ -17,3 +17,13 @@ firmware-cirrus
 bluez-firmware
 amd64-microcode
 intel-microcode
+# Graphics drivers (Mesa), from trixie-backports like the kernel and firmware.
+# Named here because the system only "recommends" them:
+#   mesa-vulkan-drivers  on NVIDIA cards since the GTX 16 series, all drawing
+#                        goes through its "NVK" driver
+#   va-driver-all        playing videos with the graphics chip: Mesa's part for
+#                        AMD, and Intel's own two drivers
+libgl1-mesa-dri
+libegl-mesa0
+mesa-vulkan-drivers
+va-driver-all

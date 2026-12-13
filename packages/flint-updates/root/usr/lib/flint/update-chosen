@@ -1,0 +1,26 @@
+#!/bin/sh
+# update-chosen: runs while Flint shuts down or restarts properly
+# (flint-update-chosen.service). If the person chose "Install Updates and
+# Restart" (or "... and Shut Down"), it leaves a note, and only with that note
+# does the next start install them (decisions E12;
+# /etc/systemd/system-generators/systemd-system-update-generator reads it).
+# A pulled stick, a power cut or a held power button never gets here.
+#
+# How it knows: the restart screen sets the link /system-update anew for those
+# two choices, and takes it away for the plain ones. An old link means that
+# the App Store set it earlier and the PC now restarts for something else, such
+# as a new password.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+rm -f "${CHOSEN:?}"
+[ "$(readlink "$TRIGGER" 2>/dev/null)" = "$PREPARED" ] || exit 0
+# (Programs may ask to save something first: hence so long. A clock that was
+# set back makes the age negative: that counts as new.)
+age=$(( $(date +%s) - $(stat -c %Y "$TRIGGER") ))
+if [ "$age" -ge 900 ]; then
+    say "updates are waiting; this restart isn't for them"
+    exit 0
+fi
+: > "$CHOSEN" && sync "$CHOSEN" "$UPD" && say "the next start installs the updates"

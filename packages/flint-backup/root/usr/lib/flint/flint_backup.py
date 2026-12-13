@@ -237,9 +237,22 @@ def space_used(path):
     return (st.f_blocks - st.f_bfree) * st.f_frsize
 
 
+def space_to_copy():
+    """What a first backup would copy, at most. (Undo copies are counted though
+    they aren't copied: how much they hold alone isn't known.)"""
+    used = space_used(Places.root)
+    with contextlib.suppress(OSError):
+        used -= os.lstat(os.path.join(os.path.dirname(Places.store), "flint-space-reserve")).st_size
+    return max(used, MiB)
+
+
 def space_needed():
-    """The smallest stick that can be a spare (backup.md §5.1)."""
-    return int(space_used(Places.root) * 1.25) + 5 * GiB
+    """The smallest stick that can be a spare (backup.md §5.1): what is copied, some
+    room to grow, and the start-up parts. A stick like this one is enough as long
+    as the copy fits on it, however full this one is."""
+    st, copied, start = os.statvfs(Places.root), space_to_copy(), 5 * GiB // 2
+    like_this_one = int((st.f_blocks * st.f_frsize + start) * 0.97)
+    return min(int(copied * 1.1) + 5 * GiB, max(int(copied * 1.03) + start + 3 * GiB // 2, like_this_one))
 
 
 def locked_part(disk):
@@ -434,10 +447,18 @@ def ready_to_back_up():
                       "so your spare stick gets the right one.")
 
 
+def installing_apps():
+    """Is Flint itself installing the makers' apps (the first time online)?"""
+    status = fl.read_json(os.path.join(Places.run, "first-apps/status.json")) or {}
+    return status.get("phase") in ("working", "downloading", "installing")
+
+
 @contextlib.contextmanager
 def packages_held_still(job, boot=True):
     """No update, and no change of the start-up files, while this lasts. Waits
-    for one that is going on. boot=False: no update only (the programs that make
+    for one that is going on, however long: on a slow stick the first
+    installation of the makers' apps alone can take a good while, and Cancel
+    works. boot=False: no update only (the programs that make
     start-up files then take the other two locks themselves)."""
     locks = []
 
@@ -453,10 +474,11 @@ def packages_held_still(job, boot=True):
             except OSError as e:
                 if e.errno not in (errno.EAGAIN, errno.EACCES):
                     raise
-            if time.monotonic() > end:
-                raise Problem("busy", "Finish installing your updates first, then try again.")
-            if job.stage_name != "waiting":
-                job.stage("waiting")
+            if path != Places.dpkg_lock and time.monotonic() > end:
+                raise Problem("busy", "Flint is still preparing its start-up files. Try again in a few minutes.")
+            stage = "waiting-apps" if installing_apps() else "waiting"
+            if job.stage_name != stage:
+                job.stage(stage)
             job.check()
             time.sleep(1)
     try:
@@ -556,15 +578,16 @@ def capacity_probe(job, disk):
             os.fdatasync(fd)
 
         def get(offset, size=4096):
-            job.check()
-            try:
-                if os.preadv(fd, [memoryview(buf)[:size]], offset) != size:
-                    return None
-            except OSError as e:
-                if e.errno in (errno.ENODEV, errno.ENXIO):
-                    raise
-                return None
-            return bytes(buf[:size])
+            for attempt in range(3):        # (one slip of the stick or the port says nothing)
+                job.check()
+                try:
+                    if os.preadv(fd, [memoryview(buf)[:size]], offset) == size:
+                        return bytes(buf[:size])
+                except OSError as e:
+                    if e.errno in (errno.ENODEV, errno.ENXIO):
+                        raise
+                time.sleep(attempt)
+            return None
         real = []
         for i, offset in enumerate(range(2 * step, last, step)):
             data = get(offset)
@@ -870,6 +893,12 @@ class Backup:
         self.job.run(["fsck.fat", "-a", self.disk.part(2)], ok=ANY)
         self.stick.mount_top()
         self.stick.mount_boot()
+        # What waits in memory to be written to this (slow) stick may only take part
+        # of the room there is for that (60-flint-writeback.conf). Otherwise every
+        # program that saves something to Flint's own stick waits behind it.
+        with contextlib.suppress(OSError), open(f"/sys/fs/btrfs/{self.stick.fsid()}/bdi/max_ratio", "w",
+                                                encoding="ascii") as f:
+            f.write("40")
         self.job.watch.mounts = [self.stick.top, self.stick.boot]
         self.job.watch.renew()
 
@@ -1039,6 +1068,12 @@ class Backup:
         n = self.number = max(known) + 1
         os.makedirs(pair.snaps, mode=0o700, exist_ok=True)
         job.stage("snapshot")
+        # Brave's profile is in memory while the person is signed in: the copy
+        # gets what it holds now, not its last save (up to 5 minutes old).
+        # Nothing to save, or no such service: go on.
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["systemctl", "reload", "flint-brave-profile@*.service"], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
         with packages_held_still(job):
             job.stage("snapshot")
             # What is saved from now on may miss this copy: (a little before) here
@@ -1096,11 +1131,9 @@ class Backup:
 
     def estimate(self, parents):
         """(bytes that will be sent, the same before compression), about."""
-        used = space_used(Places.root)
-        with contextlib.suppress(OSError):
-            used -= os.lstat(os.path.join(os.path.dirname(Places.store), "flint-space-reserve")).st_size
+        used = space_to_copy()
         if not any(parents.values()):
-            return max(used, MiB), 0
+            return used, 0
         raw = 0
         for kind, parent in parents.items():
             more = self.measure(f"{self.pair.snaps}/{kind}-{self.number}", parent)
@@ -1142,11 +1175,18 @@ class Backup:
                         job.stop(p)
 
     def room_for(self, expected, full):
-        st = os.statvfs(self.top)
-        free = st.f_bavail * st.f_frsize
-        if expected is None or free >= expected + GiB:
+        def free():
+            st = os.statvfs(self.top)
+            return st.f_bavail * st.f_frsize
+        if expected is None or free() >= expected + GiB:
             return
-        log(f"backup: {free} bytes free on the spare, {expected} needed")
+        # What an interrupted run left was deleted a moment ago and may still count.
+        log(f"backup: {free()} bytes free on the spare, {expected} needed; waiting for deleted copies")
+        self.job.stage("tidying")
+        fs.wait_for_space(self.job, self.top)
+        if free() >= expected + GiB:
+            return
+        log(f"backup: {free()} bytes free on the spare, {expected} needed")
         if full and Subvolume(self.top + "/@").exists:
             raise Problem("too-full-erase", "Your spare stick has no room for a complete new copy next to the old "
                           "one. You can erase the spare and make a new copy, or use a bigger stick.")
@@ -1758,8 +1798,10 @@ MAIN_ERRORS = ("Some of your files on this Flint stick couldn't be read. This st
 
 def release_space(job):
     """The snapshots kept for the next backup hold on to deleted files. Let go of
-    them when this stick gets full, or when a spare hasn't been seen for 90 days:
-    the next backup to that spare is then a complete copy."""
+    them when this stick gets full, the longest unused spare's first. The next
+    backup to that spare is then a complete copy, and where that doesn't fit next
+    to the old one, the old one has to be erased first. So never just because a
+    spare hasn't been seen for a while (decisions F14)."""
     pairs = sorted(Pair.all(), key=lambda p: epoch(p.last_ok))
     for pair in pairs:
         paths = sorted(glob.glob(pair.snaps + "/*"))
@@ -1767,12 +1809,14 @@ def release_space(job):
             continue
         st = os.statvfs(Places.store)
         free, size = st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize
-        old = pair.last_ok and time.time() - epoch(pair.last_ok) > 90 * DAY
-        if old or free < max(size // 10, 3 * GiB):
+        if free < max(size // 10, 3 * GiB):
             log(f"backup: freeing the space kept for {pair.name}")
             for path in paths:
                 fs.delete_subvolume(job, path)
             fs.sync_fs(job, Places.store)
+            # (Or the next spare's would go as well, for nothing.)
+            job.stage("tidying")
+            fs.wait_for_space(job, Places.store)
 
 
 def daily():

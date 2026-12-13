@@ -90,8 +90,10 @@ application/vnd.oasis.opendocument.presentation=libreoffice-impress.desktop
 # --- PDF: PDF Viewer (Okular); Brave would otherwise also claim PDFs
 application/pdf=org.kde.okular.desktop
 
-# --- Debian packages (.deb): the App Store (Discover)
-application/vnd.debian.binary-package=org.kde.discover.desktop
+# --- Apps downloaded from websites (.deb, AppImage): Flint's install window, with
+# one question and one warning (decision J12; from flint-desktop).
+application/vnd.debian.binary-package=flint-install-download.desktop
+application/x-flint-linux-app=flint-install-download.desktop
 
 # --- Windows programs (.exe, .msi): Flint's short explainer, "This is a
 # Windows program..." (decision J6; the window comes from flint-desktop).

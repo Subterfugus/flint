@@ -20,6 +20,8 @@ vmctl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vmctl)
 VMError = vmctl.VMError
 problems = []
+# The stick is slow on purpose (smoke.py --run slow): everything takes longer.
+SLOW = 3 if os.environ.get("FLINT_STICK", "off") not in ("", "off") else 1
 last_start = ""         # the ID of the start before the newest restart
 
 KEY = "/etc/flint/factory.key"
@@ -117,16 +119,28 @@ def prompt_shown():
         at = (y * width + width // 2) * 3
         return all(abs(a - b) <= 10 for a, b in zip(data[at:at + 3], colour))
 
-    rows = range(height // 2, height * 3 // 4)
-    edges = [y for y in rows if like(y, (0x8A, 0x7F, 0x77))]
-    return bool(edges) and edges[-1] - edges[0] >= 20 and like(edges[-1] - 10, (0x2E, 0x2A, 0x27))
+    # An edge, at least 20 rows of inside, an edge. (The sentence under the box
+    # can have the edge's colour somewhere too: only a whole box counts.)
+    inside = None
+    for y in range(height // 2, height * 3 // 4):
+        if like(y, (0x8A, 0x7F, 0x77)):
+            if inside is not None and inside >= 20:
+                return True
+            inside = 0
+        elif inside is not None:
+            inside = inside + 1 if like(y, (0x2E, 0x2A, 0x27)) else None
+    return False
 
 
 def wait_prompt(old_boot, seconds=120):
-    """Until the start after `old_boot` asks for a password. True: the box is
-    there; False: the system came up without asking. After `seconds` True as
-    well: the prompt may be the plain text one."""
-    end = time.monotonic() + seconds
+    """Until the start after `old_boot` asks for a password. True: it does;
+    False: the system came up without asking.
+
+    Without the drawn password box after `seconds` the check FAILS: the person
+    would see a line of plain text on an empty screen. (It used to pass, and the
+    first real PC showed exactly that, 2026-12-12.) The answer is True then as
+    well, so that the rest of the check still runs: typing works there too."""
+    end = time.monotonic() + seconds * SLOW
     while time.monotonic() < end:
         if answering(old_boot):
             return False
@@ -134,7 +148,9 @@ def wait_prompt(old_boot, seconds=120):
             time.sleep(1)
             return True
         time.sleep(1)
-    print("no password box seen; typing anyway", flush=True)
+    name = f"no-password-box-{len(problems) + 1}"
+    screenshot(name)
+    note(f"the password prompt has no box: plain text, or an empty screen (see {name}.png)")
     return True
 
 
@@ -164,7 +180,7 @@ def prompt_start(name, tries):
     for number, combos in enumerate(tries, 1):
         keys(combos)
         last = number == len(tries)
-        if wait_up(boot, 150 if last else 12):
+        if wait_up(boot, (150 if last else 12) * SLOW):
             return True
         screenshot(f"{name}-after-try-{number}")
     return False
@@ -226,8 +242,8 @@ FLINT_EOF""", timeout=timeout + 10)
 
 def wait_desktop():
     """The checks after this one expect the desktop and flint-unplugd."""
-    guest("""for i in {1..150}; do
+    guest(f"""for i in {{1..{150 * SLOW}}}; do
     systemctl is-active --quiet flint-unplugd && systemctl is-active --quiet graphical.target && exit 0
     sleep 1
 done
-echo 'the system did not finish starting'; exit 1""", timeout=180)
+echo 'the system did not finish starting'; exit 1""", timeout=180 * SLOW)

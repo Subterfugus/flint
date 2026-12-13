@@ -70,9 +70,10 @@ If you don't see "Use a device", use Way 2.
   While it says **"Securing your stick"**, don't unplug the stick. On a laptop,
   plug in the charger.
 - **Every time after:** the Flint logo appears and asks for your password.
-- **When you're done:** shut down from Flint's Start menu, or just pull the
-  stick out: Flint notices and shuts down safely. Then start the computer
-  normally.
+- **When you're done:** shut down from Flint's Start menu, and pull the stick out
+  when the computer is off. Then start the computer normally. In an emergency you
+  can pull the stick out while Flint runs: Flint clears the computer's memory, shows
+  that on the screen and switches off, but your last work can be lost.
 
 ---
 
@@ -92,6 +93,11 @@ If you don't see "Use a device", use Way 2.
 
 You missed the key. Restart and try again, tapping as soon as the screen goes
 dark, or use Way 1 from Windows.
+
+This also happens when Flint restarts the PC by itself: twice during the first
+setup, and after an update. On many PCs "start from the stick" counts for one
+start only, and Flint never changes the PC's own start order. Nothing is lost:
+start Flint again the same way, and it carries on where it was.
 
 ### The screen talks about security
 
@@ -142,7 +148,8 @@ switch Secure Boot on again afterwards.
 ### The Flint logo appears, then the screen goes black
 
 Wait two minutes: Flint usually notices and restarts with basic graphics by
-itself. If it doesn't, restart, and in the menu that shows for a few seconds
+itself, and tells you so on the desktop. (On a slow stick it can take five minutes.)
+If it doesn't, restart, and in the menu that shows for a few seconds
 choose **"Flint with basic graphics"** (arrow keys, then Enter). Everything
 works with basic graphics, but it may be slower.
 

@@ -102,6 +102,8 @@ to_windows() {
     for f in "$stem.manifest" "$stem.manifest.sig" "$stem.bom.tsv" "$CHECKER" flint-card.html; do
         cp -f -- "$dir/$f" "$TARGET/"
     done
+    # For whoever tries this image on a PC: what to do, with a clock, in 15 minutes.
+    cp -f -- "$FLINT_DIR/tools/release/real-pc-card.html" "$TARGET/"
 
     # Keep the one just copied, however old it is, and the newest of the others.
     # Only files with exactly a release's names are touched. An image whose list or
@@ -200,8 +202,13 @@ if [ -z "$(signer_lines)" ]; then
     warn "there is no release key yet, so this can't be signed. tools/sign-release.sh
 says what to do; it also puts the new key into the checkers."
 fi
-warn "before putting this on a public page, decision O8 (docs/decisions.md) must be
-settled: may the image pass on the programs listed above that are not from Debian
-or Flint? $STEM.bom.tsv lists them first, with where each came from.
-Giving a stick to someone you know is not affected."
+# Decision O8 (2026-12-12): the image passes on no maker's app; a stick
+# fetches them itself. bom.py lists any program not from Debian or Flint
+# first: there should be none.
+if awk -F'\t' 'NR > 1 && $6 == "yes" && $2 !~ /^fetched/ { found = 1 } END { exit !found }' \
+        "$DIR/$STEM.bom.tsv"; then
+    warn "the image holds programs that are not from Debian or Flint (listed first in
+$STEM.bom.tsv). Since decision O8 it shouldn't: find out why before putting it
+on a public page."
+fi
 say "Next: tools/sign-release.sh"

@@ -42,6 +42,13 @@ mv /etc/vconsole.conf.new /etc/vconsole.conf
 loaded=no
 kbd_mode -u 2>/dev/null
 [ -f "$map" ] && loadkeys -q -u "$map" && loaded=yes
+# Num Lock on: otherwise digits typed on the number pad vanish without a word.
+# Not on laptops and tablets: on some, Num Lock turns the letters J, K, L, U, I, O
+# into digits. (The numbers are the firmware's word for what kind of PC it is.)
+case $(cat /sys/class/dmi/id/chassis_type 2>/dev/null) in
+    8|9|10|11|14|30|31|32) ;;
+    *) setleds -D +num < /dev/tty1 2>/dev/null || echo "flint-boot-keyboard: Num Lock couldn't be switched on" ;;
+esac
 echo "$XKBLAYOUT${XKBVARIANT:+:$XKBVARIANT}" > /run/flint-boot-keyboard
 echo "flint-boot-keyboard: $XKBLAYOUT${XKBVARIANT:+:$XKBVARIANT}, keymap loaded: $loaded"
 exit 0

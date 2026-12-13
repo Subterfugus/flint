@@ -52,6 +52,9 @@ try:
     vm.guest(f"""set -e
 kver=$(uname -r)
 systemctl stop flint-boot-ok.service flint-graphics-watchdog.service
+# The next starts are cut off after the desktop is up, which would be a good start
+# for Flint: it isn't looking.
+systemctl disable --quiet flint-boot-ok.service
 cp /boot/vmlinuz-$kver /boot/vmlinuz-{OLD}
 cp /boot/initrd.img-$kver /boot/initrd.img-{OLD}
 # An older kernel that is installed has its drivers. (Without them it counts as
@@ -73,12 +76,13 @@ sync""", timeout=180)
         vm.note("the third start didn't use the previous kernel")
     else:
         vm.wait_desktop()
-        vm.guest("systemctl stop flint-boot-ok.service; FLINT_BOOT_OK_AFTER=10 /usr/lib/flint/boot-ok", timeout=180)
+        vm.guest("FLINT_BOOT_OK_AFTER=10 /usr/lib/flint/boot-ok", timeout=180)
         if grub_value("saved_entry") != "flint-previous":
             vm.note("Flint doesn't stay with the previous kernel")
         if vm.guest("cat /var/lib/flint/updates/notices/U-15.json 2>/dev/null || true") == "":
             vm.note("no notice (U-15) about the previous kernel")
-    vm.guest(f"""grub-editenv /boot/grub/grubenv unset saved_entry
+    vm.guest(f"""systemctl enable --quiet flint-boot-ok.service
+grub-editenv /boot/grub/grubenv unset saved_entry
 grub-editenv /boot/grub/grubenv unset flint_tries
 rm -f /boot/vmlinuz-{OLD} /boot/initrd.img-{OLD} /var/lib/flint/updates/notices/U-15.json
 rm -rf /lib/modules/{OLD}
@@ -103,6 +107,8 @@ update-grub 2>&1 | tail -n 3""", timeout=180)
              "|| echo 'no desktop with basic graphics'", timeout=120)
     if vm.guest("pgrep -x plasmashell || true") == "":
         vm.note("with basic graphics, signing in doesn't lead to a desktop")
+    if vm.guest("for i in {1..20}; do pgrep -f 'notify-send.*basic graphics' && break; sleep 3; done || true", timeout=90) == "":
+        vm.note("nobody is told about basic graphics")
     vm.screenshot("basic-graphics-desktop")
     vm.guest("/usr/lib/flint/pc-graphics forget")
     up(vm.restart(), "the start after that")

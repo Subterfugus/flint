@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in front of the real plymouth for PackageKit's installer only (PATH
+# in packagekit-offline-update.service.d/flint.conf). PackageKit's messages
+# ("Installing Updates - 37%") replace Flint's own, so on a PC where the
+# start-up screen is plain text nothing would say that the stick must stay in.
+# Here its percentage goes to update-progress, which writes one whole sentence.
+real=/usr/bin/plymouth
+box=/run/flint/update-progress
+if [ "${1:-}" = display-message ]; then
+    percent=$(printf '%s' "$*" | tr -cd '0-9')
+    if [ -d "$box" ]; then
+        [ -z "$percent" ] || { echo "$percent" > "$box/percent.new$$" && mv -f "$box/percent.new$$" "$box/percent"; }
+        exit 0
+    fi
+    exec "$real" display-message \
+        --text="Installing updates${percent:+: $percent%}. Please don't unplug Flint or turn off the computer."
+fi
+exec "$real" "$@"

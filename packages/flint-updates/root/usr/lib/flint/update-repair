@@ -67,14 +67,13 @@ failed() {
         fi
     else
         notice U-2
-        if [ "$mode" = --boot ]; then splash_mode boot-up; splash ""; fi
+        if [ "$mode" = --boot ]; then progress_stop; splash_mode boot-up; splash ""; fi
     fi
     exit 1
 }
 
 if [ "$mode" != --online ]; then
-    splash_mode system-upgrade
-    splash "Finishing an update. Please don't unplug Flint or turn off the computer."
+    progress_start system-upgrade "Finishing an update"
 fi
 if [ "$mode" = --online ]; then
     # Back on the internet? The user may join a Wi-Fi network much later.
@@ -216,7 +215,7 @@ if [ -s "$COPY" ] && [ -n "$(prepared_missing "$COPY")" ]; then
     : > "$REARM"
     if [ "$mode" = --online ]; then /usr/lib/flint/update-rearm || :; fi
 else
-    rm -f "${COPY:?}" "${PREPARED:?}"
+    rm -f "${COPY:?}" "${PREPARED:?}" "${REARM:?}" "${TRIGGER:?}" "${ACTION:?}"
     apt-get clean || :
     if [ "$cut_off" = yes ] || [ "$had_failed" = yes ]; then notice U-1; fi
 fi
@@ -224,6 +223,7 @@ if [ "$mode" = --boot ]; then
     # New versions of services are already in place: let systemd see them.
     unset SYSTEMD_OFFLINE
     systemctl daemon-reload || :
+    progress_stop
     splash_mode boot-up
     splash ""
 fi

@@ -22,7 +22,9 @@ IMAGE = os.environ.get("FLINT_IMAGE", "")
 VMDIR = os.path.join(FLINT_DIR, "out", "vm")
 OVERLAY = os.path.join(VMDIR, f"{MODE}.qcow2")
 SERIAL = os.path.join(VMDIR, f"{MODE}-serial.log")
-MEMORY = "3072"
+# (MB. Brave's profile is only in memory from 5 GiB on: for a PC like most today's,
+# FLINT_VM_MEMORY=8192.)
+MEMORY = os.environ.get("FLINT_VM_MEMORY", "3072")
 GiB = 1 << 30
 
 # What build.sh gives a release image, and nothing a dev image has more.
@@ -42,6 +44,13 @@ printf '[Journal]\nStorage=volatile\n' > /etc/systemd/journald.conf.d/60-flint-s
 printf '[Coredump]\nStorage=none\n' > /etc/systemd/coredump.conf.d/60-flint-setup.conf
 rm -rf /var/log/journal/* /var/lib/systemd/coredump/*
 systemctl mask flint-setup-ui.service
+# No screens, no picture: during setup the graphics watchdog would restart the PC
+# after 90 seconds (rightly). It stays off until setup is over or they are back.
+mkdir -p /etc/systemd/system/flint-graphics-watchdog.service.d
+cat > /etc/systemd/system/flint-graphics-watchdog.service.d/test-without-screens.conf << 'X'
+[Service]
+ExecCondition=/bin/sh -c '[ ! -e /var/lib/flint/handover/active ] || [ "$$(readlink -f /etc/systemd/system/flint-setup-ui.service)" != /dev/null ]'
+X
 mountpoint -q /boot
 printf 'phase=factory\nfactory_slot=0\ninterruptions=0\n' > /var/lib/flint/handover/state
 : > /var/lib/flint/handover/active
@@ -67,10 +76,11 @@ def pid():
         return 0
 
 
-def start(image, keep=False, other=None):
-    """`other`: a second stick (its changes last until the VM ends)."""
+def start(image, keep=False, other=None, options=()):
+    """`other`: a second stick (its changes last until the VM ends).
+    `options`: more of run-vm.sh's, such as ["--screens", "2"]."""
     command = [os.path.join(FLINT_DIR, "tools", "run-vm.sh"), MODE, "--headless", "--image", image,
-               "--memory", MEMORY]
+               "--memory", MEMORY, *options]
     if keep:
         command.append("--keep")
     if other:
@@ -133,8 +143,53 @@ def clean_up():
             os.unlink(path)
 
 
-def factory_image(size):
-    """A stick of `size` GiB in the state of a fresh release image."""
+def fill_behind(disk, begin):
+    """Old data behind Flint, as on a stick that was used before: 1 MiB in every
+    128 MiB. A job that thinks it has to clean the stick finds work everywhere."""
+    size = json.loads(subprocess.run(["qemu-img", "info", "--output=json", disk], check=True,
+                                     capture_output=True, text=True).stdout)["virtual-size"]
+    step, MiB = 128 << 20, 1 << 20
+    places = range((begin + step - 1) // step * step, size - 2 * MiB, step)
+    subprocess.run(["qemu-io", "-f", "qcow2", disk], check=True, text=True, stdout=subprocess.DEVNULL,
+                   input="".join(f"write -q -P 0x5a {at} 1M\n" for at in places))
+
+
+def disk_use():
+    """(bytes read, bytes written) on the stick since the VM began, as QEMU counts."""
+    for drive in vmctl.qmp(MODE, "query-blockstats"):
+        if drive.get("device") == "stick":
+            return drive["stats"]["rd_bytes"], drive["stats"]["wr_bytes"]
+    raise VMError("QEMU doesn't know the stick any more")
+
+
+def put_checks(user):
+    """The checks' files into the VM, as smoke.py does it; what a check needs to
+    run there (see run_check)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("smoke", os.path.join(FLINT_DIR, "tools", "test", "smoke.py"))
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    smoke.upload_bundle(MODE, smoke.make_bundle())
+    return (f"export FLINT_MODE={MODE} FLINT_USER={user} FLINT_REPO={smoke.GUEST_REPO} "
+            f"FLINT_STICK={os.environ.get('FLINT_STICK', '')}; cd {smoke.GUEST_REPO}; ")
+
+
+def run_check(where, name, timeout, before=""):
+    """One of the checks for inside the VM, run there. Its last line; a failure
+    counts as one of this check."""
+    program = "python3" if name.endswith(".py") else "bash"
+    status, out, err = vmctl.agent_run(MODE, f"{where}{before} {program} tools/test/checks/{name}", timeout=timeout)
+    text = (out + err).decode("utf-8", "replace").strip()
+    print(text, flush=True)
+    last = text.splitlines()[-1] if text else "no output"
+    if status not in (0, 77):
+        note(f"{name}: {last if status != vmctl.EXIT_TIMEOUT else f'not done within {timeout} s'}")
+    return last
+
+
+def factory_image(size, used=False):
+    """A stick of `size` GiB in the state of a fresh release image. `used`: with old
+    data behind Flint."""
     if not IMAGE:
         raise VMError("smoke.py didn't say which image to start (FLINT_IMAGE)")
     base = os.path.join(VMDIR, f"setup-{MODE}-base.qcow2")
@@ -143,12 +198,18 @@ def factory_image(size):
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", os.path.realpath(IMAGE),
                     "-F", "qcow2" if IMAGE.endswith(".qcow2") else "raw", base, f"{size}G"], check=True)
     made.append(base)
-    start(base)
-    vmctl.agent_wait(MODE, 300)
+    if used:
+        fill_behind(base, json.loads(subprocess.run(
+            ["qemu-img", "info", "-U", "--output=json", IMAGE], check=True, capture_output=True,
+            text=True).stdout)["virtual-size"])
+    # (Never slow: this part is preparation, not what a person goes through. Nor
+    # may the makers' apps arrive here: a release image has none.)
+    start(base, options=["--stick", "off", "--apps-repo", "off"])
+    vmctl.agent_wait(MODE, 300 * vm.SLOW)
     vm.wait_desktop()
-    guest(TO_FACTORY, timeout=300)
+    guest(TO_FACTORY, timeout=300 * vm.SLOW)
     guest("systemd-run --quiet --on-active=1 systemctl poweroff")
-    wait_off(180)
+    wait_off(180 * vm.SLOW)
     return keep_disk("factory")
 
 
@@ -218,6 +279,7 @@ times = {}          # stage -> [first seen, last seen]
 
 def wait_for(wanted, seconds, what):
     """Until wanted(properties) is true. Returns the properties."""
+    seconds *= vm.SLOW
     end = time.monotonic() + seconds
     newest = None
     while time.monotonic() < end:
@@ -258,6 +320,7 @@ def check_password(password):
 
 def wait_gone(boot, seconds, what):
     """Until the system of this start has ended. Its last words go to the log."""
+    seconds *= vm.SLOW
     end = time.monotonic() + seconds
     missing = 0
     while time.monotonic() < end:
@@ -290,12 +353,12 @@ def type_password(name, boot, keys):
         return
     vm.screenshot(f"{name}-prompt")
     vm.keys(keys)
-    if vm.wait_up(boot, 120):
+    if vm.wait_up(boot, 120 * vm.SLOW):
         return
     vm.screenshot(f"{name}-no-reaction")
     print(f"{name}: typing it a second time", flush=True)
     vm.keys(keys)
-    if not vm.wait_up(boot, 150):
+    if not vm.wait_up(boot, 150 * vm.SLOW):
         vm.screenshot(f"{name}-stopped")
         raise VMError(f"{name}: the right password doesn't start Flint")
 
@@ -357,21 +420,12 @@ loginctl list-sessions --no-legend | grep -qw {user} || bad "{user} isn't signed
 [ "$(cat /var/lib/flint/user)" = {user} ] || bad "the account isn't on record"
 id -nG {user} | grep -qw sudo || bad "{user} has no admin rights"
 [ "$(readlink -f /etc/localtime)" = /usr/share/zoneinfo/{zone} ] || bad "the time zone is $(readlink /etc/localtime)"
-# The rest of the stick is read (a stick full of zeros: seconds per GiB) and added.
-# Of a very big one, the first 48 GiB are enough here.
+# The whole stick is usable from the first desktop, without reading or wiping the
+# rest of it first (decision D1): nothing to wait for.
 used() {{ btrfs filesystem show --raw / | awk '$1 == "devid" {{print $4}}'; }}
-enough={min(size - 4, 48) * GiB}
-for i in $(seq 900); do
-    grep -qx unread /var/lib/flint/tail-state || break
-    [ {size} -gt 64 ] && [ "$(used)" -gt "$enough" ] && break
-    systemctl is-failed --quiet flint-grow.service && break
-    sleep 1
-done
-[ "$(cat /var/lib/flint/tail-state)" = clean ] || [ {size} -gt 64 ] \\
-    || {{ bad "the rest of the stick counts as $(cat /var/lib/flint/tail-state)"; journalctl -b -u flint-grow --no-pager | tail -n 20; }}
-grep -qx clean /var/lib/flint/tail-state && systemctl is-enabled --quiet flint-grow.service \\
-    && bad "the cleaner is still switched on"
-[ "$(used)" -gt "$enough" ] || bad "the file system has only $(used) bytes"
+[ "$(cat /var/lib/flint/tail-state)" = clean ] || bad "the rest of the stick counts as $(cat /var/lib/flint/tail-state)"
+systemctl is-enabled --quiet flint-grow.service && bad "flint-grow is switched on though the whole stick is in use"
+[ "$(used)" -gt "{(size - 4) * GiB}" ] || bad "the file system has only $(used) bytes of a {size} GiB stick"
 disk=$(/usr/lib/flint/own-disk)
 sgdisk --verify "$disk" | grep -q 'No problems found' || bad "the partition table has problems"
 btrfs scrub start -B / | grep -iE '^Error summary: *no errors found' || bad "the file check found errors"

@@ -26,12 +26,16 @@ RestrictRealtime=yes
 SystemCallArchitectures=native
 ProtectHostname=yes
 ProtectControlGroups=yes
-# You keep working while it copies.
+# You keep working while it copies: whatever else wants the stick goes first.
+# ("idle", not a low priority within "best-effort": on Flint's own stick (bfq,
+# 91-flint-stick-queue.rules) idle requests really wait, and the spare's
+# mq-deadline looks at the class only. Both let an idle request through after a
+# while, so the backup always goes on.)
 Nice=10
-IOSchedulingClass=best-effort
-IOSchedulingPriority=7
+IOSchedulingClass=idle
 # Shutting down: only the service itself is told, and it stops its programs in
 # the right order. Going back to the spare's old copy takes a few seconds, and
-# more on a slow stick.
+# more on a slow stick. Not longer than this: people pull a stick from a PC that
+# doesn't switch off. If it is cut off, the next backup puts things right.
 KillMode=mixed
-TimeoutStopSec=90
+TimeoutStopSec=40

@@ -2,13 +2,20 @@
 # (Lines starting with # are removed at build time. "Version" is the base
 # version; packages/build-debs.sh appends the date of the newest commit that
 # changed the package: +YYYYMMDD.HHMMSS.gHASH. See packages/README.md.)
+#
+#   libglib2.0-bin, python3-pyside6.*   flint_launch.py (used by Flint's windows to
+#                              bring what they open to the front), wifi-signin
+#   network-manager, procps    wifi-signin, app-store-list
+#   flatpak                    app-store-list
+#   apt, dpkg, polkitd, pkexec install-download, install-deb, installer-sources
+#   fuse3, libfuse2t64         AppImages (the older ones need the second)
 Package: flint-desktop
 Version: 1.0
 Architecture: all
 Section: x11
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs, python3, python3-dbus, kdialog, udisks2, exfatprogs, dosfstools, util-linux, kde-cli-tools
+Depends: flint-theme, plasma-desktop, plasma-workspace, kwin-wayland, plasma-nm, plasma-pa, powerdevil, libkf6config-bin, xdg-user-dirs, python3, python3-dbus, kdialog, udisks2, exfatprogs, dosfstools, util-linux, kde-cli-tools, procps, network-manager, libglib2.0-bin, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, flatpak, init-system-helpers, systemd, apt, dpkg, polkitd, pkexec, fuse3, libfuse2t64
 Recommends: fcitx5, orca, dolphin, plasma-discover, systemsettings, plasma-systemmonitor
 Description: Flint's desktop layout and behaviour, easy for Windows users
  Sets up Plasma so it feels familiar to Windows 11 users, for every new user:
@@ -22,9 +29,13 @@ Description: Flint's desktop layout and behaviour, easy for Windows users
   * plain app names (App Store, Files, Settings, Task Manager, Photos,
     Music, PDF Viewer, Text Editor...) in many languages; terminals and
     expert tools hidden from the Start menu; expert Settings pages hidden
-  * Help ("Getting started with Flint") and a Wi-Fi sign-in page entry
+  * Help ("Getting started with Flint"), a Wi-Fi sign-in page entry and a
+    "Screens" entry for people with more than one screen
   * Win+Space switches keyboards; typing Chinese, Japanese, Korean, Vietnamese
     and Indic scripts switches itself on for people who choose such a language
   * Ctrl+Win+Enter starts the screen reader
+  * the App Store's front page has the apps people look for, at once
   * Format... for USB drives and SD cards, in Files and the tray
+  * apps downloaded from websites (.deb, AppImage) install with one question;
+    a source such an installer adds may only update its own app
   * a plain explanation when a Windows program (.exe, .msi) is opened

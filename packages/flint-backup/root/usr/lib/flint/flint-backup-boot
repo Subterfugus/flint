@@ -39,8 +39,10 @@ case "${1:-}" in
 start)
     mkdir -p "$DIR"
     { tail -n 49 "$LOG" 2>/dev/null || true; now; } | save "$LOG"
-    # (So that a spare pulled out a moment later still counts as used.)
-    sync -f "$LOG"
+    # So that a spare pulled out a moment later still counts as used. Only there:
+    # this makes everything that waits for the stick go out at once, just while
+    # the desktop starts.
+    if is_spare; then sync -f "$LOG"; fi
     ;;
 stop)
     [ -s "$LOG" ] || exit 0

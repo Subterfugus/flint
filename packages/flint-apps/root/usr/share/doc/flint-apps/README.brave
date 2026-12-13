@@ -46,6 +46,28 @@ if a later Origin ever brings one of those features back.
 
 Deliberately NOT set:
   - Shields: left on, as Brave ships them (blocks ads and trackers).
+  - Anything that forces Brave onto the graphics card (the switch
+    --ignore-gpu-blocklist). Brave keeps a list of drivers that crash
+    browsers; the old nouveau OpenGL driver for NVIDIA cards is on it, and
+    with it Brave draws with the processor: slower, but it works. Flint's
+    Mesa, from Debian's trixie-backports, uses a newer driver (Zink on NVK)
+    for NVIDIA cards from the GTX 16 and RTX 20 series on. That one isn't on
+    the list, so Brave should use those cards by itself. To see what this PC
+    does, open brave://gpu: "Hardware accelerated" lines mean the card is
+    used, and "GL_RENDERER" names the driver ("llvmpipe" is the processor).
+
+The profile in memory (decision G7). History, open tabs, cookies, bookmarks
+and passwords are in ~/.config/BraveSoftware/Brave-Origin. Brave saves them in
+many tiny steps and waits for each, which is what a USB stick does slowest.
+So on PCs with 5 GiB of memory or more, flint-brave-profile@UID.service shows a
+copy in memory in that place while the person is signed in. It is saved to the
+stick every 5 minutes while Brave runs, when Brave is closed, at sign-out and at
+shutdown. The folder on the stick is always the whole profile of the last
+save; a pulled stick loses what Brave noted since then.
+  - What it does now: cat /run/flint/brave-profile/UID.json, and
+    journalctl -u flint-brave-profile@UID   (UID: the output of "id -u")
+  - Save now:    sudo systemctl reload flint-brave-profile@UID
+  - Switch off:  sudo systemctl mask flint-brave-profile@UID, then restart
 
 First start (not a policy). New accounts get two files from /etc/skel in
 ~/.config/BraveSoftware/Brave-Origin/, so the first click on the browser

@@ -1,0 +1,18 @@
+# Package flint-updates; /usr/lib/flint/app-updates explains what it does.
+[Unit]
+Description=Flint: update Brave and the other makers' apps
+ConditionPathExists=/var/lib/flint/first-apps/done
+ConditionPathExists=!/var/lib/flint/handover/active
+After=flint-update-repair.service flint-after-undo.service NetworkManager.service
+
+[Service]
+# exec, not oneshot: nothing waits for this.
+Type=exec
+ExecStart=/usr/lib/flint/app-updates
+# Whatever the person is doing goes first.
+Nice=15
+IOSchedulingClass=idle
+# Shutting down in the middle of installing: it lets apt finish that one app
+# and says so on the screen (a download just stops). Like flint-first-apps.
+KillMode=mixed
+TimeoutStopSec=15min

@@ -13,9 +13,19 @@ umask 022
 
 after=$(cat "$AFTER" 2>/dev/null)
 state=$(cat "$RUN/update-state" 2>/dev/null)
-rm -f "${TRIGGER:?}" "${ACTION:?}" "${AFTER:?}" "${RUN:?}/update-state"
+rm -f "${TRIGGER:?}" "${CHOSEN:?}" "${ACTION:?}" "${AFTER:?}" "${RUN:?}/update-state"
 done_file=$RUN/update-done
 rm -f "${done_file:?}"
+
+# The log then says how long an update takes on a real stick.
+log_times() {
+    time_note end
+    awk '{t[$1] = $2} END {if ("installing" in t && "finishing" in t)
+            printf "flint-updates: took %d s: getting ready %d s, installing %d s, finishing %d s\n",
+                t["end"] - t["start"], t["installing"] - t["start"], t["finishing"] - t["installing"], t["end"] - t["finishing"]}' \
+        "$TIMES" >&2
+    rm -f "${TIMES:?}"
+}
 
 wrap_up() {
     case $state in
@@ -27,6 +37,8 @@ wrap_up() {
             return ;;
     esac
 
+    time_note finishing
+    progress_stage "Finishing the updates"
     if [ "${SERVICE_RESULT:-}" = success ] && ! results_bad && dpkg_clean; then
         sync
     else
@@ -40,6 +52,7 @@ wrap_up() {
             return
         fi
     fi
+    progress_stage "Finishing the updates"
     test_point finish
 
     # Everything is in. (If the power goes from here on, the marker makes the
@@ -63,6 +76,8 @@ wrap_up() {
 ( wrap_up )
 rm -f "${RUN:?}/no-undo-copy" "${RUN:?}/boot-before"
 sync
+[ ! -e "$TIMES" ] || log_times
+progress_stop
 
 # systemctl must really act now (the repair tells it not to).
 unset SYSTEMD_OFFLINE

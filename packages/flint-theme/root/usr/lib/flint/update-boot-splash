@@ -20,6 +20,27 @@ if [ "$(plymouth-set-default-theme 2>/dev/null || true)" != "$THEME" ]; then
     plymouth-set-default-theme "$THEME"
 fi
 
+# How long Plymouth waits for a graphics card before it draws on the plain
+# picture of the PC's firmware: 3 seconds instead of Debian's 8. Flint's
+# initramfs has no graphics drivers (overlay/etc/dracut.conf.d/10-flint.conf
+# says why), so no card ever comes at that point, and every second here is a
+# black screen before the password box. Not less: if the plain picture isn't
+# announced yet when the time is up (a slow PC), Plymouth asks in plain text.
+# (Plymouth reads this file before its own plymouthd.defaults.)
+# The line has to come AFTER Theme=: plymouth-set-default-theme (and with it what
+# dracut puts into the initramfs) only finds a theme that is the first line of
+# [Daemon]. Before it, the whole start-up picture is left out, and every start asks
+# for the password in plain text (trial 1's second image).
+CONF=/etc/plymouth/plymouthd.conf
+if [ "$(awk '/^Theme=/ {t = NR} /^DeviceTimeout=3$/ {d = NR} END {print (t && d == t + 1)}' "$CONF" 2>/dev/null)" != 1 ]; then
+    sed -e '/^DeviceTimeout[[:blank:]]*=/d' -e 's/^Theme=.*/&\nDeviceTimeout=3/' "$CONF" > "$CONF.new"
+    mv -f "$CONF.new" "$CONF"
+fi
+if [ "$(plymouth-set-default-theme)" != "$THEME" ]; then
+    echo "flint-theme: Plymouth doesn't find the theme '$THEME' in $CONF" >&2
+    exit 1
+fi
+
 # The keyboard layout indicator beside the password box ("de", "fr", ...).
 # Plymouth draws it only when the theme has keyboard.png and keymap-render.png,
 # and keymap-render.png must match the layout table compiled into the installed

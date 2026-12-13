@@ -1,0 +1,228 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint app-updates: new versions of Brave, Signal, Element, Proton Mail and
+#  Proton Pass, in the background, without a restart (decisions E13;
+#  docs/design/updates-and-recovery.md §3.7). Once a day, as root
+#  (flint-app-updates.timer).
+#
+#  Their makers publish something every week or two. Through the App Store each
+#  of those costs a restart, the update screen and an undo copy of the whole
+#  system, for one browser. Everything from Debian still waits for the restart.
+#
+#  Why "Undo the last update" stays sound: no undo copy is made, as when an app
+#  is installed from the App Store. An Undo brings back the versions of the day
+#  its copy was made, and deletes this job's note of the day (flint-undo-swap):
+#  the new ones come again by themselves.
+#
+#  It does nothing at all while
+#    - an update is downloaded, armed, postponed or being repaired: a change of
+#      packages would make PackageKit drop it (and it has these apps in it);
+#    - a backup runs, the connection is metered or missing, or less than 3 GB
+#      is free;
+#    - the apps haven't all arrived for the first time (first-apps).
+#  It leaves to the App Store, and so to the restart:
+#    - an app that is open (except Brave, which is made for being replaced
+#      while it runs: it goes on with the old version until it's restarted);
+#      tried again an hour later;
+#    - an update that needs more than the app's own packages;
+#    - Proton VPN: its update restarts its service, and the connection with it.
+#
+#  How to install one app so that a pulled stick, a power cut or a shutdown in
+#  the middle does no harm is first-apps' work, and used from there.
+#
+#    app-updates            what the timer runs
+#    app-updates --now      not only once a day
+#    app-updates --source FILE   dev images, by hand: use this .sources file only
+# =============================================================================
+import argparse
+import glob
+import importlib.machinery
+import importlib.util
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+FIRST_APPS = "/usr/lib/flint/first-apps"
+UPD = "/var/lib/flint/updates"
+LAST = f"{UPD}/app-updates"                 # when every maker was last asked, and nothing was left over
+ONCE_A_DAY = 20 * 3600
+ROOM = 3 << 30
+# The same names as in updates-lib.sh.
+UPDATE_GOING_ON = ("/system-update", "/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update",
+                   f"{UPD}/rearm", f"{UPD}/dpkg-running", f"{UPD}/fast", f"{UPD}/repair-online",
+                   f"{UPD}/undone")
+# An app's main package, where it comes from (a word in its .sources file), and
+# whether it may be replaced while it's open.
+MAKERS = {
+    "brave-origin": ("brave-browser-apt-release.s3.brave.com", True),
+    "signal-desktop": ("updates.signal.org", False),
+    "element-desktop": ("packages.element.io", False),
+    "proton-mail": ("/var/lib/flint/proton-apps", False),
+    "proton-pass": ("/var/lib/flint/proton-apps", False),
+}
+
+
+def log(text):
+    print(f"app-updates: {text}", file=sys.stderr, flush=True)
+
+
+def load_first_apps():
+    loader = importlib.machinery.SourceFileLoader("first_apps", FIRST_APPS)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("first_apps", loader))
+    loader.exec_module(module)
+    module.log = log
+    return module
+
+
+class NoStatus:
+    """first-apps' functions say how far they are; here nobody looks."""
+    def set(self, *args, **kwargs):
+        pass
+
+
+def why_not(fa, test):
+    """Why nothing may be installed now, or ""."""
+    for path in UPDATE_GOING_ON:
+        if os.path.lexists(path):
+            return f"updates are waiting or being repaired ({path})"
+    if fa.backup_running():
+        return "a backup is running"
+    if fa.free_bytes() < ROOM:
+        return "less than 3 GB is free"
+    if not test:
+        if fa.network() not in ("full", "try"):
+            return "not online"
+        if fa.metered():
+            return "this connection may charge for data"
+    return ""
+
+
+def source_of(word, folder="/etc/apt/sources.list.d"):
+    """The .sources file that names this server or folder."""
+    for path in sorted(glob.glob(f"{folder}/*.sources")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                if any(line.startswith("URIs:") and word in line for line in f):
+                    return path
+        except (OSError, UnicodeDecodeError):
+            continue
+    return ""
+
+
+def planned(text):
+    """What apt-get -s says it would do: ([packages to install], [others])."""
+    lines = [line.split() for line in text.splitlines()]
+    return ([w[1] for w in lines if len(w) > 1 and w[0] == "Inst"],
+            [w[1] for w in lines if len(w) > 1 and w[0] in ("Remv", "Purg")])
+
+
+def is_open(packages, env):
+    """Is a program from these packages running?"""
+    files = set(subprocess.run(["dpkg", "-L", *packages], capture_output=True, text=True, env=env).stdout.splitlines())
+    for link in glob.glob("/proc/[0-9]*/exe"):
+        try:
+            if os.readlink(link).removesuffix(" (deleted)") in files:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def update(fa, apt, app, test):
+    """One app. False if it has to be tried again soon."""
+    main = next(p for p in app.packages if p in MAKERS)
+    word, while_open = MAKERS[main]
+    source = test or source_of(word)
+    if not source:
+        log(f"{app.name}: no source names {word}")
+        return True
+    if not apt.update(only=(source,)):
+        log(f"{app.name}: its maker's server didn't answer")
+        return False
+    out = subprocess.run(["apt-get", *apt.options, "-s", "-y", "--no-remove", "install", *app.packages],
+                         capture_output=True, text=True, env=fa.ENV)
+    new, gone = planned(out.stdout)
+    if out.returncode != 0 or gone or set(new) - set(app.packages):
+        log(f"{app.name}: needs more than its own packages; left to the App Store ({' '.join(new + gone)})")
+        return True
+    if not new:
+        return True
+    if not while_open and is_open(app.packages, fa.ENV):
+        log(f"{app.name}: is open; trying again later")
+        return False
+    if not apt.download(app.packages, None):
+        log(f"{app.name}: couldn't be downloaded")
+        return False
+    # (The download may have taken an hour.)
+    reason = why_not(fa, test)
+    if reason or (not while_open and is_open(app.packages, fa.ENV)):
+        log(f"{app.name}: not now: {reason or 'it was opened meanwhile'}")
+        return False
+    log(f"{app.name}: installing {' '.join(new)}")
+    fa.install(apt, app, NoStatus(), None)
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="app-updates")
+    parser.add_argument("--now", action="store_true", help="not only once a day")
+    parser.add_argument("--source", help="dev images only: use only this .sources file")
+    args = parser.parse_args()
+    try:
+        age = time.time() - os.stat(LAST).st_mtime
+    except OSError:
+        age = ONCE_A_DAY
+    # (A date in the future: the clock was wrong then.)
+    if not args.now and 0 <= age < ONCE_A_DAY:
+        return 0
+    if not os.path.exists(FIRST_APPS):
+        return 0
+    fa = load_first_apps()
+    if not os.path.exists(fa.DONE) or os.path.exists(fa.SETUP_ACTIVE):
+        return 0
+    if args.source:
+        if not fa.dev_image():
+            sys.exit("app-updates: --source works on test images only")
+        test = os.path.abspath(args.source)
+    elif fa.test_switch() is not None:
+        log("a test PC without a test source: nothing to do")
+        return 0
+    else:
+        test = None
+    os.umask(0o022)
+    signal.signal(signal.SIGTERM, fa.on_term)
+    signal.signal(signal.SIGINT, fa.on_term)
+    apt = fa.Apt(test)
+    have = fa.installed_packages()
+    # (An app that isn't there was removed by the person: it stays away.)
+    apps = [a for a in fa.read_list() if any(p in MAKERS for p in a.packages) and fa.is_installed(a, have)]
+    finished = True
+    try:
+        for app in apps:
+            reason = why_not(fa, test)
+            if reason:
+                log(f"not now: {reason}")
+                finished = False
+                break
+            finished = update(fa, apt, app, test) and finished
+    except fa.Stop:
+        log("stopped; the next start goes on")
+        return 0
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"stopped by an error: {e}; trying again later")
+        return 0
+    if finished:
+        # (Not first-apps' tidy_downloads: it also clears apt's own folder, where
+        # the downloads of an update that waits for the restart may be.)
+        for path in glob.glob(f"{fa.DOWNLOADS}/*.deb") + glob.glob(f"{fa.DOWNLOADS}/partial/*"):
+            fa.remove_quietly(path)
+        fa.write_file(LAST, time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,119 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint-web URL: shows a web page in a plain window, for the time before
+#  Brave has arrived (docs/decisions.md O8: no image contains Brave; every
+#  stick installs it the first time it is online).
+#
+#  What needs it before then, on a stick that has never been online:
+#    - the sign-in page of a hotel, café or airport Wi-Fi, which must be
+#      shown before the stick can be online at all (Plasma's "Log in to the
+#      network" notice and Start > Wi-Fi sign-in page both open a web
+#      address);
+#    - Help (a page on the stick) and links in notices.
+#  They all go to the default browser, brave-origin.desktop. Until Brave is
+#  installed, that name is Flint's stand-in (/usr/lib/flint/first-apps-wait),
+#  which hands web addresses to this program.
+#
+#  It is never a second browser: it has no address bar, no tabs, no
+#  bookmarks, keeps nothing on the stick (no history, cookies or cache:
+#  everything is in memory and gone when the window closes) and downloads
+#  nothing. Once Brave is there, it hands the address to Brave instead.
+#
+#  Built on QtWebEngine, which Plasma already brings along (Debian's
+#  libqt6webenginecore6); only the small Python bindings are added
+#  (python3-pyside6.qtwebenginewidgets).
+# =============================================================================
+import os
+import sys
+
+BRAVE = "/usr/bin/brave-origin-stable"
+TITLE = "Web page"
+NOTE = "A simple page window. Your web browser, Brave, arrives by itself the first time Flint is online."
+
+urls = [a for a in sys.argv[1:] if not a.startswith("-")]
+if os.access(BRAVE, os.X_OK):
+    os.execv(BRAVE, [BRAVE, *urls])
+
+from PySide6.QtCore import QUrl, Qt                                   # noqa: E402
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut              # noqa: E402
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile  # noqa: E402
+from PySide6.QtWebEngineWidgets import QWebEngineView                 # noqa: E402
+from PySide6.QtWidgets import (                                       # noqa: E402
+    QApplication, QHBoxLayout, QLabel, QMainWindow, QPushButton, QVBoxLayout, QWidget)
+
+ALLOWED_SCHEMES = ("http", "https", "file", "about", "data")
+
+
+class Page(QWebEnginePage):
+    """Links that want a new window open here; other kinds of address
+    (mailto:, apps' own) are not followed."""
+
+    def createWindow(self, _type):
+        return self
+
+    def acceptNavigationRequest(self, url, _type, _main_frame):
+        return url.scheme() in ALLOWED_SCHEMES
+
+
+def main():
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("flint-web")
+    app.setApplicationDisplayName(TITLE)
+    app.setDesktopFileName("flint-web")
+    start = QUrl.fromUserInput(urls[0] if urls else "about:blank")
+
+    # A profile without a name keeps everything in memory (Qt's "off the
+    # record" profile): nothing is written to the stick.
+    profile = QWebEngineProfile(app)
+    profile.downloadRequested.connect(lambda item: item.cancel())
+
+    window = QMainWindow()
+    window.setWindowTitle(TITLE)
+    window.setWindowIcon(QIcon.fromTheme("internet-web-browser"))
+    view = QWebEngineView(window)
+    page = Page(profile, view)
+    view.setPage(page)
+
+    back = QPushButton(QIcon.fromTheme("go-previous"), "Back")
+    back.setEnabled(False)
+    back.clicked.connect(view.back)
+    reload_ = QPushButton(QIcon.fromTheme("view-refresh"), "Reload")
+    reload_.clicked.connect(view.reload)
+    where = QLabel()
+    where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    close = QPushButton("Close")
+    close.clicked.connect(window.close)
+    bar = QHBoxLayout()
+    for w in (back, reload_):
+        bar.addWidget(w)
+    bar.addWidget(where, 1)
+    bar.addWidget(close)
+    note = QLabel(NOTE)
+    note.setWordWrap(True)
+
+    def changed(url):
+        # Which website this is (it's what tells a real sign-in page from a fake one).
+        where.setText(url.host() or ("This stick" if url.isLocalFile() else url.toString()))
+        back.setEnabled(view.history().canGoBack())
+
+    view.urlChanged.connect(changed)
+    view.titleChanged.connect(lambda t: window.setWindowTitle(t or TITLE))
+    QShortcut(QKeySequence(QKeySequence.StandardKey.Back), window, view.back)
+    QShortcut(QKeySequence(QKeySequence.StandardKey.Refresh), window, view.reload)
+    QShortcut(QKeySequence(QKeySequence.StandardKey.Close), window, window.close)
+
+    box = QWidget()
+    layout = QVBoxLayout(box)
+    layout.setContentsMargins(6, 6, 6, 6)
+    layout.addLayout(bar)
+    layout.addWidget(view, 1)
+    layout.addWidget(note)
+    window.setCentralWidget(box)
+    window.resize(1000, 760)
+    view.load(start)
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

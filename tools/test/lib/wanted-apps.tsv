@@ -1,0 +1,17 @@
+# Apps people coming from Windows look for, typed as they would type them, and the ID
+# the App Store has them under (any of them). checks/73-wanted-apps.sh searches for
+# each. The owner looked for the first two in the first trial and didn't find them
+# (2026-12-12, point 3). Add what a tester looks for and misses.
+# typed<TAB>ID[ ID...]
+steam	com.valvesoftware.Steam steam
+discord	com.discordapp.Discord
+spotify	com.spotify.Client
+zoom	us.zoom.Zoom
+telegram	org.telegram.desktop
+obs	com.obsproject.Studio
+gimp	org.gimp.GIMP gimp
+audacity	org.audacityteam.Audacity audacity
+blender	org.blender.Blender
+visual studio code	com.visualstudio.code
+thunderbird	org.mozilla.Thunderbird org.mozilla.thunderbird thunderbird
+kmines	org.kde.kmines

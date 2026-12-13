@@ -10,13 +10,14 @@
 #     (written by /usr/lib/flint/stick-check, as root, to /var/lib/flint/health)
 #   - backups (H-6, H-7, B-1 to B-6): /var/lib/flint/backup-status.json
 #   - "not shut down properly" (H-8): /var/lib/flint/last-unclean
-#   - updates (U-1 to U-20): /var/lib/flint/updates/notices/*.json and
+#   - updates (U-1 to U-19): /var/lib/flint/updates/notices/*.json and
 #     /var/lib/flint/update-status.json
 #   - time zone (T-1, T-2), little memory (L-1), slow USB port (S-1, S-2)
 # Every text the user can see is in NOTICES below.
 #
 # Rules: at most ONE non-urgent notice per sign-in, the most important first
 # (B-3 and B-5, about the spare stick, are about this moment and come anyway).
+# (U-20, basic graphics, is not here any more: /usr/lib/flint/graphics-notice.)
 # Urgent ones may appear at any time and come back at each sign-in until the
 # cause is gone. Each notice has its own repeat rule (see decide()).
 #
@@ -174,7 +175,8 @@ def notice_text(nid, f, args):
                 "Try again with Back up Flint.", [backup_btn]),
         "B-2": ("Your spare stick hasn't been tried yet",
                 "Start your PC from it once, so you know it works when you "
-                "need it.", [("ok", "OK"), ("snooze30", "Remind me next month")]),
+                "need it. Shut down, unplug this stick, plug in the spare and "
+                "switch on. If Windows starts instead, see Help.", [("ok", "OK"), ("snooze30", "Remind me next month")]),
         "B-3": ("You're using your spare stick",
                 "It has a copy of your Flint" +
                 (f" from {a['date']}" if a.get("date") else "") +
@@ -233,7 +235,8 @@ def notice_text(nid, f, args):
                 "days before installing them.", [("ok", "OK")]),
         "U-10": (f"Updates have been waiting for {a.get('n', 7)} days",
                  "To install them, choose Restart in the Start menu, then "
-                 "\"Install Updates and Restart\". It takes a few minutes.",
+                 "\"Install Updates and Restart\". A large update can take 5 to "
+                 "20 minutes.",
                  [("ok", "OK"), ("snooze1", "Remind me tomorrow")]),
         "U-11": ((f"{a.get('app', 'An app')} will stop getting updates on "
                   f"{a['date']}") if a.get("date") else
@@ -267,9 +270,6 @@ def notice_text(nid, f, args):
                  "The newest version didn't start properly here. Everything "
                  "works as before. Flint will try the newest one again after "
                  "the next update.", [("ok", "OK")]),
-        "U-20": ("This PC is using basic graphics",
-                 "Its normal graphics didn't work with Flint. Everything works, but it may be slower.",
-                 [("ok", "OK"), ("gfx", "Try normal graphics next time")]),
         "U-16": ("Restart Flint to finish the update",
                  "Your Flint stick is getting full. After a restart, Flint can "
                  "delete what it kept in case the update went wrong.",
@@ -296,10 +296,10 @@ def notice_text(nid, f, args):
 URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
           "U-17"}
 # Non-urgent notices, most important first (one per sign-in).
-# (B-3 and B-5 are not in this list: they say what is going on right now, so
-# they don't wait for their turn.)
+# (B-3 and B-5 are not in this list: they say what is going on right now,
+# so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-20", "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
          "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
@@ -435,10 +435,6 @@ def gather():
     f["scrub"] = read_json(f"{LIB}/health/scrub.json", {}) or {}
     f["reserve_released"] = parse_time(read(f"{LIB}/health/reserve-released"))
     f["reserve_exists"] = os.path.exists(RESERVE)
-    # First setup's background cleaner (flint-firstboot's stick-grow) is still
-    # adding the rest of the stick to the file system, 1 GiB at a time. It
-    # writes "clean" (or "counterfeit": it gave up) here when it ends.
-    f["cleaning"] = read(f"{LIB}/tail-state") in ("dirty", "unread")
     bs = read_json(f"{LIB}/backup-status.json", {}) or {}
     f["backup_last_success"] = parse_time(bs.get("last_success")) or parse_time(
         read(f"{LIB}/backup/last-success"))
@@ -597,18 +593,15 @@ def decide(f, s):
             normal["H-2"] = {}
 
     # ---- Space (H-3, H-4, H-5) and the emergency space ----
-    # While the cleaner runs, little free space is normal (a fresh stick starts
-    # with about a quarter of a GiB) and grows by itself: H-3 and H-4 wait.
-    # The emergency space is still given back if it's needed.
+    # (Since decision D1 the first desktop has the whole stick: nothing holds
+    # these back any more, whatever /var/lib/flint/tail-state says.)
     free = f["free"]
     if free < 512 * MiB and f.get("reserve_exists"):
         release_reserve()
     if f.get("reserve_released") and f["reserve_released"] > shown.get(
             "H-5", {}).get("t", 0):
         urgent.append(("H-5", {}))
-    if f.get("cleaning"):
-        pass
-    elif free < 1 * GiB:
+    if free < 1 * GiB:
         last_free = s.get("h3_free")
         if not shown_this_session("H-3") or (last_free and free <= last_free / 2):
             urgent.append(("H-3", {"free": free}))
@@ -693,7 +686,7 @@ def decide(f, s):
         elif (f.get("stick_version") or 0) >= 3.0 and kind not in s["told"].get("S-1", []):
             normal["S-1"] = {"kind": kind}
 
-    # ---- Updates (U-1 ... U-20), written by root ----
+    # ---- Updates (U-1 ... U-19), written by root ----
     for n in f.get("updates", []):
         i = str(n.get("id"))
         try:
@@ -782,7 +775,12 @@ def show(nid, args, f, dry):
     unit = "flint-notice-" + nid.replace("-", "") + "-" + secrets.token_hex(3)
     # Each notice waits for its click in its own short-lived service, so this
     # run ends at once and the next one can still post urgent notices.
+    # KillMode=process: when the click is handled the service ends, and only its
+    # own process may go. Without it systemd ends everything the click started
+    # (Back up Flint, Settings, a password question) a moment later: a button
+    # that "does nothing" (trial 1, buttons.md F2).
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
+                    "--property=KillMode=process",
                     sys.executable, os.path.abspath(__file__), "--notify", payload],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -824,8 +822,6 @@ def act(chosen, p):
         spawn("systemsettings", "kcm_clock")
     elif chosen == "help":
         spawn("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
-    elif chosen == "gfx":
-        spawn("pkexec", "/usr/lib/flint/pc-graphics", "forget")
     elif chosen == "undo":
         spawn("pkexec", "/usr/lib/flint/undo-request")
     elif chosen == "restart":

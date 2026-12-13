@@ -2,7 +2,7 @@
 # waits by itself, and notes when the PC is switched off before that.
 [Unit]
 Description=Flint: note that this start worked
-After=display-manager.service systemd-logind.service
+After=display-manager.service flint-setup-ui.service systemd-logind.service
 WantsMountsFor=/boot
 
 [Service]
@@ -14,4 +14,4 @@ TimeoutStopSec=60
 KillMode=mixed
 
 [Install]
-WantedBy=graphical.target
+WantedBy=graphical.target flint-setup.target

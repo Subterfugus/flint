@@ -1,34 +1,25 @@
 #!/usr/bin/python3
 # =============================================================================
-#  stick-grow: gets the space behind Flint ready and adds it, 1 GiB at a time, in
-#  the background (flint-grow.service).
-#  (docs/design/first-boot-handover.md §4.8; decision B8)
+#  stick-grow: lets the file system use the rest of the stick, when setup
+#  couldn't give it all (flint-grow.service).
+#  (docs/design/first-boot-handover.md §4.8; decisions B8 and D1)
 #
-#  Setup already made the encrypted partition as big as the stick, but the file
-#  system still uses only its beginning: behind it there may be old, unencrypted
-#  leftovers of the stick's earlier life. Setup looked at a small part of it only
-#  (4 KiB of every 16 MiB), so also on a stick that seemed new, everything is
-#  read once. Each round, for the next GiB:
-#    1. reads it, 4 MiB at a time, as it is on the stick. Empty pieces stay as
-#       they are: reading doesn't wear the stick out.
-#    2. writes zeros over every piece that isn't empty. They go through the
-#       encryption, so on the stick they are random-looking data.
-#    3. reads four random blocks of what it wrote back
-#    4. lets the file system use that GiB
-#  A cut costs at most one round. The file system itself remembers how far it
-#  got, so the next start carries on.
-#
-#  Gentle: it rests as long as each write took (half as long after reading), so
-#  that the desktop stays usable, and it writes next to nothing while the PC runs
-#  on battery.
+#  Setup itself gives the file system the whole stick, in seconds (decision D1).
+#  This runs only when that didn't happen:
+#    partial        a place on the stick couldn't be read or written during
+#                   setup. One error is no proof of a fake, so this looks again
+#                   at the next starts, up to three times.
+#    dirty, unread  a stick set up before D1, whose rest was waiting to be
+#                   read and wiped. Nothing is wiped any more: it gets the rest
+#                   at once.
+#  Each time: the same sampled look as setup's (capacity-probe stride and
+#  sentinel, under a minute), then btrfs takes the space (seconds). It never
+#  reads or writes the whole stick.
 # =============================================================================
-import mmap
 import os
 import pwd
-import random
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, "/usr/lib/flint")
 import flint_luks as fl
@@ -36,129 +27,59 @@ import setup_state
 import setup_steps as steps
 from flint_luks import log
 
-MiB, GiB = 1 << 20, 1 << 30
-PIECE, LOOK, BLOCK = 4 * MiB, 64 << 10, 4096
-SENTINELS = GiB                 # capacity-probe's own test blocks: one at each whole GiB
-EMPTY = (bytes(PIECE), b"\xff" * PIECE)
-BATTERY_WAIT = 60
-# Every start may write this much on battery. A new stick needs less than that in
-# all (the image's own old partition table), so it never waits.
-ON_BATTERY = 64 * MiB
-TOLD = "cleaner_told"           # state field: the first notice was shown
-
-
-def on_battery():
-    """(systemd-ac-power also answers "no" for a PC that has no battery.)"""
-    return subprocess.run(["systemd-ac-power"], check=False).returncode == 1
+GiB = 1 << 30
+TRIES = 3                       # starts with a look at the rest, then it gives up
+TOLD = "partial_told"           # state field: the notice about a partial stick was shown
 
 
 def tell(headline, words):
-    """A notice on the person's desktop, if they're signed in. True if it was shown."""
-    user = fl.flint_user()
-    if not user:
-        return False
-    who = pwd.getpwnam(user)
-    bus = f"/run/user/{who.pw_uid}/bus"
-    if not os.path.exists(bus):
-        return False
-    done = subprocess.run(
-        ["setpriv", f"--reuid={who.pw_uid}", f"--regid={who.pw_gid}", "--init-groups", "--",
-         "notify-send", "--app-name=Flint", "--icon=drive-removable-media", headline, words],
-        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": who.pw_dir,
-             "XDG_RUNTIME_DIR": os.path.dirname(bus), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus}"},
-        stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
-    return done.returncode == 0
-
-
-def tell_once(state):
-    if state.get(TOLD) == "yes":
-        return
-    if state.get("tail_state") == "dirty":
-        headline = "Flint is cleaning your stick"
-        words = "It is clearing leftovers from this stick's earlier use. "
-    else:
-        headline = "Flint is getting the rest of your stick ready"
-        words = "It checks the space it hasn't used yet. "
-    if tell(headline, words + "Free space grows as it goes. "
-            "You can switch Flint off at any time; it carries on next time."):
-        state.set(**{TOLD: "yes"})
-
-
-class Raw:
-    """The same space as the mapper's, but as it lies on the stick, not decrypted."""
-
-    def __init__(self, mapper):
-        partition = steps.own(4)
-        self.base = int(fl.header(partition)["segments"]["0"]["offset"])
-        if steps.device_bytes(partition) - self.base != steps.device_bytes(mapper):
-            raise ValueError("the encrypted area isn't as big as the partition")
-        self.fd = os.open(partition, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
-        self.buffer = mmap.mmap(-1, PIECE)      # O_DIRECT needs a page boundary
-
-    def empty(self, offset, size):
-        """Is there nothing at all in this piece? Only zeros or only ones: that is
-        how a flash stick shows what was never written. A place that can't be read
-        doesn't count as empty; writing to it then shows whether it works."""
-        began = time.monotonic()
-        # Most used pieces show it in their first few KiB.
-        for start, stop in ((0, min(LOOK, size)), (LOOK, size)):
-            if start >= stop:
-                break
-            try:
-                with memoryview(self.buffer) as view, view[start:stop] as part:
-                    if os.preadv(self.fd, [part], self.base + offset + start) != stop - start:
-                        return False
-            except OSError:
-                return False
-            data = self.buffer[start:stop]
-            test = -offset % SENTINELS - start
-            if 0 <= test < len(data):
-                data = data[:test] + data[test + BLOCK:]
-            if not nothing_in(data):
-                return False
-        time.sleep(min((time.monotonic() - began) / 2, 10))
-        return True
-
-
-def nothing_in(data):
-    if any(data == e[:len(data)] for e in EMPTY):
-        return True
-    # Erased and zeroed blocks side by side are fine too.
-    return all(data[i:i + BLOCK] in (e[:BLOCK] for e in EMPTY) for i in range(0, len(data), BLOCK))
-
-
-written = 0                     # bytes since this program started
-
-
-def clean(fd, raw, start, end):
-    """Zeros over all that isn't empty from start to end, then look whether they
-    arrived. False if not."""
-    global written
-    zeros = mmap.mmap(-1, PIECE)
-    cleaned = []
-    for offset in range(start, end, PIECE):
-        size = min(PIECE, end - offset)
-        if raw.empty(offset, size):
-            continue
-        while written + size > ON_BATTERY and on_battery():
-            time.sleep(BATTERY_WAIT)
-        began = time.monotonic()
-        with memoryview(zeros) as view, view[:size] as part:
-            if os.pwritev(fd, [part], offset) != size:
-                raise OSError("a short write")
-        os.fdatasync(fd)
-        written += size
-        cleaned.append((offset, size))
-        time.sleep(min(time.monotonic() - began, 10))
-    back = mmap.mmap(-1, BLOCK)
-    for _ in range(4 if cleaned else 0):
-        offset, size = random.choice(cleaned)
-        place = offset + random.randrange(size // BLOCK) * BLOCK
-        back[:] = b"\1" * BLOCK
-        if os.preadv(fd, [back], place) != BLOCK or back[:] != bytes(BLOCK):
-            log(f"stick-grow: the zeros at {place} didn't come back")
+    """A notice on the person's desktop, if they're signed in. True if it was
+    shown. Never fails: a notice that can't be shown is no reason to stop."""
+    try:
+        user = fl.flint_user()
+        if not user:
             return False
-    return True
+        who = pwd.getpwnam(user)
+        bus = f"/run/user/{who.pw_uid}/bus"
+        if not os.path.exists(bus):
+            return False
+        done = subprocess.run(
+            ["setpriv", f"--reuid={who.pw_uid}", f"--regid={who.pw_gid}", "--init-groups", "--",
+             "notify-send", "--app-name=Flint", "--icon=drive-removable-media", headline, words],
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": who.pw_dir,
+                 "XDG_RUNTIME_DIR": os.path.dirname(bus), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus}"},
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+        return done.returncode == 0
+    except (OSError, KeyError, subprocess.SubprocessError) as e:
+        log(f"stick-grow: no notice: {type(e).__name__}: {e}")
+        return False
+
+
+def look_again(state):
+    """One sampled look at what lies behind the file system, then use what is
+    sound. The new tail_state."""
+    disk, p4 = steps.own(), steps.own(4)
+    _, mapper = steps.mapping()
+    size = steps.device_bytes(mapper) // 4096 * 4096
+    used = steps.btrfs_bytes()
+    if used >= size:
+        steps.set_tail(state, "clean")
+        return "clean"
+    answer = steps.probe("stride", disk, steps.raw_start(p4) + used)
+    if answer["verdict"] == "counterfeit":
+        steps.set_tail(state, "counterfeit")
+        return "counterfeit"
+    limit = size
+    if answer["verdict"] == "unsure":
+        limit = max(used, int(answer["at"]) - steps.raw_start(p4))
+    # (usable_end reads the limit from the state file.)
+    state.set(grow_limit=limit)
+    stop = steps.usable_end(state, mapper, size)
+    if stop is None:
+        steps.set_tail(state, "counterfeit")
+        return "counterfeit"
+    steps.use_up_to(state, stop, size)
+    return state.get("tail_state")
 
 
 def main():
@@ -171,43 +92,34 @@ def main():
     if setup_state.active() or state.get("tail_state") not in steps.TAIL_WAITS:
         subprocess.run(["systemctl", "disable", "flint-grow.service"], check=False)
         return
-    _, mapper = steps.mapping()
-    size = steps.device_bytes(mapper) // BLOCK * BLOCK
-    fd = os.open(mapper, os.O_RDWR | os.O_DIRECT | os.O_CLOEXEC)
-    raw = Raw(mapper)
-    genuine = True
-    while genuine:
-        used = steps.btrfs_bytes()
-        start = (used + BLOCK - 1) // BLOCK * BLOCK
-        if start >= size:
-            break
-        tell_once(state)
-        # To the next whole GiB, so that the last round isn't a tiny one.
-        end = min((start // GiB + 1) * GiB, size)
-        if size - end < GiB // 4:
-            end = size
-        try:
-            genuine = clean(fd, raw, start, end)
-        except OSError as e:
-            log(f"stick-grow: {e}")
-            genuine = False
-        if genuine:
-            fl.run(["btrfs", "filesystem", "resize", "max" if end == size else str(end), "/"], timeout=1800)
-            state.set(clean_to=end)
-    os.close(fd)
-    os.close(raw.fd)
-
-    if genuine:
-        words = ("Flint has finished cleaning your stick." if state.get("tail_state") == "dirty"
-                 else "Flint can now use the whole stick.")
-        steps.set_tail(state, "clean")
-        log(f"stick-grow: the whole stick is clean and in use ({written // MiB} MiB overwritten in this run)")
-        tell("All space is available", words)
-    else:
-        steps.set_tail(state, "counterfeit")
+    tries = state.number("grow_tries") + 1
+    if tries > 2 * TRIES:
+        # Each look ended in an error (the service tries again after one): enough.
+        log("stick-grow: the rest of the stick keeps failing; Flint keeps the space it has")
+        subprocess.run(["systemctl", "disable", "flint-grow.service"], check=False)
+        return
+    state.set(grow_tries=tries, grow_limit="")
+    was = state.get("tail_state")
+    now = look_again(state)
+    gigabytes = steps.btrfs_bytes() * 10 // GiB / 10
+    log(f"stick-grow: {was} -> {now}; the file system has {gigabytes} GiB (look {tries} of {TRIES})")
+    if now == "clean":
+        if was == "partial":
+            tell("All space is available", "Flint can now use the whole stick.")
+    elif now == "counterfeit":
         tell("This stick holds less than it says",
              "Part of it doesn't keep what is written there, so Flint won't use more of it. Your files "
              "are safe in the part that works. Consider moving to a stick from a known brand.")
+    elif tries < TRIES:
+        return                  # partial: look again at the next start
+    elif state.get(TOLD) != "yes":
+        if tell("Part of your stick can't be used",
+                f"Flint couldn't read or write part of this stick, so it uses only the first "
+                f"{gigabytes:g} GB. Your files are safe there. If this stick is old or was cheap, "
+                "consider moving to a new one from a known brand."):
+            state.set(**{TOLD: "yes"})
+        else:
+            return              # tell them at the next start
     subprocess.run(["systemctl", "disable", "flint-grow.service"], check=False)
 
 

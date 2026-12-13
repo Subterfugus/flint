@@ -7,10 +7,12 @@
 #     strings 4 and 5; never the PC's own ID) into /boot/grub/flint-graphics
 #     then: MAKER/MODEL.basic or MAKER/MODEL.hybrid.
 #  2. How many starts in a row didn't work? Each start counts one up in
-#     /boot/grub/grubenv; flint-boot-ok.service sets it back to nothing once a
-#     start has worked. The third start in a row shows the menu for 10
+#     /boot/grub/grubenv; flint-boot-ok.service sets it back to nothing once
+#     there has been a picture for 15 seconds. The third start in a row shows the menu for 10
 #     seconds and chooses something else: the previous kernel if there is one,
 #     otherwise basic graphics. The fourth tries the other of the two, and so on.
+#     That is for this one start: only what Flint has seen fail, or what the
+#     person asks for, is remembered.
 #     Starts chosen with boot-once (a password check, an Undo) don't count.
 #
 # GRUB's language can't calculate, so the counter is written out.

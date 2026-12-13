@@ -15,6 +15,7 @@ RESULTS=/var/lib/PackageKit/offline-update-competed
 COPY=$UPD/prepared-update       # PackageKit forgets its list easily; this stays
 AFTER=$UPD/after                # "reboot" or "power-off": what to do after installing
 REARM=$UPD/rearm                # the updates wait for the next restart
+CHOSEN=$UPD/chosen              # the person chose to have them installed at this start
 MARKER=$UPD/dpkg-running        # dpkg is at work (or was, when the power went)
 FAST=$UPD/fast                  # ... without waiting for the stick after every file
 FAST_CONF=/etc/apt/apt.conf.d/95flint-fast
@@ -53,6 +54,29 @@ write_file() {
 # ---- The start-up screen ------------------------------------------------------------
 splash_mode() { timeout 5 plymouth change-mode "--$1" 2>/dev/null || :; }
 splash()      { timeout 5 plymouth display-message --text="$1" 2>/dev/null || :; }
+
+# The line of text during something long: update-progress keeps it moving.
+# (Repairs tell systemctl to do nothing, SYSTEMD_OFFLINE; here it must act.)
+PROGRESS=$RUN/update-progress
+progress_stage() {      # progress_stage TEXT: what is being done now
+    rm -f "${PROGRESS:?}/percent"
+    [ ! -d "$PROGRESS" ] || { echo "$1" > "$PROGRESS/stage.new" && mv -f "$PROGRESS/stage.new" "$PROGRESS/stage"; }
+}
+progress_start() {      # progress_start MODE TEXT
+    splash_mode "$1"
+    splash "$2. Please don't unplug Flint or turn off the computer."
+    mkdir -p "$PROGRESS"
+    progress_stage "$2"
+    env -u SYSTEMD_OFFLINE systemctl --no-block start flint-update-progress.service 2>/dev/null || :
+}
+progress_stop() {
+    rm -rf "${PROGRESS:?}"
+    env -u SYSTEMD_OFFLINE timeout 20 systemctl stop flint-update-progress.service 2>/dev/null || :
+}
+
+# For the log: how long each part of an update took on this stick.
+TIMES=$RUN/update-times
+time_note() { echo "$1 $(cut -d. -f1 /proc/uptime)" >> "$TIMES"; }
 
 # ---- Notices, shown by flint-health ----------------------------------------------------
 # notice ID [NAME VALUE]...     (the file is named after the ID)

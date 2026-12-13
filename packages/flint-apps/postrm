@@ -4,12 +4,14 @@
 # source stays: removing it would hide every Flathub app already installed.
 set -e
 
-UNITS="flint-vendor-refresh.timer flint-vendor-app-permissions.service"
+UNITS="flint-vendor-refresh.timer flint-vendor-app-permissions.service flint-first-apps.service flint-first-apps.timer"
 
 case "$1" in
     remove)
         rm -f /etc/systemd/user/timers.target.wants/flint-app-catalog.timer
         rm -f /etc/systemd/user/default.target.wants/flint-app-lists.service
+        rm -f /etc/systemd/user/default.target.wants/flint-first-apps-notify.service
+        update-alternatives --remove x-www-browser /usr/lib/flint/flint-web >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
             systemctl --system daemon-reload >/dev/null || true
         fi

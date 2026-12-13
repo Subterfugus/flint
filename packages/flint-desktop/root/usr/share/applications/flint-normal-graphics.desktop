@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Start > Try normal graphics again: the way back for a PC that Flint put on basic
+# graphics (/usr/lib/flint/normal-graphics; flint-boot has the part that does it).
+Type=Application
+Name=Try normal graphics again
+Comment=For a PC that Flint switched to basic graphics: faster, and more than one screen
+Icon=preferences-desktop-display
+Exec=/usr/lib/flint/normal-graphics
+TryExec=/usr/lib/flint/pc-graphics
+Terminal=false
+Categories=Settings;
+Keywords=Basic graphics;Graphics card;Resolution;Slow;Second screen;Black screen;NVIDIA;

@@ -1,0 +1,255 @@
+#!/usr/bin/python3
+# hw-report-system: the parts of "Save a hardware report" that only the system
+# may read (flint-hw-report.service, started by /usr/lib/flint/hw-report).
+#
+#   hw-report-system          writes them to /run/flint-hw-report/system.txt, in
+#                             memory, for the person at the PC only
+#   hw-report-system copy     copies their finished report to the stick's
+#                             start-up partition (FAT), where Windows can read it
+#                             (flint-hw-report-copy.service). That partition is
+#                             not encrypted; hw-report asks first.
+#
+# The kernel's messages (graphics card, stick, sleep), Flint's own jobs, and how
+# fast the stick is right now. The speed test is small on purpose: about 100 MB
+# read and 34 MB written, and no part of it runs longer than 8 seconds.
+# hw-report removes names, addresses, IDs and serial numbers afterwards.
+import contextlib
+import glob
+import mmap
+import os
+import pwd
+import random
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+KiB, MiB = 1 << 10, 1 << 20
+FOLDER = "/run/flint-hw-report"
+COPY_NAME = "Flint hardware report.txt"
+LIMIT = 8.0                     # seconds for each part of the speed test
+BIGGEST = 4 * MiB               # a report is far smaller
+
+
+def run(*cmd, timeout=15):
+    try:
+        done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              errors="replace", timeout=timeout, check=False,
+                              env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"})
+        return (done.stdout + done.stderr).rstrip()
+    except subprocess.TimeoutExpired:
+        return f"(no answer in {timeout} s)"
+    except OSError as e:
+        return f"(not available: {e})"
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return "?"
+
+
+def person():
+    """The account first setup made; on a test image the first ordinary one."""
+    with contextlib.suppress(OSError, KeyError):
+        with open("/var/lib/flint/user", encoding="utf-8") as f:
+            return pwd.getpwnam(f.read().strip())
+    return pwd.getpwuid(1000)
+
+
+def own_disk(*part):
+    return run("/usr/lib/flint/own-disk", *part).splitlines()[0]
+
+
+# --- The stick ----------------------------------------------------------------------------------
+
+def stick():
+    link = own_disk()
+    disk = os.path.basename(os.path.realpath(link))
+    sys_disk = f"/sys/class/block/{disk}"
+    if not link.startswith("/dev/") or not os.path.isdir(sys_disk):
+        return f"(the stick wasn't found: {link})"
+    lines = [f"disk: {disk}, {int(read(sys_disk + '/size')) * 512 / 1e9:.0f} GB, "
+             f"{read(sys_disk + '/device/vendor')} {read(sys_disk + '/device/model')}"]
+    lines += [f"{name}: {read(f'{sys_disk}/queue/{name}')}" for name in
+              ("scheduler", "rotational", "nr_requests", "max_sectors_kb", "read_ahead_kb", "discard_max_bytes")]
+    node = os.path.realpath(sys_disk)
+    while node not in ("/", "/sys"):
+        if os.path.exists(node + "/idVendor"):
+            lines.append(f"USB: {read(node + '/idVendor')}:{read(node + '/idProduct')}, "
+                         f"connected at {read(node + '/speed')} Mbit/s, the stick knows USB {read(node + '/version')}, "
+                         f"driver {os.path.basename(os.path.realpath(glob.glob(node + '/*:*/driver')[0]))}"
+                         if glob.glob(node + "/*:*/driver") else "USB: ?")
+            break
+        node = os.path.dirname(node)
+    lines.append(f"tail-state: {read('/var/lib/flint/tail-state')} (clean: Flint uses the whole stick)")
+    lines.append("mounted: " + run("findmnt", "-n", "-o", "FSTYPE,OPTIONS", "--mountpoint", "/"))
+    lines.append(run("btrfs", "filesystem", "usage", "/"))
+    lines.append("waiting for the stick (PSI):\n" + read("/proc/pressure/io"))
+    return "\n".join(lines)
+
+
+def timed(action, count):
+    """Seconds of each call, until `count` or the time is over."""
+    began, took = time.monotonic(), []
+    for number in range(count):
+        before = time.monotonic()
+        action(number)
+        now = time.monotonic()
+        took.append(now - before)
+        if now - began > LIMIT:
+            break
+    return took
+
+
+def rate(took, size):
+    return f"{len(took) * size / sum(took) / 1e6:.0f} MB/s" if sum(took) > 0 else "?"
+
+
+def speed():
+    """What an ordinary desktop asks of the stick. Read past the page cache, from
+    the raw disk; written to the file system, as programs do it."""
+    lines = []
+    buffer = mmap.mmap(-1, MiB)
+    fd = os.open(os.path.realpath(own_disk("--part", "4")), os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+    try:
+        size = os.lseek(fd, 0, os.SEEK_END) // MiB - 1
+        start = random.randrange(max(1, size - 80))
+        took = timed(lambda n: os.preadv(fd, [buffer], (start + n) * MiB), 64)
+        lines.append(f"reading in a row: {rate(took, MiB)}")
+        with memoryview(buffer) as view, view[:4 * KiB] as small:
+            took = timed(lambda n: os.preadv(fd, [small], random.randrange(size * 256) * 4 * KiB), 500)
+        lines.append(f"small reads here and there: {len(took) / sum(took):.0f} a second, "
+                     f"the longest {max(took) * 1000:.0f} ms")
+    finally:
+        os.close(fd)
+    with tempfile.TemporaryFile(dir="/var/lib/flint/health", buffering=0) as f:
+        data = os.urandom(MiB)
+
+        def save(number):
+            os.pwrite(f.fileno(), data[:4 * KiB], number * 64 * KiB)
+            os.fsync(f.fileno())
+        took = sorted(timed(save, 60))
+        lines.append(f"small saves, each finished before the next: {len(took) / sum(took):.1f} a second, "
+                     f"half of them under {took[len(took) // 2] * 1000:.0f} ms, the longest {took[-1] * 1000:.0f} ms")
+        began = time.monotonic()
+        took = timed(lambda n: (os.pwrite(f.fileno(), data, (n + 8) * MiB), os.fdatasync(f.fileno())
+                                if n % 8 == 7 else None), 32)
+        os.fdatasync(f.fileno())
+        seconds = time.monotonic() - began
+        lines.append(f"writing in a row: {len(took) * MiB / seconds / 1e6:.0f} MB/s")
+    lines.append("(Measured while the PC was in use: other programs' work counts too.)")
+    return "\n".join(lines)
+
+
+# --- The log ----------------------------------------------------------------------------------------
+
+def log(*options, lines):
+    """Without the network programs' lines: they name Wi-Fi networks."""
+    out = run("journalctl", "--no-pager", "-q", "-o", "short-monotonic", *options, "-n", str(lines), timeout=20)
+    return "\n".join(line for line in out.splitlines()
+                     if not any(f" {name}[" in line for name in ("NetworkManager", "wpa_supplicant", "iwd", "dhclient")))
+
+
+def first_messages():
+    """The kernel's first 1500 lines (they name every device) and its last 1000."""
+    out = log("-k", "-b", "0", lines=20000).splitlines()
+    if len(out) > 2500:
+        out = out[:1500] + [f"... ({len(out) - 2500} lines left out)"] + out[-1000:]
+    return "\n".join(out)
+
+
+def unplugging():
+    """What happens when the stick is pulled out on this PC. The watchdog is the
+    PC's own, the last resort if everything hangs (flint-unplugd's README)."""
+    dogs = [f"{os.path.basename(dog)}: {read(dog + '/identity')}" for dog in sorted(glob.glob("/sys/class/watchdog/*"))]
+    return "the PC's own watchdog: " + (", ".join(dogs) or "none") \
+        + "\n" + run("/usr/sbin/flint-unplugd", "--check")
+
+
+def apps():
+    """How the saves of Brave's profile go (times and sizes, nothing from the
+    profile), and how far the first-online job is."""
+    files = sorted(glob.glob("/run/flint/brave-profile/*.json")) + ["/run/flint/first-apps/status.json"]
+    return "\n".join(f"{path}: {read(path)}" for path in files)
+
+
+SECTIONS = (
+    ("The stick", stick),
+    ("The stick's speed now", speed),
+    ("Setup", lambda: "\n".join(line for line in read("/var/lib/flint/handover/state").splitlines()
+                                if line.startswith(("phase=", "tail_state=", "interruptions=", "grow_", "start_files=")))),
+    ("Basic graphics kept for a PC", lambda: "\n".join(sorted(os.listdir("/boot/grub/flint-graphics")))
+     if os.path.isdir("/boot/grub/flint-graphics") else "(nothing)"),
+    ("Pulling the stick out", unplugging),
+    ("Brave's profile in memory, and the apps that arrive online", apps),
+    ("Slowest parts of the start-up", lambda: "\n".join(run("systemd-analyze", "blame", "--no-pager").splitlines()[:30])),
+    ("Flint's own jobs since start-up", lambda: log("-b", "0", "-u", "flint-*", lines=400)),
+    ("Warnings since start-up", lambda: log("-b", "0", "-p", "warning", lines=600)),
+    ("Kernel messages since start-up", first_messages),
+    ("Kernel warnings from the previous start-up", lambda: log("-k", "-b", "-1", "-p", "warning", lines=300)),
+    ("Last messages of the previous start-up", lambda: log("-b", "-1", lines=200)),
+)
+
+
+def collect():
+    who = person()
+    os.makedirs(FOLDER, mode=0o711, exist_ok=True)
+    path = FOLDER + "/system.txt"
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        # (From the start: if the time runs out, the person gets what is there.)
+        os.fchown(f.fileno(), who.pw_uid, who.pw_gid)
+        for title, part in SECTIONS:
+            f.write(f"\n===== {title} =====\n")
+            f.flush()
+            try:
+                f.write(part() + "\n")
+            except Exception as e:          # whatever it is, the other parts still count
+                f.write(f"(failed: {type(e).__name__}: {e})\n")
+
+
+# --- The copy for Windows ------------------------------------------------------------------------------
+
+def copy():
+    who = person()
+    # The person's own file: never followed anywhere else, never anything but a file.
+    source = os.open(f"/run/user/{who.pw_uid}/flint-hw-report.txt",
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with open(source, "rb") as f:
+        facts = os.fstat(f.fileno())
+        if not stat.S_ISREG(facts.st_mode) or facts.st_uid != who.pw_uid or not 0 < facts.st_size <= BIGGEST:
+            sys.exit("hw-report-system: that isn't a hardware report")
+        text = f.read(BIGGEST)
+    # Our own stick's partition, on a mount of its own: /boot/efi could be
+    # another stick's.
+    device = os.path.realpath(own_disk("--part", "2"))
+    if not device.startswith("/dev/"):
+        sys.exit("hw-report-system: the start-up partition wasn't found")
+    where = FOLDER + "/partition"
+    os.makedirs(where, mode=0o700, exist_ok=True)
+    subprocess.run(["mount", "-t", "vfat", "-o", "rw,noatime,umask=0077,flush", device, where], check=True, timeout=60)
+    try:
+        # (".flint-new": the check of the start-up files knows such names.)
+        new = f"{where}/{COPY_NAME}.flint-new"
+        with open(new, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + text.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, f"{where}/{COPY_NAME}")
+        os.sync()
+    finally:
+        subprocess.run(["umount", where], check=False, timeout=60)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == []:
+        collect()
+    elif sys.argv[1:] == ["copy"]:
+        copy()
+    else:
+        sys.exit("usage: hw-report-system [copy]")

@@ -1,0 +1,14 @@
+# Package flint-updates: while shutting down, notes whether the person chose
+# to have the waiting updates installed (/usr/lib/flint/update-chosen).
+[Unit]
+Description=Flint: remember whether updates were chosen for the next start
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/lib/flint/update-chosen
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

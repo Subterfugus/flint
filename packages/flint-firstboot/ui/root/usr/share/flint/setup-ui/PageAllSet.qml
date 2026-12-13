@@ -9,6 +9,7 @@ Question {
     otherText: Texts.waitingChange
     onOther: setup.changeAnswers()
 
+    WindowsNote { now: page.now }
     Words {
         visible: page.setup.accessibility.reader
         text: Texts.allSetReader

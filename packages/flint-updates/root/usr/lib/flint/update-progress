@@ -1,0 +1,37 @@
+#!/bin/sh
+# update-progress: the line of text on the start-up screen while updates are
+# installed, repaired or undone (flint-update-progress.service; started with
+# progress_start in updates-lib.sh). On a slow stick each of these can take
+# many minutes, with steps in between that no progress bar knows about. So the
+# line says what is going on and for how long it has been, changes at least
+# once a minute, and always says to leave the stick in. It works on the
+# graphical screen and on the plain text one alike.
+set -u
+. /usr/lib/flint/updates-lib.sh
+
+seconds() { cut -d. -f1 /proc/uptime; }
+start=$(seconds) last="" silent=0
+while [ -d "$PROGRESS" ]; do
+    if timeout 5 plymouth --ping 2>/dev/null; then
+        silent=0
+        stage=$(cat "$PROGRESS/stage" 2>/dev/null)
+        percent=$(cat "$PROGRESS/percent" 2>/dev/null)
+        # The longest single step: the start-up files for a new version of Linux.
+        # (The bar stands still meanwhile.)
+        if pgrep -x 'dracut.*' >/dev/null 2>&1; then
+            stage="Preparing Flint's start-up files" percent=""
+        fi
+        minutes=$(( ($(seconds) - start) / 60 ))
+        case $minutes in 0) so_far="" ;; 1) so_far=", 1 minute so far" ;; *) so_far=", $minutes minutes so far" ;; esac
+        text="${stage:-Working on updates}${percent:+: $percent%}$so_far. Please don't unplug Flint or turn off the computer."
+        if [ "$text" != "$last" ]; then
+            splash "$text"
+            last=$text
+        fi
+    else
+        # No start-up screen (any more): nothing to write on.
+        silent=$((silent + 1))
+        [ "$silent" -lt 5 ] || exit 0
+    fi
+    sleep 2
+done

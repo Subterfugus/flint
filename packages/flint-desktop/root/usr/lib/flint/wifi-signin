@@ -1,0 +1,97 @@
+#!/usr/bin/python3
+# =============================================================================
+#  Wi-Fi sign-in page (Start menu, the welcome tour, Help; decision I9).
+#
+#  Asks the PC how it is connected, and does what helps:
+#    a hotel's sign-in page is waiting    opens it
+#    not connected at all                 shows the Wi-Fi networks to choose from
+#    already online                       says so; the page can still be opened
+#  (It used to open the page always. Somebody who wasn't connected, or was online
+#  already, saw a browser page that meant nothing: first trial, 2026-12-12.)
+#
+#  The page is Debian's plain address for checking connections: a network that
+#  wants a sign-in puts its own page in its place.
+# =============================================================================
+import os
+import shutil
+import subprocess
+import sys
+
+PAGE = "http://network-test.debian.org/nm"
+TITLE = "Wi-Fi sign-in page"
+ONLINE = "You're online. No sign-in page is needed."
+ONLINE_MORE = ("If pages still don't load in this hotel or café, open the sign-in page anyway.")
+ANYWAY = "Open the page anyway"
+CLOSE = "Close"
+
+
+def state():
+    """full, portal, limited, none or unknown, freshly checked."""
+    try:
+        return subprocess.run(["nmcli", "networking", "connectivity", "check"], capture_output=True, text=True,
+                              timeout=12, check=False, env=dict(os.environ, LC_ALL="C")).stdout.strip() or "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+
+
+def networks():
+    """The network icon's own list, in a window; or the page in Settings."""
+    if shutil.which("plasmawindowed"):
+        # (One that's still open wouldn't come to the front.)
+        subprocess.run(["pkill", "-u", str(os.getuid()), "-x", "plasmawindowed"], check=False)
+        os.execvp("plasmawindowed", ["plasmawindowed", "org.kde.plasma.networkmanagement"])
+    os.execvp("systemsettings", ["systemsettings", "kcm_networkmanagement"])
+
+
+def say_online():
+    sys.path.insert(0, "/usr/lib/flint")
+    import flint_launch
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QVBoxLayout
+    app = QApplication(sys.argv)
+    app.setApplicationDisplayName(TITLE)
+    app.setDesktopFileName("flint-wifi-signin")
+    window = QDialog()
+    window.setWindowTitle(TITLE)
+    picture, said, more = QLabel(), QLabel(f"<b>{ONLINE}</b>"), QLabel(ONLINE_MORE)
+    picture.setPixmap(QIcon.fromTheme("network-wireless").pixmap(48, 48))
+    more.setWordWrap(True)
+    more.setMinimumWidth(34 * more.fontMetrics().averageCharWidth())
+    buttons = QDialogButtonBox()
+    anyway = buttons.addButton(ANYWAY, QDialogButtonBox.ButtonRole.ActionRole)
+    close = buttons.addButton(CLOSE, QDialogButtonBox.ButtonRole.RejectRole)
+    right = QVBoxLayout()
+    for label in (said, more):
+        right.addWidget(label)
+    top = QHBoxLayout()
+    top.setSpacing(14)
+    top.addWidget(picture)
+    top.addLayout(right, 1)
+    whole = QVBoxLayout(window)
+    whole.addLayout(top)
+    whole.addWidget(buttons)
+
+    def open_page():
+        # (The window stays a moment: only while it's in front may it send the browser there.)
+        anyway.setEnabled(False)
+        flint_launch.open_url(PAGE)
+        QTimer.singleShot(2000, window.accept)
+
+    anyway.clicked.connect(open_page)
+    buttons.rejected.connect(window.reject)
+    window.show()
+    close.setDefault(True)
+    close.setFocus()
+    app.exec()
+    return 0
+
+
+if __name__ == "__main__":
+    now = state()
+    if now == "none":
+        networks()
+    elif now == "full":
+        sys.exit(say_online())
+    else:
+        os.execvp("kde-open", ["kde-open", PAGE])

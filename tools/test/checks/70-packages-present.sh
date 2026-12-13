@@ -1,11 +1,16 @@
 #!/bin/bash
 # Every package the repo asks for is installed: config/packages/*.list
-# (Debian's) and config/apps/vendor.list (from the app makers' own repos).
+# (Debian's, in the image) and the makers' apps in
+# packages/flint-apps/root/usr/share/flint/first-apps (not in the image: the
+# stick installed them at its first online start, which smoke.py waits for;
+# 70-first-apps.sh looks at how they arrived).
 . "$FLINT_REPO/tools/test/lib/common.sh"
 cd "$FLINT_REPO" || exit 1
 
 # Wanted: every word in the lists, minus "#" comments.
-mapfile -t wanted < <(sed 's/#.*//' config/packages/*.list config/apps/vendor.list \
+mapfile -t wanted < <( { sed 's/#.*//' config/packages/*.list
+                         sed 's/#.*//' packages/flint-apps/root/usr/share/flint/first-apps \
+                             | awk -F'|' 'NF == 3 {print $3}'; } \
                       | tr -s ' \t' '\n\n' | sed '/^$/d' | sort -u)
 
 # Installed: real package names, plus the "virtual" names they provide

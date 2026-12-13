@@ -1,0 +1,309 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint first-apps-wait LAUNCHER [URL...]: the stand-in for an app that
+#  hasn't arrived yet (docs/decisions.md O8). Brave, Signal, Element and
+#  Proton's apps are installed from their makers the first time a stick is
+#  online (/usr/lib/flint/first-apps). Until then, their Start-menu entries
+#  and taskbar pins are Flint's stand-ins of the same name, in
+#  /usr/share/flint/xdg-waiting/applications. That folder comes last in the
+#  desktop's search path (/etc/xdg/plasma-workspace/env/flint-desktop.sh),
+#  so the moment the real app is installed, its own entry wins, under the
+#  same name: the pins just work.
+#
+#  Clicked, the stand-in shows a small window in plain words: "Connect to
+#  the internet to install", or "Still installing..." with how far it is,
+#  or, on a connection that costs money, an "Install now" button.
+#
+#  Brave's stand-in has a second job: until Brave is there, it is the
+#  default browser's name, so a web address (a hotel Wi-Fi's sign-in page,
+#  Help, a link) goes to /usr/lib/flint/flint-web, a plain page window.
+#
+#    first-apps-wait LAUNCHER            the window
+#    first-apps-wait LAUNCHER URL...     (Brave's) show the page
+#    first-apps-wait --print LAUNCHER [URL...]   tests: print what it would do
+# =============================================================================
+import json
+import os
+import subprocess
+import sys
+
+LIST = "/usr/share/flint/first-apps"
+STATUS = "/run/flint/first-apps/status.json"
+DONE = "/var/lib/flint/first-apps/done"
+REAL_DIRS = ("/usr/share/flint/xdg/applications", "/usr/local/share/applications", "/usr/share/applications")
+WEB = "/usr/lib/flint/flint-web"
+SIGNIN = "http://network-test.debian.org/nm"     # as Start > Wi-Fi sign-in page
+BROWSER = "brave-origin.desktop"
+ICONS = {
+    "brave-origin.desktop": "internet-web-browser",
+    "signal-desktop.desktop": "internet-chat",
+    "element-desktop.desktop": "internet-chat",
+    "proton.vpn.app.gtk.desktop": "network-vpn",
+    "proton-mail.desktop": "internet-mail",
+    "proton-pass.desktop": "dialog-password",
+}
+EVERY = "Brave, Signal, Element and Proton"
+
+
+def read_list():
+    apps = []
+    try:
+        with open(LIST, encoding="utf-8") as f:
+            for line in f:
+                parts = [p.strip() for p in line.split("#", 1)[0].split("|")]
+                if len(parts) == 3:
+                    apps.append({"name": parts[0], "desktop": parts[1]})
+    except OSError:
+        pass
+    return apps
+
+
+def read_status():
+    try:
+        with open(STATUS, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def real_entry(desktop):
+    """The real app's own launcher (or Flint's renamed copy of it), once installed."""
+    for d in REAL_DIRS:
+        path = os.path.join(d, desktop)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def online():
+    r = subprocess.run(["nmcli", "-t", "networking", "connectivity"], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def gb(n):
+    return f"{max(n, 0) / 1e9:.1f} GB"
+
+
+def texts(name, desktop, status, app_state):
+    """(heading, body, percent or None, buttons). Buttons: "now", "signin", "ok"."""
+    phase = status.get("phase") or ""
+    ready, total = status.get("ready", 0), status.get("total", 0)
+    if not phase or phase in ("offline", "setup", "off", "starting"):
+        phase = {"full": "starting", "portal": "portal"}.get(online(), "offline")
+    if phase == "portal":
+        return (f"{name} isn't installed yet",
+                "This network wants you to sign in before it lets you on the internet. "
+                "Open its sign-in page and sign in; then Flint installs your apps by itself.",
+                None, ["signin", "ok"])
+    if phase == "unreachable":
+        return (f"{name} isn't installed yet",
+                "This stick is connected to a network, but Flint couldn't reach the internet through it. "
+                "Flint tries again by itself. If web pages don't open either, try another network: click "
+                "the network icon at the bottom right of the screen.",
+                None, ["ok"])
+    if phase == "offline":
+        return (f"{name} isn't installed yet",
+                f"Connect to the internet to install it. The first time this stick is online, Flint "
+                f"installs {EVERY} by itself. To connect, click the network icon at the bottom "
+                "right of the screen.",
+                None, ["ok"])
+    if phase == "metered":
+        size = status.get("download_bytes") or 600_000_000
+        return (f"{name} isn't installed yet",
+                "This connection may charge for data (a phone's hotspot, for example), so Flint "
+                f"hasn't downloaded your apps (about {gb(size)}). They install by themselves on "
+                "your next Wi-Fi or cable connection, or now if you like.",
+                None, ["now", "ok"])
+    if phase == "waiting-update":
+        return (f"{name} will be installed soon",
+                "Flint installs your apps after the restart that finishes its updates.",
+                None, ["ok"])
+    if phase == "waiting-space":
+        return ("Still installing…",
+                f"Your stick has too little free space for {name} right now "
+                f"({gb(status.get('free_bytes', 0))} free, {gb(status.get('need_bytes', 0))} needed). "
+                "Flint tries again every half hour. If you delete some files and empty the Recycle Bin, "
+                "it goes on by itself."
+                if status.get("need_bytes") else
+                "Flint is waiting for free space on your stick and tries again every half hour.",
+                None, ["ok"])
+    if phase == "waiting-setup":
+        return ("Still installing…",
+                f"Flint is finishing its setup on your stick first; then it installs {name}. "
+                "You can keep using the computer meanwhile.",
+                None, ["ok"])
+    if phase == "waiting-backup":
+        return ("Still installing…",
+                "Flint goes on as soon as your backup is finished.", None, ["ok"])
+    if phase == "retry" and app_state == "failed":
+        return (f"{name} isn't installed yet",
+                f"{name}'s maker didn't answer just now. Flint tries again by itself; you don't "
+                "need to do anything.",
+                None, ["ok"])
+    if phase == "done":
+        return (f"{name} isn't installed",
+                f"{name} was removed from this stick. To get it back, download it from its maker's "
+                "website (choose the .deb file for Debian) and open the downloaded file.", None, ["ok"])
+    if phase in ("starting", "connecting"):
+        return ("Still installing…",
+                f"Flint is connecting to the makers of your apps. {name} opens from here once it's "
+                "installed. You can keep using the computer meanwhile.", None, ["ok"])
+    # working, retry (this app isn't the one that failed)
+    how_far = f"{ready} of {total} are ready. " if total else ""
+    now = {"downloading": f"{name} is being downloaded now. ",
+           "downloaded": f"{name} is being installed now. ",
+           "installing": f"{name} is being installed now. "}.get(app_state, "")
+    if phase == "working" and not now and status.get("current"):
+        now = f"{status['current']} is coming now; the others follow one at a time. "
+    return ("Still installing…",
+            f"Flint is installing your apps: {how_far}{now}{name} opens from here once it's done. "
+            "You can keep using the computer meanwhile.",
+            status.get("percent") if phase == "working" else None, ["ok"])
+
+
+def launch_real(path, urls, in_front=False):
+    """Start the real app (this only happens in the moment between its
+    arrival and the Start menu noticing it). Its window may come to the front:
+    it inherits the click's token from the Start menu, or, from a button of
+    this program's window (in_front), gets one through flint_launch."""
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio
+    info = Gio.DesktopAppInfo.new_from_filename(path)
+    if info is None:
+        return
+    if in_front:
+        sys.path.insert(0, "/usr/lib/flint")
+        try:
+            import flint_launch
+            flint_launch.launch(info)
+            return
+        except ImportError:
+            pass
+    info.launch_uris(urls, None)
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--print" in args
+    args = [a for a in args if a != "--print"]
+    if not args:
+        sys.exit("usage: first-apps-wait [--print] LAUNCHER [URL...]")
+    desktop, urls = args[0], args[1:]
+    apps = {a["desktop"]: a["name"] for a in read_list()}
+    name = apps.get(desktop, desktop.removesuffix(".desktop"))
+
+    real = real_entry(desktop)
+    if real:
+        if dry:
+            print(f"run: {real} {' '.join(urls)}")
+            return 0
+        launch_real(real, urls)
+        return 0
+    if urls and desktop == BROWSER:
+        if dry:
+            print(f"run: {WEB} {urls[0]}")
+            return 0
+        os.execv(WEB, [WEB, urls[0]])
+
+    status = read_status()
+    state = next((a.get("state") for a in status.get("apps", []) if a.get("desktop") == desktop), None)
+    heading, body, percent, buttons = texts(name, desktop, status, state)
+    if dry:
+        print(f"heading: {heading}\nbody: {body}\npercent: {percent}\nbuttons: {' '.join(buttons)}")
+        return 0
+    return window(desktop, name, heading, body, percent, buttons)
+
+
+def window(desktop, name, heading, body, percent, buttons):
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtGui import QFont, QIcon
+    from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QProgressBar,
+                                   QPushButton, QVBoxLayout)
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationDisplayName(name)
+    dialog = QDialog()
+    dialog.setWindowTitle(name)
+    icon = QIcon.fromTheme(ICONS.get(desktop, "system-software-install"))
+    dialog.setWindowIcon(icon)
+    title = QLabel()
+    font = QFont(title.font())
+    font.setPointSizeF(font.pointSizeF() * 1.25)
+    font.setBold(True)
+    title.setFont(font)
+    text = QLabel()
+    text.setWordWrap(True)
+    text.setTextFormat(Qt.TextFormat.PlainText)
+    bar = QProgressBar()
+    bar.setRange(0, 100)
+    row = QHBoxLayout()
+    row.addStretch(1)
+    signin = QPushButton(QIcon.fromTheme("network-wireless"), "Open the sign-in page")
+    now = QPushButton("Install now")
+    ok = QPushButton("OK")
+    opener = QPushButton(f"Open {name}")
+    for b in (signin, now, opener, ok):
+        row.addWidget(b)
+    head = QHBoxLayout()
+    pic = QLabel()
+    pic.setPixmap(icon.pixmap(48, 48))
+    head.addWidget(pic)
+    head.addWidget(title, 1)
+    layout = QVBoxLayout(dialog)
+    layout.addLayout(head)
+    layout.addWidget(text)
+    layout.addWidget(bar)
+    layout.addLayout(row)
+    dialog.setMinimumWidth(460)
+
+    def show(h, b, p, btns):
+        title.setText(h)
+        text.setText(b)
+        bar.setVisible(p is not None)
+        bar.setValue(int(p or 0))
+        signin.setVisible("signin" in btns)
+        now.setVisible("now" in btns)
+        opener.setVisible("open" in btns)
+        ok.setText("Not now" if "now" in btns else "OK")
+        (opener if "open" in btns else now if "now" in btns else ok).setDefault(True)
+
+    def refresh():
+        real = real_entry(desktop)
+        if real:
+            show(f"{name} is ready", f"{name} is installed. You'll find it in the Start menu.", None,
+                 ["open", "ok"])
+            return
+        status = read_status()
+        state = next((a.get("state") for a in status.get("apps", []) if a.get("desktop") == desktop), None)
+        show(*texts(name, desktop, status, state))
+
+    def install_now():
+        # Allowed without a password for the person at the computer
+        # (/usr/share/polkit-1/rules.d/50-flint-first-apps.rules).
+        subprocess.Popen(["systemctl", "start", "--no-block", "flint-first-apps-now.service"])
+        now.setEnabled(False)
+        show("Still installing…", "Flint is downloading your apps. You can keep using the computer "
+             "meanwhile.", 0, ["ok"])
+
+    def open_real():
+        real = real_entry(desktop)
+        if real:
+            launch_real(real, [], in_front=True)
+        dialog.accept()
+
+    signin.clicked.connect(lambda: subprocess.Popen([WEB, SIGNIN], start_new_session=True))
+    now.clicked.connect(install_now)
+    ok.clicked.connect(dialog.reject)
+    opener.clicked.connect(open_real)
+    show(heading, body, percent, buttons)
+    timer = QTimer(dialog)
+    timer.timeout.connect(refresh)
+    timer.start(2000)
+    dialog.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

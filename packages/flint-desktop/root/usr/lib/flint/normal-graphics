@@ -1,0 +1,27 @@
+#!/bin/sh
+# =============================================================================
+#  /usr/lib/flint/normal-graphics: Start > "Try normal graphics again".
+#
+#  When a PC shows no picture, or several starts in a row end early, Flint switches
+#  that model of PC to basic graphics for good (flint-boot, pc-graphics). The notice
+#  about it has a button for going back, but it comes once. This is the way back
+#  for later: it forgets the switch and offers to restart.
+# =============================================================================
+set -u
+TITLE="Try normal graphics again"
+say() { kdialog --title "$TITLE" --icon preferences-desktop-display "$@"; }
+
+if [ -z "$(/usr/lib/flint/pc-graphics show 2>/dev/null)" ] && ! grep -qw nomodeset /proc/cmdline; then
+    say --msgbox "This PC already uses its normal graphics. There is nothing to change."
+    exit 0
+fi
+say --yes-label "Restart and try" --no-label "Not now" \
+    --yesno "<p><b>Flint uses basic graphics on this PC.</b></p>
+<p>Flint can restart and try the PC's normal graphics again: they are faster, and can use more than one screen.</p>
+<p>If they still don't work, the screen may stay black. Wait two minutes: Flint then goes back to basic graphics by itself.</p>" \
+    || exit 0
+if pkexec /usr/lib/flint/pc-graphics forget; then
+    exec dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt \
+        org.kde.LogoutPrompt.promptReboot
+fi
+say --sorry "That didn't work. Please restart the PC and try once more."

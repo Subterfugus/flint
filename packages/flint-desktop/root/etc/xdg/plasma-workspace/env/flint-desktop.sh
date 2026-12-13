@@ -9,6 +9,19 @@ case ":${XDG_DATA_DIRS:-}:" in
     *) export XDG_DATA_DIRS="/usr/share/flint/xdg:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
 esac
 
+# 1a. Until Brave, Signal, Element and Proton's apps have arrived from their
+#     makers (the first time the stick is online, docs/decisions.md O8), their
+#     Start-menu entries and taskbar pins are Flint's stand-ins. Their folder
+#     comes LAST, so each real app's own entry, of the same name, wins as soon
+#     as it is installed. Once all have arrived, it isn't added any more (an
+#     app the person removes later doesn't come back as a stand-in).
+if [ ! -e /var/lib/flint/first-apps/done ]; then
+    case ":$XDG_DATA_DIRS:" in
+        *:/usr/share/flint/xdg-waiting:*) ;;
+        *) export XDG_DATA_DIRS="$XDG_DATA_DIRS:/usr/share/flint/xdg-waiting" ;;
+    esac
+fi
+
 # 2. Per-user defaults that KDE can't take from /etc/xdg (keyboard shortcuts).
 #    Applied once per user, before the shortcut service starts.
 /usr/lib/flint/user-setup >/dev/null 2>&1 || true

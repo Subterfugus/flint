@@ -33,6 +33,7 @@ import setup_state
 from flint_luks import log
 
 LIB = "/usr/lib/flint"
+GiB = 1 << 30
 FACTORY_KEY = "/etc/flint/factory.key"
 FACTORY_KEY_CONF = "/etc/dracut.conf.d/90-flint-factory-key.conf"
 ROOT_CFG = "/etc/default/grub.d/20-flint-root.cfg"
@@ -794,10 +795,17 @@ def btrfs_bytes():
     return int(sizes[0])
 
 
-# What lies behind the file system still has to be read and, where it isn't
-# empty, overwritten (stick-grow). "dirty": setup saw old contents there.
-# "unread": it saw none, but it looked at a small part only.
-TAIL_WAITS = ("dirty", "unread")
+# tail_state, also in TAIL_FILE for everyone to read (decision D1, trial 1):
+#   clean        the file system uses the whole stick
+#   partial      part of the stick couldn't be read or written; the file system
+#                stops before it, and stick-grow looks again at the next starts
+#   counterfeit  the stick holds less than it says; the file system keeps its size
+#   fixed        not a USB stick or an SD card: Flint keeps its size
+# Sticks set up before D1 may still say "dirty" or "unread" (the old cleaner was
+# to read the rest first); stick-grow lets them use the rest at once.
+# Old contents of the stick are not wiped, as Tails doesn't wipe them either:
+# the file system writes over them as it fills.
+TAIL_WAITS = ("partial", "dirty", "unread")
 
 
 def set_tail(state, value, **more):
@@ -806,13 +814,45 @@ def set_tail(state, value, **more):
 
 
 def probe(*args):
-    """Ask /usr/lib/flint/capacity-probe; the "word=value" parts of its answer."""
-    out = fl.run([LIB + "/capacity-probe", *args], timeout=7200, ok=(0, 1)).stdout.strip()
+    """Ask /usr/lib/flint/capacity-probe; the "word=value" parts of its answer.
+    Seconds on a sound stick; a place that stumbles costs three tries."""
+    out = fl.run([LIB + "/capacity-probe", *map(str, args)], timeout=1800, ok=(0, 1, 3)).stdout.strip()
     log(f"  capacity-probe: {out}")
     answer = dict(word.split("=", 1) for word in out.split() if "=" in word)
-    if answer.get("verdict") not in ("ok", "counterfeit"):
+    if answer.get("verdict") not in ("ok", "counterfeit", "unsure"):
         raise fl.LuksError("capacity-probe gave no answer")
     return answer
+
+
+def raw_start(p4):
+    """Where the encrypted data starts on the disk, in bytes."""
+    return (int(sysfs(f"/sys/class/block/{os.path.basename(p4)}/start", "-1")) * 512
+            + int(fl.header(p4)["segments"]["0"]["offset"]))
+
+
+def usable_end(state, mapper, size):
+    """How far the file system may go: the whole unlocked device, unless a
+    place in it couldn't be read or written (decision D1: one error is no proof
+    of a fake). Then up to a whole GiB before that place."""
+    used = btrfs_bytes()
+    stop = min(size, state.number("grow_limit", size) or size)
+    if stop > used:
+        answer = probe("sentinel", mapper, used, stop)
+        if answer["verdict"] == "counterfeit":
+            return None
+        if answer["verdict"] == "unsure":
+            stop = int(answer["at"])
+    if stop < size:
+        stop = max(used, (stop // GiB - 1) * GiB)
+    return stop
+
+
+def use_up_to(state, stop, size, **more):
+    """Let the file system use the stick up to `stop` (all of it if stop is
+    size). Seconds: btrfs only writes down its new size."""
+    if stop > btrfs_bytes():
+        fl.run(["btrfs", "filesystem", "resize", "max" if stop >= size else str(stop), "/"], timeout=600)
+    set_tail(state, "clean" if stop >= size else "partial", **more)
 
 
 def partition_facts(disk, number):
@@ -838,14 +878,18 @@ def grow(state, password, progress):
             return
         progress("testing-stick")
         begin("is the stick as big as it says?")
-        answer = probe("stride", disk)
-        if answer["verdict"] == "counterfeit":
-            set_tail(state, "counterfeit", phase="grown")
-            return
         # What the first look found stays: once the partition has grown, there
         # is nothing behind it to look at.
         if not state.get("tail_state"):
-            set_tail(state, "unread" if answer.get("tail") == "blank" else "dirty")
+            answer = probe("stride", disk)
+            if answer["verdict"] == "counterfeit":
+                set_tail(state, "counterfeit", phase="grown")
+                return
+            limit = {}
+            if answer["verdict"] == "unsure":
+                # In bytes of the unlocked device, as the file system counts.
+                limit = {"grow_limit": max(1, int(answer["at"]) - raw_start(p4))}
+            set_tail(state, "growing", **limit)
 
         progress("growing")
         names = ("guid_disk", "guid_p1", "guid_p2", "guid_p3", "guid_p4")
@@ -861,12 +905,15 @@ def grow(state, password, progress):
         if device_bytes(mapper) != device_bytes(p4) - offset:
             raise fl.LuksError("the encrypted area isn't as big as the partition")
         begin("grow 5: test writes")
-        if probe("sentinel", mapper, str(btrfs_bytes()))["verdict"] == "counterfeit":
+        size = device_bytes(mapper)
+        stop = usable_end(state, mapper, size)
+        if stop is None:
             set_tail(state, "counterfeit", phase="grown")
             return
-        # The file system stays as it is: stick-grow lets it grow after setup, over
-        # space that is certainly empty or cleaned.
-        state.set(phase="grown")
+        # Decision D1: the whole stick is usable from the first desktop. Nothing
+        # reads or wipes the rest first; this takes seconds.
+        begin("grow 6: the file system")
+        use_up_to(state, stop, size, phase="grown")
 
 
 def grow_partition(state, disk, p4):
@@ -1108,7 +1155,9 @@ def larger_fonts(points):
 # --- F: from setup to an ordinary Flint -------------------------------------------------------------------------------
 
 def finish(state, progress):
-    """configured -> finalized, and setup is over (the caller restarts)."""
+    """configured -> finalized, and setup is over (the caller restarts). The
+    last, slow part (clean_start_files) is done here too, while the person waits
+    for the restart anyway, and not under their first desktop (decision D1)."""
     progress("finishing")
     with failing_as("finish"):
         mount_own_boot()
@@ -1138,6 +1187,30 @@ def finish(state, progress):
         # Last: from here on, starts go to the desktop.
         begin("setup is over")
         fl.remove_file(setup_state.ACTIVE)
+    try:
+        clean_start_files(state)
+    except (fl.LuksError, OSError, ValueError, subprocess.SubprocessError) as e:
+        # Not urgent, and no reason to keep anyone from their desktop: the
+        # housekeeping at the next start does it.
+        log(f"setup: {type(e).__name__}: {e}; the next start makes the start-up files again")
+
+
+def clean_start_files(state):
+    """The start-up files without the public key and setup's repair tool. Only
+    once setup is over: dracut takes the tool along while setup_state.ACTIVE
+    exists. Reads several hundred MB and writes the files of every kernel again:
+    a minute or more on a slow stick."""
+    if state.get("start_files") == "clean":
+        return
+    begin("take the public key out of the start-up files")
+    fl.remove_file(FACTORY_KEY)
+    fl.remove_file(FACTORY_KEY_CONF)
+    tool([LIB + "/rebuild-initramfs", "--refuse", "etc/flint/factory.key",
+          "--refuse", "usr/lib/flint/luks-finish"], timeout=7200)
+    for path in glob.glob("/boot/*.bak") + glob.glob("/boot/*.old"):
+        if os.path.isfile(path):
+            fl.remove_file(path)
+    state.set(start_files="clean")
 
 
 def ordinary_menu():
@@ -1155,7 +1228,8 @@ SETUP_UNITS = ("flint-setup.target", "flint-setupd.service", "flint-setup-ui.ser
 
 
 def housekeeping(state):
-    """finalized -> done. Nothing here is urgent or about security."""
+    """finalized -> done. Nothing here is urgent or about security. Seconds:
+    the start-up files were normally made again at the end of setup."""
     mount_own_boot()
     if state.phase != "finalized":              # setup's marker is gone, so all else was done
         ordinary_menu()
@@ -1164,19 +1238,13 @@ def housekeeping(state):
     fl.run(["systemctl", "mask", *SETUP_UNITS], timeout=120)
     # 6: there is no such account (any more)
     fl.run(["userdel", "--force", "flint-setup"], timeout=120, ok=(0, 6))
-    begin("take the public key out of the start-up files")
-    fl.remove_file(FACTORY_KEY)
-    fl.remove_file(FACTORY_KEY_CONF)
-    tool([LIB + "/rebuild-initramfs", "--refuse", "etc/flint/factory.key",
-          "--refuse", "usr/lib/flint/luks-finish"], timeout=7200)
-    for path in glob.glob("/boot/*.bak") + glob.glob("/boot/*.old"):
-        if os.path.isfile(path):
-            fl.remove_file(path)
-    # The cleaner starts only after "done" is written; if that is cut off, it
-    # starts at the next start, because it's switched on already.
+    clean_start_files(state)
+    # Only for a stick that setup couldn't give in full (D1: normally the whole
+    # stick is in use already). It starts only after "done" is written; if that
+    # is cut off, it starts at the next start, because it's switched on already.
     cleaner = state.get("tail_state") in TAIL_WAITS
     if cleaner:
-        begin("get the rest of the stick ready in the background")
+        begin("look at the rest of the stick again in the background")
         fl.run(["systemctl", "enable", "flint-grow.service"], timeout=120)
     state.set(phase="done")
     if cleaner:

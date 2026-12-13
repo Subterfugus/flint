@@ -1,0 +1,12 @@
+# Flint (flint-desktop): every hour a look, once a week a download
+# (/usr/lib/flint/app-store-list).
+[Unit]
+Description=Flint: keep the App Store's list of apps fresh
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=1h
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
-<!-- "Try normal graphics next time" (package flint-boot): it only forgets that
-     this PC needs basic graphics, so the person at the PC isn't asked for a
-     password. -->
+<!-- The buttons of /usr/lib/flint/graphics-notice (package flint-boot): they only
+     choose how the next start looks on this PC, so the person at the PC isn't
+     asked for a password. -->
 <policyconfig>
   <vendor>Flint</vendor>
   <action id="org.flint.graphics">
@@ -17,5 +17,28 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flint/pc-graphics</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">forget</annotate>
+  </action>
+  <action id="org.flint.graphics.keep">
+    <description>Always use basic graphics on this PC</description>
+    <message>Enter your password to always use basic graphics on this PC</message>
+    <icon_name>video-display</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flint/pc-graphics</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">remember</annotate>
+  </action>
+  <action id="org.flint.graphics.kernel">
+    <description>Keep the previous version of Linux</description>
+    <message>Enter your password to keep the previous version of Linux</message>
+    <icon_name>video-display</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flint/keep-previous-kernel</annotate>
   </action>
 </policyconfig>

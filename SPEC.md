@@ -4,8 +4,8 @@
 > test rounds in virtual PCs, the code review and the security review). This is the single source of truth for what Flint is. Change it
 > here first, then in code.
 > - **Every decision** behind it, in plain words: [`docs/decisions.md`](docs/decisions.md).
->   One item there (O8, the bundled apps in a public image) is the owner's to
->   decide; everything else is decided.
+>   Everything is decided; the owner answered the last item, O8, on 2026-12-12
+>   (no image contains the makers' apps; a stick installs them when first online).
 > - **Exact mechanisms:** the design documents in `docs/design/`. Each section
 >   below names the one document that owns its mechanism.
 > - **The order of building:** [`docs/build-plan.md`](docs/build-plan.md).
@@ -27,9 +27,11 @@
   drive. Until that has happened (milestone 7), no real passwords or files go on
   a Flint stick (decision Q4).
 - **Waits for the owner:** real PCs and sticks, the release key and the update
-  source's key (O3, W4.3), and O8 before anything is published. The signing
+  source's key (O3, W4.3). The signing
   keys of Proton VPN and Element in the image expire in March 2027; the build
   warns about them and stops only when a key has less than 45 days left.
+- **Built, not yet run:** the makers' apps (Brave, Signal, Element, Proton) no
+  longer in any image, installed by each stick the first time it is online (O8).
 - **Not built:** Flint's own update source (W4.3), the newer kernel (W3.3), and a
   few small items listed in `docs/build-plan.md`.
 
@@ -81,9 +83,11 @@ privacy setting ever gets in the way of normal use, it gets dialled back.
 **Limits (said plainly, here and in the Help page)**
 
 - **Pulling the stick out while Flint runs** loses up to about 30 seconds of
-  saved work plus anything not yet saved, on a stick that writes in order.
+  saved work plus anything not yet saved, on a stick that writes in order. In
+  Brave it can be the last 5 minutes of history, open tabs and bookmarks.
   Flint makes no stronger promise: a cheap stick may not really finish writing
-  when asked, and a pull can damage its filesystem. Flint powers off at once when its stick disappears, but that
+  when asked, and a pull can damage its filesystem. When its stick disappears,
+  Flint clears the PC's memory and switches off within seconds, but that
   protects nothing already lost. That's why Back up Flint exists.
 - **A tampered or infected PC** can capture the password as it's typed.
   Someone who secretly changes the stick's unencrypted start-up files can do
@@ -162,11 +166,12 @@ design before the code was written.
 | Build safety: lock, own mapper names, `--cleanup`, path checks, `FLINT_DEV` switch | **Built** | `build.sh` |
 | Desktop look and layout | **Built** (milestone 2) | `packages/flint-theme`, `packages/flint-desktop` |
 | Apps, Brave Origin, first-start answers | **Built** | `config/`, `hooks/60-apps.sh`, `overlay/` |
+| The makers' apps when first online (O8) | **Built 2026-12-12, not yet run** | `packages/flint-apps` (`first-apps`), `hooks/bootstrap/vendor-apps.sh` |
 | Proton Mail and Pass through the Update button (checked local repository) | **Built** | `overlay/usr/lib/flint/proton-apps-update`, `config/apt/` |
 | Maker repos pinned to their own packages; key refresh; sandbox permissions | **Built** | `config/apt/flint-vendors.pref`, `overlay/usr/lib/flint/` |
 | Host-PC protection (disk classifier, polkit refusal, read-only firmware variables, no pstore) | **Built**, untested on hardware | `packages/flint-hostguard` |
 | Network privacy (firewall, per-network identity, DNS, sign-in pages, no telemetry, log cap) | **Built**, untested on networks | `packages/flint-privacy` |
-| Pull-to-shutdown, trigger A | **Built**, tested in VM | `packages/flint-unplugd` |
+| Pull-to-shutdown, trigger A | **Built**, tested in VM; clearing memory and the text screen (D2 of trial 1) written, not yet run | `packages/flint-unplugd` |
 | VM smoke test (three modes, guest command channel, checks, destructive pull test) | **Built**, green on the integrated image | `tools/test/` |
 | Package versions by date, conffiles, signed-repo builder | **Built** (the repository is not live) | `packages/build-debs.sh`, `tools/repo/` |
 | First setup (handover), the factory image, the setup screens, the welcome window | **Built** (W2.6, W2.3, W2.4, W2.5), tested in VM with power cuts in every part | `packages/flint-firstboot`, `packages/flint-welcome`, `build.sh`; `docs/design/first-boot-handover.md` |
@@ -184,7 +189,7 @@ design before the code was written.
 | Boot splash: SDDM waits for it; layout indicator and outline | **Built** (W1.8), tested in VM | `packages/flint-theme` |
 | Languages beyond the build's defaults, input methods, Orca, high contrast | **Built** (W1.5), tested in VM | `config/packages/55-languages.list`, `packages/flint-desktop`, `packages/flint-theme` |
 | Basic graphics fallback and the graphics watchdog | **Built** (W3.1), tested in VM; the desktop runs on X11 there (K7) | `packages/flint-boot`; `docs/research/hardware-compatibility.md` §1.5 |
-| Backports kernel | **Decided, deferred** (W3.3's kernel part; W0.5's kernel test never ran) | `docs/research/hardware-compatibility.md` |
+| Kernel, firmware and Mesa from backports; 6.12 as the way back | **Built** after the first real-PC trial; not yet tested on a PC | `config/apt/flint-backports.pref`, `hooks/bootstrap/fallback-kernel.sh`; `docs/research/hardware-compatibility.md` |
 | Real-hardware testing | **Not started** | build plan W5 |
 
 ## Decisions at a glance
@@ -199,9 +204,9 @@ design before the code was written.
 | Desktop | KDE Plasma 6, set up to be familiar and simple |
 | Login | Unlocking the stick logs you in. The same password locks the screen and approves changes. |
 | Browser | Brave Origin |
-| App store | KDE Discover ("App Store") with Debian packages first and Flathub |
+| App store | KDE Discover ("App Store") with Flathub and Debian packages; its front page shows the apps people look for |
 | Updates | One button; installed at the next restart; Undo the last update |
-| Drivers | Non-free firmware and codecs; open NVIDIA driver (nouveau/NVK) so Secure Boot always works; trixie-backports kernel and Mesa once tested |
+| Drivers | Non-free firmware and codecs; open NVIDIA driver (nouveau/NVK) so Secure Boot always works; kernel, firmware and Mesa from trixie-backports, with Debian 13's 6.12 kernel beside them |
 | Host PC | Never written to; internal disks hidden, refused and read-only |
 | External drives | USB drives and SD cards work normally, and can be formatted from Files |
 | Backup | "Back up Flint" makes a spare stick that starts on its own |
@@ -276,8 +281,15 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   `/dev/disk/by-diskseq`, never by name. `grub-pc` stays blocked.
 - **Initramfs.** `dracut`, generic (`hostonly=no`), with all storage and USB
   drivers.
-  - GPU drivers (nouveau, amdgpu, radeon) are left out. The start-up screen
-    doesn't need them, and it keeps `/boot` small.
+  - No graphics drivers (amdgpu, nouveau, i915, xe, radeon and the rest): the
+    password box is drawn on the plain picture the PC's firmware set up. A
+    graphics driver can't turn the box into plain text then, or hang before it, and
+    the start-up files stay about 100 MB smaller. The drivers are loaded from the
+    unlocked stick, and the desktop waits for them
+    (`flint-graphics-ready.service`, 30 seconds at most). The cost: until then the
+    picture is on one screen only, in the resolution the firmware chose.
+  - The driver for Renesas USB 3 chips is added (`xhci-pci-renesas`); without it
+    a stick in such a port wasn't found.
   - The `dracut` and `update-grub` wrappers replace files only by atomic rename.
   - Flint's dracut modules are `91flint-unlock` (start-up keyboard, hints, and
     the clock), `91flint-undo` and `91flint-spare` (which copy a spare starts). Debian's `console-setup` dracut module is left out:
@@ -293,6 +305,7 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
   - `flint.kbd=<layout>`, the start-up keyboard
   - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`
+  - from `flint-unplugd`: `init_on_free=1 watchdog.stop_on_reboot=0`
 
   `rd.lvm=0 rd.md=0` act only in the initramfs. The blocked packages cover the
   running system.
@@ -309,21 +322,27 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   first checks that `grub.cfg` has the entry, because `grub-reboot` with a
   missing entry silently starts the default (W0.2).
 - **When a start fails.**
-  - GRUB counts starts. A start counts as good when the sign-in screen or
-    desktop has been up for 2 minutes.
-  - On the third start in a row that doesn't count as good, GRUB shows its menu
-    for 10 seconds. The default is the previous kernel if there is one,
-    otherwise basic graphics; the fourth tries the other one.
+  - GRUB counts starts. The count ends once the desktop with its taskbar (or
+    setup's screens) has been on a connected screen for 15 seconds. After 2 minutes
+    the kernel is noted as one that works.
+  - On the third start in a row that didn't get that far, GRUB shows its menu
+    for 10 seconds. The default is the previous kernel (on a new stick Debian 13's
+    own 6.12); the fourth start tries basic graphics. Both are for that one
+    start, because the count also goes up when someone switches off at the
+    password box.
   - A graphics watchdog switches a PC to basic graphics when there is no
-    picture 90 seconds after start (slow sticks need that long), remembers it
-    for that kind of PC (its maker and model, kept on the stick's unencrypted
-    `/boot`; never an ID of the PC itself), and restarts. It does this at most
-    twice per PC, never from basic graphics.
-    Notice U-20 offers "Try normal graphics next time".
+    picture 90 seconds after start (5 minutes while a desktop is still loading from
+    a slow stick), remembers it for that kind of PC (its maker and model, kept on
+    the stick's unencrypted `/boot`; never an ID of the PC itself), and restarts.
+    It does this at most twice per PC, also in first setup. If basic graphics show
+    nothing either, it says so in plain text and doesn't restart.
+  - A notice says at once when a start uses basic graphics or the previous kernel,
+    and why, with a button back to normal and, where it was for this start only, one
+    to keep it (`graphics-notice`).
 - **Boot splash.** Plymouth with the Flint theme. The password box is part of
   the splash, with the start-up keyboard's short code (for example "fr") and
-  systemd's prompt sentence, which names the disk "Flint" because partition 4
-  is called that (W2.6).
+  the sentence "Type your password to start Flint". Num Lock is on, except on
+  laptops.
   - The sign-in screen waits until the splash has quit
     (`After=plymouth-quit.service`, and a leftover frozen `plymouthd` is
     killed). Without that, a splash that crashed or froze while closing made
@@ -331,9 +350,10 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - Debian's `plymouthd` crashes by itself in about 1 in 6 VM starts, before
     the splash closes; the splash just ends early. It looks like a Plymouth
     bug fixed upstream but not in Debian 13.
-  - In some BIOS starts (2 of 35 in VMs) Plymouth shows its plain text prompt
-    instead, because of a timing race inside Plymouth; the keyboard and
-    password still work there. Nothing essential depends on the theme.
+  - Plymouth used to show a plain text prompt in some starts, because of a race
+    with the graphics drivers inside it. There are none in the start-up files any
+    more, and Plymouth waits 3 seconds for one instead of 8 (decision D9). If it
+    still happens, the keyboard and password work there too.
 - **Start-up file check.** After each start, `flint-boot-verify` compares the
   start-up files with the checksums Flint recorded when it wrote them, and
   says plainly if they changed outside Flint (decision D8).
@@ -395,8 +415,8 @@ committed in `config/factory.key`. First setup replaces it, in this order:
       cheap stick in a USB 2 port. The screens stay usable meanwhile, if
       slower. After the bar reaches 100 % it says "Finishing securing…" for up
       to a few minutes.
-   3. Setup checks the stick isn't counterfeit, then grows partition 4 and LUKS
-      to fill it. The file system follows after setup, 1 GiB at a time (below).
+   3. Setup checks the stick isn't counterfeit, then grows partition 4, LUKS
+      and the file system to fill it. That takes seconds (below).
 
    A pull or power cut at any point resumes at the next start, and the
    filesystem is checked afterwards. A cut in the last minutes of securing,
@@ -428,16 +448,17 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    It appears at each sign-in until it has been closed once, and stays in the
    Start menu.
 
-After setup a background cleaner reads the rest of **every** stick once, 1 GiB at a
-time, and adds it to Flint's space. Whatever isn't empty it first overwrites
-through the encryption, so a reused stick's old contents become unreadable. A new
-stick is practically only read (about 4 MiB are written), so it isn't worn: its full
-size is there after about a quarter of an hour for 64 GB at 100 MB/s, or an hour at
-30 MB/s. Until then about 1 GB is free. A reused stick can take up to a day or more
-of use. The cleaner rests between its steps and waits with writing while the PC runs
-on battery (apart from the first 64 MiB of each start); a notice comes at the start
-and at the end, and low-space notices wait for it. A disk that isn't a USB stick or
-SD card keeps its size.
+**The whole stick from the first desktop** (decisions B8, 2026-12-12). Setup itself
+gives Flint all of the stick's space, in seconds. Before that it looks at samples
+all over the stick, well under a minute, to catch a fake. Nothing ever reads or
+writes the whole stick unless you ask for it. If a place on the stick can't be read
+or written during setup, Flint uses the space before it and looks again at the next
+starts, up to three times; one error never marks a stick as fake. A disk that isn't
+a USB stick or SD card keeps its size.
+
+What the stick held before isn't wiped: until Flint writes over it, someone who has
+the stick could recover old files beyond the first 9 GB or so. They were never
+protected by Flint, and Flint's own files always are.
 
 **Build modes.**
 - `FLINT_DEV=1`, the default for now, keeps the dev user `flint`/`flint` with
@@ -522,6 +543,10 @@ first login.
   - The tray, clock with date and a "show desktop" strip are on the right.
   - The panel template is `org.flint.desktop.taskbar`, so it's also under *Add
     Panel*.
+  - Every other screen gets a taskbar of its own the first time it is connected:
+    Start, the same pinned apps and the clock, without the tray (KWin script
+    `flint-taskbars`). One that somebody removes stays removed. **Screens** in the
+    Start menu opens the page where the main screen is chosen.
 - **Start menu.** Kickoff with the Flint mark: search first, pinned apps as a
   grid, then *All Applications*. The Windows key opens it. The power buttons
   are Lock, Sleep, Restart and Shut Down; "Switch user" is hidden.
@@ -601,7 +626,9 @@ first login.
 - **Windows programs.** Opening a `.exe` or `.msi` shows: "“SpotifySetup.exe”
   is a Windows program. Windows programs don't run on Flint, but most popular
   apps have a Flint version in the App Store. Search the App Store for
-  “Spotify”?" It offers [Search the App Store] and [Close]. It doesn't mention
+  “Spotify”?" It offers [Search the App Store] and [Close]. For about 40 well-known
+  programs it offers the app's own page instead, or the app that is on the stick
+  already; for the rest it says what to do if the search finds nothing. It doesn't mention
   Flathub or `.deb` files; Help explains downloads from a maker's website in
   plain words (decision J6).
 - **Help.** A Start-menu entry **Help** opens "Getting started with Flint". It
@@ -684,16 +711,16 @@ first login.
 
 | Need | App (shown as) | Source |
 |---|---|---|
-| Web (default browser) | Brave Origin | Brave's apt repo |
+| Web (default browser) | Brave Origin | Brave's apt repo, the first time the stick is online |
 | Files | Dolphin (Files) | Debian |
 | Office | LibreOffice Writer, Calc, Impress, Draw (Math hidden); menus and spelling for the pre-installed languages | Debian |
 | Video | VLC | Debian |
 | Music | Elisa (Music) | Debian |
 | Photos | Gwenview (Photos), KolourPaint (Paint) | Debian |
-| Messaging | Signal Desktop; Element | Signal's and Element's apt repos |
-| Email, passwords | Proton Mail, Proton Pass | Proton's `.deb`s via Flint's checked local repo |
-| VPN | Proton VPN (its own app) | Proton's apt repo |
-| App store | Discover (App Store): Debian first, then Flathub | Debian |
+| Messaging | Signal Desktop; Element | Signal's and Element's apt repos, the first time the stick is online |
+| Email, passwords | Proton Mail, Proton Pass | Proton's `.deb`s via Flint's checked local repo, the first time the stick is online |
+| VPN | Proton VPN (its own app) | Proton's apt repo, the first time the stick is online |
+| App store | Discover (App Store): Flathub and Debian (J7) | Debian |
 | Everyday tools | Ark (Archive Manager), Okular (PDF Viewer), KWrite (Text Editor), Spectacle (Screenshot), KCalc (Calculator) | Debian |
 | Printing, scanning | CUPS with driverless, Gutenprint and HP drivers; Skanlite (Scanner) | Debian |
 | Bluetooth | BlueZ + Bluedevil | Debian |
@@ -704,8 +731,30 @@ first login.
   - Debian apps: `config/packages/*.list`.
   - Makers' repos: `config/apt/sources/`, with their keys in `config/apt/keys/`
     (fingerprints in its `README`).
-  - Maker apps: `config/apps/vendor.list`, installed by
-    `hooks/bootstrap/vendor-apps.sh`.
+  - Maker apps: listed in `packages/flint-apps/.../usr/share/flint/first-apps`.
+    No image contains them (decision O8): `hooks/bootstrap/vendor-apps.sh`
+    installs them at build time only to prove they can be installed that day,
+    then removes them, and `build.sh` checks that none is left.
+- **The makers' apps arrive the first time the stick is online** (decision O8).
+  - A root job, `/usr/lib/flint/first-apps` (at each start, every 30 minutes,
+    and when the network comes up), installs them the way updates are
+    installed (apt's lock, the "dpkg-running" note, no undo copy, like an App
+    Store install); then it never runs again.
+  - Brave comes first, alone and at once. The others follow one at a time,
+    each downloaded and installed before the next, and only once setup's own
+    work on the stick is finished.
+  - It waits for: setup to be finished (setup has no network), a working
+    connection (not a sign-in page), a connection that isn't metered (unless
+    the user pressed "Install now" in the notice), no update about to be
+    installed, no backup running, enough room.
+  - Notices: "Installing your apps (Brave, Signal, Element, Proton)…", "Your
+    web browser is ready", then "Your apps are ready". Until then each app's Start-menu entry and pin is a
+    stand-in of the same name (`/usr/share/flint/xdg-waiting`, last in the
+    desktop's search path) that says "Connect to the internet to install it"
+    or how far the install is.
+  - Until Brave arrives, web pages (Help, links, sign-in pages) open in a plain
+    page window, `/usr/lib/flint/flint-web` (Qt's web view, already in the
+    image; no address bar, nothing kept), never shown as a second browser.
 - **Makers' repos are fenced.**
   - `config/apt/flint-vendors.pref` lets each maker supply only its own
     packages.
@@ -726,8 +775,8 @@ first login.
     - it claims nothing outside `proton-*`.
   - Accepted packages go into `/var/lib/flint/proton-apps`, a local apt
     repository that may supply only `proton-mail` and `proton-pass`.
-  - It doesn't download on metered connections, and deletes the file once
-    installed.
+  - It doesn't download on metered connections, deletes the file once
+    installed, and leaves out an app the person has removed.
   - Trust still rests on proton.me's HTTPS, because Proton signs nothing.
 - **App sandboxes.** Proton's, Signal's, Element's and Brave Origin's
   `chrome-sandbox` is not setuid while the kernel allows user namespaces, and
@@ -753,6 +802,12 @@ first login.
     reports off.
   - `flint-secure-dns.json` sets encrypted DNS (see Privacy).
   - Brave's cache lives in RAM (`DiskCacheDir`).
+  - On PCs with 5 GiB of memory or more, its profile does too, while a person is
+    signed in: `flint-brave-profile@UID.service` saves it to the stick every 5
+    minutes while Brave runs, when Brave is closed, at sign-out and at shutdown.
+    The folder on the stick is always the whole profile of the last save (G7).
+  - Flint sets nothing about the graphics card: with the backports Mesa, Brave
+    should use newer NVIDIA cards by itself (J1; not yet seen on a real PC).
   - `/etc/skel/.config/BraveSoftware/Brave-Origin/` holds `First Run` and a
     one-line `Local State` that accepts the "free on Linux" screen, so the first
     window is the new-tab page.
@@ -774,7 +829,7 @@ first login.
   | Video | VLC |
   | Archives | Archive Manager |
   | Office documents | LibreOffice |
-  | `.deb` | App Store |
+  | `.deb`, AppImage | Flint's install window (J12) |
   | `.exe` and `.msi` | the explainer |
 - **Proton VPN.**
   - Split tunnelling is unavailable: its daemon needs kernel headers, so it's
@@ -823,7 +878,9 @@ may cause a "why doesn't this work?" moment.
 - **Sign-in pages** (hotels, cafés) pop up by themselves. Debian's connectivity
   check runs on each network, and Debian learns only that a Debian system is
   online. If one doesn't pop up, the Start menu's **Wi-Fi sign-in page** opens
-  Debian's plain check address in Brave Origin (decision I9).
+  Debian's plain check address in Brave Origin (decision I9), or in the plain
+  page window before Brave has arrived (O8). Without a connection it shows the
+  Wi-Fi networks instead, and when the PC is online it says so.
 - **No telemetry.**
   - No popularity-contest.
   - KDE User Feedback is off system-wide.
@@ -908,6 +965,8 @@ smoke-tested). Decisions G1–G11.
   - Up to about 30 s of saved data (`commit=10` plus at most 64 MiB of unsaved
     data in memory, sized for a cheap flash drive), on
     a stick that writes in order. No stronger promise is made.
+  - Up to about 5 minutes of Brave's history, tabs and bookmarks, where its
+    profile is in memory (G7).
   - btrfs usually survives. Cheap sticks that reorder writes can lose the
     filesystem.
   - After an unclean shutdown, a note is shown the first three times.
@@ -928,9 +987,10 @@ smoke-tested). Decisions G1–G11.
   warner is off. Every notice's exact text and buttons are in one table:
   `docs/design/clock-power-health.md` §4.3. A few one-time messages come
   straight from the program concerned (a read-only Windows disk, the password
-  after a change, setup's cleaner); they are in the same table.
+  after a change, a stick whose last part can't be used); they are in the same table.
 - **Fewer writes.**
-  - Brave's cache is in RAM.
+  - Brave's cache is in RAM, and its profile too on PCs with 5 GiB or more
+    (a pulled stick then loses up to about 5 minutes of history and tabs).
   - File search indexes names only.
   - Downloaded packages are deleted after install.
   - zram is sized to the PC's memory, up to 8 GB.
@@ -942,27 +1002,40 @@ smoke-tested). Decisions G1–G11.
 Owner: `packages/flint-unplugd`; `clock-power-health.md` §8. All triggers below
 are tested in virtual PCs.
 
-`flint-unplugd` is a small static C daemon, locked into RAM.
+`flint-unplugd` is a small static C daemon, locked into RAM. After the first
+real-PC trial (2026-12-12) the owner asked for what Tails does on a pull, and to see
+it: clearing memory and the text screen are written, not yet run as a whole.
 
 - **What it watches.** It finds the USB device behind the root filesystem:
   btrfs → LUKS → partition → disk → USB, also behind hubs. It listens to kernel
   device events.
-- **When it acts.** It powers off at once (`reboot(LINUX_REBOOT_CMD_POWER_OFF)`,
-  no `sync`, no writing) when:
-  - the kernel deletes that disk (162 ms in the VM);
+- **When it acts:**
+  - the kernel deletes that disk;
   - the disk is gone after waking from sleep;
   - the kernel has given up on the disk for 10 seconds;
   - after waking, another stick is in its place, or the same stick was used in
     another PC meanwhile. It sees that by reading two small blocks, the file
     system's header and its spare copy (decision G11).
 
-  A PC that ignores the power-off is restarted instead.
+- **What it then does,** each step with a time limit, shown as plain text lines on
+  the PC's screens:
+  1. it wipes the stick's key from the kernel, and every further access to the
+     stick gets an error;
+  2. it freezes systemd and ends all programs. With the kernel option
+     `init_on_free=1`, memory is overwritten with zeros as it is given back;
+  3. it deletes files kept in memory (`/tmp`, `/run`, `/dev/shm`), writes out what
+     other drives wait for, wipes their keys, empties zram and drops the
+     kernel's copies of files;
+  4. it leaves the text up for 3 seconds and powers off.
+
+  A PC that ignores the power-off, or hangs in it, is restarted: by `flint-unplugd`,
+  or by the PC's own watchdog (`watchdog.stop_on_reboot=0` keeps that running).
 - **What it ignores.**
   - other disks and sticks, partition re-reads and replayed events;
   - systems whose root isn't on USB;
   - everything once a clean shutdown starts.
-- **Limits.** It is best effort. It saves nothing, and it can't clear keys
-  from memory any faster than powering off does. If sticks are swapped while the
+- **Limits.** It is best effort, and it saves nothing. It can't clear the graphics
+  card's own memory, or memory the kernel never gives back. If sticks are swapped while the
   PC sleeps, a write that was already waiting can still reach the wrong stick, and
   in a rare case the swap isn't noticed. Don't swap sticks while the PC sleeps.
 
@@ -1098,9 +1171,9 @@ release key yet.
     checker: click **More info**, then **Run anyway**.
   - Signers are listed in `config/release-signers`.
 - **Images are published on GitHub** (the owner's answer, O4), on the
-  repository's release page, once the owner settles O8 (whether the bundled
-  apps may be passed on, or install at first online start). Until then they
-  stay on the build PC.
+  repository's release page. An image holds none of the makers' apps (O8,
+  answered 2026-12-12), so publishing passes on only Debian's programs and
+  Flint's own.
   - The compressed image is about 5 GB and GitHub takes at most 2 GiB per file,
     so it comes as numbered parts (`.001`, `.002`, …) of at most 1.9 GiB, each
     listed in the signed manifest (decision N9).
@@ -1189,7 +1262,10 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
 - **Tested models.** `docs/hardware-tested.md` lists every model tested, with
   what worked (task W5.1). Others may work; nothing is promised for them.
 - **Hardware report.** Settings → "Save a hardware report" writes a text file
-  to Documents for a helper to read. Nothing is uploaded.
+  to Documents for a helper to read: the PC, the kernel's messages, the stick's
+  speed. Nothing is uploaded. Afterwards you can also save a copy where Windows can
+  read it (the stick's small start-up partition). It asks first and says that this
+  copy isn't encrypted.
 
 ## Build system
 
@@ -1197,8 +1273,10 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
 distro (`tools/wsl-setup.sh` sets it up):
 
 1. `mmdebstrap` builds a trixie root filesystem with the package lists. A
-   customise hook, `hooks/bootstrap/vendor-apps.sh`, adds the makers' repos and
-   apps, plus Proton Mail and Pass through the same checks as on the stick.
+   customise hook, `hooks/bootstrap/vendor-apps.sh`, adds the makers' repos,
+   installs their apps (Proton Mail and Pass through the same checks as on the
+   stick) to prove they install that day, then removes them: no image holds
+   them (O8).
 2. Every `config/apt/*.pref` is installed root-owned before the first package.
    Flint's own `.deb`s (`out/debs/`) are installed with `--force-confnew`. Files
    from `overlay/` are copied in. The build checks that no overlay file is also
@@ -1246,6 +1324,17 @@ flow, and it is a real install, not a live system with overlays.
   `tools/test/checks/` through a dev-only virtio-serial agent (never on a real
   PC), and prints a pass/fail table.
   Checks that take long or need a release-like stick run only with `--stage 2`.
+- A virtual PC is fast, has one screen and no graphics card; it hid most of what
+  went wrong on the first real PC (2026-12-12). So before a stick goes to a person
+  (decision Q5; written, not yet run):
+  - `smoke.py --run slow`: a used 115 GB stick as slow as a cheap flash drive
+    (`tools/stick-speed.py`); what takes longer than `tools/test/lib/limits.py`
+    allows fails
+  - `smoke.py --run screens`: two monitors
+  - `tools/test/release-check.py`: the release image itself, from first setup on
+  - `tools/release/decisions-gate.py`: what was decided (kernel, graphics
+    drivers, memory clearing, ...) is in the image, or it isn't released
+  - `tools/release/real-pc-card.html`: two pages for a person at a real PC
 - Checks named `*.host.sh` or `*.host.py` run on the build PC (for example the
   network capture). A `*.last.host.py` check is destructive and runs last in
   each mode: `99-pull-stick` pulls the stick and expects the VM to power off.
@@ -1272,7 +1361,7 @@ Everything Flint makes is a small Debian package built from
 | `flint-system` | clock, sleep, zram/oomd/sysctl, scrub, `flint-health`, apt conffile behaviour | built |
 | `flint-boot` | all start-up code: `install-bootloader`, `own-disk`, `boot-once`, wrappers, GRUB scripts, start counter, graphics watchdog, `flint-boot-verify` | built |
 | `flint-unlock` | password rules, start-up keyboard, unlock-sync, Password app, recovery key, wallet key | built |
-| `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, cleaner | built |
+| `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, using the whole stick | built |
 | `flint-welcome` | first-desktop tour | built |
 | `flint-updates` | offline-update drop-in, preflight, repair, Undo | built |
 | `flint-backup` | Back up Flint app and helper, rescue | built |
@@ -1323,7 +1412,9 @@ assets/icon.svg          # the Flint mark
 tools/art/               # palette and generators for wallpapers, splash, colour schemes
 tools/repo/              # signed apt repository builder and keyring package
 tools/test/              # VM smoke test: smoke.py, checks/, test disks, pcap summary
-tools/run-vm.sh          # QEMU runner (uefi-sb, uefi, bios)
+tools/run-vm.sh          # QEMU runner (uefi-sb, uefi, bios; slow sticks, more screens)
+tools/stick-speed.py     # how fast real flash drives are, for the test VMs
+tools/release/           # release tools, the decisions gate, the Flint card, the real-PC card
 tools/vm-ctl.py          # QMP control and the guest command channel
 tools/wsl-setup.sh       # sets up the WSL build distro
 docs/decisions.md        # every decision, plain words
@@ -1488,7 +1579,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 **Checklist:**
 - [ ] The machine list in `hardware-compatibility.md` §6: Intel, AMD and
       NVIDIA graphics, the main Wi-Fi chipsets, Secure Boot on and off, a
-      BitLocker laptop, the owner's PC. Run the 15-minute session on each.
+      BitLocker laptop, the owner's PC. On each, go through
+      `tools/release/real-pc-card.html`.
 - [ ] Two or three candidate stick models qualified: speed, 50 pulls under
       load with scrub after each (CK R-tests), and the fake-capacity check.
 - [ ] Sleep and lid on at least three laptops. Decide per model whether lid
@@ -1500,7 +1592,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 
 ### 8. Release: the stick you could hand to someone
 - [x] Owner decisions O1–O7 answered (2026-12-11).
-- [ ] Owner decision O8 (the bundled apps in a public image) answered.
+- [x] Owner decision O8 answered (2026-12-12): the makers' apps are installed
+      when first online, in every image.
 - [ ] Repository live, keys made, sticks bought.
 - [ ] `flint-archive-keyring` switched on; one update published and installed
       from the live repository on a test stick.
@@ -1544,10 +1637,10 @@ switch to the new copy with power cuts, R13.)
   also shows an "Update Issue" box and, faintly, "Unable to load applications" for its
   internet-only sections; it crashed once in five offline opens
   (`tools/test/INTEGRATION-LOG-closing.md`, section 6).
-- Three points at the end of `decisions.md`: how many notices per sign-in (5), the
-  cleaner's own notices (6), and the day Debian ships a 2023-only shim (8).
-- How long an update and the background cleaner take on a cheap stick, and
-  whether Brave's profile writes make a cheap stick feel slow (decisions, "SSD
+- Two points at the end of `decisions.md`: how many notices per sign-in (5), and the
+  day Debian ships a 2023-only shim (8).
+- How long an update takes on a cheap stick, and
+  how long one save of Brave's profile takes there (decisions, "SSD
   speed" section).
 - Plymouth's plain text prompt in some BIOS starts (seen once in UEFI too): two untested ideas,
   `ShowDelay=` or a Plymouth patch (D9). The kill of a frozen `plymouthd`
@@ -1566,6 +1659,7 @@ switch to the new copy with power cuts, R13.)
 - `flint.local` and USB printers (PV-4).
 - Brave's DNS fallback for local names such as `fritz.box` (privacy `TESTS.md`).
 - Real Windows disks with Fast Startup (H5, W5.1).
-- The bundled apps' terms for a public image: open owner item O8.
+- The makers' apps arriving at the first online start on a real stick and a
+  phone's hotspot (O8).
 - Whether the see-through Start menu is readable without blur on real
   hardware.

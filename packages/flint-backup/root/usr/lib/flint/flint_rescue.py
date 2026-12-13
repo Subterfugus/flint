@@ -1037,11 +1037,42 @@ class Rescue:
     """Copies a folder tree, leaving out what can't be read. Never replaces a file
     that is already there: one that is exactly what this run copied before (it
     was interrupted) is left as it is; anything else stays too, and the stick's
-    file goes next to it. Unfinished files are in `work`, outside the tree."""
+    file goes next to it. Unfinished files are in `work`, outside the tree.
+
+    Started from a spare, nearly everything on the main stick is in this Home
+    already, from the last backup. Those files (same place, size and time) are
+    neither counted nor copied: two half-full sticks would otherwise leave no
+    room to save the few that are new."""
 
     def __init__(self, job, disk, who, work=None):
         self.job, self.disk, self.who, self.work = job, disk, who, work
-        self.skipped, self.copied, self.bytes, self.done, self.beside = [], 0, 0, 0, 0
+        self.skipped, self.copied, self.bytes, self.done, self.beside, self.had = [], 0, 0, 0, 0, 0
+
+    def here_already(self, name, st, mine):
+        """Is this file in the person's own Home (`mine`, or None), unchanged?"""
+        if not mine:
+            return False
+        with as_person(self.who):
+            try:
+                there = os.lstat(os.path.join(mine, name))
+            except OSError:
+                return False
+        return stat.S_ISREG(there.st_mode) and there.st_size == st.st_size and there.st_mtime_ns == st.st_mtime_ns
+
+    def place_for(self, path, st):
+        """Where a file goes: the first free name, or None if an earlier, interrupted
+        run has copied it already."""
+        with as_person(self.who):
+            for place in self.names(path):
+                try:
+                    there = os.lstat(place)
+                except (FileNotFoundError, NotADirectoryError):
+                    return place
+                if stat.S_ISREG(there.st_mode) and there.st_size == st.st_size \
+                        and there.st_mtime_ns == st.st_mtime_ns:
+                    return None
+                # Something else is there (changed since, or not ours): it stays.
+        return None
 
     def unreadable(self, name, error):
         """Skip one file, unless the whole stick is gone."""
@@ -1073,46 +1104,57 @@ class Rescue:
                     waiting.append(name)
                 yield name, st
 
-    def count(self, top):
+    def count(self, top, target, mine):
+        """How much is still to be copied."""
         total, before = 0, len(self.skipped)
-        for _, st in self.walk(top):
+        for name, st in self.walk(top):
             self.job.check()
-            if stat.S_ISREG(st.st_mode):
+            if stat.S_ISREG(st.st_mode) and not self.here_already(name, st, mine) \
+                    and self.place_for(os.path.join(target, name), st):
                 total += st.st_blocks * 512
         del self.skipped[before:]       # (they'll come up again when copying)
         return total
 
-    def copy(self, top, target):
+    def copy(self, top, target, mine=None):
+        """mine: the same person's Home on this stick, or None."""
+        def there(name):        # (folders and links that this Home has too aren't made again)
+            with as_person(self.who):
+                return bool(mine) and os.path.lexists(os.path.join(mine, name))
+
         for name, st in self.walk(top):
             self.job.check()
             source, path = os.path.join(top, name), os.path.join(target, name)
             if stat.S_ISDIR(st.st_mode):
-                with as_person(self.who), contextlib.suppress(FileExistsError):
-                    os.mkdir(path, 0o700)
+                if not there(name):
+                    self.make_folder(path)
             elif stat.S_ISLNK(st.st_mode):
+                if there(name):
+                    continue
+                self.make_folder(os.path.dirname(path))
                 with contextlib.suppress(OSError):
                     where = os.readlink(source)
                     with as_person(self.who):
                         os.symlink(where, path)
             elif stat.S_ISREG(st.st_mode):
+                if self.here_already(name, st, mine):
+                    self.had += 1
+                    continue
+                self.make_folder(os.path.dirname(path))
                 self.copy_file(name, source, path, st)
                 self.done += st.st_blocks * 512
                 self.job.progress(self.done)
 
+    def make_folder(self, path):
+        with as_person(self.who), contextlib.suppress(FileExistsError):
+            os.makedirs(path, 0o700)
+
     def copy_file(self, name, source, path, st):
-        with as_person(self.who):
-            for place in self.names(path):
-                try:
-                    there = os.lstat(place)
-                except FileNotFoundError:
-                    break
-                if stat.S_ISREG(there.st_mode) and there.st_size == st.st_size \
-                        and there.st_mtime_ns == st.st_mtime_ns:
-                    return              # copied by this run before it was interrupted
-                # Something else is there (changed since, or not ours): it stays.
-            if place != path:
-                self.beside += 1
-            path = place
+        place = self.place_for(path, st)
+        if place is None:
+            return
+        if place != path:
+            self.beside += 1
+        path = place
         part = os.path.join(self.work, "part")
         try:
             fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -1223,6 +1265,12 @@ def rescue_folder(who, title, source):
     raise Problem("failed", "The folder \"Rescued files\" can't be used.")
 
 
+def own_home(who, name):
+    """The Home on this stick that belongs to the folder `name` in /home on the
+    other one: only the person's own (nobody may look into another's)."""
+    return who.pw_dir if name == who.pw_name else None
+
+
 def copy_files(job, disk, password, uid):
     """Copy the other stick's Home to "Rescued files" in this person's Home."""
     try:
@@ -1245,24 +1293,28 @@ def copy_files(job, disk, password, uid):
                 raise Problem("unreadable", "The files on that stick can't be read any more.") from e
             job.stage("rescue-count")
             rescue = Rescue(job, disk, who)
-            total = sum(rescue.count(os.path.join(homes, n)) for n in people)
+            target, notes, work = rescue_folder(who, disk.model, f"{ident}:{stick.fsid()}")
+            # Usually there's one person: their files go right into the folder.
+            places = {n: os.path.join(target, n) if len(people) > 1 else target for n in people}
+            total = sum(rescue.count(os.path.join(homes, n), places[n], own_home(who, n)) for n in people)
             free = os.statvfs(who.pw_dir)
             room = free.f_bavail * free.f_frsize
+            log(f"rescue: {total} bytes to copy, {room} bytes free")
             if total + 2 * GiB > room:
-                raise Problem("no-room", f"There are {fs.nice_size(total)} of files on that stick, but only "
-                              f"{fs.nice_size(max(0, room - 2 * GiB))} of room on this one.")
-            target, notes, work = rescue_folder(who, disk.model, f"{ident}:{stick.fsid()}")
+                with as_person(who), contextlib.suppress(OSError):
+                    os.rmdir(work)
+                    os.rmdir(target)        # (only if it's a new, empty one)
+                    os.unlink(notes)
+                raise Problem("no-room", f"{fs.nice_size(total)} of files are only on that stick, but this one has room "
+                              f"for {fs.nice_size(max(0, room - 2 * GiB))}. Make room here, or open its files and copy "
+                              "the ones you need most to another drive.")
             rescue.work = work
             job.stage("rescue-copy", total=total)
             try:
                 for name in people:
-                    # Usually there's one person: their files go right into the folder.
-                    place = target
                     if len(people) > 1:
-                        place = os.path.join(target, name)
-                        with as_person(who), contextlib.suppress(FileExistsError):
-                            os.mkdir(place, 0o700)
-                    rescue.copy(os.path.join(homes, name), place)
+                        rescue.make_folder(places[name])
+                    rescue.copy(os.path.join(homes, name), places[name], own_home(who, name))
             except OSError as e:
                 if e.errno in (errno.ENOSPC, errno.EDQUOT):
                     raise Problem("no-room", "This stick is full. What was copied so far is in your Home folder.") from e
@@ -1275,7 +1327,7 @@ def copy_files(job, disk, password, uid):
                     os.rmdir(work)
             fl.run(["sync", "--file-system", target], timeout=3600)
             return {"folder": target, "copied": rescue.copied, "skipped": len(rescue.skipped), "bytes": rescue.bytes,
-                    "beside": rescue.beside, "report": report}
+                    "beside": rescue.beside, "had": rescue.had, "report": report}
 
 
 def write_skipped(target, who, names):

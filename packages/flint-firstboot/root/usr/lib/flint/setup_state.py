@@ -8,8 +8,8 @@ Rules:
   * A phase is written only after everything it says is on the stick
     (State.set flushes all files first). So after a power cut the phase is
     never ahead of the truth, only behind, and every step can be repeated.
-  * Two programs can be at it at once: the tidying-up after setup and the
-    background cleaner (stick-grow). So set() changes only the fields it was
+  * Two programs can be at it at once: the tidying-up after setup and
+    stick-grow. So set() changes only the fields it was
     given, in the file as it is at that moment, never as it was read earlier.
   * For the encryption and the partition table, the stick itself is the truth;
     the state file only helps to know what was going on.

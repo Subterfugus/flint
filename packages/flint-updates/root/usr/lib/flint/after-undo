@@ -11,8 +11,7 @@ umask 022
 
 [ -e "$UNDONE" ] || exit 0
 name=$(cat "$UNDONE")
-splash_mode firmware-upgrade
-splash "Undoing the last update. Please don't unplug Flint or turn off the computer."
+progress_start firmware-upgrade "Undoing the last update"
 export SYSTEMD_OFFLINE=1        # (package scripts must not start services yet)
 
 # ---- 1. If the power went right after the swap: put the system from before away ------------
@@ -41,7 +40,7 @@ install -d -m 0700 -o _apt -g root "$archives/partial"
 # such a note can belong to something newer.)
 if [ "$(cat "$UNDONE_SEEN" 2>/dev/null)" != "$name" ]; then
     rm -f "${TRIGGER:?}" "${PREPARED:?}" "${ACTION:?}" "${RESULTS:?}" "${COPY:?}" "${REARM:?}" \
-          "${MARKER:?}" "${FAST:?}" "${FAST_CONF:?}" "${CHECK_LIST:?}" "${ONLINE:?}" "${NEED_START:?}"
+          "${CHOSEN:?}" "${MARKER:?}" "${FAST:?}" "${FAST_CONF:?}" "${CHECK_LIST:?}" "${ONLINE:?}" "${NEED_START:?}"
     [ "$(cat "$PENDING_COPY" 2>/dev/null)" != "$name" ] || rm -f "${PENDING_COPY:?}"
     notice_clear U-1 U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-15 U-16 U-19
     day=$(nice_date "$(copy_time "$name")")
@@ -133,6 +132,7 @@ fi
 
 # ---- 6. Done? -------------------------------------------------------------------------------------------
 sync
+progress_stop
 if [ "$ok" = yes ]; then
     rm -f "${UNDONE:?}" "${UNDONE_SEEN:?}"
     if [ ! -e "/boot/vmlinuz-$(uname -r)" ]; then

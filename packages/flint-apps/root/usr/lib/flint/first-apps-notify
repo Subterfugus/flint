@@ -1,0 +1,204 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint first-apps-notify: the notices about the apps that arrive the first
+#  time a stick is online (docs/decisions.md O8; /usr/lib/flint/first-apps
+#  does the work as root). A user service (flint-first-apps-notify.service)
+#  that runs in a person's session until every app is there, then ends.
+#
+#  It reads the root job's progress (/run/flint/first-apps/status.json,
+#  memory only) every few seconds and says, once per stick and person:
+#    - when the installing starts: "Installing your apps (Brave, Signal,
+#      Element, Proton)…"
+#    - when Brave, which comes first, is there: "Your web browser is ready"
+#    - when all is done: "Your apps are ready"
+#  and, once per start, on a connection that may cost money (a phone's
+#  hotspot): a notice with one button, "Install now".
+#  Nothing to decide otherwise, no question during setup.
+#
+#  A notice counts as shown only when the desktop took it: at sign-in this
+#  program can be earlier than the desktop's notice service, and then simply
+#  waits for it.
+#
+#  Memory: ~/.local/state/flint/first-apps.json, written only when a notice
+#  was shown.
+# =============================================================================
+import json
+import os
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib       # noqa: E402
+
+STATUS = "/run/flint/first-apps/status.json"
+DONE = "/var/lib/flint/first-apps/done"
+STATE_HOME = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+MEMORY = os.path.join(STATE_HOME, "flint", "first-apps.json")
+# Written when there is nothing left to say; the unit doesn't start again then.
+FINISHED = os.path.join(STATE_HOME, "flint", "first-apps-finished")
+EVERY = "Brave, Signal, Element, Proton"
+TEXTS = {
+    "started": ("Installing your apps (" + EVERY + ")…",
+                "Brave, your web browser, comes first; the others follow one at a time. "
+                "You can keep using the computer meanwhile."),
+    "browser": ("Your web browser is ready",
+                "Brave is in the Start menu and on the taskbar. Your other apps are still on their way."),
+    "done": ("Your apps are ready",
+             "Brave, Signal, Element and Proton's apps are in the Start menu."),
+    "metered": ("Your apps are waiting",
+                "This connection may charge for data (a phone's hotspot, for example), so Flint "
+                "hasn't downloaded your apps (about {size}). They install by themselves on your "
+                "next Wi-Fi or cable connection."),
+    "trouble": ("That didn't work",
+                "Flint couldn't start installing your apps. It tries again by itself on your next "
+                "Wi-Fi or cable connection."),
+}
+INSTALL_NOW = "Install now"
+NOTICES = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
+
+
+def log(text):
+    print(f"first-apps-notify: {text}", file=sys.stderr, flush=True)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class Notifier:
+    def __init__(self, loop):
+        self.loop = loop
+        self.memory = read_json(MEMORY)
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.metered_id = 0
+        self.bus.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications",
+                                  "ActionInvoked", "/org/freedesktop/Notifications", None,
+                                  Gio.DBusSignalFlags.NONE, self.on_action)
+
+    def remember(self, key, value=True):
+        self.memory[key] = value
+        os.makedirs(os.path.dirname(MEMORY), exist_ok=True)
+        with open(MEMORY + ".new", "w", encoding="utf-8") as f:
+            json.dump(self.memory, f)
+        os.replace(MEMORY + ".new", MEMORY)
+
+    def desktop_ready(self):
+        """Is the desktop's notice service there yet? (Asking doesn't start it.)"""
+        try:
+            return self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                      "NameHasOwner", GLib.Variant("(s)", (NOTICES[0],)),
+                                      GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        except GLib.Error:
+            return False
+
+    def notify(self, title, body, actions=()):
+        """The notice's number, or 0 if the desktop didn't take it."""
+        hints = {"urgency": GLib.Variant("y", 1)}
+        try:
+            reply = self.bus.call_sync(
+                *NOTICES, "Notify",
+                GLib.Variant("(susssasa{sv}i)", ("Flint", 0, "system-software-install", title, body,
+                                                list(actions), hints, 0 if actions else -1)),
+                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 10000, None)
+            return reply.unpack()[0]
+        except GLib.Error as e:
+            log(f"couldn't show a notice: {e.message}")
+            return 0
+
+    def close(self, nid):
+        if not nid:
+            return
+        try:
+            self.bus.call_sync(*NOTICES, "CloseNotification",
+                               GLib.Variant("(u)", (nid,)), None, Gio.DBusCallFlags.NONE, 5000, None)
+        except GLib.Error:
+            pass
+
+    def once(self, key):
+        """Show this notice if it hasn't been shown; True if it has been by now."""
+        if not self.memory.get(key) and self.notify(*TEXTS[key]):
+            self.remember(key)
+        return bool(self.memory.get(key))
+
+    def on_action(self, _conn, _sender, _path, _iface, _signal, params):
+        nid, action = params.unpack()
+        if nid != self.metered_id or action != "install":
+            return
+        # The click must show at once: this notice goes, the next one says
+        # what happens now.
+        self.close(nid)
+        self.metered_id = 0
+        # Allowed without a password for the person at the computer
+        # (/usr/share/polkit-1/rules.d/50-flint-first-apps.rules).
+        try:
+            ok = subprocess.run(["systemctl", "start", "--no-block", "flint-first-apps-now.service"],
+                                timeout=20).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        if not ok:
+            self.notify(*TEXTS["trouble"])
+        elif self.notify(*TEXTS["started"]):
+            self.remember("started")
+
+    def tick(self):
+        if not self.desktop_ready():
+            return True
+        status = read_json(STATUS)
+        phase = status.get("phase")
+        if phase in ("working", "waiting-space", "waiting-backup", "waiting-setup"):
+            self.once("started")
+        if (status.get("first_ready") and phase != "done" and self.memory.get("started")
+                and not os.path.exists(DONE)):
+            self.once("browser")
+        if phase == "metered" and self.memory.get("metered") != boot_id():
+            size = status.get("download_bytes") or 600_000_000
+            title, body = TEXTS["metered"]
+            self.metered_id = self.notify(title, body.format(size=f"{size / 1e9:.1f} GB"),
+                                          ["install", INSTALL_NOW])
+            if self.metered_id:
+                self.remember("metered", boot_id())
+        if phase != "metered" and self.metered_id:
+            self.close(self.metered_id)
+            self.metered_id = 0
+        if phase == "done" or os.path.exists(DONE):
+            # Only to someone who was told it began (another account, or a
+            # person who signs in for the first time afterwards, needn't hear it).
+            if self.memory.get("started") and not self.once("done"):
+                return True                  # the desktop didn't take it: in 3 seconds again
+            finished()
+            self.loop.quit()
+            return False
+        return True
+
+
+def finished():
+    os.makedirs(os.path.dirname(FINISHED), exist_ok=True)
+    with open(FINISHED, "w"):
+        pass
+
+
+def main():
+    loop = GLib.MainLoop()
+    notifier = Notifier(loop)
+    if notifier.tick():
+        GLib.timeout_add_seconds(3, notifier.tick)
+        loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

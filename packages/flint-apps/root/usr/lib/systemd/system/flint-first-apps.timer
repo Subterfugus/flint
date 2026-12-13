@@ -1,0 +1,13 @@
+# Flint: tries again every 30 minutes to install the makers' apps that
+# haven't arrived yet (one maker's server was down, the connection dropped).
+# Does nothing once they're all there (flint-first-apps.service's condition).
+[Unit]
+Description=Flint: retry installing the apps from their makers
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

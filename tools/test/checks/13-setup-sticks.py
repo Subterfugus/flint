@@ -5,13 +5,14 @@ first-boot-handover.md §4.4 S3a, §4.5, §4.8; tests HO-3 (end), HO-10, HO-13):
 
   - fake sticks: some start again from the beginning behind their real end, some
     forget what is written there; capacity-probe must notice, and must not
-    accuse a genuine one
-  - a used stick: stick-grow overwrites the old contents, also when it's cut
-    short, then the file system gets the space
-  - a stick that looks new, because setup's few samples all fell on empty places:
-    stick-grow finds the old contents between them too, and writes nothing where
-    the stick is really empty
-  - the cleaner starts while the tidying-up after setup still runs: neither
+    accuse a genuine one, nor one with a place that can't be read or written
+  - a used stick: setup gives the file system the whole stick at once, and next
+    to nothing is read or written for it (decision D1: no job ever reads or
+    writes the whole stick; in trial 1 one did, for over an hour)
+  - a stick with a place that failed once: Flint stops before it, and stick-grow
+    gets the rest at the next start; if it keeps failing, the person is told and
+    it stops trying; never is such a stick called a fake
+  - stick-grow starts while the tidying-up after setup still runs: neither
     undoes what the other wrote into the state file
   - a re-encryption that was cut in its very last moment: luks-finish repairs it,
     and touches nothing else
@@ -125,32 +126,39 @@ def fakes():
         note(f"a genuine stick: capacity-probe sentinel says '{answer[1]}'")
     try_one("a genuine used stick", shown, whole, 0, "dirty", fill=PATTERN * 2000000)
 
+    # One bad spot (here 32 MiB that fail on every try) is no proof of a fake.
+    def spot(loop, at=5 * GiB, size=32 * MiB):
+        return [f"0 {at // 512} linear {loop} 0", f"{at // 512} {size // 512} error",
+                f"{(at + size) // 512} {(shown - at - size) // 512} linear {loop} {(at + size) // 512}"]
+    try_one("a genuine stick with a bad spot", shown, spot, 3)
+    # Between two of stride's samples: only the sentinels' own place fails.
+    answer = try_one("a genuine stick with a bad block", shown,
+                     lambda loop: spot(loop, 5 * GiB, 4096), 0)
+    if answer[0] != 3 or f"at={5 * GiB}" not in answer[1]:
+        note(f"a bad block: capacity-probe sentinel says '{answer[1]}'")
 
-# --- A used stick -----------------------------------------------------------------------------------
 
-def leftovers(_offset, length):
+# --- A used stick, and one with a bad spot -------------------------------------------------------------
+
+def leftovers(offset, length):
     with open(stick.disk, "r+b") as f:
-        f.seek(_offset)
+        f.seek(offset)
         while length > 0:
             part = min(length, 4 * MiB)
             f.write((PATTERN * (part // len(PATTERN) + 1))[:part])
             length -= part
 
 
-def count_leftovers(start, end):
-    found = 0
-    with open(stick.disk, "rb") as f:
-        f.seek(start)
-        while start < end:
-            data = f.read(min(4 * MiB, end - start))
-            found += data.count(PATTERN)
-            start += len(data)
-    return found
+def traffic():
+    """(bytes read, bytes written) on the make-believe stick since it was plugged in."""
+    with open(f"/sys/class/block/{os.path.basename(stick.loop)}/stat", encoding="ascii") as f:
+        numbers = f.read().split()
+    return int(numbers[2]) * 512, int(numbers[6]) * 512
 
 
-def set_up(size, tail):
+def set_up(size, tail=None, probe_as=None):
     """A stick of `size` bytes that has come through setup; `tail` fills what lies
-    behind the image. Returns the first and last byte of partition 4."""
+    behind the image. Returns what the growing read and wrote."""
     stick.make(160, size, tail=tail)
     stick.plug_in()
     steps.prepare_check(stick.state(), PASSWORD, ss.no_progress)
@@ -161,142 +169,127 @@ def set_up(size, tail):
     state.set(phase="proof-ok")
     steps.remove_factory_key(state, PASSWORD, ss.no_progress)
     steps.secure(state, PASSWORD, ss.no_progress)
-    before = steps.btrfs_bytes()
-    steps.grow(state, PASSWORD, ss.no_progress)
+    real_probe = steps.probe
+    if probe_as:
+        steps.probe = probe_as
+    os.sync()
+    before = traffic()
+    try:
+        steps.grow(state, PASSWORD, ss.no_progress)
+    finally:
+        steps.probe = real_probe
+    os.sync()
+    after = traffic()
     if state.phase != "grown":
         note(f"phase {state.phase} at the end of setup")
-    if steps.btrfs_bytes() != before:
-        note("the file system grew before the rest of the stick was looked at")
-    start, last, _ = steps.partition_facts(stick.loop, 4)
     stick.state().set(phase="done")         # as the tidying-up leaves it
-    return start * 512, (last + 1) * 512
+    return after[0] - before[0], after[1] - before[1]
 
 
-def cleaner_here(told):
-    """stick-grow, working on the make-believe stick."""
-    cleaner = program("stick-grow")
-    cleaner.GiB = 128 * MiB                 # smaller rounds for a smaller stick
-    cleaner.on_battery = lambda: False
-    cleaner.tell = lambda headline, words: told.append(headline) or True
-    cleaner.log = lambda text: print(text, flush=True)
-    cleaner.setup_state.active = lambda: False
-    real_state = setup_state_class
-    # (setup_state is shared with scratch_stick, whose stick.state() passes the path.)
-    cleaner.setup_state.State = lambda path=None: real_state(path or stick.state_file)
-    return cleaner
-
-
-def look_cleaned(start, end, told, first_notice):
-    left = count_leftovers(start, end)
-    if left:
-        note(f"{left} pieces of the old contents are still there")
+def look_whole(what):
     if steps.btrfs_bytes() // 4096 != steps.device_bytes(ss.MAPPER) // 4096:
-        note("the file system doesn't use the whole stick after cleaning")
-    if stick.state().get("tail_state") != "clean" or told != [first_notice, "All space is available"]:
-        note(f"at the end: tail '{stick.state().get('tail_state')}', notices {told}")
+        note(f"{what}: the file system doesn't use the whole stick")
+    if stick.state().get("tail_state") != "clean":
+        note(f"{what}: tail '{stick.state().get('tail_state')}'")
     with open(ss.TOP + "/root/file", "rb") as a, open(stick.etc + "/file", "rb") as b:
         if a.read() != b.read():
-            note("a file changed")
+            note(f"{what}: a file changed")
 
 
 def used_stick():
-    start, end = set_up(700 * MiB, leftovers)
-    if stick.state().get("tail_state") != "dirty":
-        note(f"a used stick: tail '{stick.state().get('tail_state')}'")
-    if not count_leftovers(start, end):
-        note("the check is blind: no leftovers found before cleaning")
-
-    told = []
-    cleaner = cleaner_here(told)
-    real_clean, rounds = cleaner.clean, []
-
-    def clean(fd, raw, begin, stop):
-        rounds.append((begin, stop))
-        if len(rounds) == 2:
-            # Cut in the middle of the second round.
-            real_clean(fd, raw, begin, begin + (stop - begin) // 2 // MiB * MiB)
-            os.close(fd)
-            os.close(raw.fd)
-            raise PowerCut("cleaning")
-        return real_clean(fd, raw, begin, stop)
-    cleaner.clean = clean
-    try:
-        cleaner.main()
-        note("the cleaner had nothing to do in a second round")
-    except PowerCut:
-        pass
-    stick.power_off()
-    stick.plug_in()
-    stick.unlock(PASSWORD)
-    if stick.state().get("tail_state") != "dirty":
-        note("the cleaner was cut short but says it's done")
-    cleaner.main()
-    if rounds[2][0] != rounds[1][0]:
-        note(f"after a cut the cleaner carried on at {rounds[2][0]}, not at {rounds[1][0]}")
-    look_cleaned(start, end, told, "Flint is cleaning your stick")
+    read, written = set_up(900 * MiB, leftovers)
+    look_whole("a used stick, at the end of setup")
+    print(f"giving the file system the whole stick: {read // MiB} MiB read, {written // MiB} MiB written")
+    # 16 MiB areas are remembered, then 4 KiB in every 16 MiB; the rest is records.
+    if read > 150 * MiB or written > 40 * MiB:
+        note(f"growing read {read // MiB} and wrote {written // MiB} MiB: it must never go through the whole stick")
     stick.power_off()
 
 
-def almost_new_stick():
-    """Old contents only where setup doesn't look: between its samples, one every
-    16 MiB, starting right behind the image."""
-    behind = []
+def grower_here(told):
+    """stick-grow, working on the make-believe stick."""
+    grower = program("stick-grow")
+    grower.tell = lambda headline, words: told.append(headline) or True
+    grower.log = lambda text: print(text, flush=True)
+    grower.setup_state.active = lambda: False
+    real_state = setup_state_class
+    # (setup_state is shared with scratch_stick, whose stick.state() passes the path.)
+    grower.setup_state.State = lambda path=None: real_state(path or stick.state_file)
+    real_run, switched_off = grower.subprocess.run, []
 
-    def patches(offset, length):
-        behind.append(offset)
-        with open(stick.disk, "r+b") as f:
-            for place, size in ((5 * MiB, 300 << 10), (200 * MiB + 8 * MiB, 8192), (length - 7 * MiB, 100)):
-                f.seek(offset + place)
-                f.write((PATTERN * (size // len(PATTERN) + 1))[:size])
+    def pretend(args, **kw):
+        if args[:2] == ["systemctl", "disable"]:
+            switched_off.append(args[2])
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real_run(args, **kw)
+    # (Its own copy of the module's name, so nothing else is redirected.)
+    grower.subprocess = type("subprocess", (), {"run": staticmethod(pretend), "DEVNULL": subprocess.DEVNULL,
+                                                "SubprocessError": subprocess.SubprocessError})
+    return grower, switched_off
 
-    # Big enough for one of capacity-probe's own test blocks (at 1 GiB).
-    start, end = set_up(1400 * MiB, patches)
-    if stick.state().get("tail_state") != "unread":
-        note(f"the check is blind: the samples hit the old contents (tail '{stick.state().get('tail_state')}')")
-    if not count_leftovers(start, end):
-        note("the check is blind: no old contents found before cleaning")
-    told, on_battery = [], []
-    cleaner = cleaner_here(told)
-    cleaner.on_battery = lambda: on_battery.append(1)
-    real_pwritev, places = os.pwritev, []
 
-    def pwritev(fd, buffers, offset):
-        places.append(offset)
-        return real_pwritev(fd, buffers, offset)
-    os.pwritev = pwritev
+def bad_spot():
+    """A place 3.5 GiB into the encrypted area failed while setup looked."""
+    size = 5 * GiB
+    real_probe, failing = steps.probe, [True]
+
+    def stumbling(kind, *args):
+        if failing[0] and kind == "stride":
+            return {"verdict": "unsure", "at": str(steps.raw_start(stick.part(4)) + 3 * GiB + 512 * MiB)}
+        return real_probe(kind, *args)
+    set_up(size, probe_as=stumbling)
+    state = stick.state()
+    if state.get("tail_state") != "partial" or steps.btrfs_bytes() != 2 * GiB:
+        note(f"a bad spot: tail '{state.get('tail_state')}', btrfs uses {steps.btrfs_bytes()} bytes, not 2 GiB")
+    steps.probe = stumbling
     try:
-        cleaner.main()
+        # It keeps failing: three looks, then one plain notice, and that's it.
+        told = []
+        grower, switched_off = grower_here(told)
+        for look in (1, 2, 3):
+            if switched_off:
+                note(f"stick-grow gave up before look {look}")
+            grower.main()
+        if told != ["Part of your stick can't be used"] or not switched_off:
+            note(f"a spot that keeps failing: notices {told}, switched off: {bool(switched_off)}")
+        if stick.state().get("tail_state") != "partial":
+            note(f"a spot that keeps failing: tail '{stick.state().get('tail_state')}'")
+        # It was only a stumble: the next start gets everything.
+        stick.state().set(grow_tries="0", partial_told="")
+        failing[0] = False
+        told.clear()
+        grower.main()
+        look_whole("a spot that failed once")
+        if told != ["All space is available"]:
+            note(f"a spot that failed once: notices {told}")
+        # A stick set up by an older Flint, whose rest was waiting to be wiped.
+        stick.state().set(tail_state="dirty", grow_tries="0")
+        grower.main()
+        look_whole("a stick from before decision D1")
     finally:
-        os.pwritev = real_pwritev
-    look_cleaned(start, end, told, "Flint is getting the rest of your stick ready")
-    # Three patches and what the image left at its end (its second partition table).
-    print(f"writes of up to 4 MiB: {len(places)}")
-    if not 3 <= len(places) <= 6:
-        note(f"{len(places)} pieces were written, though only 4 weren't empty")
-    if on_battery:
-        note("a stick that is almost new waits for mains power")
+        steps.probe = real_probe
     stick.power_off()
 
 
-# --- The cleaner and the tidying-up at the same time ----------------------------------------------------
+# --- stick-grow and the tidying-up at the same time ----------------------------------------------------
 
 def housekeeping():
     """setup_steps.housekeeping with stand-ins for all it would do to the VM."""
     stick.make(160, 300 * MiB, file_system=False)
-    stick.state().set(phase="finalized", tail_state="dirty")
-    cleaners = []
+    stick.state().set(phase="finalized", tail_state="partial")
+    growers = []
 
     def pretend(args, **_):
         args = [str(a) for a in args]
         if args[0] == "systemctl" and "flint-grow.service" in args:
             print(" ".join(args), flush=True)
             if args[1] == "start" or "--now" in args:
-                cleaners.append(stick.state())
-                if cleaners[-1].phase != "done":
-                    note(f"the cleaner is started while the phase is {cleaners[-1].phase}")
+                growers.append(stick.state())
+                if growers[-1].phase != "done":
+                    note(f"stick-grow is started while the phase is {growers[-1].phase}")
             else:
                 # The worst case: one that has read the file before "done" is there.
-                cleaners.append(stick.state())
+                growers.append(stick.state())
         return subprocess.CompletedProcess(args, 0, "", "")
     kept = fl.run, fl.remove_file, steps.tool, steps.mount_own_boot
     fl.run, fl.remove_file = pretend, lambda path: None
@@ -305,13 +298,13 @@ def housekeeping():
         steps.housekeeping(stick.state())
     finally:
         fl.run, fl.remove_file, steps.tool, steps.mount_own_boot = kept
-    if len(cleaners) != 2:
-        note(f"the cleaner is switched on and started in {len(cleaners)} steps, not 2")
-    for number, cleaner in enumerate(cleaners, 1):
-        cleaner.set(**{f"clean_to_{number}": number})
+    if len(growers) != 2:
+        note(f"stick-grow is switched on and started in {len(growers)} steps, not 2")
+    for number, grower in enumerate(growers, 1):
+        grower.set(**{f"field_{number}": number})
     after = stick.state()
-    if after.phase != "done" or after.get("clean_to_1") != "1":
-        note(f"after tidying up and cleaning at the same time the phase is {after.phase}")
+    if after.phase != "done" or after.get("field_1") != "1":
+        note(f"after tidying up and growing at the same time the phase is {after.phase}")
 
 
 # --- Cut in the last moment of re-encryption ----------------------------------------------------------
@@ -418,7 +411,7 @@ def finisher():
 
 
 try:
-    for part in (finisher, housekeeping, fakes, used_stick, almost_new_stick):
+    for part in (finisher, housekeeping, fakes, used_stick, bad_spot):
         ss.open_scratch()
         try:
             part()
@@ -434,6 +427,6 @@ finally:
 if problems:
     print(f"{len(problems)} problem(s), the first: {problems[0]}"[:300])
     sys.exit(1)
-print("fake sticks are noticed and genuine ones aren't accused; a used stick is cleaned, also after a cut, "
-      "and so is an almost new one; "
+print("fake sticks are noticed and genuine ones aren't accused; a used stick is whole at the end of setup, "
+      "without going through it; a bad spot costs only what lies behind it; "
       "a re-encryption cut in its last moment is repaired")

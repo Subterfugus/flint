@@ -46,10 +46,10 @@ assert "en_US.UTF-8" in locales and "de_DE.UTF-8" in locales, "the languages are
 assert setup_steps.valid_timezone("Europe/Berlin") and not setup_steps.valid_timezone("../etc/passwd")
 EOF
 # Writing to the encrypted device while it's mounted (the test for fake sticks
-# and the cleaner of used ones need that). Not set means yes.
+# needs that). Not set means yes.
 config=/boot/config-$(uname -r)
 if grep -qx '# CONFIG_BLK_DEV_WRITE_MOUNTED is not set' "$config"; then
-    bad "this kernel doesn't allow writing to a mounted disk: the cleaner can't work (HO-9)"
+    bad "this kernel doesn't allow writing to a mounted disk: the test for fake sticks can't work (HO-9)"
 fi
 
 # --- And asleep ------------------------------------------------------------------------

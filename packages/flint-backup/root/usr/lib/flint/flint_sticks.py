@@ -315,22 +315,25 @@ def busy_devices():
     return used
 
 
-def connection_ok(disk):
-    """USB or an SD card in a card slot (so not FireWire, not the PC's own disks)."""
-    if disk.name in Paths.test_disks:
+def connection_ok(name):
+    """USB or an SD card in a card slot (so not FireWire, not the PC's own disks).
+    Reads nothing from the disk itself."""
+    if name in Paths.test_disks:
         return True
-    out = fl.run([Paths.classify, disk.name], timeout=30).stdout
-    return ("FLINT_DISK_CLASS=removable" in out.splitlines()
-            and re.search(r"/usb\d+/|/mmc_host/", disk.sys) is not None)
+    where = os.path.realpath(f"/sys/class/block/{name}")
+    if not re.search(r"/usb\d+/|/mmc_host/", where):
+        return False
+    return "FLINT_DISK_CLASS=removable" in fl.run([Paths.classify, name], timeout=30).stdout.splitlines()
 
 
 def refused(disk, mine, free=True, write=True):
     """Why this disk may not be written to: None, or (code, words).
 
-    code "never": don't even show it. code "read-only" comes last: a stick
+    code "never": don't even show it. "mounted": only because its contents are
+    open in Files; close_in_files() helps. code "read-only" comes last: a stick
     that has nothing else against it can still be read from (write=False:
     that's all we want; review finding 10)."""
-    if not connection_ok(disk):
+    if not connection_ok(disk.name):
         return "never", "That isn't a USB stick or SD card."
     if disk.name == mine.name or disk.dev == mine.dev or disk.seq == mine.seq:
         return "never", "That is the stick Flint is running from."
@@ -340,9 +343,10 @@ def refused(disk, mine, free=True, write=True):
         return None
     nodes = [disk.sys] + [os.path.dirname(p) for p in glob.glob(disk.sys + "/*/partition")]
     used = busy_devices()
-    for node in nodes:
-        if read_text(node + "/dev") in used or os.listdir(node + "/holders"):
-            return "in-use", "Open in Files. Click its eject button first."
+    if any(os.listdir(node + "/holders") for node in nodes):
+        return "in-use", "Its locked part is open. Unplug it, plug it in again, and don't open it in Files."
+    if any(read_text(node + "/dev") in used for node in nodes):
+        return "mounted", "Open in Files. Flint closes it there first."
     try:
         # Fails if any part of the stick is in use by anyone.
         os.close(os.open(f"/dev/{disk.name}", os.O_RDONLY | os.O_EXCL | os.O_CLOEXEC))
@@ -365,6 +369,10 @@ def candidates():
         if re.fullmatch(r"mmcblk\d+(boot\d+|rpmb)", name):
             continue
         try:
+            # (First of all: reading from one of the PC's own disks, if only its
+            # list of partitions, would wake it up.)
+            if not connection_ok(name):
+                continue
             disk = Disk(name)
             why = refused(disk, mine)
         except (Problem, OSError, ValueError, fl.LuksError):
@@ -372,6 +380,28 @@ def candidates():
         if why is None or why[0] != "never":
             found.append((disk, why))
     return found
+
+
+def close_in_files(seq):
+    """If that stick is only in use because its contents are open in Files, close
+    them there, as the eject button does, but without switching the stick off:
+    after that many sticks are gone until they are plugged in again. Raises
+    Problem if a program still uses a file on it."""
+    for disk, why in candidates():
+        if disk.seq != seq or not why or why[0] != "mounted":
+            continue
+        used = busy_devices()
+        for name in [disk.name] + [p.name for p in disk.parts.values() if p.name] \
+                + [os.path.basename(os.path.dirname(p)) for p in glob.glob(disk.sys + "/*/partition")]:
+            if read_text(f"/sys/class/block/{name}/dev") not in used:
+                continue
+            done = fl.run(["udisksctl", "unmount", "--no-user-interaction", "-b", f"/dev/{name}"], timeout=600,
+                          ok=tuple(range(256)))
+            if done.returncode != 0:
+                log(f"backup: couldn't close {name}: {done.stderr.strip()[:200]}")
+                raise Problem("in-use", "A program still uses a file on that stick. Close the file (and any window that "
+                              "shows the stick), then try again.")
+            used = busy_devices()
 
 
 def by_seq(seq, write=True):
@@ -898,6 +928,15 @@ def delete_subvolume(job, path):
 def snapshot(job, source, target, readonly=False):
     with job.step():
         fl.run(["btrfs", "subvolume", "snapshot", *(["-r"] if readonly else []), source, target], timeout=300)
+
+
+def wait_for_space(job, path, seconds=1800):
+    """btrfs gives back the space of deleted copies later, in the background. Until
+    then it counts as used. This waits for it (Cancel works)."""
+    try:
+        job.run(["btrfs", "subvolume", "sync", path], ok=tuple(range(256)), timeout=seconds)
+    except fl.LuksError as e:
+        log(f"backup: {e}")             # (it took too long: then measure what there is)
 
 
 def sync_fs(job, path):

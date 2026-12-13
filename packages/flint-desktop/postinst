@@ -3,7 +3,7 @@
 # Debian's Start menu or the list of Help features changes (the triggers in
 # packages/flint-desktop/triggers).
 # Safe in the image build's chroot: the helpers only copy and write files
-# under /usr/share/flint; no services, no network.
+# under /usr/share/flint; no network, and no service is started there.
 set -e
 
 case "$1" in
@@ -14,6 +14,24 @@ case "$1" in
         /usr/lib/flint/pin-apps
         # The Help page, with the parts for the features installed.
         /usr/lib/flint/make-help
+        ;;
+esac
+
+# The App Store's list of apps, kept fresh in the background (see the units).
+# (Debian's usual way to switch units on; someone who turned one off keeps that.)
+case "$1" in
+    configure)
+        for unit in flint-app-store-list-look.service flint-app-store-list.timer; do
+            if deb-systemd-helper --quiet was-enabled "$unit"; then
+                deb-systemd-helper enable "$unit" >/dev/null || true
+            else
+                deb-systemd-helper update-state "$unit" >/dev/null || true
+            fi
+        done
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+            deb-systemd-invoke start flint-app-store-list.timer >/dev/null || true
+        fi
         ;;
 esac
 

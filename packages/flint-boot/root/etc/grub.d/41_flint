@@ -2,8 +2,8 @@
 # Start-up menu entries for when something went wrong (package flint-boot;
 # docs/design/updates-and-recovery.md §7.3):
 #
-#   flint-previous       the last kernel that started properly, while that isn't
-#                        the newest one
+#   flint-previous       the last kernel that started properly, or else the next
+#                        newest one (Debian 13's own kernel, on a new stick)
 #   flint-undo           "Undo the last update", while there is an undo copy
 #                        (package flint-updates: /usr/lib/flint/undo-copies)
 #   flint-safe-graphics  a plain picture that works on every PC, but slowly

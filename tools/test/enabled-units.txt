@@ -42,29 +42,42 @@ pcscd.socket
 flint-unplugd.service
 flint-vendor-app-permissions.service
 flint-vendor-refresh.timer
+# flint-apps: installs the makers' apps the first time the stick is online, then
+# never starts again (decisions O8; both have "done" as their condition).
+flint-first-apps.service
+flint-first-apps.timer
 # flint-system: stick health (hourly, cheap), emergency space, unclean-shutdown marker.
 flint-scrub.timer
 flint-space-reserve.service
 flint-session-marker.service
 # flint-unlock: the account follows the password typed at start-up (decision C7).
 flint-unlock-sync.service
-# flint-boot: notes after 2 minutes that this start worked; restarts with basic
-# graphics if there is no picture; checks the start-up files 4 minutes after the
-# start, once. All three then end.
+# flint-boot: waits for the graphics drivers (30 seconds at most); notes that this
+# start worked; restarts with basic graphics if there is no picture; checks the
+# start-up files 4 minutes after the start, once. All of them then end.
+flint-graphics-ready.service
 flint-boot-ok.service
 flint-graphics-watchdog.service
 # flint-boot: only with basic graphics: the desktop on X11 (Wayland can't work).
 flint-basic-session.service
 flint-boot-verify.timer
-# flint-updates: each of the four services only runs when its note is there (an
-# update was cut off, postponed or undone); the timer looks for app makers that
+# flint-updates: four services only run when their note is there (an update was
+# cut off, postponed or undone); flint-update-chosen only acts at shutdown (did
+# the person choose to install the waiting updates?); the timer looks for app makers that
 # stopped updating (10 minutes after the start, then every 4 hours; it asks the
 # internet once a day).
 flint-update-repair.service
 flint-update-repair-online.service
 flint-update-rearm.service
+flint-update-chosen.service
 flint-after-undo.service
 flint-updates-daily.timer
+# ... and once a day new versions of Brave, Signal, Element, Proton Mail and Pass.
+flint-app-updates.timer
+# flint-desktop: at the start, marks the App Store's list of apps as usable (a
+# moment); the timer looks every hour and fetches a new list once a week.
+flint-app-store-list-look.service
+flint-app-store-list.timer
 # flint-backup: one line per start (tells whether a spare was used on its own);
 # the first start of a new copy on a spare makes that spare's start-up menu (else
 # skipped); once a day, a look whether kept snapshots should make room.

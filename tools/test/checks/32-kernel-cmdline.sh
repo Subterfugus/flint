@@ -3,7 +3,8 @@
 # (packages/flint-hostguard/TESTS.md T10; SPEC.md "Booting on any PC"), and
 # Flint can't hibernate or touch firmware crash storage. A failed start restarts
 # the PC instead of showing a command line, and the password prompt repeats
-# until the password is right (docs/design/password-and-unlock.md).
+# until the password is right (docs/design/password-and-unlock.md). Memory is
+# zeroed when it is given back (packages/flint-unplugd).
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 cmdline=$(cat /proc/cmdline)
@@ -11,7 +12,8 @@ echo "cmdline: $cmdline"
 missing=()
 for opt in systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0 \
            noresume nohibernate efi_pstore.pstore_disable=1 erst_disable \
-           rd.shell=0 rd.emergency=reboot; do
+           rd.shell=0 rd.emergency=reboot \
+           init_on_free=1 watchdog.stop_on_reboot=0; do
     grep -qw -- "$opt" <<< "$cmdline" || missing+=("$opt")
 done
 [ ${#missing[@]} -eq 0 ] || fail "kernel command line lacks: ${missing[*]}"

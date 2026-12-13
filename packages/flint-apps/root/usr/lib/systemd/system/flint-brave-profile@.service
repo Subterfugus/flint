@@ -1,0 +1,29 @@
+# Flint (flint-apps): keeps Brave's profile in memory while this person (%i is
+# their user number) is signed in, and saves it to the stick every five minutes,
+# when Brave is closed, at sign-out and at shut-down
+# (/usr/lib/flint/brave-profile; docs/decisions.md, G7). Pulled in by
+# user@.service.d/50-flint-brave-profile.conf.
+# "systemctl reload flint-brave-profile@1000" saves now and waits for it.
+[Unit]
+Description=Flint: Brave's profile in memory (user %i)
+ConditionPathExists=!/var/lib/flint/handover/active
+# Home may go only after the last save.
+RequiresMountsFor=/home
+# Started just before the person's session (which waits only until a save that
+# was cut off is finished, not for the loading) and, the other way round, stopped only when all their programs have ended.
+Before=user@%i.service
+PartOf=user@%i.service
+
+[Service]
+Type=notify-reload
+ExecStart=/usr/lib/flint/brave-profile %i
+# No private view of the file system here (no ProtectHome and the like): the
+# person's programs must see what this mounts.
+TimeoutStartSec=20
+Restart=on-failure
+RestartSec=2
+# With little memory left, rather a tab of Brave than this: it has their profile.
+OOMScoreAdjust=-600
+KillMode=mixed
+# The last save: seconds, but a very slow stick gets the time it needs.
+TimeoutStopSec=3min

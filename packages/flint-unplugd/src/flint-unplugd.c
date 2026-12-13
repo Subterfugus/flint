@@ -1,12 +1,14 @@
 /*
  * =============================================================================
- *  flint-unplugd: power the PC off the moment the Flint stick is pulled out.
+ *  flint-unplugd: when the Flint stick is pulled out, clear the PC's memory,
+ *  say so on the screen, and switch the PC off.
  *
  *  Flint runs entirely from a USB stick. If the stick is pulled out while
  *  Flint is running, Linux does not stop by itself: the desktop stays on the
  *  screen with a filesystem that can never come back, and unsaved work and
  *  open documents stay visible to whoever sits down next. This small program
- *  notices the pull and switches the PC off straight away.
+ *  notices the pull, ends everything, clears what was in memory and switches
+ *  the PC off. It takes a few seconds, and the screen shows each step.
  *
  *  How it works, in plain words:
  *
@@ -25,7 +27,7 @@
  *      removed. Besides that it wakes up every 2 seconds for two quick looks
  *      in /sys and at the clock, all in RAM; nothing is read from the stick.
  *
- *   3. It powers off in four cases:
+ *   3. It acts in four cases:
  *
  *      A. PULLED OUT. A "remove" announcement for the root's whole disk, or
  *         for a device that disk hangs from (its SCSI parts, its USB
@@ -68,12 +70,41 @@
  *         (seen in a test, check 52).
  *         This takes about 20 ms after waking.
  *
- *   4. Powering off means reboot(LINUX_REBOOT_CMD_POWER_OFF) at once. It does
- *      not "sync" first: the stick is gone, dead or not ours, so there is
- *      nowhere to write to. Some PCs ignore the power-off request (seen in
- *      W0.5 on a BIOS PC after sleep) and would stay on with the desktop on
- *      the screen. The kernel then gives up after about 10 seconds, and this
- *      program restarts the PC instead, which also clears the screen.
+ *   4. What it then does, in this order. Every step has a time limit, so
+ *      nothing that hangs can keep the PC on:
+ *       a. FORGET THE STICK'S KEY. The kernel keeps the key that opens the
+ *          stick for as long as Flint runs. It is wiped first, because it is
+ *          the most valuable secret there is (it opens the stick for ever,
+ *          whatever the password becomes) and it takes only milliseconds. The
+ *          stick's place in the kernel is then taken by a device that answers
+ *          everything with "error", so that nothing can wait for the stick,
+ *          and nothing can be written to a stick that isn't ours (case D).
+ *       b. CLOSE ALL PROGRAMS. systemd is stopped first (it can't be ended,
+ *          only frozen), or it would start services again. Then every other
+ *          process is killed. With init_on_free=1 on the kernel's command line
+ *          (40-flint-unplugd.cfg) the kernel overwrites memory with zeros the
+ *          moment a program gives it back. That does the actual clearing.
+ *       c. TAKE OVER THE SCREEN, now that nobody else draws on it: plain text
+ *          lines that say what is happening, on every screen of the PC.
+ *       d. CLEAR MEMORY that belongs to no program: files kept in memory (/tmp,
+ *          /run, /dev/shm), compressed memory (zram), keys of other encrypted
+ *          drives, and the kernel's copies of files. Saved data that still
+ *          waits for OTHER drives, such as a backup drive, is written first.
+ *       e. SWITCH OFF: reboot(LINUX_REBOOT_CMD_POWER_OFF).
+ *      What can't be cleared is in README.md (the graphics card's own memory,
+ *      for one).
+ *
+ *   5. If switching off doesn't work, the PC is restarted instead, which also
+ *      clears the screen. Three things see to that, each for what the one
+ *      before can't catch:
+ *       - the PC ignores the request (seen in W0.5 on a BIOS PC after sleep):
+ *         the kernel gives up after about 10 seconds, and we restart the PC;
+ *       - a driver hangs while the kernel switches its device off: a second
+ *         thread restarts the PC after 15 seconds;
+ *       - the whole kernel hangs: the PC's own watchdog, a clock in its chipset
+ *         that resets the PC unless it hears from us every 30 seconds. Linux
+ *         normally stops that clock before it switches off;
+ *         watchdog.stop_on_reboot=0 on the kernel's command line prevents it.
  *
  *  Why there is no delay ("debounce") when the stick is pulled: once the
  *  kernel deletes a disk, the filesystem on it can never be reattached, even
@@ -94,8 +125,10 @@
  *   - it is built as a static program (no shared libraries to load later),
  *   - it locks all of its memory into RAM (mlockall) and pre-touches its
  *     stack, so no part of it can be paged out to, or back in from, the stick,
- *   - everything it needs at that moment (the /sys folder, the kernel log)
- *     is opened at start, and both of those live in RAM anyway,
+ *   - what it needs at that moment is opened at start, or lives in /proc,
+ *     /sys or /dev, which are in RAM,
+ *   - its threads are made at start, with their memory, and it runs no other
+ *     program,
  *   - at that moment it logs only to the kernel log (/dev/kmsg, in RAM),
  *     never to the journal on disk.
  *  The one read from the stick (case D) happens only right after waking. If
@@ -106,17 +139,20 @@
  *                "would power off" and exit. For testing.
  *    --check     only show what would be watched, then exit (exit code 0 if
  *                the root is on USB, 3 if it is not). Also does the check of
- *                case D once and says what it found (exit code 4 if it fails).
+ *                case D once and says what it found (exit code 4 if it fails),
+ *                and what a pull would clear.
  *
  *  Kernel command line (type it at the boot menu with "e", or add it to the
  *  GRUB configuration):
  *    flint.unplugd=off       do not watch at all (exit at start)
  *    flint.unplugd=dry-run   same as --dry-run
  *
- *  Needs: root, with only two powers (capabilities): CAP_SYS_BOOT to power
- *  off and CAP_IPC_LOCK to lock its memory. Listening to kernel uevents needs
- *  no special power; the root filesystem's device and /proc/sysrq-trigger
- *  (for the restart) belong to root.
+ *  Needs: root, with these powers (capabilities): CAP_SYS_BOOT to power off,
+ *  CAP_IPC_LOCK to lock its memory, CAP_KILL to end all programs,
+ *  CAP_SYS_ADMIN for the key, the files in memory and zram,
+ *  CAP_SYS_TTY_CONFIG to take over the screen, CAP_DAC_OVERRIDE and CAP_FOWNER
+ *  to delete everybody's files in memory. It must see the same mounts as the
+ *  rest of the system (no mount sandbox in its unit).
  * =============================================================================
  */
 #define _GNU_SOURCE
@@ -124,19 +160,33 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/dm-ioctl.h>
+#include <linux/kd.h>
 #include <linux/netlink.h>
+#include <linux/vt.h>
+#include <linux/watchdog.h>
+#include <malloc.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sched.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/swap.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <sys/vfs.h>
 #include <sys/timerfd.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -167,6 +217,12 @@ static int sys_dev_block_fd = -1;    /* /sys/dev/block, opened at start */
 static int kmsg_fd = -1;             /* /dev/kmsg (the kernel log), opened at start */
 static int sysrq_fd = -1;            /* /proc/sysrq-trigger, opened at start */
 static int state_fd = -1;            /* the disk's "device/state" in /sys, if it has one */
+static int dm_fd = -1;               /* /dev/mapper/control: the kernel's encrypted volumes */
+static int freeze_fd = -1;           /* the switch that freezes systemd */
+static int drop_fd = -1;             /* /proc/sys/vm/drop_caches */
+static int printk_fd = -1;           /* /proc/sys/kernel/printk */
+static int memory_is_zeroed;         /* 1 = started with init_on_free=1 */
+static dev_t root_device;            /* the device "/" is mounted from (dm-0) */
 
 /* For case D. All of it stays at -1 / zero if "/" is not btrfs. */
 static int root_fd = -1;             /* the root filesystem's device, read past the cache */
@@ -404,52 +460,6 @@ static void read_usb_attribute(const char *attribute, char *buf, size_t size)
         buf[strcspn(buf, "\n")] = '\0';
 }
 
-/* -------------------------------------------------------------------------
- *  Step 4: power off. "what" says what happened, for the kernel log.
- * ------------------------------------------------------------------------- */
-static void power_off(const char *what)
-{
-    char line[256];
-    if (dry_run) {
-        snprintf(line, sizeof line, "<4>flint-unplugd: DRY RUN: %s; would power off now\n", what);
-        kernel_log(line);
-        say("DRY RUN: %s; would power off now", what);
-        exit(0);
-    }
-    snprintf(line, sizeof line, "<0>flint-unplugd: %s; powering off now\n", what);
-    kernel_log(line);
-
-    /* If the PC ignores the power-off, the kernel does not return from
-     * reboot(): it ends the process that asked, and keeps the lock that any
-     * other reboot() call would need. By then it has also stopped every
-     * processor but the first, and the clock interrupts. So a helper process
-     * asks, and this one waits on the first processor for it to end, which
-     * needs no timer. vfork() does exactly that: the parent continues when the
-     * child is gone, and no memory is copied. */
-    cpu_set_t first;
-    CPU_ZERO(&first);
-    CPU_SET(0, &first);
-    sched_setaffinity(0, sizeof first, &first);
-    pid_t child = vfork();
-    if (child <= 0) {               /* the helper, or no helper could be made */
-        reboot(RB_POWER_OFF);
-        if (child == 0)
-            _exit(1);
-    }
-
-    /* Only reached if the kernel refused, or the PC is still on. "b" in
-     * sysrq-trigger restarts at once, without syncing and without that lock. */
-    kernel_log("<0>flint-unplugd: the PC did not switch off; restarting it instead\n");
-    if (sysrq_fd >= 0) {
-        ssize_t ignored = write(sysrq_fd, "b", 1);
-        (void)ignored;
-    }
-    kernel_log("<0>flint-unplugd: the restart was refused too\n");
-    _exit(1);
-}
-
-static const char PULLED[] = "the Flint stick was pulled out";
-
 static int64_t clock_ms(clockid_t clock)
 {
     struct timespec t;
@@ -464,14 +474,783 @@ static void sleep_ms(long ms)
     }
 }
 
+/* -------------------------------------------------------------------------
+ *  Step 4: the stick is gone. Clear everything, say so, switch off.
+ *
+ *  From here on nothing may wait for the stick, for systemd or for the
+ *  journal, so no say() any more, only kernel_log().
+ * ------------------------------------------------------------------------- */
+
+/* Why we act: one line for the kernel log, one sentence for the screen. */
+struct reason {
+    const char *log;
+    const char *screen;
+    int other_stick;                /* 1 = what is plugged in may be somebody else's */
+};
+static const struct reason PULLED = {
+    "the Flint stick was pulled out", "The Flint stick was removed.", 0 };
+static const struct reason GONE = {
+    "the Flint stick is gone after sleep", "The Flint stick was removed while this PC slept.", 0 };
+static const struct reason DEAD = {
+    "the Flint stick stopped working", "The Flint stick stopped working.", 0 };
+static const struct reason OTHER_STICK = {
+    "this is not the Flint stick the PC went to sleep with",
+    "This is not the Flint stick this PC went to sleep with.", 1 };
+static const struct reason CHANGED = {
+    "the Flint stick was changed while the PC slept",
+    "The Flint stick was used in another PC while this one slept.", 1 };
+
+#define WATCHDOG_S 30               /* the PC's own watchdog resets it after this long */
+#define SWITCH_OFF_MS 15000         /* switching off may take this long, then we restart */
+#define EVERYTHING_MS 150000        /* ... and all of it together this long */
+#define SHOW_MS 3000                /* leave the finished text up: a screen may need
+                                     * a second or two to come back after the change */
+
+/* --- Steps with a time limit ------------------------------------------------
+ * A step runs in a helper thread while this one waits. If it doesn't finish in
+ * time, it gets a signal, which ends some waits inside the kernel, and if that
+ * doesn't help either it is left behind and the next step uses another helper.
+ * The helpers are made at start: at the moment of a pull, memory may be full. */
+#define HELPERS 14
+#define HELPER_STACK (256 * 1024)
+
+static struct helper {
+    pthread_t thread;
+    int (*job)(void);               /* what to do; NULL = free */
+    int done, result;
+} helpers[HELPERS];
+static pthread_mutex_t helper_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t helper_work = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t helper_done;
+static int watchdog_fd = -1;
+
+static void wake_up(int signal_number)
+{
+    (void)signal_number;
+}
+
+static void *helper_main(void *arg)
+{
+    struct helper *me = arg;
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+    pthread_mutex_lock(&helper_lock);
+    for (;;) {
+        while (!me->job || me->done)
+            pthread_cond_wait(&helper_work, &helper_lock);
+        int (*job)(void) = me->job;
+        pthread_mutex_unlock(&helper_lock);
+        int result = job();
+        pthread_mutex_lock(&helper_lock);
+        me->result = result;
+        me->done = 1;
+        pthread_cond_broadcast(&helper_done);
+    }
+    return NULL;
+}
+
+static int start_threads(void)
+{
+    /* Signals are for the main thread; helpers only want SIGUSR1. */
+    struct sigaction action = { .sa_handler = wake_up };     /* no SA_RESTART */
+    sigset_t all, before;
+    sigaction(SIGUSR1, &action, NULL);
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &before);
+
+    pthread_condattr_t monotonic;
+    pthread_condattr_init(&monotonic);
+    pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
+    pthread_cond_init(&helper_done, &monotonic);
+
+    mallopt(M_ARENA_MAX, 1);        /* one pool of memory is enough for all */
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    int failed = pthread_attr_setstacksize(&attr, HELPER_STACK);
+    for (int i = 0; i < HELPERS && !failed; i++)
+        failed = pthread_create(&helpers[i].thread, &attr, helper_main, &helpers[i]);
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    return failed ? -1 : 0;
+}
+
+/* Hand a job to a free helper. NULL if all of them are stuck. */
+static struct helper *start_job(int (*job)(void))
+{
+    struct helper *helper = NULL;
+    pthread_mutex_lock(&helper_lock);
+    for (int i = 0; i < HELPERS && !helper; i++)
+        if (!helpers[i].job)
+            helper = &helpers[i];
+    if (helper) {
+        helper->done = 0;
+        helper->job = job;
+        pthread_cond_broadcast(&helper_work);
+    }
+    pthread_mutex_unlock(&helper_lock);
+    return helper;
+}
+
+/* Wait until the job is done. 1 = done, 0 = not yet. */
+static int wait_for(struct helper *helper, int64_t limit_ms)
+{
+    int64_t until = clock_ms(CLOCK_MONOTONIC) + limit_ms;
+    struct timespec t = { until / 1000, (until % 1000) * 1000000 };
+    pthread_mutex_lock(&helper_lock);
+    while (!helper->done && pthread_cond_timedwait(&helper_done, &helper_lock, &t) == 0) {
+    }
+    int done = helper->done;
+    pthread_mutex_unlock(&helper_lock);
+    return done;
+}
+
+/* Do one step. Returns what it returned, or -1 if it didn't end in time. */
+static int step(int (*job)(void), int64_t limit_ms)
+{
+    struct helper *helper = start_job(job);
+    if (!helper)
+        return -1;
+    int done = 0;
+    while (!done && limit_ms > 0) {
+        /* We are alive: tell the watchdog. */
+        if (watchdog_fd >= 0)
+            ioctl(watchdog_fd, WDIOC_KEEPALIVE, 0);
+        int64_t slice = limit_ms < 1000 ? limit_ms : 1000;
+        done = wait_for(helper, slice);
+        limit_ms -= slice;
+    }
+    if (!done) {
+        pthread_kill(helper->thread, SIGUSR1);
+        done = wait_for(helper, 300);
+    }
+    if (!done)
+        return -1;                  /* stuck: never used again */
+    int result = helper->result;
+    pthread_mutex_lock(&helper_lock);
+    helper->job = NULL;
+    pthread_mutex_unlock(&helper_lock);
+    return result;
+}
+
+/* --- Making sure the PC goes off -------------------------------------------- */
+
+/* "b" in sysrq-trigger restarts at once, without syncing, without asking the
+ * drivers, and without the lock a hanging reboot() keeps. */
+static void restart_now(const char *why)
+{
+    kernel_log(why);
+    if (sysrq_fd >= 0) {
+        ssize_t ignored = write(sysrq_fd, "b", 1);
+        (void)ignored;
+    }
+    kernel_log("<1>flint-unplugd: the restart was refused too\n");
+}
+
+/* The second thread: restarts the PC when the time is up. */
+static _Atomic int64_t guard_until;
+
+static int guard(void)
+{
+    /* Not on the first processor: the switching off happens there. */
+    cpu_set_t others;
+    CPU_ZERO(&others);
+    for (int i = 1; i < CPU_SETSIZE; i++)
+        CPU_SET(i, &others);
+    sched_setaffinity(0, sizeof others, &others);
+    while (clock_ms(CLOCK_MONOTONIC) < guard_until)
+        sleep_ms(200);
+    restart_now("<1>flint-unplugd: this takes too long; restarting the PC instead\n");
+    return -1;
+}
+
+/* Start the PC's own watchdog, if it has one that Linux knows. Opening it
+ * starts it. It is never closed properly, so it goes on if we end. */
+static int start_watchdog(void)
+{
+    int fd = open("/dev/watchdog", O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int seconds = WATCHDOG_S;
+    ioctl(fd, WDIOC_SETTIMEOUT, &seconds);
+    ioctl(fd, WDIOC_KEEPALIVE, 0);
+    watchdog_fd = fd;
+    return 0;
+}
+
+static int pin_to_first_processor(void)
+{
+    cpu_set_t first;
+    CPU_ZERO(&first);
+    CPU_SET(0, &first);
+    return sched_setaffinity(0, sizeof first, &first);
+}
+
+static int ask_to_power_off(void)
+{
+    pin_to_first_processor();
+    reboot(RB_POWER_OFF);
+    syscall(SYS_exit, 1);           /* the kernel refused: end only this thread */
+    return -1;
+}
+
+static void __attribute__((noreturn)) switch_off(void)
+{
+    guard_until = clock_ms(CLOCK_MONOTONIC) + SWITCH_OFF_MS;
+    if (watchdog_fd >= 0)
+        ioctl(watchdog_fd, WDIOC_KEEPALIVE, 0);
+
+    /* If the PC ignores the power-off, the kernel does not return from
+     * reboot(): it ends the thread that asked, and keeps the lock that any
+     * other reboot() call would need. By then it has also stopped every
+     * processor but the first, and the clock interrupts. So a helper asks, and
+     * this thread waits on the first processor for it to end, which needs no
+     * timer. (If the kernel hangs before that point, the guard still runs.) */
+    pin_to_first_processor();
+    struct helper *helper = start_job(ask_to_power_off);
+    if (helper)
+        pthread_join(helper->thread, NULL);
+    else
+        reboot(RB_POWER_OFF);
+    restart_now("<1>flint-unplugd: the PC did not switch off; restarting it instead\n");
+    _exit(1);
+}
+
+/* --- a. Forgetting keys -------------------------------------------------------
+ * An unlocked LUKS volume is a device-mapper device ("dm-0") of type "crypt"
+ * on top of the partition. For each such device, from the top down:
+ *   1. "suspend" it, without writing anything out first: the kernel only
+ *      accepts step 2 then. Pending reads and writes end first; on a stick that
+ *      is gone they fail at once.
+ *   2. "key wipe": the kernel overwrites the key. (This is what
+ *      "cryptsetup luksSuspend" does.)
+ *   3. put a table of type "error" in its place, and let it run again: every
+ *      read or write then fails at once, instead of waiting for ever. With the
+ *      old table, what the kernel derived from the key is wiped too. */
+
+struct dm_request {
+    struct dm_ioctl head;
+    _Alignas(8) char data[2048];
+};
+
+static int dm_call(struct dm_request *r, unsigned long command, dev_t dev, unsigned flags)
+{
+    r->head.version[0] = DM_VERSION_MAJOR;
+    r->head.data_size = sizeof *r;
+    r->head.data_start = offsetof(struct dm_request, data);
+    r->head.dev = dev;
+    r->head.flags = flags;
+    return ioctl(dm_fd, command, r);
+}
+
+static int is_dm(dev_t dev)
+{
+    char path[64];
+    snprintf(path, sizeof path, "/sys/dev/block/%u:%u/dm", major(dev), minor(dev));
+    return access(path, F_OK) == 0;
+}
+
+/* The device-mapper devices that "dev" sits on ("slaves") or that sit on it
+ * ("holders"). Returns how many. */
+static int dm_neighbours(dev_t dev, const char *which, dev_t *found, int max)
+{
+    char path[64 + NAME_MAX + 16], text[32];
+    snprintf(path, sizeof path, "/sys/dev/block/%u:%u/%s", major(dev), minor(dev), which);
+    DIR *dir = opendir(path);
+    if (!dir)
+        return 0;
+    int count = 0;
+    struct dirent *e;
+    while (count < max && (e = readdir(dir)) != NULL) {
+        unsigned ma, mi;
+        if (e->d_name[0] == '.')
+            continue;
+        snprintf(path, sizeof path, "/sys/dev/block/%u:%u/%s/%s/dev", major(dev), minor(dev), which, e->d_name);
+        if (read_small_file(path, text, sizeof text) > 0 && sscanf(text, "%u:%u", &ma, &mi) == 2 &&
+            is_dm(makedev(ma, mi)))
+            found[count++] = makedev(ma, mi);
+    }
+    closedir(dir);
+    return count;
+}
+
+/* Wipe the keys of one device. It must be suspended. Returns how many of its
+ * keys are still there. */
+static int wipe_keys(dev_t dev)
+{
+    struct dm_request status = { 0 };
+    if (dm_call(&status, DM_TABLE_STATUS, dev, DM_NOFLUSH_FLAG) < 0)
+        return 1;
+    int left = 0;
+    size_t at = 0;
+    for (unsigned i = 0; i < status.head.target_count; i++) {
+        struct dm_target_spec spec;
+        if (at + sizeof spec > sizeof status.data)
+            return left + 1;
+        memcpy(&spec, status.data + at, sizeof spec);
+        if (strncmp(spec.target_type, "crypt", sizeof spec.target_type) == 0) {
+            struct dm_request message = { 0 };
+            struct dm_target_msg where = { .sector = spec.sector_start };
+            memcpy(message.data, &where, sizeof where);
+            strcpy(message.data + offsetof(struct dm_target_msg, message), "key wipe");
+            if (dm_call(&message, DM_TARGET_MSG, dev, 0) < 0)
+                left++;
+        }
+        at = spec.next;
+    }
+    return left;
+}
+
+static int replace_with_error(dev_t dev)
+{
+    char path[64], text[32];
+    snprintf(path, sizeof path, "/sys/dev/block/%u:%u/size", major(dev), minor(dev));
+    if (read_small_file(path, text, sizeof text) <= 0)
+        return -1;
+    struct dm_request table = { 0 };
+    struct dm_target_spec spec = { .length = strtoull(text, NULL, 10), .target_type = "error" };
+    spec.next = sizeof spec + 8;
+    memcpy(table.data, &spec, sizeof spec);
+    table.head.target_count = 1;
+    if (dm_call(&table, DM_TABLE_LOAD, dev, 0) < 0)
+        return -1;
+    struct dm_request resume = { 0 };
+    return dm_call(&resume, DM_DEV_SUSPEND, dev, DM_NOFLUSH_FLAG | DM_SKIP_LOCKFS_FLAG);
+}
+
+/* Devices that are done. */
+static dev_t cut[64];
+static _Atomic int cut_count;
+
+static int is_cut(dev_t dev)
+{
+    for (int i = 0; i < cut_count; i++)
+        if (cut[i] == dev)
+            return 1;
+    return 0;
+}
+
+/* All of the above for a device and everything under it. Returns 0 if no key
+ * is left. */
+static int cut_off(dev_t dev, int depth)
+{
+    dev_t below[8];
+    if (is_cut(dev))
+        return 0;
+    int count = depth < 8 ? dm_neighbours(dev, "slaves", below, 8) : 0;
+
+    struct dm_request suspend = { 0 };
+    if (dm_call(&suspend, DM_DEV_SUSPEND, dev,
+                DM_SUSPEND_FLAG | DM_NOFLUSH_FLAG | DM_SKIP_LOCKFS_FLAG) < 0)
+        return -1;
+    int left = wipe_keys(dev);
+    if (replace_with_error(dev) == 0)
+        left = 0;
+    if (left == 0 && cut_count < (int)(sizeof cut / sizeof cut[0]))
+        cut[cut_count++] = dev;
+    for (int i = 0; i < count; i++)
+        left |= cut_off(below[i], depth + 1);
+    return left ? -1 : 0;
+}
+
+static int forget_stick_key(void)
+{
+    return cut_off(root_device, 0);
+}
+
+/* Other encrypted drives that are open, and passwords systemd asked for (it
+ * keeps them in the kernel for a few minutes). */
+static int forget_other_keys(void)
+{
+    syscall(SYS_keyctl, 7 /* KEYCTL_CLEAR */, -4 /* root's own keys */);
+    DIR *dir = opendir("/sys/dev/block");
+    if (!dir)
+        return -1;
+    int result = 0;
+    struct dirent *e;
+    while ((e = readdir(dir)) != NULL) {
+        unsigned ma, mi;
+        dev_t above[1];
+        if (sscanf(e->d_name, "%u:%u", &ma, &mi) != 2 || !is_dm(makedev(ma, mi)))
+            continue;
+        if (dm_neighbours(makedev(ma, mi), "holders", above, 1) == 0)    /* the top of a pile */
+            result |= cut_off(makedev(ma, mi), 0);
+    }
+    closedir(dir);
+    return result;
+}
+
+/* --- b. Closing all programs --------------------------------------------------- */
+
+/* Stop systemd, or it starts services again as fast as we end them. */
+static int freeze_systemd(void)
+{
+    return freeze_fd >= 0 && pwrite(freeze_fd, "1", 1, 0) == 1 ? 0 : -1;
+}
+
+/* How many programs still hold memory? Not counted: systemd, ourselves, the
+ * kernel's own threads, and programs that have ended ("Z": nobody is left to
+ * take note of that, but their memory is already given back). */
+static int programs_left(void)
+{
+    DIR *dir = opendir("/proc");
+    if (!dir)
+        return -1;
+    int count = 0;
+    struct dirent *e;
+    while ((e = readdir(dir)) != NULL) {
+        char path[NAME_MAX + 16], text[512], state;
+        unsigned flags;
+        long pid = strtol(e->d_name, NULL, 10);
+        if (pid <= 1 || pid == getpid())
+            continue;
+        snprintf(path, sizeof path, "/proc/%s/stat", e->d_name);
+        if (read_small_file(path, text, sizeof text) <= 0)
+            continue;
+        /* "PID (NAME) STATE PARENT GROUP SESSION TTY TTY-GROUP FLAGS ..." */
+        char *rest = strrchr(text, ')');
+        if (rest && sscanf(rest + 1, " %c %*d %*d %*d %*d %*d %u", &state, &flags) == 2 &&
+            state != 'Z' && state != 'X' && !(flags & 0x00200000 /* a kernel thread */))
+            count++;
+    }
+    closedir(dir);
+    return count;
+}
+
+static long free_memory_mib(void)
+{
+    char text[512];
+    long kib = 0;
+    if (read_small_file("/proc/meminfo", text, sizeof text) > 0) {
+        char *line = strstr(text, "MemFree:");
+        if (line)
+            sscanf(line, "MemFree: %ld", &kib);
+    }
+    return kib / 1024;
+}
+
+/* kill(-1) means: every process but systemd and ourselves. Goes on until all
+ * have ended, or until nothing has moved for 3 seconds (a program with many
+ * gigabytes takes a while to give them back). */
+static int end_programs(void)
+{
+    int fewest = INT_MAX;
+    long most = 0;
+    int64_t moved = clock_ms(CLOCK_MONOTONIC);
+    for (;;) {
+        kill(-1, SIGKILL);
+        int left = programs_left();
+        long free_mib = free_memory_mib();
+        if (left <= 0)
+            return left;
+        if (left < fewest || free_mib > most + 16) {
+            fewest = left < fewest ? left : fewest;
+            most = free_mib > most ? free_mib : most;
+            moved = clock_ms(CLOCK_MONOTONIC);
+        }
+        if (clock_ms(CLOCK_MONOTONIC) - moved > 3000)
+            return left;
+        sleep_ms(20);
+    }
+}
+
+/* --- c. The screen ----------------------------------------------------------------
+ * The kernel's own text console. /dev/tty0 is whichever of its screens is in
+ * front, the one the desktop was on. */
+static int screen_works;
+static char screen_text[512];
+
+static int write_screen(void)
+{
+    /* No controlling terminal, and opened anew each time: the end of the
+     * desktop may hang up the one we had. */
+    int fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    size_t length = strlen(screen_text);
+    ssize_t n = write(fd, screen_text, length);
+    close(fd);
+    return n == (ssize_t)length ? 0 : -1;
+}
+
+/* The desktop told the kernel to draw nothing, and to ask before switching.
+ * It is gone now, so take both back. Switching to graphics and to text again
+ * makes the kernel set every screen up anew, whatever the desktop left. */
+static int open_screen(void)
+{
+    if (printk_fd >= 0) {           /* no kernel messages between our lines */
+        ssize_t ignored = pwrite(printk_fd, "0\n", 2, 0);
+        (void)ignored;
+    }
+    int fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    struct vt_mode plain = { .mode = VT_AUTO };
+    ioctl(fd, VT_SETMODE, &plain);
+    ioctl(fd, KDSETMODE, KD_GRAPHICS);
+    int result = ioctl(fd, KDSETMODE, KD_TEXT);
+    close(fd);
+    return result < 0 ? -1 : write_screen();
+}
+
+/* Show a piece of text. "job" is open_screen the first time. */
+static void __attribute__((format(printf, 3, 4)))
+show_with(int (*job)(void), int64_t limit_ms, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(screen_text, sizeof screen_text, fmt, ap);
+    va_end(ap);
+    screen_works = step(job, limit_ms) == 0;
+}
+#define show(...) do { if (screen_works) show_with(write_screen, 1000, __VA_ARGS__); } while (0)
+
+#define INDENT "    "
+#define LINE INDENT "%-34s "         /* "Clearing memory               " */
+
+/* Flint's colours: 0 is the dark background, 3 the ember, 7 the text. */
+#define SCREEN_START \
+    "\033c\033[?25l\033]P01b1816\033]P3e8743b\033]P7eae4dc\033[0m\033[2J\033[H" \
+    "\r\n\r\n" INDENT "\033[33mFlint\033[0m\r\n\r\n" INDENT "%s\r\n\r\n"
+
+/* --- d. Clearing memory that belongs to no program ---------------------------------- */
+
+/* Delete everything in a folder on the in-memory disk "dev". Takes fd over. */
+static void empty_folder(int fd, dev_t dev, int depth)
+{
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return;
+    }
+    /* Deleting while reading the list may skip some: look again. */
+    for (int again = 1, round = 0; again && round < 4; round++) {
+        struct dirent *e;
+        again = 0;
+        rewinddir(dir);
+        while ((e = readdir(dir)) != NULL) {
+            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+                continue;
+            if (unlinkat(dirfd(dir), e->d_name, 0) == 0) {
+                again = 1;
+                continue;
+            }
+            if (errno != EISDIR || depth >= 100)
+                continue;
+            int sub = openat(dirfd(dir), e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            struct stat st;
+            if (sub < 0)
+                continue;
+            if (fstat(sub, &st) == 0 && st.st_dev == dev)
+                empty_folder(sub, dev, depth + 1);
+            else
+                close(sub);
+            if (unlinkat(dirfd(dir), e->d_name, AT_REMOVEDIR) == 0)
+                again = 1;
+        }
+    }
+    closedir(dir);
+}
+
+/* In the mount table, spaces and the like are written as \040. */
+static void unescape(char *path)
+{
+    char *to = path;
+    for (const char *from = path; *from; to++) {
+        if (from[0] == '\\' && from[1] >= '0' && from[1] <= '3' && from[2] >= '0' && from[2] <= '7' &&
+            from[3] >= '0' && from[3] <= '7') {
+            *to = (char)((from[1] - '0') * 64 + (from[2] - '0') * 8 + (from[3] - '0'));
+            from += 4;
+        } else {
+            *to = *from++;
+        }
+    }
+    *to = '\0';
+}
+
+/* Files kept in memory: /tmp, /run, /dev/shm, a program's private ones. Delete
+ * them and take the disk away. (/dev itself is of another type and stays.) */
+static int empty_memory_disks(void)
+{
+    static char table[128 * 1024];
+    if (read_small_file("/proc/self/mountinfo", table, sizeof table) <= 0)
+        return -1;
+    /* From the last line to the first: what was mounted later is on top. */
+    for (char *line; (line = strrchr(table, '\n')) != NULL || *table; ) {
+        char *text = line ? line + 1 : table;
+        char path[4096], type[64];
+        char *rest = strstr(text, " - ");
+        if (rest && sscanf(text, "%*s %*s %*s %*s %4095s", path) == 1 &&
+            sscanf(rest + 3, "%63s", type) == 1) {
+            unescape(path);
+            int in_memory = strcmp(type, "tmpfs") == 0 || strcmp(type, "ramfs") == 0;
+            if (in_memory) {
+                int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                struct statfs fs;
+                struct stat st;
+                /* Make sure twice that this is not a real disk. */
+                if (fd >= 0 && fstatfs(fd, &fs) == 0 && fstat(fd, &st) == 0 &&
+                    ((unsigned)fs.f_type == 0x01021994u || (unsigned)fs.f_type == 0x858458f6u))
+                    empty_folder(fd, st.st_dev, 0);
+                else if (fd >= 0)
+                    close(fd);
+            }
+            if (in_memory || strncmp(type, "fuse", 4) == 0)
+                umount2(path, MNT_DETACH | UMOUNT_NOFOLLOW);
+        }
+        *text = '\0';
+        if (line)
+            *line = '\0';
+    }
+    /* Memory that programs shared and that outlives them (System V). */
+    struct shm_info info;
+    struct shmid_ds segment;
+    int last = shmctl(0, SHM_INFO, (struct shmid_ds *)(void *)&info);
+    for (int i = 0; i <= last; i++) {
+        int id = shmctl(i, SHM_STAT_ANY, &segment);
+        if (id >= 0)
+            shmctl(id, IPC_RMID, NULL);
+    }
+    return 0;
+}
+
+/* Memory that was compressed to make room (zram): switch it off and reset it.
+ * What programs had there is already given back; this frees the rest. */
+static int empty_zram(void)
+{
+    char text[4096], *save = NULL;
+    if (read_small_file("/proc/swaps", text, sizeof text) <= 0)
+        return -1;
+    for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char device[64], path[128];
+        if (sscanf(line, "/dev/%63s", device) != 1 || strncmp(device, "zram", 4) != 0)
+            continue;
+        snprintf(path, sizeof path, "/dev/%s", device);
+        if (swapoff(path) != 0)
+            continue;
+        snprintf(path, sizeof path, "/sys/block/%s/reset", device);
+        int fd = open(path, O_WRONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            ssize_t ignored = write(fd, "1", 1);
+            (void)ignored;
+            close(fd);
+        }
+    }
+    return 0;
+}
+
+/* Data that other drives still wait for. For the stick itself every write now
+ * fails, and only then does the kernel let go of what it wanted to write. */
+static int write_out(void)
+{
+    sync();
+    return 0;
+}
+
+/* The kernel's copies of files, folders and names. Some become free only after
+ * others, so a few rounds. */
+static int drop_caches(void)
+{
+    if (drop_fd < 0)
+        return -1;
+    long before = free_memory_mib();
+    for (int i = 0; i < 5; i++) {
+        kill(-1, SIGKILL);          /* in case something did start again */
+        if (pwrite(drop_fd, "3\n", 2, 0) != 2)
+            return -1;
+        sleep_ms(50);
+        long now = free_memory_mib();
+        if (i > 0 && now <= before + 8)
+            break;
+        before = now;
+    }
+    return 0;
+}
+
+/* --- All of it ------------------------------------------------------------------------ */
+
+/* Open what act() needs, at start, and say what it will be able to do. */
+static void prepare_clearing(void)
+{
+    if (is_dm(root_device)) {
+        dm_fd = open("/dev/mapper/control", O_RDWR | O_CLOEXEC);
+        if (dm_fd < 0)
+            say("note: can't open /dev/mapper/control (%s); a pull won't wipe the stick's key", strerror(errno));
+    }
+    freeze_fd = open("/sys/fs/cgroup/init.scope/cgroup.freeze", O_WRONLY | O_CLOEXEC);
+    drop_fd = open("/proc/sys/vm/drop_caches", O_WRONLY | O_CLOEXEC);
+    printk_fd = open("/proc/sys/kernel/printk", O_WRONLY | O_CLOEXEC);
+    if (freeze_fd < 0 || drop_fd < 0)
+        say("note: can't open what I need to clear all memory (%s)", strerror(errno));
+    if (!memory_is_zeroed)
+        say("note: init_on_free=1 is not on the kernel command line; a pull won't clear memory");
+    say("a pull forgets the stick's key: %s; clears memory: %s",
+        dm_fd >= 0 ? "yes" : "no", memory_is_zeroed && drop_fd >= 0 ? "yes" : "no");
+}
+
+static void act(const struct reason *why)
+{
+    char line[256];
+    if (dry_run) {
+        snprintf(line, sizeof line, "<4>flint-unplugd: DRY RUN: %s; would power off now\n", why->log);
+        kernel_log(line);
+        say("DRY RUN: %s; would clear memory and power off now", why->log);
+        exit(0);
+    }
+    snprintf(line, sizeof line, "<1>flint-unplugd: %s; clearing memory, then powering off now\n", why->log);
+    kernel_log(line);
+
+    /* Nobody may end us now, and writing to a dead journal must not either. */
+    sigset_t all;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, NULL);
+    guard_until = clock_ms(CLOCK_MONOTONIC) + EVERYTHING_MS;
+    start_job(guard);
+
+    /* If this doesn't work at once, it will once the programs are gone. But
+     * a stick that isn't ours must not be written to for a moment longer. */
+    int key = dm_fd >= 0 ? step(forget_stick_key, 1500) : -1;
+    if (why->other_stick && key != 0)
+        switch_off();
+    step(start_watchdog, 1000);
+    step(freeze_systemd, 500);
+    int programs = step(end_programs, 20000);
+
+    show_with(open_screen, 5000, SCREEN_START, why->screen);
+    show(LINE "%s\r\n", "Closing all programs", programs == 0 ? "done" : "not all would close");
+    if (dm_fd >= 0) {
+        if (key != 0)
+            key = step(forget_stick_key, 2000);
+        show(LINE "%s\r\n", "Forgetting the stick's key", key == 0 ? "done" : "didn't work");
+    }
+
+    show(LINE, "Clearing memory");
+    step(empty_memory_disks, 15000);
+    if (!why->other_stick)
+        step(write_out, 4000);
+    step(forget_other_keys, 3000);
+    step(empty_zram, 5000);
+    int memory = step(drop_caches, 20000);
+    show("%s\r\n", !memory_is_zeroed ? "not possible" : memory == 0 && programs == 0 ? "done" : "not all of it");
+    snprintf(line, sizeof line, "<1>flint-unplugd: key %s, %d programs left, memory %s, %ld MiB free\n",
+             key == 0 ? "wiped" : "not wiped", programs, memory == 0 ? "cleared" : "not cleared",
+             free_memory_mib());
+    kernel_log(line);
+
+    show(INDENT "Switching off\r\n\r\n" INDENT "To use Flint again, plug the stick in and start the PC.\r\n");
+    if (screen_works)
+        sleep_ms(SHOW_MS);
+    switch_off();
+}
+
 /* A "remove" arrived for the root disk or a parent of it. The kernel
  * announces a removal just before it finishes deleting the device, so give
  * it up to one second to make the disk's entry disappear. */
-static void confirm_and_power_off(const char *devpath)
+static void confirm_and_act(const char *devpath)
 {
     for (int i = 0; i < 200; i++) {
         if (root_disk_gone())
-            power_off(PULLED);
+            act(&PULLED);
         sleep_ms(5);
     }
     say("ignored a \"remove\" for %s: the root disk is still there", devpath);
@@ -518,9 +1297,9 @@ static void look_at_state(void)
     if (offline_since < 0) {
         offline_since = now;
         kernel_log("<3>flint-unplugd: the Flint stick stopped working; "
-                   "powering off in 10 seconds unless it recovers\n");
+                   "switching off in 10 seconds unless it recovers\n");
     } else if (now - offline_since >= OFFLINE_MS) {
-        power_off("the Flint stick stopped working");
+        act(&DEAD);
     }
 }
 
@@ -654,7 +1433,7 @@ static void prepare_stick_check(const char *source)
 static int check_after_wake(void)
 {
     if (root_disk_gone())                              /* case B */
-        power_off("the Flint stick is gone after sleep");
+        act(&GONE);
     if (root_fd < 0)
         return 1;
 
@@ -675,14 +1454,14 @@ static int check_after_wake(void)
     }
     switch (found) {
     case NOT_OURS:
-        power_off("this is not the Flint stick the PC went to sleep with");
+        act(&OTHER_STICK);
         break;
     case USED_ELSEWHERE:
-        power_off("the Flint stick was changed while the PC slept");
+        act(&CHANGED);
         break;
     default:
         if (root_disk_gone())
-            power_off("the Flint stick is gone after sleep");
+            act(&GONE);
         break;
     }
     return 0;
@@ -726,7 +1505,7 @@ static void handle_event(ssize_t n)
         return;
 
     if (strcmp(action, "remove") == 0 && is_self_or_parent(devpath, disk_devpath)) {
-        confirm_and_power_off(devpath);
+        confirm_and_act(devpath);
     } else if (strcmp(action, "move") == 0 && devpath_old &&
                is_self_or_parent(devpath_old, disk_devpath)) {
         /* The disk (or a parent) got a new place in /sys. Very rare.
@@ -738,7 +1517,7 @@ static void handle_event(ssize_t n)
             open_state();
             say("the root disk moved; now watching %s", disk_devpath);
         } else if (root_disk_gone()) {
-            power_off(PULLED);
+            act(&PULLED);
         }
     }
 }
@@ -747,7 +1526,7 @@ static void handle_event(ssize_t n)
  *  Settings from the kernel command line.
  * ------------------------------------------------------------------------- */
 /* Returns 1 if "flint.unplugd=off" (or =0) is on the kernel command line.
- * Sets dry_run for "flint.unplugd=dry-run". */
+ * Sets dry_run for "flint.unplugd=dry-run", and memory_is_zeroed. */
 static int read_kernel_command_line(void)
 {
     char cmdline[4096];
@@ -755,6 +1534,8 @@ static int read_kernel_command_line(void)
         return 0;
     int off = 0;
     for (char *word = strtok(cmdline, " \t\n"); word; word = strtok(NULL, " \t\n")) {
+        if (strcmp(word, "init_on_free=1") == 0)
+            memory_is_zeroed = 1;
         if (strcmp(word, "flint.unplugd=off") == 0 || strcmp(word, "flint.unplugd=0") == 0)
             off = 1;
         else if (strcmp(word, "flint.unplugd=dry-run") == 0)
@@ -837,8 +1618,11 @@ int main(int argc, char **argv)
     say("root %s is on disk %s (%s), on USB device %s [%s:%s %s]",
         source, strrchr(disk_devpath, '/') + 1, disk_numbers, usb_devpath, vid, pid, name);
     say("disk: %s", disk_devpath);
+    root_device = st.st_rdev;
     prepare_stick_check(source);
+    prepare_clearing();
     if (check_only) {
+        say("the PC's own watchdog: %s", access("/dev/watchdog", F_OK) == 0 ? "found" : "this PC has none");
         if (root_fd < 0)
             return 0;
         uint64_t on_stick, in_kernel;
@@ -875,12 +1659,16 @@ int main(int argc, char **argv)
             "I could hang reading from a stick that is gone", strerror(errno));
         return 1;
     }
+    if (start_threads() < 0) {
+        say("can't make my threads; refusing to run, because I couldn't act on a pull");
+        return 1;
+    }
 
     /* If the stick went away while we were starting up, act now. */
     if (root_disk_gone())
-        power_off(PULLED);
+        act(&PULLED);
 
-    say("watching for the stick to be pulled out%s", dry_run ? " (DRY RUN: will not power off)" : "");
+    say("watching for the stick to be pulled out%s", dry_run ? " (DRY RUN: will not clear anything or power off)" : "");
 
     struct pollfd fds[2] = {
         { .fd = sock, .events = POLLIN },
@@ -932,7 +1720,7 @@ int main(int argc, char **argv)
                     /* Too many events at once: some were lost, maybe the one
                      * we want. Look at the disk directly instead. */
                     if (root_disk_gone())
-                        power_off(PULLED);
+                        act(&PULLED);
                     continue;
                 }
                 say("reading kernel uevents failed: %s", strerror(errno));

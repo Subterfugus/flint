@@ -42,6 +42,17 @@
 #  Usage:  proton-apps-update            (what the timer runs)
 #          proton-apps-update --offline  (no network: only tidy up the folder)
 #          proton-apps-update --build --cache DIR   (image build; errors are fatal)
+#          proton-apps-update --want APP [--progress] [--allow-metered]
+#                                   (/usr/lib/flint/first-apps: get this app
+#                                   though it isn't installed yet; "progress N"
+#                                   lines on stdout; on a metered network too,
+#                                   after the user's "Install now")
+#
+#  An app that isn't installed is left alone: whoever removed Proton Mail or
+#  Proton Pass doesn't get every new version of it downloaded again (about
+#  100 MB each). Only --want, the job that brings these apps onto a stick the
+#  first time it is online (no image contains them, decisions O8), and the
+#  build fetch an app that isn't there.
 # =============================================================================
 import argparse
 import email.utils
@@ -68,6 +79,12 @@ APPS = {
     "proton-mail": "https://proton.me/download/mail/linux/version.json",
     "proton-pass": "https://proton.me/download/PassDesktop/linux/x64/version.json",
 }
+# One at a time: the timer's run and the first-online job could otherwise
+# write the same half-finished file, or tidy away what the other just fetched.
+LOCKS = "/run/flint/locks"
+LOCK = f"{LOCKS}/proton-apps"
+# Until this note is there, the makers' apps are still arriving.
+FIRST_APPS_DONE = "/var/lib/flint/first-apps/done"
 # Only these web addresses may be contacted, also after a redirect.
 ALLOWED_HOSTS = {"proton.me"}
 MAX_LIST_SIZE = 4 * 1024 * 1024          # the release lists are ~60 KB
@@ -116,17 +133,24 @@ def fetch_small(url, limit):
     return data
 
 
-def download(url, path, want_sha512):
-    """Download url into path, checking size and SHA-512 on the way."""
+def download(url, path, want_sha512, progress=None):
+    """Download url into path, checking size and SHA-512 on the way.
+    progress(percent), if given, hears how far it is."""
     digest = hashlib.sha512()
     size = 0
+    said = -1
     with open_url(url) as response, open(path, "wb") as out:
+        length = response.headers.get("Content-Length") or ""
+        total = int(length) if length.isdigit() else 0
         while chunk := response.read(1024 * 1024):
             size += len(chunk)
             if size > MAX_DEB_SIZE:
                 raise Refused(f"{url} is larger than expected")
             digest.update(chunk)
             out.write(chunk)
+            if progress and total and size * 100 // total > said:
+                said = size * 100 // total
+                progress(min(said, 100))
     if digest.hexdigest() != want_sha512:
         os.unlink(path)
         raise Refused(f"SHA-512 of {url} does not match Proton's release list")
@@ -233,7 +257,7 @@ def file_in_repo(name):
 
 
 # --- Getting the newest version into the folder ---------------------------------
-def fetch_newest(name, list_url, cache):
+def fetch_newest(name, list_url, cache, progress=None):
     """Return the path of a checked .deb newer than the installed version
     (still named *.part), the existing one if already present, or None if
     the installed version is already the newest."""
@@ -253,7 +277,7 @@ def fetch_newest(name, list_url, cache):
         shutil.copyfile(cached, part)
     else:
         log(f"{name} {version}: downloading {url}")
-        download(url, part, sha512)
+        download(url, part, sha512, progress)
     check_deb(part, name, version)
     os.chmod(part, 0o644)
     if cached and not os.path.exists(cached):
@@ -330,6 +354,22 @@ def publish(wanted):
         os.close(fd)
 
 
+def only_one(wait):
+    """True once no other run is at work; False if one is and we don't wait.
+    Held until this program ends."""
+    os.makedirs(LOCKS, mode=0o700, exist_ok=True)
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except OSError:
+        return False
+    return True
+
+
+def say_progress(percent):
+    print(f"progress {percent}", flush=True)
+
+
 def on_metered_network():
     """True if NetworkManager says the connection is metered (for example a
     phone hotspot); the ~100 MB downloads then wait for a normal network."""
@@ -346,23 +386,39 @@ def main():
     parser.add_argument("--build", action="store_true",
                         help="image build: no metered check, every problem is fatal")
     parser.add_argument("--cache", help="folder of earlier downloads to reuse and fill")
+    parser.add_argument("--allow-metered", action="store_true",
+                        help="download on a metered network too (the user said so)")
     parser.add_argument("--offline", action="store_true",
                         help="don't download; only remove files that are no longer updates")
+    parser.add_argument("--want", action="append", choices=sorted(APPS), default=[],
+                        help="get this app even if it isn't installed yet (may be given twice)")
+    parser.add_argument("--progress", action="store_true",
+                        help="print \"progress PERCENT\" lines while downloading")
     args = parser.parse_args()
 
     os.umask(0o022)
+    if not args.build and not only_one(wait=bool(args.want) or args.offline):
+        log("another run is at work; trying again next time")
+        return 0
     os.makedirs(REPO, mode=0o755, exist_ok=True)
-    offline = args.offline or (not args.build and on_metered_network())
+    offline = args.offline or (not args.build and not args.allow_metered
+                                and on_metered_network())
     if offline and not args.offline:
         log("metered network: not downloading this time")
 
     wanted, refused = {}, False
     for name, list_url in APPS.items():
-        if offline:
+        installed = installed_version(name) is not None
+        if not (installed or args.build or name in args.want):
+            # Removed by the person: nothing to update. Or still on its way
+            # (first-apps): keep what that job has fetched.
+            wanted[name] = None if os.path.exists(FIRST_APPS_DONE) else keep_existing(name)
+            continue
+        if offline or (args.want and name not in args.want):
             wanted[name] = keep_existing(name)
             continue
         try:
-            wanted[name] = fetch_newest(name, list_url, args.cache)
+            wanted[name] = fetch_newest(name, list_url, args.cache, say_progress if args.progress else None)
         except Refused as problem:
             if args.build:
                 raise
@@ -381,9 +437,12 @@ def main():
         if args.build:
             raise
         log(str(problem))
+        refused = refused or bool(args.want)
     # A refused file is unusual and worth a look (journalctl -u
-    # flint-vendor-refresh); being offline is normal and not an error.
-    return 1 if refused else 0
+    # flint-vendor-refresh); being offline is normal and not an error, except
+    # for the job that waits for exactly this app.
+    missing = [n for n in args.want if not wanted.get(n) and installed_version(n) is None]
+    return 1 if refused or missing else 0
 
 
 if __name__ == "__main__":

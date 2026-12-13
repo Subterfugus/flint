@@ -55,6 +55,7 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
              wifi:"Wi-Fi, sign-in pages, VPN" easier:"accessibility and languages" sleep:"sleep vs shutting down" \
              spare:"copies of your files" accounts:"your accounts" \
              privacy:"privacy (Proton Mail diagnostics)" limits:"the limits" \
+             windows-starts:"Windows starting instead of Flint" \
              secure-boot:"Secure Boot and BitLocker" stuck:"what to do when stuck" \
              support:"support end date"; do
         grep -q "<section id=\"${s%%:*}\">" "$HELP" && echo "ok    Help: ${s#*:}" \
@@ -67,9 +68,11 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
                   "Wi-Fi sign-in page" "Linked devices" "recovery phrase" "Security Key" \
                   "BitLocker recovery key" "Security Policy Violation" \
                   "If an app isn't in the App Store, its own website may offer a download for Linux." \
-                  "Get it on Flathub</strong>" "Debian or Ubuntu</strong>, then open the downloaded file: the App Store installs it." \
+                  "Get it on Flathub</strong>" "Debian or Ubuntu</strong>, or the one called" \
+                  "then open the downloaded file and choose <strong>Install</strong>." \
                   "Only do this for apps from makers you trust." \
                   "compare this fingerprint with the one on Flint's front page or your printed card" \
+                  "Try normal graphics again" "Save a copy for Windows" \
                   "Collect usage diagnostics" "split tunnelling" "9 August 2028" "never in the same bag"; do
         [[ "$page" == *"$phrase"* ]] || problems+=("Help doesn't say '$phrase'")
     done
@@ -139,6 +142,18 @@ Firefox_Setup_128.0.exe|Firefox
 OBS-Studio-30.0-Full-Installer-x64.exe|OBS Studio
 WhatsApp Installer.exe|WhatsApp
 EOF
+# Programs people often bring lead straight to the app (decision D5): each is in
+# Flathub's list, or on the stick (the makers' apps may still be on their way).
+catalog=$(zcat /var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz 2>/dev/null | grep -oP '(?<=<id>)[^<]+' | sed 's/\.desktop$//')
+while read -r kind id; do
+    case "$kind" in
+        store) grep -qxF "$id" <<< "$catalog" || problems+=("the explainer offers $id, which Flathub doesn't have") ;;
+        have)  [ -f "/usr/share/applications/$id" ] || echo "note: $id isn't installed (the explainer then searches the App Store)" ;;
+    esac
+done < <(grep -oE 'echo "(store|have) [^ ]+' /usr/lib/flint/windows-program | cut -d'"' -f2)
+[ "$(/usr/lib/flint/windows-program --known SteamSetup.exe)" = "store com.valvesoftware.Steam Steam" ] \
+    || problems+=("the explainer doesn't know SteamSetup.exe")
+[ -z "$(/usr/lib/flint/windows-program --known MyTool-1.2.exe)" ] || problems+=("the explainer claims to know MyTool-1.2.exe")
 
 # ---- Format drive... ------------------------------------------------------------
 [ -f /usr/share/kio/servicemenus/flint-format-drive.desktop ] || problems+=("Files has no Format drive... entry")
@@ -184,4 +199,4 @@ other=$(awk -F'\t' '$6 == "offered" && $2 != "usb" && $2 != "sdio"' <<< "$list")
 [ -z "$other" ] || problems+=("Format offers a drive that isn't USB or SD: $other")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "Help has its 15 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick${formatted:+; a USB stick formatted as$formatted without a password}"
+pass "Help has its 17 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick${formatted:+; a USB stick formatted as$formatted without a password}"

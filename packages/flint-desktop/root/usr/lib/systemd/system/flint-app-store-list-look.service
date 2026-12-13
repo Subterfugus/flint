@@ -1,0 +1,12 @@
+# Flint (flint-desktop): at every start, says that the App Store's list of apps can
+# be used as it is. Takes a moment (/usr/lib/flint/app-store-list).
+[Unit]
+Description=Flint: the App Store's list of apps can be used as it is
+ConditionPathExists=/var/lib/flatpak/repo/config
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/app-store-list --look
+
+[Install]
+WantedBy=multi-user.target

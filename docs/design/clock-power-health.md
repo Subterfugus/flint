@@ -267,7 +267,12 @@ directly on its time-zone tab.
   data is synced at once, and plugging in the charger keeps the session. Sleep
   mode is suspend-to-RAM. Lid action is suppressed when an external monitor is
   connected. In a VM, PowerDevil turns off idle and lid sleep (KDE bug 473835),
-  which keeps QEMU tests stable. **So Flint ships no `powerdevilrc`.**
+  which keeps QEMU tests stable.
+- **Changed 2026-12-12 (D8, trial 1): on mains power Flint never sleeps by
+  itself**, until waking has been tried on real PCs. `flint-system` ships
+  `/etc/xdg/powerdevilrc` with `[AC][SuspendAndShutdown] AutoSuspendAction=0`. The
+  screen still goes dark, Sleep in the Start menu stays, and on battery nothing
+  changes.
 - Lock on wake: kscreenlocker's `LockOnResume` defaults to true. **Needs a
   test** (CK-S2).
 
@@ -357,18 +362,26 @@ external drives. Total bytes written barely change: rewrites of the same file wi
 10 s are still merged, and apps that rewrite constantly (browser databases) already
 use `fsync`.
 
+**Who goes first** (2026-12-12): `/usr/lib/udev/rules.d/91-flint-stick-queue.rules` gives
+the stick Flint runs from the `bfq` scheduler (the desktop's reads before background
+work) and `rotational=0`. Other drives keep the kernel's choice. Both only order
+requests that still wait in memory, so a pull loses no more. Not measured yet on a
+real stick; the hardware report shows the scheduler in use. Check 63.
+
 ### 3.3 Honest statements (replace the spec's)
 
 - Files saved more than about **30 seconds** before the stick is pulled are
   kept, on a stick that writes in order. A file being saved at that moment may
   come back as its previous version, or cut short. Work not yet saved in an open
-  app is lost.
+  app is lost. Where Brave's profile is in memory (§6), up to about 5 minutes
+  of its history, tabs and bookmarks are lost too.
 - The filesystem usually survives a pull without repair. On a cheap stick that
   reorders writes, a pull can occasionally damage it beyond repair. **Keep a
   backup.**
-- Pull-to-shutdown clears the screen and the session within about a second. It
-  can't save anything, and it does not wipe the disk key from RAM (powering off
-  doesn't zero memory; it decays).
+- After a pull, Flint wipes the stick's key, ends all programs, clears memory and
+  switches the PC off within seconds, with each step on the screen. It can't save
+  anything, and it can't clear the graphics card's own memory (that fades once the
+  power is off). (Decision G6, changed 2026-12-12.)
 
 ---
 
@@ -393,6 +406,10 @@ correctly.
 
 ### 4.2 Parts
 
+   (Changed 2026-12-12 after trial 1: `flint-scrub.service` is `Type=exec`, so that
+   shutting down really cancels a running check, and `Conflicts=sleep.target`, so that
+   the PC can sleep. The 10 MB/s limit is given on every resume too. "On mains
+   power" is `systemd-ac-power`'s answer: a wireless mouse's battery doesn't count.)
 1. **`flint-scrub.timer`** (system, root) runs `stick-check` 20 minutes after each
    start and then hourly. Each run counts the stick's USB resets, sets the emergency
    space aside again if there is room, and starts the **monthly check** (a btrfs
@@ -444,14 +461,13 @@ together.
   that is plugged in now.
 - Of all the others, **at most one per sign-in**, no sooner than 2 minutes after it.
   If several are waiting, the first in this order wins: H-8, H-2, H-9, H-4, T-1,
-  U-16, U-14, U-1, U-15, U-20, U-18, U-8, U-9, U-4, U-5, U-7, U-19, U-10, U-12,
+  U-16, U-14, U-1, U-15, U-18, U-8, U-9, U-4, U-5, U-7, U-19, U-10, U-12,
   U-12b, B-1, B-6, B-4, H-7, H-6, T-2, S-1, S-2, L-1, B-2.
 - {Braces} are filled in.
 - **If Back up Flint isn't installed**, *Back up now* becomes *Open Files* and the
   text says to copy important files to another drive instead.
-- While first setup's background cleaner still runs (`/var/lib/flint/tail-state` says
-  `unread` or `dirty`), H-3 and H-4 are held back: free space is then about 1 GB by design
-  and grows by itself (`first-boot-handover.md` §4.8).
+- H-3 and H-4 are never held back: setup gives Flint the whole stick before the first
+  desktop (`first-boot-handover.md` §4.5), so little free space is always real.
 - Nothing is shown during first setup.
 
 **The stick (H)**
@@ -485,7 +501,7 @@ them)
 | ID | When, and how often | Title and text | Buttons |
 |---|---|---|---|
 | B-1 | The last backup stopped half-way | **Your last backup didn't finish** — Your spare stick still has the backup from {date}. Try again with Back up Flint. | Back up now |
-| B-2 | The spare has never been started from | **Your spare stick hasn't been tried yet** — Start your PC from it once, so you know it works when you need it. | OK · Remind me next month |
+| B-2 | The spare has never been started from | **Your spare stick hasn't been tried yet** — Start your PC from it once, so you know it works when you need it. Shut down, unplug this stick, plug in the spare and switch on. If Windows starts instead, see Help. | OK · Remind me next month |
 | B-3 | Running from the spare | **You're using your spare stick** — It has a copy of your Flint from {date}. If your main stick is lost or broken, keep using this one, and back it up to a new stick when you can. | OK · Open Back up Flint |
 | B-4 | The password was changed after the last backup | **Your spare stick still opens with your old password** — Plug in {name} and back up to give it your new one. | Open Back up Flint · Remind me in a week |
 | B-5 | The spare is plugged in and its backup is over 12 hours old | **Your spare stick is plugged in** — Update your backup now? You can keep working while it copies. | Open Back up Flint · Not now |
@@ -505,7 +521,7 @@ each; U-9a is a question, not a notice, and is there)
 | U-7 | Put off: `own-disk` wasn't sure | **Updates weren't installed because Flint couldn't be sure which stick it was running from** — Unplug other USB sticks and drives, then restart Flint to install them. | OK |
 | U-8 | Installed without an undo copy | **Updates were installed** — There wasn't room to keep an undo copy this time. | OK |
 | U-9 | After an Undo | **Flint is back to how it was on {date}** — Your files, passwords and Wi-Fi networks were kept. Apps installed since then are gone. The App Store will offer the newer updates again. If they caused the problem, wait a few days before installing them. | OK |
-| U-10 | Downloaded updates waiting 7 days or more | **Updates have been waiting for {n} days** — To install them, choose Restart in the Start menu, then "Install Updates and Restart". It takes a few minutes. | OK · Remind me tomorrow |
+| U-10 | Downloaded updates waiting 7 days or more | **Updates have been waiting for {n} days** — To install them, choose Restart in the Start menu, then "Install Updates and Restart". A large update can take 5 to 20 minutes. | OK · Remind me tomorrow |
 | U-11 ⚠ | An app maker's signing key has expired, or will within 30 days | Before: **{App} will stop getting updates on {date}** — The maker's signature that keeps its updates safe expires then. … After: **{App} can't get updates any more** — The maker's signature that keeps its updates safe has expired. … Both go on: {App} still works, but without security fixes. Install Flint's updates in the App Store. If this message comes back, you need a newer Flint stick. | OK |
 | U-12 | A source failed on 3 days and hasn't worked for 30 | **{App} hasn't received updates for {n} days** — Flint is checking. If this message stays for another two weeks, you may need a newer Flint stick. | OK |
 | U-12b | The maker has published nothing for 120 days, or declared the app finished | **{App} hasn't received updates from its maker for 4 months** *(or* **{App} is no longer kept up to date by its maker***)* — It still works, but security problems in it may not get fixed. Consider another app for anything important. | OK |
@@ -516,7 +532,7 @@ each; U-9a is a question, not a notice, and is there)
 | U-17 ⚠ | A start-up file isn't what Flint wrote | **Something outside Flint changed how this stick starts** — If you didn't expect this, stop using this stick on computers you don't know. Start from your spare stick and repair this one with Back up Flint. *(Without Back up Flint: Copy your important files to another drive, then get a new Flint stick.)* | OK |
 | U-18 | The shim on the stick lost Microsoft's 2011 signature. Once ever | **Flint has updated how it starts** — Some older PCs that haven't had Windows Update or a BIOS update for a while may now refuse to start Flint. If that happens, see "When a computer won't start Flint" in Help. | Open Help · OK |
 | U-19 | Part of an update wasn't installed, nothing is broken | **Updates couldn't be installed this time** — Nothing is broken, and Flint works as before. They will be tried again the next time you choose "Install Updates and Restart". | OK |
-| U-20 | This PC got basic graphics | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. Everything works, but it may be slower. | OK · Try normal graphics next time |
+| U-20 *(not posted since 2026-12-12: `graphics-notice` says it at once, with a way back; `updates-and-recovery.md` §7.3)* | This PC got basic graphics; right away, once for each time it happens | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. *(After starts that ended early:* Flint's last starts on this PC ended early, so it switched to them to be safe.*)* Everything works, but it may be slower, and you may not be able to change the picture's size or use a second screen. | OK · Try normal graphics next time |
 
 **Shown directly by other parts, not by `flint-health`:**
 
@@ -525,9 +541,8 @@ each; U-9a is a question, not a notice, and is there)
 | `flint-hostguard` | A Windows disk is opened that Windows didn't fully shut down | **This Windows disk is read-only** — This Windows disk is read-only here, because Windows wasn't fully shut down. You can open and copy files from it. To change files on it, start Windows, hold Shift while you click Shut down, then plug the disk in again. |
 | `flint-hostguard` | A Windows drive is opened that was unplugged without *Eject* | **This Windows drive is read-only** — This drive is read-only here, because Windows hasn't finished with it. You can open and copy files from it. To change files on it, plug it into the Windows computer, right-click the drive in File Explorer and choose Eject, then plug it in here again. |
 | `flint-hostguard` | A Windows drive is opened that Flint couldn't check | **This Windows drive is read-only** — Flint couldn't check whether Windows has finished with this drive, so it's read-only here to be safe. You can open and copy files from it. To let Flint check it again, eject the drive, unplug it and plug it in again. |
-| `flint-firstboot` (cleaner, a stick that seems new) | First sign-in after setup | **Flint is getting the rest of your stick ready** — It checks the space it hasn't used yet. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
-| `flint-firstboot` (cleaner, a reused stick) | First sign-in after setup | **Flint is cleaning your stick** — It is clearing leftovers from this stick's earlier use. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
-| the same | Cleaning is finished | **All space is available** — Flint can now use the whole stick. *(On a reused stick:* Flint has finished cleaning your stick.*)* |
+| `flint-firstboot` (`stick-grow`) | A stick with a bad place during setup has come right | **All space is available** — Flint can now use the whole stick. |
+| the same | After three starts a place still can't be read or written; once | **Part of your stick can't be used** — Flint couldn't read or write part of this stick, so it uses only the first {size} GB. Your files are safe there. If this stick is old or was cheap, consider moving to a new one from a known brand. |
 | the same | What was written doesn't come back | **This stick holds less than it says** — Part of it doesn't keep what is written there, so Flint won't use more of it. Your files are safe in the part that works. Consider moving to a stick from a known brand. |
 | `password-notice` (`flint-unlock`, once per sign-in; app name "Password") | The password change was finished at start-up | **Your new password is set** — Your backup sticks still open with your old password until you next back up to them. *(If the old start-up keyboard was kept:* Your startup keyboard is still {keyboard}: that's the one you typed it on. …*)* |
 | the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — Your old password still works until then. |
@@ -536,14 +551,13 @@ each; U-9a is a question, not a notice, and is there)
 | the same | The stick's keyslots don't match Flint's record (urgent, stays) | **Flint needs attention** — Flint found something unexpected about how your stick is locked. Your files are fine. Back up Flint now, and don't change your password until this message goes away. |
 | the same | Started with the recovery key, or with the old password during a change | Opens the Password app with its own question (`password-and-unlock.md` §9.5, §10.4) |
 | `dev-notice` (`flint-desktop`) | Each sign-in on a development image | **Development build** (never on a release image) |
-| `hw-report` (`flint-system`) | A hardware report was saved | **Hardware report saved** — It is in Documents, named "{file}". Nothing was sent anywhere. |
+| `hw-report` (`flint-system`) | A hardware report is asked for, and saved | **Saving a hardware report…** — Flint is looking at this PC and at how fast your stick is. This can take a minute or two. Then **Hardware report saved** — It is in Documents, named "{file}". Nothing was sent anywhere. |
 | Back up Flint (`flint-backup`) | A job ended while its window was hidden | The same headline and text as the window's result page (`backup.md` §9.5) |
 
 The Windows-disk notices must appear the moment the disk is opened, and the others
 belong to the moment their program acts, so they don't go through `flint-health`'s
-one-per-sign-in queue. Whether the cleaner's notices should go through `flint-health`
-instead is still open, and so is whether one non-urgent notice per sign-in is enough
-(`decisions.md`, "For the integration task to check", points 6 and 5).
+one-per-sign-in queue. Whether one non-urgent notice per sign-in is enough is still
+open (`decisions.md`, "For the integration task to check", point 5).
 
 The baseline for the error counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of
@@ -620,7 +634,7 @@ password it holds.
 | Downloaded packages deleted | `/etc/apt/apt.conf.d/20-flint-no-keep`: `APT::Keep-Downloaded-Packages "false";` | Saves space (hundreds of MB per update round) | None |
 | Clock stamp | `SaveIntervalSec=3600` (§1.3) | One idle write a minute removed | None |
 | Thumbnails | unchanged (`~/.cache/thumbnails`) | Small | Kept for usability |
-| Browser profile (bookmarks, history, logins, open tabs) | **not changed**: it stays on the stick and Brave forces its small databases out as it goes | Nothing is lost beyond the normal 30 seconds | Brave's constant small writes are the largest remaining wear and stutter on a cheap stick. Not measured (test CK-W1, then W5.2); see `decisions.md`, open SSD-speed choices |
+| Browser profile (bookmarks, history, logins, open tabs) | **In RAM since 2026-12-12** on PCs with 5 GiB or more: `flint-apps`' `flint-brave-profile@UID.service` lays a copy in memory over the folder while the person is signed in. Saved every 5 minutes while Brave runs, when it closes, at sign-out and shutdown; only changed files, and of big ones only the changed pieces | Brave no longer waits for the stick's small writes, the largest remaining cause of stutter and wear | A pulled stick loses up to about 5 minutes of history, tabs and bookmarks. On smaller PCs, or with a very big profile, it stays on the stick as before. Not measured yet (CK-W1, W5.2) |
 | Core dumps | `Storage=none` (audit 3 L2, other design) | Avoids large crash files | None |
 
 The journal settings (in `flint-privacy`):
@@ -691,6 +705,24 @@ and `version` (≥ 3.00 means a USB 3 stick). The host has a USB 3 port if any
 Help) writes a text file about the PC and what Flint uses on it, without serial
 numbers or network names, for whoever helps the user. Nothing is sent.
 
+Since 2026-12-12 (trial 1) it says "Saving a hardware report…" at once, and it has what
+only the system may read: the kernel's messages, Flint's own jobs, the stick's I/O
+scheduler, and a small speed test of the stick (about 100 MB read and 34 MB written, at
+most 8 s a part). `flint-hw-report.service` collects that. At the end the Start menu's
+entry asks whether to **also save a copy that can be read from Windows**, and says
+that this copy is not encrypted. On a yes, `flint-hw-report-copy.service` writes "Flint
+hardware report.txt" to the stick's start-up partition (partition 2, FAT32).
+
+Windows gives such a partition no drive letter by itself. To read it there, in a
+PowerShell window opened as administrator (N is the stick's number in `Get-Disk`):
+
+```powershell
+mkdir C:\flint-efi
+Add-PartitionAccessPath -DiskNumber N -PartitionNumber 2 -AccessPath C:\flint-efi
+copy "C:\flint-efi\Flint hardware report.txt" $HOME\Desktop
+Remove-PartitionAccessPath -DiskNumber N -PartitionNumber 2 -AccessPath C:\flint-efi
+```
+
 **Slow boot before the splash** (136 MB initramfs over BIOS on old PCs) is
 fixed by slimming the initramfs (H6/T9). Nothing can be shown to the user
 before Plymouth starts.
@@ -742,10 +774,24 @@ events (`DEVTYPE=partition`, as during the grow step's `partx`/BLKPG calls),
 dm events and every other disk, including the backup target and a second Flint
 stick.
 
-**Action:** write one line to the kernel log and power off at once: no `sync()` (it
-could block forever on a missing device), no D-Bus, no disk access. If the PC ignores
-the power-off for about 10 seconds (some do), it restarts it instead, through the
-kernel's emergency key (`/proc/sysrq-trigger`).
+**Action** (changed 2026-12-12, decision G6; not yet run as a whole): write one line to
+the kernel log, then, each step in a thread of its own with a time limit:
+
+1. wipe the stick's key (suspend the encrypted volume without flushing, the dm-crypt
+   message `key wipe`) and replace the volume by one of type `error`, so that nothing
+   can wait for the stick or write to a wrong one;
+2. start the PC's watchdog, freeze systemd, kill every other process;
+3. take over the screen as a text console and show each step;
+4. delete files kept in memory, `sync()` for other drives (the stick now answers
+   with errors, so this can't block on it; left out in case D), wipe other drives'
+   keys, switch zram off, drop the kernel's file caches;
+5. leave the text up for 3 seconds, power off.
+
+No D-Bus, no other program, nothing read from the stick. With `init_on_free=1` the
+kernel zeroes all memory as it is given back. If the PC ignores the power-off for
+about 10 seconds (some do), or hangs in it for 15, it is restarted instead, through the
+kernel's emergency key (`/proc/sysrq-trigger`); if the whole kernel hangs, the PC's
+watchdog resets it after 30 seconds. What can't be cleared: the package's README.
 
 **Limits.** An SD card pulled out of a card reader looks like an empty reader, not a
 removed disk, so trigger A doesn't fire; trigger D does after a sleep. After a wake, a
@@ -763,7 +809,7 @@ false trigger. `usbreset` on the stick must not trigger it.
 
 | Situation | What the daemon does |
 |---|---|
-| Normal use, stick pulled | Trigger A, power-off in well under 1 s |
+| Normal use, stick pulled | Trigger A; memory cleared, text on the screen, power-off in about 5 s (aim) |
 | Second stick or backup target pulled | Nothing (different devpath) |
 | Asleep (suspend) | Frozen with everything else |
 | Wake, stick kept by USB-persist | B and D find the same stick; nothing |
@@ -773,14 +819,15 @@ false trigger. `usbreset` on the stick must not trigger it.
 | Back up Flint, main stick pulled | Power-off; the spare keeps its last complete backup (H4 order) |
 | Back up Flint, target pulled | Nothing; Back up Flint says: **"The backup stick was removed. Your spare still has the backup from <date>."** |
 | Updates running, stick pulled | Power-off; H6 repair at next boot |
-| Shutting down | Keeps watching until systemd's final kill (no `Conflicts=shutdown.target`) |
-| Daemon crashes | `Restart=always` (stick present, so restart works) |
+| Shutting down | It is stopped when a clean shutdown or restart begins. A pull after that isn't handled |
+| Daemon crashes | `Restart=on-failure` (stick present, so restart works) |
 
 ### 8.4 Unit and the "not shut down properly" marker
 
-`flint-unplugd.service` starts before everything else and runs until the very end
-(no `Conflicts=shutdown.target`), restarts if it crashes, and may do two things only:
-power off and stay in memory (`CAP_SYS_BOOT`, `CAP_IPC_LOCK`). `flint-unplugd --check`
+`flint-unplugd.service` starts as soon as the disks are mounted, runs until a clean
+shutdown begins, and restarts if it crashes. To clear memory it needs
+nearly all of root's rights and the system's own view of the disks (its unit says which
+and why). `flint-unplugd --check`
 says whether it would watch this PC's stick (exit 0), has nothing to watch (3: the
 root isn't on USB) or couldn't find out (4).
 
@@ -847,7 +894,8 @@ shown is below 3.
   `systemctl suspend`, then QMP `system_wakeup`. The screen is locked, no
   power-off happens, the journal shows no flint-unplugd line.
 - **CK-S3, pulled while asleep.** Suspend, QMP `device_del` the stick,
-  `system_wakeup`: the VM powers off within 5 s of waking (W0.5 measured 2.9–3.7 s).
+  `system_wakeup`: the VM powers off within 30 s of waking (W0.5 measured 2.9–3.7 s,
+  before clearing memory was added).
 - **CK-S4, swapped while asleep.** The same, but put a second Flint stick with the
   same model and serial number in its place, and once the same stick changed in
   another VM meanwhile: power-off within 5 s both times.
@@ -866,7 +914,8 @@ shown is below 3.
 - **CK-U1, unplugd stays quiet:** `partx -u /dev/sda`; `partprobe`;
   `udevadm trigger --action=change /dev/sda`; `usbreset` on the stick;
   hot-plug and remove a second `usb-storage` disk; CK-S2. No power-off.
-- **CK-U2, unplugd fires:** QMP `device_del` of the stick (≤ 1 s to power-off);
+- **CK-U2, unplugd fires:** QMP `device_del` of the stick (text on the screen, power-off within 30 s, planted marks
+  and the stick's key gone from the VM's memory);
   `echo -n <intf> > /sys/bus/usb/drivers/usb-storage/unbind` (power-off);
   `echo offline > /sys/block/sda/device/state` (power-off after about 10 s).
   Each time the serial console shows the kmsg line.

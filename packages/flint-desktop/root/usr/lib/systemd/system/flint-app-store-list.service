@@ -1,0 +1,13 @@
+# Flint (flint-desktop): Flathub's list of apps, fetched in the background once a
+# week, so that the App Store opens with it at once (/usr/lib/flint/app-store-list).
+[Unit]
+Description=Flint: keep the App Store's list of apps fresh
+ConditionPathExists=/var/lib/flatpak/repo/config
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/app-store-list
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=1h

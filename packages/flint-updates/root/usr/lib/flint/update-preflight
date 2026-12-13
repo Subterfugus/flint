@@ -13,7 +13,8 @@ umask 022
 
 STATE=$RUN/update-state         # for update-finish: started, postponed, ready
 mkdir -p "$UPD" "$NOTICES" "$RUN"
-rm -f "${RUN:?}/no-undo-copy"
+rm -f "${RUN:?}/no-undo-copy" "${TIMES:?}"
+time_note start
 echo started > "$STATE"
 
 # ---- 1. What should happen afterwards: restart or switch off ------------------------
@@ -35,10 +36,15 @@ elif [ -s "$COPY" ]; then
     install -m 0644 "$COPY" "$PREPARED"
 else
     say "there is no list of updates to install"
-    rm -f "${TRIGGER:?}"
+    rm -f "${TRIGGER:?}" "${CHOSEN:?}"
     echo nothing > "$STATE"
     exit 75
 fi
+
+# The person's choice counts for this one start. If it's cut off from here on
+# (a pull, a power cut), the next one goes to the desktop and the updates are
+# on offer again (update-rearm). Not part of the undo copy, either.
+: > "$REARM" && sync "$REARM" "$UPD" && rm -f "${CHOSEN:?}"
 
 # postpone TEXT [NOTICE [NAME VALUE]...]
 postpone() {
@@ -50,7 +56,9 @@ postpone() {
     [ $# -eq 0 ] || notice "$@"
     sync "$REARM"
     echo postponed > "$STATE"
+    progress_stop
     if [ -n "$_text" ]; then
+        splash_mode boot-up
         splash "$_text"
         sleep 8
     fi
@@ -59,6 +67,11 @@ postpone() {
 
 # ---- 2. First setup comes first -----------------------------------------------------------
 [ ! -e /var/lib/flint/handover/active ] || postpone ""
+
+# From here on the stick may be written to, and on a slow one it can take
+# minutes until PackageKit shows its first sign of life. (Without this, the
+# whole time looked like a start that hangs.)
+progress_start updates "Getting the updates ready"
 
 # ---- 3. Which stick is this? ----------------------------------------------------------------
 /usr/lib/flint/own-disk >/dev/null || postpone \
@@ -185,6 +198,8 @@ elif [ "$free" -lt "$without_copy" ]; then
     postpone "Updates will wait: your Flint stick is too full. Flint will tell you how much space to free." U-5 n "$n"
 fi
 [ -n "$undo_copy" ] || : > "$RUN/no-undo-copy"
+# Older copies go now, not while the person works (undo-copies says why).
+/usr/lib/flint/undo-copies surplus || :
 
 # ---- 9. Ready ---------------------------------------------------------------------------------------------------------------
 # dpkg normally waits until every single file has really reached the disk. On
@@ -200,6 +215,9 @@ if [ -n "$undo_copy" ] && [ -n "$checks" ] \
         && write_file "$FAST_CONF" '// Only while updates are installed at start-up (flint-updates, update-preflight).
 DPkg::Options { "--force-unsafe-io"; };'
 fi
+say "installing $(printf '%s\n' "$checks" | grep -c .) updates"
+progress_stage "Installing updates"
+time_note installing
 boot_fingerprint > "$RUN/boot-before"
 running_kernel_version > "$RUN/kernel-before"
 sync

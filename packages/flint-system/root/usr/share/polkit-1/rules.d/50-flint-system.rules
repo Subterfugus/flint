@@ -1,10 +1,13 @@
-// Flint (flint-system): two things the person at the PC may do without a
+// Flint (flint-system): three things the person at the PC may do without a
 // password.
 //  - Set the time zone, as on Windows (Settings -> Date & Time, and the
 //    "Set your time zone" notice). Debian asks for an admin password.
 //    Setting the time itself still asks.
 //  - Give back the 1 GiB emergency space when the stick is almost full
-//    (flint-health starts flint-space-reserve-release.service). Nothing else.
+//    (flint-health starts flint-space-reserve-release.service).
+//  - Save a hardware report, with the kernel's messages in it, and copy it to
+//    the start-up partition (/usr/lib/flint/hw-report).
+//  These services take nothing from whoever starts them. Nothing else.
 polkit.addRule(function(action, subject) {
     if (!subject.local || !subject.active) {
         return polkit.Result.NOT_HANDLED;
@@ -13,7 +16,8 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
     if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("unit") == "flint-space-reserve-release.service" &&
+        ["flint-space-reserve-release.service", "flint-hw-report.service",
+         "flint-hw-report-copy.service"].indexOf(action.lookup("unit")) >= 0 &&
         action.lookup("verb") == "start") {
         return polkit.Result.YES;
     }

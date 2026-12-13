@@ -143,12 +143,9 @@ def reserve(dry):
 
 
 def on_mains():
-    supplies = glob.glob("/sys/class/power_supply/*")
-    batteries = [p for p in supplies if read(p + "/type") == "Battery"]
-    if not batteries:
-        return True
-    return any(read(p + "/online") == "1" for p in supplies
-               if read(p + "/type") in ("Mains", "USB"))
+    """systemd's own answer: it knows that the battery of a wireless mouse or
+    headset isn't the PC's. (1 = on battery; a PC without a battery is on mains.)"""
+    return run("systemd-ac-power").returncode != 1
 
 
 def flint_job_running():
@@ -173,6 +170,12 @@ def scrub_due(state):
     return reasons
 
 
+def scrub_command(resume):
+    """The limit each time: btrfs forgets it, and most of a check is "resume",
+    because every shutdown and every sleep interrupts it."""
+    return ["btrfs", "scrub", "resume" if resume else "start", "-B", "-R", "--limit", SCRUB_LIMIT]
+
+
 def scrub(dry):
     path = f"{HEALTH}/scrub.json"
     state = read_json(path, {}) or {}
@@ -186,13 +189,11 @@ def scrub(dry):
         return
     status = run("btrfs", "scrub", "status", "/").stdout
     resume = "interrupted" in status or "aborted" in status
-    print("monthly check: " + ("resuming" if resume else "starting"))
+    print("monthly check: " + ("resuming" if resume else "starting") + ": "
+          + " ".join(scrub_command(resume)))
     if dry:
         return
-    cmd = ["btrfs", "scrub", "resume" if resume else "start", "-B", "-R"]
-    if not resume:
-        cmd += ["--limit", SCRUB_LIMIT]
-    res = run(*cmd, "/")
+    res = run(*scrub_command(resume), "/")
     counts = {}
     for key, val in re.findall(r"(\w+):\s+(\d+)", res.stdout):
         counts[key] = int(val)

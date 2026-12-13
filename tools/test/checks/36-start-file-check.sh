@@ -52,6 +52,13 @@ for name in "boot/vmlinuz-$kver" "boot/initrd.img-$kver" boot/grub/grub.cfg esp/
 done
 grep -q grubenv $LIST && note "grubenv is on the list, but GRUB changes it at every start"
 
+# Every kernel's own files are known to Flint, wherever its package keeps them.
+# (An unknown one would be moved out of /boot.)
+for file in /boot/vmlinuz-* /boot/config-*; do
+    /usr/lib/flint/boot-files names | grep -qx "boot/${file#/boot/}" || note "Flint doesn't know its own $file"
+done
+[ "$(find /boot -maxdepth 1 -name 'vmlinuz-*' | wc -l)" -ge 2 ] || note "there is only one kernel in /boot"
+
 # ---- Flint's own changes are fine ----------------------------------------------------------
 dracut --force --quiet --kver "$kver" "$img" < /dev/null || note "dracut failed"
 mine=/etc/grub.d/42_check_36
@@ -112,7 +119,7 @@ rm -f $mine
 [ "$(sha256sum < /boot/grub/grub.cfg)" = "$before" ] || note "the refused menu was put in place"
 [ -z "$(/usr/lib/flint/boot-files strangers --esp /boot/efi)" ] \
     || note "files on a fresh stick that nobody explains: $(/usr/lib/flint/boot-files strangers --esp /boot/efi | head -n 5 | tr '\n' ' ')"
-for name in "boot/System.map-$kver" boot/grub/themes/flint/theme.txt; do
+for name in "boot/config-$kver" boot/grub/themes/flint/theme.txt; do
     grep -q "  $name\$" $LIST || note "$name is not on the list"
 done
 found=/var/lib/flint/boot-files.found

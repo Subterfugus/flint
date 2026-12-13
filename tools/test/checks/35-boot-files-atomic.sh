@@ -77,5 +77,24 @@ rm -f "$fake"
 [ "$(id_of "$cfg")" = "$before" ] || note "a kernel without an initramfs got into the menu"
 rm -rf /lib/modules/99.99-flint-test
 
+# ---- A kernel that its package keeps in /usr/lib/modules --------------------------------------
+# (Debian's own script writes straight over the copy in /boot; Flint's, of the
+# same name, must be the one that runs.)
+hooks=$(run-parts --test /etc/kernel/postinst.d /usr/share/kernel/postinst.d)
+grep -qx /etc/kernel/postinst.d/00-legacy-boot <<< "$hooks" \
+    && ! grep -qx /usr/share/kernel/postinst.d/00-legacy-boot <<< "$hooks" \
+    || { echo "$hooks"; note "Debian's script copies new kernels to /boot, not Flint's"; }
+v=99.98-flint-test
+mkdir -p /usr/lib/modules/$v
+echo new > /usr/lib/modules/$v/vmlinuz; echo new > /usr/lib/modules/$v/config
+echo old > /boot/vmlinuz-$v
+inode=$(stat -c %i /boot/vmlinuz-$v)
+DEB_MAINT_PARAMS="configure 1" /etc/kernel/postinst.d/00-legacy-boot $v /boot/vmlinuz-$v || note "copying a new kernel failed"
+[ "$(cat /boot/vmlinuz-$v)$(cat /boot/config-$v)" = newnew ] || note "the new kernel isn't in /boot"
+[ "$(stat -c %i /boot/vmlinuz-$v)" != "$inode" ] || note "the new kernel was written over the old one"
+! find /boot -name '*.flint-new*' | grep . || note "copying a kernel left something behind"
+/usr/lib/flint/boot-files names | grep -qx boot/vmlinuz-$v || note "Flint would take such a kernel for a stranger's file"
+rm -rf /usr/lib/modules/$v /boot/vmlinuz-$v /boot/config-$v
+
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
-pass "initramfs and menu are swapped in one step; failed, cut-short and unfinished ones keep the old file"
+pass "initramfs, kernel and menu are swapped in one step; failed, cut-short and unfinished ones keep the old file"

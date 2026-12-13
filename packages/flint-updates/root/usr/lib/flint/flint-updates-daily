@@ -5,7 +5,7 @@
 #  docs/design/updates-and-recovery.md §8.1, §9.2, §16.2, §16.5; decisions E9,
 #  E10). Most runs only look; what needs the internet happens once a day.
 #
-#   - deletes old undo copies (undo-copies tidy)
+#   - deletes old undo copies if the stick is getting full (undo-copies daily)
 #   - asks each app source whether it still works and when its maker last
 #     published something, checks how long the signing keys are valid, and
 #     which Flathub apps were given up by their makers
@@ -537,7 +537,7 @@ def main():
         if not sources_only:
             newest = newest_kernel()
             after_full_start(newest)
-            full = run(f"{LIB}/undo-copies", "tidy", timeout=3600)[0] == 4
+            full = run(f"{LIB}/undo-copies", "daily", timeout=3600)[0] == 4
             check_restart(newest, full)
             check_waiting()
             check_half_installed()

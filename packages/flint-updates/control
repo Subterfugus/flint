@@ -10,6 +10,7 @@
 #   coreutils >= 9.5     sync FILE, cp --reflink in the undo step
 #   network-manager      nm-online: the repair waits for the internet
 #   gpg                  reads when the app makers' keys run out
+#   procps               pgrep: is the long step of an update running?
 #   distro-info-data     the date Debian's support ends
 Package: flint-updates
 Version: 1.0
@@ -17,7 +18,7 @@ Architecture: all
 Section: admin
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: flint-boot, python3, packagekit, btrfs-progs, coreutils (>= 9.5), util-linux, util-linux-extra, mount, dpkg, apt, systemd, plymouth, dracut, gpg, distro-info-data, network-manager, kdialog, polkitd | policykit-1, pkexec, init-system-helpers
+Depends: flint-boot, python3, packagekit, btrfs-progs, coreutils (>= 9.5), util-linux, util-linux-extra, mount, procps, dpkg, apt, systemd, plymouth, dracut, gpg, distro-info-data, network-manager, kdialog, polkitd | policykit-1, pkexec, init-system-helpers
 Description: Flint's updates: installed at start-up, repaired, and undone
  Updates are installed while Flint starts, before any program is open.
  This package adds what a USB stick needs around that:
@@ -29,5 +30,7 @@ Description: Flint's updates: installed at start-up, repaired, and undone
   * a repair that finishes an update by itself when the stick was pulled out
     or the power went
   * Flint starting after an update without asking for the password again
+  * new versions of Brave, Signal, Element, Proton Mail and Proton Pass in the
+    background, without a restart
   * a daily check that tells when an app no longer gets updates, when updates
     have been waiting, and when support for this version of Flint ends

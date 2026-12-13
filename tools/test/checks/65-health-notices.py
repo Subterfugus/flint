@@ -2,7 +2,7 @@
 # flint-health shows the right notice at the right time (CK-H1 to CK-H6,
 # CK-C4, CK-M1/M2 notice parts; docs/design/clock-power-health.md §4.3,
 # §1.4, §7; decisions G2, G5, G8, G9), the spare stick's (B-3 to B-6,
-# decision F4) and "basic graphics" (U-20). Every rule is run with made-up facts
+# decision F4). Every rule is run with made-up facts
 # (FLINT_HEALTH_FAKE) and a throw-away memory file, so nothing on the VM
 # changes. Also: every notice text is plain words, with no Linux terms.
 import json, os, subprocess, sys, tempfile
@@ -87,24 +87,16 @@ expect("H-3 almost full", run(free=400 << 20, session="s3"), ["RELEASE", "H-3"])
 expect("H-5 emergency space used", run(free=int(1.3 * GiB), session="s3",
        reserve_exists=False, reserve_released=T0 + 10, now=T0 + 20), ["H-5"])
 
-# First setup's cleaner is still adding the rest of the stick: no H-3 or H-4,
-# however little is free. The emergency space still works, and once the cleaner
-# is done (or has given up) the notices are back.
-fresh(); run()
-expect("cleaning, 2.5 GiB", run(cleaning=True, free=int(2.5 * GiB), session="s2"), [])
-expect("cleaning, 250 MiB", run(cleaning=True, free=250 << 20, session="s3",
-       reserve_exists=False), [])
-expect("cleaning, emergency space needed", run(cleaning=True, free=250 << 20,
-       session="s4"), ["RELEASE"])
-expect("cleaning over", run(free=400 << 20, session="s4", reserve_exists=False), ["H-3"])
-# The same, with the file the cleaner writes instead of a made-up fact.
+# Low space is always told (decision D1, trial 1): the first desktop has the
+# whole stick, and nothing in /var/lib/flint/tail-state holds the notices back.
+# (Before, "dirty" and "unread" hid them while the stick was nearly full.)
 tail = os.path.join(tmp, "tail-state")
-for word, want in (("dirty", []), ("unread", []), ("clean", ["H-4"]), ("counterfeit", ["H-4"]),
-                   ("fixed", ["H-4"])):
+for word in ("dirty", "unread", "partial", "clean", "counterfeit", "fixed"):
     with open(tail, "w") as fh:
         fh.write(word + "\n")
     fresh(); run()
-    expect(f"tail-state {word}", run(free=int(2.5 * GiB), session="s2"), want)
+    expect(f"tail-state {word}, 2.5 GiB", run(free=int(2.5 * GiB), session="s2"), ["H-4"])
+    expect(f"tail-state {word}, 250 MiB", run(free=250 << 20, session="s3", reserve_exists=False), ["H-3"])
 os.remove(tail)
 
 # Backups (CK-H4): 13 days old nothing, 15 days H-7; never and 3 days of use H-6.
@@ -226,19 +218,6 @@ ups = [{"id": "U-3", "urgent": True, "created": "2026-12-10T10:00:00", "args": {
        {"id": "U-5", "urgent": False, "created": "2026-12-10T10:00:00", "args": {"n": 2}}]
 expect("update notices", run(updates=ups, session="s2"), ["U-3", "U-5"])
 expect("update notices again", run(updates=ups, session="s3"), ["U-3"])
-
-# U-20: this PC runs with basic graphics. Not urgent: once per time it happened
-# (each has its own "created"), and it takes its turn among the others.
-fresh(); run()
-def basic(created):
-    return [{"id": "U-20", "urgent": False, "created": created, "args": {}}]
-expect("U-20 basic graphics", run(updates=basic("2026-12-10T10:00:00"), session="s2"), ["U-20"])
-expect("U-20 same one again", run(updates=basic("2026-12-10T10:00:00"), session="s3"), [])
-expect("U-20 a new one", run(updates=basic("2026-12-11T10:00:00"), session="s4"), ["U-20"])
-expect("U-20 waits for H-4", run(updates=basic("2026-12-12T10:00:00"), session="s5",
-       free=int(2.5 * GiB)), ["H-4"])
-expect("U-20 next time", run(updates=basic("2026-12-12T10:00:00"), session="s6",
-       free=int(2.5 * GiB), now=T0 + 3600), ["U-20"])
 
 # Plain words: no notice text uses Linux or technical terms.
 texts = subprocess.run([HEALTH, "--list"], capture_output=True, text=True, check=True).stdout

@@ -1,0 +1,10 @@
+#!/bin/sh
+# keep-previous-kernel: the person wants to stay with the previous version of
+# Linux that is running now (the button in graphics-notice). The next new kernel
+# gets a fresh try all the same (/etc/kernel/postinst.d/zz-flint-default).
+set -eu
+. /usr/lib/flint/boot-lib.sh
+grep -qw flint.fallback=1 /proc/cmdline || { echo "keep-previous-kernel: it isn't running" >&2; exit 1; }
+boot_is_there || { echo "keep-previous-kernel: /boot is not mounted" >&2; exit 1; }
+grub-editenv /boot/grub/grubenv set saved_entry=flint-previous
+sync -f /boot/grub

@@ -6,7 +6,9 @@
 #   - apt runs vendor-app-permissions after every install/update;
 #   - Proton VPN's split-tunnelling service is skipped by Flint's condition
 #     (not failed), and nobody, root included, can claim its D-Bus name;
-#   - the KDE Wallet was opened at login without a question.
+#   - the KDE Wallet was opened at login without a question;
+#   - the first-online job of the makers' apps (decisions O8) is enabled from
+#     /usr/lib, ran without failing, and NetworkManager knows its hook.
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 problems=()
@@ -24,6 +26,16 @@ u=flint-vendor-app-permissions.service
 [ "$(prop $u Result)" = success ] && [ "$(prop $u ExecMainStatus)" = 0 ] \
     && [ "$(prop $u ExecMainStartTimestampMonotonic)" != 0 ] \
     || problems+=("$u did not run successfully at start-up")
+
+# --- The makers' apps' first-online job (70-first-apps*.sh look at what it did) ----------
+for u in flint-first-apps.service flint-first-apps.timer; do
+    echo "$u: enabled=$(systemctl is-enabled "$u" 2>&1) active=$(prop "$u" ActiveState) result=$(prop "$u" Result) file=$(prop "$u" FragmentPath)"
+    [ "$(systemctl is-enabled "$u" 2>&1)" = enabled ] || problems+=("$u is not enabled")
+    [ "$(prop "$u" FragmentPath)" = "/usr/lib/systemd/system/$u" ] || problems+=("$u is not loaded from /usr/lib/systemd/system")
+    [ "$(prop "$u" ActiveState)" != failed ] || problems+=("$u failed")
+done
+hook=/usr/lib/NetworkManager/dispatcher.d/90-flint-first-apps
+[ "$(stat -c '%U %a' "$hook" 2>/dev/null)" = "root 755" ] || problems+=("$hook is not root's 0755 (NetworkManager skips it)")
 
 # --- apt's after-install hook ---------------------------------------------------------
 apt-config dump | grep -F 'vendor-app-permissions' || problems+=("apt doesn't run vendor-app-permissions after updates")

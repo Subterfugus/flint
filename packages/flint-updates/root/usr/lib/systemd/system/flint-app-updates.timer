@@ -1,0 +1,12 @@
+# Some time after the start, when the desktop has settled. Then every hour, for
+# what didn't work or an app that was open: the program does its work once a day.
+[Unit]
+Description=Flint: update Brave and the other makers' apps
+
+[Timer]
+OnActiveSec=20min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

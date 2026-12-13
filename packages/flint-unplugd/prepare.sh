@@ -17,7 +17,7 @@ CC=${CC:-gcc}
 mkdir -p "$STAGE/usr/sbin" "$STAGE/usr/share/doc/flint-unplugd"
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -Wformat=2 -Wshadow \
     -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection \
-    -fcf-protection -static-pie -Wl,-z,relro,-z,now \
+    -fcf-protection -pthread -static-pie -Wl,-z,relro,-z,now \
     -o "$STAGE/usr/sbin/flint-unplugd" "$PKG/src/flint-unplugd.c"
 strip "$STAGE/usr/sbin/flint-unplugd"
 cp "$PKG/README.md" "$STAGE/usr/share/doc/flint-unplugd/README.md"

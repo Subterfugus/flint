@@ -146,30 +146,27 @@ memory) and §7.4 (marking a good start); in short:
    and picks the previous kernel (or basic graphics if there is none), the
    fourth the other one. During first setup the fallback is setup's own entry
    with basic graphics.
-3. **Success marker.** `flint-boot-ok.service` waits 120 seconds after the
-   desktop starts and sets the counter back if the sign-in screen or a session
-   is still there. A PC switched off earlier counts as a good start if someone
-   had signed in.
+3. **Success marker.** `flint-boot-ok.service` sets the counter back once the
+   desktop, with its taskbar, has been on a connected screen for 15 seconds
+   *(changed 2026-12-12; the exact rule is in
+   `design/updates-and-recovery.md` §7.4, as is everything else changed then)*.
 4. **Fast detection.** `flint-graphics-watchdog.service` decides there is "a
    picture" when the same sign-in screen or desktop session has been there for
-   10 seconds on a screen the graphics driver reports as connected. Without one
-   after **90 seconds** (60 was too short for a slow stick), it remembers that
+   10 seconds on a screen the graphics driver reports as connected; where the
+   desktop opens by itself, its window manager has to answer too. Without one
+   after **90 seconds** (5 minutes while a desktop is still loading), it remembers that
    this PC needs basic graphics and restarts. On a laptop with two graphics
    chips, one NVIDIA, it first tries without the NVIDIA driver, then plain
    basic graphics. It does this at most twice per PC and never from basic
-   graphics, so it can't loop. *Least sure part of W3.1: a wrong idea of "a
+   graphics, so it can't loop: there it says in plain text that Flint can't show its
+   desktop. It also runs in first setup. *Least sure part of W3.1: a wrong idea of "a
    picture" would restart a working PC.*
-5. **Remember per PC.** GRUB reads the SMBIOS system UUID (`smbios --type 1
-   --get-uuid 8`). If `/boot/grub/flint-graphics/<uuid>.basic` (or `.hybrid`)
-   exists, every normal, previous-kernel and setup entry on that PC gets basic
-   graphics; other PCs don't. Empty, all-zero, all-one and known shared IDs are
-   never stored. `/boot` isn't encrypted, so the ID of a PC that **needed
-   basic graphics** is readable by whoever finds the stick; no other PC is
-   recorded. After a new kernel, PCs where only the picture failed get a fresh
-   try; PCs where Flint didn't start at all don't.
-6. **In the desktop:** notice U-20 (`design/clock-power-health.md` §4.3), "This
-   PC is using basic graphics", with **[OK]** and **[Try normal graphics next
-   time]**. A "Save hardware report" button (§6.3) isn't built.
+5. **Remember per kind of PC**, by its maker and model, never its ID, and only if
+   Flint saw that there was no picture or the person asks for it
+   (`design/updates-and-recovery.md` §7.3). After a new kernel, every PC gets a
+   fresh try, except where the person chose basic graphics.
+6. **In the desktop:** a notice at once, at every such start, with a button back to
+   normal graphics (`graphics-notice`, same section). A "Save hardware report" button (§6.3) isn't built.
 7. **Never an automatic restart from basic graphics.**
 
 Also make sure Plasma itself copes with no GPU: KWin falls back to software rendering on simpledrm, and on a desktop CPU from the last few years that's usable *(behaviour as of Plasma 6.3, not re-checked)*.
@@ -323,6 +320,9 @@ BitLocker seals its key to PCR 7 (the Secure Boot state and database) and PCR 11
 On every machine try: Secure Boot **on** (with the CA enabled if needed), Secure Boot **off**, and BIOS/CSM mode where it exists.
 
 ### 6.2 The 15-minute session, for a non-technical tester
+
+> **Replaced, 2026-12-12**, by `tools/release/real-pc-card.html`: the same idea, with times to
+> measure, the password screen, several monitors and the pull, after the first real-PC trial.
 
 A printed card with tick boxes, one card per PC. Note the PC's make and model first.
 
