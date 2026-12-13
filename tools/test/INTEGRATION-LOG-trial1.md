@@ -51,6 +51,27 @@ one). Second try **built**: `flint-DEV-20261212-203106.img`.
 start and reach the desktop (10, 20), on which kernel, do the makers' apps arrive,
 is the start right (21, 30 to 37), and the pull (93, 99). Stop: the run ends.
 
+Result (20:33 to 20:38): **starts with Linux 7.3.4 under Secure Boot**, system up 10 s,
+desktop; 10, 20, 21, 30, 32, 34, 35, 37-fallback, 38-start-judged, 93 pass; all the
+makers' apps arrived in the first minute, Brave first. Two failures, both the check:
+37-start-entries didn't know the second kernel's entry (fixed); 99: off 3.9 s after
+the pull, all marks and the key gone, but "no text on the screen".
+
+**By hand** (20:39, 1 min): a pull with a picture every 0.25 s: **the text is there
+from 0.7 s on**, all lines "done" (`screenshots/trial-1-build/pull-screen-dev.png`).
+The check looked for Flint's own colours; the kernel keeps its standard ones (black,
+brown) then. Check 99 corrected; what may stay of a file on the stick is 3 % now
+(137 of 8192 pages stayed, see its comment; not proven to be btrfs' buffers).
+
+**Run 4** (check 16 by hand, `flash-trial`, 115 GB, 8 GB memory; from 20:42; budget
+75 min; script in "How to" below): question: setup, first desktop, room, times,
+Brave on a stick as slow as the owner's. Stop: it ends, or 22:00.
+
+## How to run check 16 by hand
+In `~/flint-final`: `FLINT_DIR=$PWD FLINT_MODE=uefi-sb FLINT_STICK=flash-trial
+FLINT_VM_MEMORY=8192 FLINT_RESULTS=$PWD/out/test/slow FLINT_IMAGE=<dev image>
+python3 -u tools/test/checks/16-first-day-slow.host.py`
+
 ## Now / Next
-Now: run 3. Next: step 4 of the brief (setup on a slow 115 GB stick: check 16 by
-hand with `FLINT_STICK=flash-trial`, the owner's stick).
+Now: run 4. Next: batch what it finds; then two screens (`--run screens`), one
+normal smoke run, the release image.
