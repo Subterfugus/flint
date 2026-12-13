@@ -3,7 +3,8 @@
 #  flint first-apps: installs Brave, Signal, Element and Proton's apps (VPN,
 #  Mail, Pass) from their makers the first time a stick is online
 #  (docs/decisions.md O8, answered by the owner 2026-12-12: "wouldn't it be
-#  more pragmatic to have it auto-download on first setup?").
+#  more pragmatic to have it auto-download on first setup?"; D6 of the trial-1
+#  fix round: Brave first, alone and at once).
 #
 #  No Flint image contains these apps. Everything that makes them safe and
 #  Flint-like is in the image and applies the moment they arrive: the makers'
@@ -14,7 +15,7 @@
 #
 #  Started by (all as root, never during first setup, which has no network):
 #    - flint-first-apps.service at every start, and whenever NetworkManager
-#      reports a working connection (dispatcher.d/90-flint-first-apps);
+#      reports a connection (dispatcher.d/90-flint-first-apps);
 #    - flint-first-apps.timer every 30 minutes, to retry a maker that failed;
 #    - flint-first-apps-now.service, the "Install now" button on a metered
 #      connection (--allow-metered).
@@ -23,23 +24,34 @@
 #  never put back.
 #
 #  One round:
-#    1. Waits for: a full connection (not a sign-in page); a connection that
-#       isn't metered, unless the user pressed "Install now"; no update armed
-#       for the next restart (installing now would drop it); no backup
-#       running; enough room (a new stick is still growing to its full size:
-#       wait, then go on).
-#    2. Downloads each missing app on its own, so one maker's server being
-#       down doesn't stop the others. Proton Mail and Pass come through
+#    1. Waits for: a connection (not a sign-in page; NetworkManager's "limited"
+#       is tried anyway, because its test page may just be blocked); a
+#       connection that isn't metered, unless the user pressed "Install now";
+#       no update armed for the next restart (installing now would drop it);
+#       no backup running.
+#    2. Brave first, alone, at once: only Brave's own list is refreshed (a
+#       few seconds), then Brave is downloaded and installed. A person on a
+#       new stick needs a browser before anything else.
+#    3. Then the others, one at a time, each downloaded and installed before
+#       the next begins, and never while setup's own work on the stick runs
+#       (flint-handover-finish, flint-grow): those write a lot, and on a
+#       cheap stick two writers make everything crawl. One maker's server
+#       being down doesn't stop the others. Proton Mail and Pass come through
 #       /usr/lib/flint/proton-apps-update, with its checks.
-#    3. Installs what was downloaded, the way updates are installed: apt's
-#       own lock, Flint's "dpkg-running" note (a pulled stick or a power cut
-#       is finished by flint-update-repair at the next start), the careful
-#       way of writing, nothing ever removed. No undo copy is made: this is
-#       like installing an app from the App Store (updates-and-recovery.md
-#       §3.7), so "Undo the last update" never takes the apps away. A later
-#       update's undo copy has them in it. An Undo back to before they
-#       arrived also brings back this program's own notes, and it installs
-#       them again the next time the stick is online.
+#    Each app needs room only for itself (plus a margin), not for all six,
+#    and step 1 is asked again before each one (a round can take an hour).
+#
+#  Downloading takes no lock: it goes into a folder of this job's own
+#  (/var/cache/flint/first-apps), so the App Store can install other apps
+#  meanwhile. Only the install itself takes apt's lock, for one app at a
+#  time. Installing is done the way updates are: Flint's "dpkg-running" note
+#  (a pulled stick or a power cut is finished by flint-update-repair at the
+#  next start), the careful way of writing, nothing ever removed. No undo
+#  copy is made: this is like installing an app from the App Store
+#  (updates-and-recovery.md §3.7), so "Undo the last update" never takes the
+#  apps away. A later update's undo copy has them in it. An Undo back to
+#  before they arrived also brings back this program's own notes, and it
+#  installs them again the next time the stick is online.
 #  Progress for the stand-in windows and the notices:
 #  /run/flint/first-apps/status.json (memory only, readable by everyone).
 #
@@ -84,21 +96,34 @@ ARMED_UPDATE = "/system-update"
 SETUP_ACTIVE = "/var/lib/flint/handover/active"
 BUILD_INFO = "/etc/flint/build-info"
 FW_CFG = "/sys/firmware/qemu_fw_cfg/by_name/opt/org.flint/apps-repo/raw"
-ARCHIVES = "/var/cache/apt/archives"
+DOWNLOADS = "/var/cache/flint/first-apps"      # this job's own download folder (on the stick: a cut resumes)
+OLD_ARCHIVES = "/var/cache/apt/archives"       # where earlier versions of this job downloaded to
+SOURCES = "/etc/apt/sources.list.d"
+# The first app's own source: refreshed alone, so Brave doesn't wait for
+# Debian's lists. (The others' lists are refreshed once, before the second app.)
+FIRST_SOURCES = (f"{SOURCES}/brave-browser-release.sources",)
+PROTON_SOURCES = f"{SOURCES}/flint-proton-apps.sources"
+# Setup's own work on the stick, after the first desktop appears. The
+# second app on waits until none of these runs.
+SETUP_WORK = ("flint-handover-finish.service", "flint-grow.service")
 LIB = "/usr/lib/flint"
 
 GiB = 1 << 30
-MARGIN = 3 * GiB // 2          # left free after the apps are in (like update-preflight)
-GUESS_INSTALLED = 2400 << 20   # if apt can't tell the sizes: about what the six take
-GUESS_EACH = 400 << 20         # one package apt doesn't know yet (Proton Mail, Pass)
-WAIT_SPACE = 2 * 3600          # how long one round waits for room
+MiB = 1 << 20
+MARGIN = GiB                   # left free after an app is in
+GUESS_INSTALLED = 400 * MiB    # one package apt doesn't know yet (Proton Mail, Pass)
+GUESS_DOWNLOAD = 130 * MiB
+WAIT_SPACE = 10 * 60           # how long one round waits for room (the timer comes back in 30 min)
 WAIT_BACKUP = 3 * 3600
+WAIT_SETUP = 4 * 3600          # how long one round waits for setup's own work
+PROTON_TIMEOUT = 3600
 ENV = dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C", DEBIAN_FRONTEND="noninteractive",
            DEBCONF_NONINTERACTIVE_SEEN="true", APT_LISTCHANGES_FRONTEND="none",
            PATH="/usr/lib/flint/dpkg-path:/usr/sbin:/usr/bin:/sbin:/bin")
 
 # NetworkManager's numbers.
-NM_FULL, NM_PORTAL = 4, 2
+NM_UNKNOWN, NM_NONE, NM_PORTAL, NM_LIMITED, NM_FULL = 0, 1, 2, 3, 4
+NM_STATE_CONNECTED_SITE = 60    # NM's "State": 60 site, 70 global
 NM_METERED = ("1", "3")         # yes, and "probably" (a phone's hotspot)
 
 
@@ -114,6 +139,7 @@ class App:
     def __init__(self, name, desktop, packages):
         self.name, self.desktop, self.packages = name, desktop, packages
         self.state = "waiting"          # waiting, downloading, downloaded, installing, installed, failed
+        self.weight = GUESS_DOWNLOAD    # its share of the progress bar (its download size)
 
     @property
     def proton_local(self):
@@ -132,6 +158,8 @@ def read_list(path=LIST):
             if len(parts) != 3 or not parts[0] or not parts[1].endswith(".desktop") or not parts[2]:
                 raise SystemExit(f"first-apps: bad line in {path}: {line}")
             apps.append(App(parts[0], parts[1], parts[2].split()))
+    if not apps:
+        raise SystemExit(f"first-apps: {path} lists no apps")
     return apps
 
 
@@ -165,6 +193,13 @@ def write_file(path, text, mode=0o644):
     os.replace(path + ".new", path)
 
 
+def remove_quietly(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 # --------------------------------------------------------------------------
 # What the stand-ins and the notices read
 # --------------------------------------------------------------------------
@@ -172,7 +207,7 @@ def write_file(path, text, mode=0o644):
 class Status:
     def __init__(self, apps):
         self.apps = apps
-        self.data = {"version": 1, "phase": "starting", "percent": 0}
+        self.data = {"version": 2, "phase": "starting", "percent": 0}
         self._last = 0.0
         self._have = None
 
@@ -192,6 +227,9 @@ class Status:
                              for a in self.apps]
         self.data["ready"] = sum(1 for a in self.data["apps"] if a["state"] == "installed")
         self.data["total"] = len(self.apps)
+        # The browser: what app-lists-refresh and the notices wait for.
+        self.data["first"] = self.apps[0].name
+        self.data["first_ready"] = self.data["apps"][0]["state"] == "installed"
         self.data["updated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         os.makedirs(RUN, mode=0o755, exist_ok=True)
         tmp = STATUS + ".new"
@@ -199,6 +237,31 @@ class Status:
             json.dump(self.data, f, indent=1)
         os.chmod(tmp, 0o644)
         os.replace(tmp, STATUS)
+
+
+class Progress:
+    """One bar for the whole round, by download size: each app's share is
+    its download; within it, downloading is the first 80 %, installing the
+    rest."""
+
+    def __init__(self, status, apps):
+        self.status, self.total = status, sum(a.weight for a in apps) or 1
+        self.done, self.app, self.base = 0, None, 0.0
+
+    def begin(self, app, base):
+        self.app, self.base = app, base
+
+    def __call__(self, pct):
+        if not self.app:
+            return
+        frac = self.base + (1 - self.base) * min(max(pct, 0), 100) / 100 if self.base else \
+            0.8 * min(max(pct, 0), 100) / 100
+        self.status.set(force=False, percent=int((self.done + self.app.weight * frac) * 100 / self.total))
+
+    def end(self, app):
+        self.done += app.weight
+        self.app = None
+        self.status.set(percent=int(self.done * 100 / self.total))
 
 
 # --------------------------------------------------------------------------
@@ -212,9 +275,31 @@ def nm_property(name):
     return r.stdout.split()[-1] if r.returncode == 0 and r.stdout.split() else ""
 
 
-def connectivity():
-    value = nm_property("Connectivity")
+def nm_number(name):
+    value = nm_property(name)
     return int(value) if value.isdigit() else 0
+
+
+def network():
+    """'full', 'try' (connected, but NetworkManager's test page didn't
+    answer: it may just be blocked by this network, so try the makers
+    anyway), 'portal' or 'offline'."""
+    net = nm_number("Connectivity")
+    online = nm_number("State") >= NM_STATE_CONNECTED_SITE
+    if online and net in (NM_LIMITED, NM_UNKNOWN):
+        # Just connected, perhaps: let NetworkManager look now and wait for its answer.
+        r = subprocess.run(["busctl", "call", "org.freedesktop.NetworkManager",
+                            "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager",
+                            "CheckConnectivity"], capture_output=True, text=True, env=ENV)
+        answer = r.stdout.split()[-1] if r.returncode == 0 and r.stdout.split() else ""
+        net = int(answer) if answer.isdigit() else net
+    if net == NM_FULL:
+        return "full"
+    if net == NM_PORTAL:
+        return "portal"
+    if online and net in (NM_LIMITED, NM_UNKNOWN):
+        return "try"
+    return "offline"
 
 
 def metered():
@@ -242,6 +327,22 @@ def backup_running():
         return True
     finally:
         os.close(fd)
+
+
+def setup_work_running():
+    """The units of SETUP_WORK that are running now."""
+    return [u for u in SETUP_WORK
+            if subprocess.run(["systemctl", "is-active", "--quiet", u]).returncode == 0]
+
+
+def splash(text):
+    """A line on the start-up/shut-down screen, if it is showing (as the
+    updates do: updates-lib.sh splash)."""
+    try:
+        subprocess.Popen(["plymouth", "display-message", f"--text={text}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
 
 
 def dev_image():
@@ -285,6 +386,7 @@ class Apt:
     def __init__(self, sources_file=None):
         self.options = ["-q", "-o", "DPkg::Lock::Timeout=900",
                         "-o", "APT::Get::AutomaticRemove=false",
+                        "-o", f"Dir::Cache::Archives={DOWNLOADS}/",
                         "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
         self.test = bool(sources_file)
         if sources_file:
@@ -294,14 +396,16 @@ class Apt:
                              "-o", f"Dir::State::lists={TEST_LISTS}/"]
         self.child = None
 
-    def run(self, args, progress=None, timeout=None):
+    def run(self, args, progress=None, timeout=None, extra=()):
         """apt-get ARGS; progress(percent) gets apt's own progress. Returns
-        True if it worked."""
+        (worked, the last lines apt wrote to stderr)."""
         read_fd, write_fd = os.pipe()
-        cmd = ["apt-get", *self.options, "-o", f"APT::Status-Fd={write_fd}", *args]
-        log("running: " + " ".join(args))
-        self.child = subprocess.Popen(cmd, pass_fds=(write_fd,), env=ENV, stdin=subprocess.DEVNULL)
+        cmd = ["apt-get", *self.options, *extra, "-o", f"APT::Status-Fd={write_fd}", *args]
+        log("running: " + " ".join([*extra, *args]))
+        self.child = subprocess.Popen(cmd, pass_fds=(write_fd,), env=ENV, stdin=subprocess.DEVNULL,
+                                      stderr=subprocess.PIPE, text=True, errors="replace")
         os.close(write_fd)
+        errors = []
 
         def reader():
             with os.fdopen(read_fd, errors="replace") as f:
@@ -312,25 +416,69 @@ class Apt:
                             progress(float(parts[2]))
                         except ValueError:
                             pass
-        t = threading.Thread(target=reader, daemon=True)
-        t.start()
+
+        def err_reader(stream):
+            for line in stream:
+                sys.stderr.write(line)       # into the journal, as before
+                errors.append(line.rstrip("\n"))
+                del errors[:-40]
+        threads = [threading.Thread(target=reader, daemon=True),
+                   threading.Thread(target=err_reader, args=(self.child.stderr,), daemon=True)]
+        for t in threads:
+            t.start()
         try:
             code = self.child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            log(f"apt-get {args[0]} took longer than {timeout} s: stopping it")
             self.child.terminate()
             code = self.child.wait()
         except Stop:
             # Shut-down while downloading: apt stops cleanly, its half-done
-            # download stays in archives/partial and is picked up next time.
+            # download stays in the download folder's partial/ and is picked
+            # up next time.
             self.child.terminate()
             self.child.wait()
             self.child = None
             raise
-        t.join(5)
+        for t in threads:
+            t.join(5)
         self.child = None
         if code != 0:
             log(f"apt-get {args[0]} ended with {code}")
-        return code == 0
+        return code == 0, "\n".join(errors)
+
+    def update(self, only=None):
+        """Refresh the lists: all, where one failing source is fine (the
+        download of that maker's app fails and is retried later); or only
+        the given .sources files, keeping the others' lists, and then True
+        means that server really answered. Another program refreshing at the
+        same moment (the App Store) holds the lists' lock, and apt doesn't
+        wait for it: then wait a little and try again."""
+        extra = []
+        if only and not self.test:
+            files = [f for f in only if os.path.exists(f)]
+            if not files:
+                return False
+            extra = ["-o", f"Dir::Etc::sourcelist={files[0]}", "-o", "Dir::Etc::sourceparts=-",
+                     "-o", "APT::Get::List-Cleanup=0", "-o", "APT::Update::Error-Mode=any"]
+        for attempt in range(5):
+            ok, errors = self.run(["update"], timeout=1800, extra=extra)
+            if ok or not re.search(r"Could not get lock|Unable to lock", errors):
+                return ok
+            log("another program is refreshing the lists: trying again in 30 seconds")
+            wait(30)
+        return False
+
+    def download(self, packages, progress):
+        """Into this job's own folder, without apt's lock (nothing on the
+        system changes), so the App Store can install meanwhile. No cache
+        file is written either: apt builds it in memory."""
+        os.makedirs(DOWNLOADS, mode=0o755, exist_ok=True)
+        ok, _ = self.run(["install", "--download-only", "-y", "--no-remove", *packages],
+                         progress=progress, timeout=3 * 3600,
+                         extra=["-o", "Debug::NoLocking=true",
+                                "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="])
+        return ok
 
     def show(self, packages):
         """{package: (installed size, download size)} of the versions apt would take."""
@@ -340,7 +488,7 @@ class Apt:
         for o in opts:
             if o == "-o":
                 value = next(opts)
-                if value.startswith("Dir::"):
+                if value.startswith(("Dir::Etc", "Dir::State")):
                     cmd += ["-o", value]
         r = subprocess.run(cmd + ["show", "--no-all-versions", *packages],
                            capture_output=True, text=True, env=ENV)
@@ -366,6 +514,7 @@ class Stop(Exception):
 
 STOPPING = threading.Event()
 INSTALLING = threading.Event()
+CURRENT = [""]                  # the app being installed, for the shut-down screen
 
 
 def on_term(signum, frame):
@@ -373,6 +522,19 @@ def on_term(signum, frame):
     if not INSTALLING.is_set():
         raise Stop()
     log("asked to stop while installing: finishing the installation first")
+    # Without this the shut-down would just stand still, and a person
+    # pulls the stick or holds the power button.
+    threading.Thread(target=keep_telling, daemon=True).start()
+
+
+def keep_telling():
+    """The shut-down screen may appear only after we were asked to stop, so
+    say it until the installation is over."""
+    while INSTALLING.is_set():
+        splash(f"Finishing the installation of {CURRENT[0] or 'your apps'}. "
+               "Please don't unplug Flint: this takes a few minutes at most.")
+        time.sleep(3)
+    splash("")
 
 
 def wait(seconds):
@@ -393,76 +555,125 @@ def note_at_boot(apps, have):
     log("makers' packages at this start: " + (", ".join(found) or "none"))
 
 
-def ready_to_start(status, apps, args, test):
-    """Step 1. Returns True to go on, False to end this round quietly."""
-    waited_space = waited_backup = 0
+def ready_to_start(status, args, test):
+    """Step 1. Returns 'full' or 'try' to go on, None to end this round quietly."""
+    waited_backup = 0
     while True:
+        net = "full"
         if not test:
-            net = connectivity()
-            if net != NM_FULL:
-                status.set("portal" if net == NM_PORTAL else "offline")
-                log("not online yet" + (" (a sign-in page is in the way)" if net == NM_PORTAL else ""))
-                return False
+            net = network()
+            if net in ("offline", "portal"):
+                status.set(net)
+                log("not online yet" + (" (a sign-in page is in the way)" if net == "portal" else ""))
+                return None
+            if net == "try":
+                log("NetworkManager couldn't reach its test page; trying the makers anyway")
             if metered() and not (args.allow_metered or os.path.exists(ALLOW_METERED)):
                 status.set("metered")
                 log("the connection is metered: waiting for another one, or for \"Install now\"")
-                return False
+                return None
         if os.path.exists(ARMED_UPDATE):
             status.set("waiting-update")
             log("an update waits for the next restart: the apps come after it")
-            return False
+            return None
         if backup_running():
             status.set("waiting-backup")
             if waited_backup >= WAIT_BACKUP:
-                return False
+                return None
             wait(60)
             waited_backup += 60
             continue
-        return True
+        return net
 
 
-def enough_room(status, apt, missing):
-    """Wait (up to WAIT_SPACE) until the apps fit with MARGIN to spare."""
-    pkgs = [p for a in missing for p in a.packages]
-    sizes = apt.show(pkgs)
+def weigh(apt, apps, have):
+    """Each app's download size, and the round's total (for the metered notice)."""
+    sizes = apt.show([p for a in apps for p in a.packages if p not in have])
+    for a in apps:
+        known = [sizes[p][1] for p in a.packages if p not in have and p in sizes]
+        a.weight = sum(known) if known else GUESS_DOWNLOAD
+    return sum(a.weight for a in apps)
+
+
+def enough_room(status, apt, app):
+    """Wait (up to WAIT_SPACE) until this one app fits with MARGIN to spare."""
     have = installed_packages()
-    # (Proton Mail and Pass aren't known to apt before proton-apps-update has
-    # fetched them: those count with a guess.)
-    unknown = [p for p in pkgs if p not in have and p not in sizes]
-    need_installed = (sum(sizes[p][0] for p in pkgs if p not in have and p in sizes)
-                      + len(unknown) * GUESS_EACH) or GUESS_INSTALLED
-    need_download = (sum(sizes[p][1] for p in pkgs if p not in have and p in sizes)
-                     + len(unknown) * GUESS_EACH // 3)
-    need = need_installed + need_download + MARGIN
-    status.data["download_bytes"] = need_download
+    pkgs = [p for p in app.packages if p not in have]
+    sizes = apt.show(pkgs)
+    need = sum(sizes[p][0] + sizes[p][1] if p in sizes else GUESS_INSTALLED + GUESS_DOWNLOAD
+               for p in pkgs) + MARGIN
     waited = 0
     while True:
         free = free_bytes()
         if free >= need:
             return True
-        status.set("waiting-space", need_bytes=need, free_bytes=free)
+        status.set("waiting-space", need_bytes=need, free_bytes=free, current=app.name)
         if waited == 0:
-            log(f"waiting for room: {free} bytes free, {need} needed (a new stick grows for a while)")
+            log(f"{app.name}: waiting for room: {free} bytes free, {need} needed")
         if waited >= WAIT_SPACE:
             log("still not enough room; trying again later")
             return False
-        wait(120)
-        waited += 120
+        wait(60)
+        waited += 60
+
+
+def wait_for_setup_work(status):
+    """The second app on: never beside setup's own work on the stick."""
+    waited = 0
+    while True:
+        running = setup_work_running()
+        if not running:
+            return True
+        status.set("waiting-setup")
+        if waited == 0:
+            log("setup's own work runs (" + ", ".join(running) + "): the other apps come after it")
+        if waited >= WAIT_SETUP:
+            return False
+        wait(60)
+        waited += 60
 
 
 def tidy_downloads(apps):
-    """The downloaded files of what is now installed: not needed any more,
-    and ~600 MB on a small stick."""
+    """The downloaded files of what is now installed: not needed any more."""
     have = installed_packages()
     for app in apps:
         if not is_installed(app, have):
             continue
         for p in app.packages:
-            for path in glob.glob(f"{ARCHIVES}/{glob.escape(p)}_*.deb"):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+            for folder in (DOWNLOADS, OLD_ARCHIVES):
+                for path in glob.glob(f"{folder}/{glob.escape(p)}_*.deb"):
+                    remove_quietly(path)
+    # Anything else in this job's own folder (dependencies) once all is in.
+    if all(is_installed(a, have) for a in apps):
+        for path in glob.glob(f"{DOWNLOADS}/*.deb") + glob.glob(f"{DOWNLOADS}/partial/*"):
+            remove_quietly(path)
+
+
+def fetch_proton(app, args, progress):
+    """Proton Mail or Pass into proton-apps-update's checked folder. False if
+    it didn't come (the app is tried later)."""
+    cmd = [f"{LIB}/proton-apps-update", "--progress"]
+    for p in app.packages:
+        cmd += ["--want", p]
+    if args.allow_metered or os.path.exists(ALLOW_METERED):
+        cmd.append("--allow-metered")
+    child = subprocess.Popen(cmd, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    late = threading.Timer(PROTON_TIMEOUT, child.terminate)
+    late.start()
+    try:
+        for line in child.stdout:          # "progress 42"
+            if line.startswith("progress ") and line.split()[1].isdigit():
+                progress(int(line.split()[1]))
+        code = child.wait()
+    except Stop:
+        child.terminate()
+        child.wait()
+        raise
+    finally:
+        late.cancel()
+    if code < 0:
+        log(f"{app.name}: Proton's server took longer than {PROTON_TIMEOUT} s; trying again later")
+    return code == 0
 
 
 def one_round(args, apps, status, test):
@@ -471,13 +682,14 @@ def one_round(args, apps, status, test):
     arrived = read_arrived() | {a.name for a in apps if is_installed(a, have)}
     missing = [a for a in apps if a.name not in arrived]
     if not missing:
-        finish(status, apps, arrived)
+        finish(status, apps, arrived, test)
         return
     if os.path.exists(SETUP_ACTIVE):
         status.set("setup")
         log("first setup isn't finished")
         return
-    if not ready_to_start(status, apps, args, test):
+    net = ready_to_start(status, args, test)
+    if not net:
         return
 
     # --- the sources -------------------------------------------------------------
@@ -487,105 +699,146 @@ def one_round(args, apps, status, test):
         with open(sources, "w", encoding="utf-8") as f:
             f.write(f"Types: deb\nURIs: {test}\nSuites: ./\nTrusted: yes\n")
     apt = Apt(sources)
-    status.set("working", percent=0)
-    if not test:
-        # Keys that ran out while the stick sat in a drawer, then the lists.
-        subprocess.run([f"{LIB}/vendor-keys-refresh"], env=ENV)
-    apt.run(["update"], timeout=1800)            # one failing source is fine: see below
-    if not enough_room(status, apt, missing):
-        return
-    if not test and any(a.proton_local for a in missing):
-        cmd = [f"{LIB}/proton-apps-update"]
-        if args.allow_metered or os.path.exists(ALLOW_METERED):
-            cmd.append("--allow-metered")
-        subprocess.run(cmd, env=ENV, timeout=3600)
-        apt.run(["update"], timeout=1800)
+    reached = net == "full"          # sure that there is an internet behind this connection
+    lists_fresh = False              # all of apt's lists refreshed in this round
+    first = apps[0]
 
-    # --- 2. download each app on its own -----------------------------------------------
-    steps = len(missing) * 2
-    done_steps = [0]
+    def working(app):
+        """"working", or "connecting" while nothing has answered yet."""
+        status.set("working" if reached else "connecting", current=app.name)
 
-    def progress(pct):
-        status.set(force=False, percent=int((done_steps[0] + min(pct, 100) / 100) * 100 / steps))
+    status.data["percent"] = 0
+    working(missing[0])
+    status.data["download_bytes"] = weigh(apt, missing, have)
+    progress = Progress(status, missing)
 
     for app in missing:
         if STOPPING.is_set():
             raise Stop()
+        if app is not missing[0] and not ready_to_start(status, args, test):
+            return                   # the connection, an update or a backup came in between
+        # --- the lists -----------------------------------------------------------------
+        answered = True
+        if app is first:
+            # Brave alone and at once: only its own list (seconds, not minutes).
+            working(app)
+            answered = apt.update(only=FIRST_SOURCES)
+            reached = reached or answered
+        else:
+            if not wait_for_setup_work(status):
+                log("setup's own work is still running; the other apps come at a later round")
+                break
+            working(app)
+            if not lists_fresh:
+                if not test:
+                    # Keys that ran out while the stick sat in a drawer. (Brave's
+                    # isn't among them, so Brave needn't wait for this.)
+                    subprocess.run([f"{LIB}/vendor-keys-refresh"], env=ENV)
+                apt.update()
+                lists_fresh = True
+        # --- room for this app ------------------------------------------------------
+        if not enough_room(status, apt, app):
+            break
+        # --- download, then install, this app only ---------------------------------
         app.state = "downloading"
-        status.set("working")
-        ok = apt.run(["install", "--download-only", "-y", "--no-remove", *app.packages],
-                     progress=progress, timeout=3 * 3600)
-        app.state = "downloaded" if ok else "failed"
-        done_steps[0] += 1
-        status.set("working", percent=int(done_steps[0] * 100 / steps))
+        working(app)
+        progress.begin(app, 0.0)
+        if app.proton_local and not test:
+            ok = fetch_proton(app, args, progress)
+            if ok:
+                apt.update(only=(PROTON_SOURCES,))
+                progress.begin(app, 0.8)
+                ok = apt.download(app.packages, None)      # (from the stick: at once)
+        else:
+            ok = apt.download(app.packages, progress)
+            if not ok and app is first and answered and not lists_fresh:
+                # A Debian library Brave needs may have moved on since the image
+                # was built: all of the lists, then once more.
+                apt.update()
+                lists_fresh = True
+                ok = apt.download(app.packages, progress)
         if not ok:
+            app.state = "failed"
+            progress.end(app)
             log(f"{app.name}: could not be downloaded this time; trying again later")
-
-    # --- 3. install what came ------------------------------------------------------------
-    ready = [a for a in missing if a.state == "downloaded"]
-    if ready:
+            continue
+        reached = True
+        app.state = "downloaded"
         if STOPPING.is_set():
             raise Stop()
-        install(apt, ready, status, progress, done_steps)
-    tidy_downloads(apps)
+        progress.begin(app, 0.8)
+        install(apt, app, status, progress)
+        progress.end(app)
+        have = installed_packages()
+        if is_installed(app, have):
+            app.state = "installed"
+            arrived.add(app.name)
+            write_file(ARRIVED, "".join(n + "\n" for n in sorted(arrived)))
+            log(f"{app.name} is installed")
+        else:
+            app.state = "failed"
+        tidy_downloads(apps)
+
     if not test:
-        subprocess.run([f"{LIB}/vendor-keys-refresh"], env=ENV)          # a keyring package may bring an older copy
+        if lists_fresh:
+            subprocess.run([f"{LIB}/vendor-keys-refresh"], env=ENV)      # a keyring package may bring an older copy
         subprocess.run([f"{LIB}/proton-apps-update", "--offline"], env=ENV)  # the folder keeps only updates
-    have = installed_packages()
-    newly = {a.name for a in missing if is_installed(a, have)}
-    arrived |= newly
-    if newly:
-        write_file(ARRIVED, "".join(n + "\n" for n in sorted(arrived)))
-    for a in missing:
-        if a.name not in newly:
-            a.state = "failed"
     if all(a.name in arrived for a in apps):
-        finish(status, apps, arrived)
+        finish(status, apps, arrived, test)
+        return
+    left = [a.name for a in apps if a.name not in arrived]
+    if not reached:
+        # NetworkManager couldn't reach its test page, and neither could we.
+        status.set("unreachable", percent=0, current="", missing=left)
+    elif status.data.get("phase") not in ("waiting-space", "waiting-setup"):
+        status.set("retry", percent=0, current="", missing=left)
     else:
-        status.set("retry", percent=0, missing=[a.name for a in apps if a.name not in arrived])
-        log("still missing: " + ", ".join(a.name for a in apps if a.name not in arrived))
+        status.set(missing=left)
+    log("still missing: " + ", ".join(left))
 
 
-def install(apt, ready, status, progress, done_steps):
-    """All downloaded apps in one go (one run of the App Store's and Start
-    menu's triggers); if that fails, each on its own."""
+def install(apt, app, status, progress):
+    """One app, under apt's lock. A cut is finished by flint-update-repair
+    (the dpkg-running note)."""
     INSTALLING.set()
+    CURRENT[0] = app.name
     try:
         os.makedirs(os.path.dirname(MARKER), exist_ok=True)
         with open(MARKER, "w"):
             pass
         os.sync()
-        for a in ready:
-            a.state = "installing"
-        status.set("working")
-        pkgs = [p for a in ready for p in a.packages]
-        ok = apt.run(["install", "-y", "--no-download", "--no-remove", *pkgs], progress=progress)
-        if not ok:
-            for a in ready:
-                apt.run(["install", "-y", "--no-download", "--no-remove", *a.packages])
+        app.state = "installing"
+        status.set("working", current=app.name)
+        apt.run(["install", "-y", "--no-download", "--no-remove", *app.packages], progress=progress)
         clean = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, env=ENV).stdout.strip() == ""
         if clean:
             os.sync()
-            os.remove(MARKER)
+            # apt's own after-dpkg hook (flint-updates' 80flint-updates) may
+            # have removed it already.
+            remove_quietly(MARKER)
         else:
             log("dpkg says something is only half installed: flint-update-repair finishes it")
+            # (apt runs that after-dpkg hook when dpkg failed, too.)
+            with open(MARKER, "w"):
+                pass
+            os.sync()
             subprocess.run(["systemctl", "start", "--no-block", "flint-update-repair-online.service"])
-        done_steps[0] += len(ready)
     finally:
         INSTALLING.clear()
+        CURRENT[0] = ""
     if STOPPING.is_set():
         raise Stop()
 
 
-def finish(status, apps, arrived):
+def finish(status, apps, arrived, test):
+    # The tidying a crash or a cut may have skipped (the downloads, Proton's folder).
+    tidy_downloads(apps)
+    if not test:
+        subprocess.run([f"{LIB}/proton-apps-update", "--offline"], env=ENV)
     write_file(ARRIVED, "".join(n + "\n" for n in sorted(arrived)))
     write_file(DONE, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
-    for f in (ALLOW_METERED,):
-        try:
-            os.remove(f)
-        except OSError:
-            pass
-    status.set("done", percent=100, missing=[])
+    remove_quietly(ALLOW_METERED)
+    status.set("done", percent=100, current="", missing=[])
     log("every app is there")
 
 
@@ -649,6 +902,10 @@ def main():
         status.set("offline")
     except subprocess.TimeoutExpired as e:
         log(f"took too long: {e}; trying again later")
+        status.set("retry", percent=0)
+    except OSError as e:
+        # Never a crash that leaves the stand-ins saying "installing" for good.
+        log(f"stopped by an error: {e}; trying again later")
         status.set("retry", percent=0)
     return 0
 

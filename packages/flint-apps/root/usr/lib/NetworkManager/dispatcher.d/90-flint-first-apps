@@ -9,9 +9,14 @@ case "$2" in
     *) exit 0 ;;
 esac
 # (On "up" the connection may not reach the internet yet: the job then just
-# notes that, and the next connectivity-change starts it again.)
-if [ "$2" = connectivity-change ] && [ "${CONNECTIVITY_STATE:-}" != FULL ]; then
-    exit 0
+# notes that, and the next connectivity-change starts it again. LIMITED only
+# means that NetworkManager's test page didn't answer: a school's, an office's
+# or an ad blocker's network may block just that page, so the job tries.)
+if [ "$2" = connectivity-change ]; then
+    case "${CONNECTIVITY_STATE:-}" in
+        FULL|LIMITED) ;;
+        *) exit 0 ;;
+    esac
 fi
 systemctl start --no-block flint-first-apps.service >/dev/null 2>&1 || true
 exit 0

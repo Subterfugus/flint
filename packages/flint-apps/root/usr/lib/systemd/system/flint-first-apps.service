@@ -20,8 +20,9 @@ ExecStart=/usr/lib/flint/first-apps
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
-# Shutting down in the middle of installing: the program lets apt finish
-# first (a download just stops). Like flint-update-repair.
+# Shutting down in the middle of installing: the program lets apt finish the
+# one app it is installing and says so on the shut-down screen (a download
+# just stops). Like flint-update-repair.
 KillMode=mixed
 TimeoutStopSec=15min
 
