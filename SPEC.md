@@ -527,6 +527,10 @@ first login.
   - The tray, clock with date and a "show desktop" strip are on the right.
   - The panel template is `org.flint.desktop.taskbar`, so it's also under *Add
     Panel*.
+  - Every other screen gets a taskbar of its own the first time it is connected:
+    Start, the same pinned apps and the clock, without the tray (KWin script
+    `flint-taskbars`). One that somebody removes stays removed. **Screens** in the
+    Start menu opens the page where the main screen is chosen.
 - **Start menu.** Kickoff with the Flint mark: search first, pinned apps as a
   grid, then *All Applications*. The Windows key opens it. The power buttons
   are Lock, Sleep, Restart and Shut Down; "Switch user" is hidden.

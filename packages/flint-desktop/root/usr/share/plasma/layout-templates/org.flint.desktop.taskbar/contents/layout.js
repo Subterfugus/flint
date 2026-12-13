@@ -36,6 +36,15 @@ for (var i = 0; i < PINNED.length; i++) {
 
 // ---- The panel -----------------------------------------------------------------
 var panel = new Panel;
+// A new panel lands on the screen in use, but Plasma notes the main one (number 0),
+// and then it would jump there at the next sign-in. So: the first taskbar goes on the
+// main screen; one added later stays where it is, and going to the main screen and
+// back writes that down. (Other screens get theirs from the KWin script flint-taskbars.)
+var here = panels().length > 1 ? panel.screen : 0;
+panel.screen = 0;
+if (here > 0) {
+    panel.screen = here;
+}
 panel.location = "bottom";
 // Windows 11's taskbar is 48 px tall at normal size; gridUnit is Plasma's
 // size unit (18 px with the default font), so this scales with the font size.

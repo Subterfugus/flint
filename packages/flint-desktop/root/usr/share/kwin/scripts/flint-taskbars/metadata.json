@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Flint"
+            }
+        ],
+        "Description": "Gives each screen that is connected a taskbar of its own, once",
+        "EnabledByDefault": true,
+        "Id": "flint-taskbars",
+        "License": "GPL-2.0-or-later",
+        "Name": "A taskbar on every screen",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "javascript"
+}
