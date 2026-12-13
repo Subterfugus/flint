@@ -13,7 +13,9 @@ tcp  127.0.0.53%lo:53  systemd-resolve
 udp  127.0.0.54:53     systemd-resolve
 tcp  127.0.0.54:53     systemd-resolve
 
-# CUPS, the printing service, only for programs on this PC.
+# CUPS, the printing service, only for programs on this PC. Until something
+# prints, systemd holds its port (cups.socket.d/50-flint.conf).
+tcp  127.0.0.1:631     systemd
 tcp  127.0.0.1:631     cupsd
 tcp  [::1]:631         cupsd
 

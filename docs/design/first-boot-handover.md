@@ -735,7 +735,7 @@ following, each step idempotent:
 
    ```
    useradd --create-home --shell /bin/bash --comment "<full name>" \
-           --groups sudo,audio,video,plugdev,netdev,users,bluetooth,lpadmin <user>
+           --groups sudo,audio,video,plugdev,users,bluetooth,scanner <user>
    ```
 
    Then set the account password to the same passphrase: `⟨user:pw⟩ | chpasswd`
