@@ -111,6 +111,29 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   The owner also said "it's not booting on my laptop" about this OLD image
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
+- **THE OWNER NOW USES THE STICK'S INSTALLATION AND DOES NOT WANT TO REINSTALL
+  (2026-12-13, about 01:00):** "i have my installation right now, and i'd
+  appreciate not having to reinstall everything on my thumb drive". So: do NOT
+  rewrite the stick unless the owner asks; fixes for that stick are applied in
+  place (commands the owner runs in Flint's terminal, or files on the stick's
+  FAT start-up partition). Its image is `flint-20261212-231725` (`3f11684`),
+  so it does not have the wrong-password fix or `--allow` below. There is
+  still no Flint update source (W4.3), which is why in-place commands are the
+  only way to reach a set-up stick.
+- **A source added by hand (2026-12-13):** the owner added Anthropic's apt
+  source for Claude Desktop (`downloads.claude.ai`); Flint's installer rule
+  gave it nothing ("may supply: nothing"), so apt had no candidate. Fix
+  `96c759e` (merged into `main`, `656b580`):
+  `/usr/lib/flint/installer-sources --allow ADDRESS PACKAGE`, `--forget`,
+  `--list`; refuses packages Debian or Flint's own sources have. Check
+  without a VM `tools/test/installer-sources-allow.sh` (27 of 27 with
+  `--apt`, which asks the real apt about the real source; the build runs it
+  without `--apt`). VM check 83's new part is written and not run. On the
+  owner's stick (old program) the same record is written by hand: set
+  `hosts["downloads.claude.ai"] = ["claude-desktop"]` in
+  `/var/lib/flint/installers.json`, then `installer-sources --limit`; tried
+  against the released program in a test folder, not on the stick itself.
+  Not built into an image yet.
 - **A NEWER IMAGE WAITS, NOT ON THE STICK (2026-12-13 00:35):**
   `out/final/flint-20261213-002036.img` (sha256 `d9c4a177…4b40e0`, checked on
   the Windows copy; built from `da98924`, tag `image-20261213-002036`).
