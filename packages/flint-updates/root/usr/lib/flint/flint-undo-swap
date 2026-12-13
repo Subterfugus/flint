@@ -60,6 +60,8 @@ carry var/lib/bluetooth
 # so it must not go back to an older one.
 carry etc/default/keyboard
 carry etc/vconsole.conf
+# (the same for the start-up menu; after-undo makes the menu again)
+carry etc/default/grub.d/30-flint-keyboard.cfg
 # The time zone.
 carry etc/localtime
 carry etc/timezone
