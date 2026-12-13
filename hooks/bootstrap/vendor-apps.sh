@@ -220,6 +220,15 @@ in_root /usr/lib/flint/proton-apps-update --offline
 # --- 7. Nothing of the apps is left ------------------------------------------------------
 left=$(makers_installed | xargs)
 [ -z "$left" ] || die "the makers' packages are still in the image: $left"
+# Files their install scripts made, which no purge knows about (Signal's marker
+# /opt/Signal/.signal-postinst keeps its whole folder there). Only folders
+# that no package owns any more.
+for dir in /opt/brave.com /opt/Signal /opt/Element /usr/lib/proton-mail /usr/lib/proton-pass; do
+    [ -d "$ROOT$dir" ] && [ ! -L "$ROOT$dir" ] || continue
+    ! in_root dpkg-query -S "$dir" >/dev/null 2>&1 || die "$dir still belongs to a package"
+    echo "vendor-apps.sh: left behind by a purge, removed: $(cd "$ROOT" && find ".$dir" -type f | head -n 5 | xargs)"
+    rm -rf -- "${ROOT:?}$dir"
+done
 for dir in /opt/brave.com /opt/Signal /opt/Element /usr/lib/proton-mail /usr/lib/proton-pass \
            /usr/lib/python3/dist-packages/proton; do
     [ ! -e "$ROOT$dir" ] || die "$dir is still in the image after the makers' packages were purged"
