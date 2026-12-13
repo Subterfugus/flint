@@ -996,6 +996,22 @@ number.
     update with a soft restart and then an Undo; check 57 repairs what a power cut
     leaves behind (made by hand, not by a real cut); 58 covers the copies and the
     tidying after an Undo.
+- **E12. Q:** The stick is pulled while updates wait for the restart. Does the
+  next start install them?
+  - **Decided (owner and coordinator, 2026-12-12, D11 of trial 1):** no. Updates
+    are installed only when the person chooses "Install Updates and Restart" (or
+    "... and Shut Down"). After a pull, a power cut or a restart for something
+    else, Flint starts as usual and the updates stay on offer. A pull in the
+    middle of an installation is still repaired at the next start, without
+    installing the rest of the updates then.
+  - **Why:** the App Store arms the installation as soon as the download is done,
+    so a pulled stick started an update nobody had asked for, perhaps on another
+    PC with no time to spare.
+  - **Also changed then:** the start-up screen says "Getting the updates ready",
+    then how far and for how many minutes, and always "Please don't unplug", also
+    where the screen is plain text; old undo copies are deleted during an update,
+    not while the person works; the log says how long each part took (UP §3.5,
+    §3.6, §8.1).
 
 ## F. Back up Flint
 

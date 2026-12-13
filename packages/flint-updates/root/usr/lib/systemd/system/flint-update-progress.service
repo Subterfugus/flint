@@ -1,0 +1,12 @@
+# Package flint-updates: the line of text on the start-up screen during an
+# update, a repair or an Undo (/usr/lib/flint/update-progress). Those start and
+# stop it themselves.
+[Unit]
+Description=Flint: show how the update is going
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+ExecStart=/usr/lib/flint/update-progress
+TimeoutStopSec=5

@@ -127,7 +127,8 @@ Each check is one small file in `checks/`, run in name order:
 | `53-unplugd-dead-stick.last.host.py` | a stick the kernel gave up on: power-off after about 10 s (restarts the VM) |
 | `54-unplugd-not-usb.host.py` | started from a virtio disk instead of USB, `flint-unplugd` has nothing to watch and ends without an error (its own short VM, `uefi` only) |
 | `55-update-preflight.sh` | before an update is installed: a low battery or a full start-up area postpones it, with a notice, and it is offered again; on the charger an undo copy is made first |
-| `56-update-at-restart.last.host.py` | a whole update at a restart, with one full start only; then "Undo the last update" from the start-up menu: the old version is back, files in Home and Wi-Fi networks stay (restarts the VM three times) |
+| `55-update-chosen.sh` | waiting updates are installed only if the person chose "Install Updates and Restart": not after a pulled stick, not after a restart for something else; the start-up screen says "Please don't unplug" whatever PackageKit writes |
+| `56-update-at-restart.last.host.py` | with an update waiting, a cut start leads to the desktop and installs nothing; then a whole update at a restart, with one full start only; then "Undo the last update" from the start-up menu: the old version is back, files in Home and Wi-Fi networks stay (restarts the VM four times) |
 | `57-update-repair.sh` | what a power cut leaves behind is repaired at the next start: a half-installed app, an empty file, an update that never began, a download that is gone |
 | `58-undo-copies.sh` | which undo copies are kept; both Undo menu entries come and go with them; the initramfs can undo; Undo needs the password |
 | `58-after-undo.sh` | after an Undo, the start-up menu changes before the undone kernel is deleted: cut off at any point, with a menu that can't be made or a full `/boot`, every entry still starts and the next start finishes it |

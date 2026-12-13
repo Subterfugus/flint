@@ -7,7 +7,7 @@ case "$1" in
               /etc/apt/apt.conf.d/95flint-fast
         if [ -x /usr/bin/deb-systemd-helper ]; then
             for unit in flint-update-repair.service flint-update-repair-online.service \
-                        flint-update-rearm.service flint-after-undo.service \
+                        flint-update-rearm.service flint-update-chosen.service flint-after-undo.service \
                         flint-updates-daily.timer; do
                 deb-systemd-helper purge "$unit" >/dev/null || true
             done

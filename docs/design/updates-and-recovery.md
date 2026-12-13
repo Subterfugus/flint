@@ -158,7 +158,9 @@ this safely instead, and Debian's scripts are kept off the ESP.
 3. The PC restarts, GRUB starts Flint, and the user types the disk password.
 4. Plymouth shows **Installing updates / Please don't unplug Flint or turn off
    the computer** with a progress bar. This screen is P-1, the existing `[updates]`
-   section of `flint.plymouth`.
+   section of `flint.plymouth`. Below it, one line says what is going on and for how
+   long: "Getting the updates ready", "Installing updates: 37%, 6 minutes so far",
+   "Preparing Flint's start-up files" (§3.5).
 5. Then one of two things happens:
    - after "Install Updates and Restart", Flint shows the sign-in screen with no
      second password prompt (`soft-reboot`, §3.6);
@@ -172,6 +174,16 @@ this safely instead, and Debian's scripts are kept off the ESP.
    The second path still asks for the disk password once, at step 3, because the
    installation needs the unlocked system. The "updates waiting" reminder (U-10)
    therefore points to *Restart*, which is the more natural choice.
+
+**Only a choice installs updates (decisions E12).** The App Store arms the
+installation (`/system-update`) as soon as the download is done. If the stick is then
+pulled, the link is still there. So `flint-update-chosen.service` runs `update-chosen`
+while the PC shuts down: the restart screen sets the link anew for the two "Install
+Updates" choices, so a link younger than 15 minutes means "chosen", and a note
+(`/var/lib/flint/updates/chosen`) is left. Flint's own
+`/etc/systemd/system-generators/systemd-system-update-generator` stands in front of
+systemd's and makes the next start an update start only with that note. Otherwise
+Flint starts as usual and the updates stay on offer.
 
 ### 3.2 Configuration
 
@@ -239,6 +251,12 @@ TimeoutStopSec=infinity
 - **Preflight exit codes.** If `update-preflight` exits 0, the update goes
   ahead. Any other exit code postpones it: `ExecStart` doesn't run, and the unit
   fails.
+- **PackageKit's messages.** `Environment=PATH=` lets its installer find Flint's
+  `update-screen/plymouth` first. PackageKit's own lines ("Installing Updates — 37%")
+  would replace Flint's, and on a PC where the start-up screen falls back to plain
+  text nothing would say "Please don't unplug". The stand-in hands the percentage to
+  `update-progress` (a small service that preflight, the repair and `after-undo`
+  start), which writes one whole sentence and changes it at least once a minute.
 - **Why `ExecStopPost`.** It runs whether the service succeeded, failed or never
   started, with `$SERVICE_RESULT`, `$EXIT_CODE` and `$EXIT_STATUS` set
   (`systemd.service(5)`, `ExecStopPost=`: "executed even when the service failed
@@ -295,7 +313,9 @@ any package changes. In order:
    list of prepared packages, because PackageKit deletes its list early and the
    repair (§6) needs it. If PackageKit's file is already
    gone (a pull during an earlier attempt), it keeps the saved value, or uses
-   `reboot` if there is none.
+   `reboot` if there is none. It then replaces the "chosen" note with `rearm`: if
+   this start is cut off, the next one goes to the desktop and offers the updates
+   again.
 2. **Setup in progress.** If `/var/lib/flint/handover/active` exists
    (first-boot-handover), it postpones with no message.
 3. **Own disk.** It runs `own-disk`. If that fails, it postpones with P-5 and U-7.
@@ -422,7 +442,10 @@ each forced write wears the flash. So:
   `install-bootloader` always force their files out before renaming them.
 
 How long an update takes on a cheap stick has not been measured yet (test UP-1 on
-a real stick, W5.2).
+a real stick, W5.2). dpkg still waits for the stick about 15 to 20 times per package
+for its own notes, whatever this setting says, so a large update may take 5 to 20
+minutes there (an estimate). `update-finish` writes the times of each update to the
+log: `journalctl -u packagekit-offline-update | grep took`.
 
 ---
 
@@ -961,10 +984,13 @@ Flint packages for it (UP-26).
 
 ### 8.1 Retention
 
-`undo-copies tidy` does this. It runs in preflight and in `flint-updates-daily`,
-which starts 10 minutes after each start and then every 4 hours (Flint may be on
-for only an hour a day, so a fixed time of day wouldn't do) and knows what it has
-already done today. It touches only names under `/.snapshots/updates/`. It never
+`undo-copies` does this, in preflight (right after the new copy is made) and after
+an Undo. While the person works, `flint-updates-daily` does it only if less than
+8 GiB are free: taking a whole old system apart keeps a slow stick busy all over, and
+the kernel does that work whatever priority the job has. (`flint-updates-daily`
+starts 10 minutes after each start and then every 4 hours: Flint may be on for only an
+hour a day, so a fixed time of day wouldn't do. It knows what it has already done
+today.) It touches only names under `/.snapshots/updates/`. It never
 touches `flint-space-reserve` or `flint-backup/` (clock-power-health §4.2,
 `backup.md` §4).
 
@@ -1158,7 +1184,7 @@ systemd status text leaks through.
 
 | # | When | Title / text |
 |---|---|---|
-| P-1 | Offline update installing (existing `[updates]` section) | **Installing updates** — Please don't unplug Flint or turn off the computer. *(progress bar)* |
+| P-1 | Offline update installing (existing `[updates]` section) | **Installing updates** — Please don't unplug Flint or turn off the computer. *(progress bar)* Line below: {Getting the updates ready / Installing updates: 37% / Preparing Flint's start-up files / Finishing the updates}, {n} minutes so far. Please don't unplug Flint or turn off the computer. |
 | P-2 | Repair running (`[system-upgrade]`) | **Finishing an update** — Please don't unplug Flint or turn off the computer. |
 | P-3 | Postponed: battery | Updates will wait: the battery is low. Plug in the charger and restart to install them. |
 | P-4 | Postponed: space | Updates will wait: your Flint stick is too full. Flint will tell you how much space to free. |
@@ -1275,10 +1301,11 @@ back and the PC switched on.
 | # | Stage | What is on the stick | Next start | What the user sees |
 |---|---|---|---|---|
 | S0 | The App Store downloading | Partial files in `/var/cache/apt/archives/partial` | Normal | Nothing; the App Store downloads again (apt resumes partial files) |
-| S1 | Restarted, at the password prompt | `/system-update` and the action file exist | The offline update runs | "Installing updates" after the password |
-| S2 | Preflight: action saved, checks running | `/var/lib/flint/updates/after` written; PackageKit action file maybe deleted | Preflight runs again and reads the saved action | Same as S1 |
-| S3 | Kernel tidy (apt purges an old kernel) | dpkg run cut off: the old kernel half-removed; marker present. The running and newest kernels are untouched, and the `grub.cfg` default entry is still valid (the check refuses a menu with missing files) | `flint-update-repair` runs first (P-2): purges the half-removed kernel, then the offline update runs | "Finishing an update", then "Installing updates" |
-| S4 | Snapshot being taken | Snapshot either exists or doesn't (one btrfs transaction); `.info` missing | Preflight takes a new snapshot; the daily tidy deletes the incomplete one | Same as S1 |
+| S0a | Downloaded and waiting; nobody has chosen to restart for it | `/system-update` without the "chosen" note | Normal (§3.1) | The desktop as usual. The updates are offered at the next Restart |
+| S1 | Restarted with "Install Updates", at the password prompt | `/system-update`, the action file and the "chosen" note exist | The offline update runs | "Installing updates" after the password |
+| S2 | Preflight: action saved, checks running | `/var/lib/flint/updates/after` and `rearm` written, "chosen" gone; PackageKit action file maybe deleted | Normal; `update-rearm` offers the updates again | Same as S0a |
+| S3 | Kernel tidy (apt purges an old kernel) | dpkg run cut off: the old kernel half-removed; marker present. The running and newest kernels are untouched, and the `grub.cfg` default entry is still valid (the check refuses a menu with missing files) | `flint-update-repair` runs first (P-2): purges the half-removed kernel; the updates are offered again | "Finishing an update", then the desktop |
+| S4 | Snapshot being taken | Snapshot either exists or doesn't (one btrfs transaction); `.info` missing | Normal; the next update deletes the incomplete one | Same as S0a |
 | S5 | `pk-offline-update` started: trigger and action deleted, dummy "did not complete" result written, nothing installed yet | `prepared-update` still present | Normal start (no trigger). Repair sees the dummy result: dpkg is clean, so it only prepares the update again and deletes the result (§6.3 steps 9–10) | Sign-in screen as usual. The updates are offered at the next Restart |
 | S6 | dpkg unpacking `linux-image-NEW` | `/boot/vmlinuz-NEW` maybe present; `NEW` half-installed; `grub.cfg` unchanged (its default is still the old kernel) | The old kernel starts. Repair: `dpkg --configure -a`, reinstall `NEW` from the cache, kernel postinst → dracut (atomic) → update-grub (atomic) → install-bootloader | "Finishing an update", sign-in screen, U-1 |
 | S6a | Between two packages, with fast writing on (§3.8) | Packages dpkg lists as installed may have missing or empty files; the "fast" note is present | The repair compares every package of this update with its checksums and installs the damaged ones again | "Finishing an update" (longer than usual), sign-in screen, U-1 |

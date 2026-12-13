@@ -3,7 +3,8 @@
 set -e
 
 UNITS="flint-update-repair.service flint-update-repair-online.service
-       flint-update-rearm.service flint-after-undo.service flint-updates-daily.timer"
+       flint-update-rearm.service flint-update-chosen.service
+       flint-after-undo.service flint-updates-daily.timer"
 
 case "$1" in
     configure)

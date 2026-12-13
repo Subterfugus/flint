@@ -13,6 +13,12 @@
 #                              the oldest first.
 #                              Exit status 4: still too full, but the last copy
 #                              must wait for a full restart.
+#   undo-copies surplus        during an update: delete what is too old or one
+#                              too many, whatever the space
+#   undo-copies daily          while the person works: like tidy, but only if
+#                              less than 8 GiB are free. Taking a whole old
+#                              system apart keeps a slow stick busy all over,
+#                              so it otherwise waits for the next update.
 #
 # A copy is a btrfs snapshot /.snapshots/updates/update-DATE-TIME with a file
 # update-DATE-TIME.info next to it, written last: without it the copy was
@@ -145,10 +151,17 @@ created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
     echo "$name"
     ;;
 
-tidy)
+tidy|surplus|daily)
+    what=$1
     want=${2:-$((3 * GiB))}
     case $want in *[!0-9]*) say "usage: undo-copies tidy [BYTES]"; exit 1 ;; esac
     mkdir -p "$COPIES" || exit 1
+
+    if [ "$what" = daily ] && [ "$(free_bytes)" -ge $((8 * GiB)) ]; then
+        if boot_is_there && ! start_pending; then rm -f "${PENDING_COPY:?}"; fi
+        follow
+        exit 0
+    fi
 
     # An Undo that was cut short left its half-made system behind (it noted
     # so here first).
@@ -189,7 +202,7 @@ tidy)
     done
 
     status=0
-    if [ "$(room)" -lt "$want" ]; then
+    if [ "$what" != surplus ] && [ "$(room)" -lt "$want" ]; then
         for n in $(names undone) $(names update | tail -n +2); do
             [ "$n" = "$keep" ] || delete "$n"
         done
@@ -211,7 +224,7 @@ tidy)
     ;;
 
 *)
-    sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '5,25p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 1
     ;;
 esac

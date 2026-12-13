@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # smoke-timeout: 1500
-# smoke-stage: 2 a whole update, then Undo, at real restarts (three restarts)
-"""Runs on the BUILD PC while the VM is still running. It restarts the VM three
+# smoke-stage: 2 a whole update, then Undo, at real restarts (four restarts)
+"""Runs on the BUILD PC while the VM is still running. It restarts the VM four
 times and leaves it running for the checks after it.
 
 A whole update, as the App Store prepares it, and then Undo (packages/
 flint-updates; updates-and-recovery.md §3.6 and §7; tests UP-1, UP-9, UP-13):
+  0. The same update waits, and the power is cut: the next start goes to the
+     desktop, installs nothing and still offers it (decisions E12).
   1. A small app's update is prepared; the VM restarts, installs it, and goes
      on to the desktop without a second full start (a soft restart).
   2. "Undo the last update" from the start-up menu brings the old version
@@ -58,9 +60,13 @@ def screenshot(name):
 STARTED = "systemctl show -P UserspaceTimestampMonotonic; cat /proc/sys/kernel/random/boot_id"
 
 
-def restart_and_wait(name, seconds):
+def restart_and_wait(name, seconds, cut=False):
     old = guest(STARTED)
-    guest("systemd-run --quiet --on-active=1 systemctl reboot")
+    if cut:                     # like a pulled stick or a power cut
+        guest("sync")
+        vmctl.qmp(MODE, "system_reset")
+    else:
+        guest("systemd-run --quiet --on-active=1 systemctl reboot")
     start, shots = time.monotonic(), 0
     while time.monotonic() - start < seconds:
         if time.monotonic() - start > 25 * (shots + 1) and shots < 4:
@@ -85,6 +91,18 @@ test_update_setup
 test_update_prepare
 rm -f /var/lib/flint/updates/notices/U-*.json
 """, timeout=180)
+    restart_and_wait("pulled", 600, cut=True)
+    state = guest(LIB + """
+echo "version=$(test_update_version)"
+echo "offered=$(readlink /system-update)"
+echo "attempt=$(journalctl -q -b -u packagekit-offline-update.service -o cat | grep -c .)"
+""")
+    got = dict(line.split("=", 1) for line in state.splitlines() if "=" in line)
+    if got.get("version") != "1.0" or got.get("attempt") != "0":
+        note("after a power cut, the next start installed updates nobody had chosen")
+    if not got.get("offered"):
+        note("after a power cut, the waiting updates are no longer on offer")
+    guest(LIB + "\ntest_update_prepare\n", timeout=120)
     restart_and_wait("update", 600)
     state = guest(LIB + """
 echo "version=$(test_update_version)"
@@ -94,6 +112,7 @@ echo "cache=$(ls /var/cache/apt/archives/*.deb 2>/dev/null | wc -l)"
 # The update's own messages carry this start's kernel boot ID only if no
 # second full start came after it.
 echo "same_boot=$(journalctl -q -b -u packagekit-offline-update.service -o cat | grep -c .)"
+echo "took=$(journalctl -q -b -u packagekit-offline-update.service -o cat | grep -c 'flint-updates: took')"
 echo "failed=$(failed_units | tr '\\n' ' ')"
 echo "copy=$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)"
 journalctl -q -b -u packagekit-offline-update.service -u flint-update-repair.service -o cat --no-pager | tail -n 25 >&2
@@ -103,6 +122,8 @@ journalctl -q -b -u packagekit-offline-update.service -u flint-update-repair.ser
         note(f"the update was not installed (version {got.get('version') or 'none'})")
     if got.get("fast") != "0":
         note("notes of an unfinished update were left behind")
+    if got.get("took") == "0":
+        note("the log doesn't say how long the update took")
     if got.get("trigger") != "0":
         note("/system-update is still there: the PC would install again at every start")
     if got.get("cache") != "0":

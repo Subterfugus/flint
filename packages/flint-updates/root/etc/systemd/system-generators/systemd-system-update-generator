@@ -1,0 +1,19 @@
+#!/bin/sh
+# Flint (package flint-updates): stands in front of systemd's own program of
+# the same name, which makes every start with a /system-update link an
+# "Installing updates" start.
+#
+# The App Store sets that link as soon as updates are downloaded, so a stick
+# that is pulled out (or a power cut) would install them at the next start,
+# unasked, perhaps on another PC and with no time to spare. Flint installs
+# them only if the person chose to restart for it: then update-chosen left a
+# note while the PC shut down (decisions E12). Without the note this is an
+# ordinary start, and the updates stay on offer.
+#
+# (Runs very early; nothing may be written here but systemd's own folders.)
+if [ "$(readlink /system-update 2>/dev/null)" = /var/lib/PackageKit/prepared-update ] \
+    && [ -x /usr/lib/flint/update-chosen ] && [ ! -e /var/lib/flint/updates/chosen ]; then
+    echo "<5>flint-updates: updates are waiting, but nobody chose to install them now" > /dev/kmsg 2>/dev/null
+    exit 0
+fi
+exec /usr/lib/systemd/system-generators/systemd-system-update-generator "$@"
