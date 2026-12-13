@@ -1120,8 +1120,14 @@ btrfs subvolume create "$MNT/var/cache/apt/archives"
 
 log "     copying the system into the image"
 # -aHAX keeps permissions, hard links, ACLs and extended attributes.
-# /boot/efi is skipped (it's empty and FAT32 can't store Linux permissions).
-rsync -aHAX --numeric-ids --info=stats1 --exclude=/boot/efi "$ROOTFS/" "$MNT/"
+# /boot goes by itself: the kernel from backports puts /boot/vmlinuz-* there as
+# a hard link to its own copy in /usr/lib/modules, and no link can lead to another
+# partition. /boot/efi is skipped (it's empty and FAT32 can't store Linux permissions).
+rsync -aHAX --numeric-ids --info=stats1 --exclude='/boot/*' "$ROOTFS/" "$MNT/"
+rsync -aHAX --numeric-ids --info=stats1 --exclude=/efi "$ROOTFS/boot/" "$MNT/boot/"
+for f in "$ROOTFS"/boot/vmlinuz-* "$ROOTFS"/boot/initrd.img-*; do
+    cmp "$f" "$MNT/boot/${f##*/}" || die "${f##*/} did not arrive whole in the image's /boot"
+done
 
 # =============================================================================
 log "4/5  Installing GRUB (legacy BIOS + UEFI with Secure Boot)"
