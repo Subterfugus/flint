@@ -22,6 +22,9 @@ unzip
 zip
 # PDF and document viewer.
 okular
+# Okular's readers for e-books (.epub, .mobi, .fb2) and comics (.cbz). Without
+# them an .epub opened as an archive in Ark (audit E10). 1 MB.
+okular-extra-backends
 # Plain text editor (like Notepad).
 kwrite
 # Screenshots (Print Screen key).
