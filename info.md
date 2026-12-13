@@ -111,6 +111,27 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   The owner also said "it's not booting on my laptop" about this OLD image
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
+- **FIX NOTHING FOR NOW (owner, 2026-12-13 about 01:45):** "Please don't go
+  ahead and fix anything." The owner runs Flint on a laptop (Lenovo Yoga 9
+  2-in-1 14ILL10, Intel graphics on the `xe` driver, Secure Boot off) with
+  T3 Code installed IN Flint, and wants the agent there to do a full audit
+  of the system from the inside. The coordinator wrote the brief for it:
+  `out/briefs/in-os-audit.md` (report only; Flint's promises to test; areas
+  A to G; report in `~/flint-audit.md` on the laptop). Wait for that audit,
+  then plan one fix round from it with the owner.
+- **First scan from that laptop** (read-only, by the agent there):
+  `out/trial-2/flint-scan-yoga9.txt`, list of problems at its end. Flint
+  starts and works there; graphics accelerated; Brave uses the GPU. Wrong:
+  `plymouthd` crashes (SIGSEGV) at EVERY start on real hardware, about 2 s
+  after the graphics driver takes over (the "now and then" fault of the
+  build walk); `firmware-intel-misc` is not in `config/packages/30-firmware.list`
+  (no sensor hub so no rotation, no NPU); Wi-Fi fails at sign-in until an
+  agent can supply the saved password (27 s); one session ended without a
+  shutdown at about 00:49, cause unknown; `hw-report` lets the internal
+  drive's serial, partition IDs and a camera string through and loses facts
+  (kernel options cut off, `zramctl` in /usr/sbin not found, no `rfkill`);
+  start takes 54 s (18 s password, 13 s firmware, 12 s boot loader); stick
+  reads 46 MB/s. None of this is fixed, by the owner's order.
 - **THE OWNER NOW USES THE STICK'S INSTALLATION AND DOES NOT WANT TO REINSTALL
   (2026-12-13, about 00:50):** "i have my installation right now, and i'd
   appreciate not having to reinstall everything on my thumb drive". So: do NOT
