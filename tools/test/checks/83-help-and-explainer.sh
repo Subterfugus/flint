@@ -55,6 +55,7 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
              wifi:"Wi-Fi, sign-in pages, VPN" easier:"accessibility and languages" sleep:"sleep vs shutting down" \
              spare:"copies of your files" accounts:"your accounts" \
              privacy:"privacy (Proton Mail diagnostics)" limits:"the limits" \
+             windows-starts:"Windows starting instead of Flint" \
              secure-boot:"Secure Boot and BitLocker" stuck:"what to do when stuck" \
              support:"support end date"; do
         grep -q "<section id=\"${s%%:*}\">" "$HELP" && echo "ok    Help: ${s#*:}" \
@@ -70,6 +71,7 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
                   "Get it on Flathub</strong>" "Debian or Ubuntu</strong>, then open the downloaded file: the App Store installs it." \
                   "Only do this for apps from makers you trust." \
                   "compare this fingerprint with the one on Flint's front page or your printed card" \
+                  "Try normal graphics again" "Save a copy for Windows" \
                   "Collect usage diagnostics" "split tunnelling" "9 August 2028" "never in the same bag"; do
         [[ "$page" == *"$phrase"* ]] || problems+=("Help doesn't say '$phrase'")
     done
@@ -184,4 +186,4 @@ other=$(awk -F'\t' '$6 == "offered" && $2 != "usb" && $2 != "sdio"' <<< "$list")
 [ -z "$other" ] || problems+=("Format offers a drive that isn't USB or SD: $other")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "Help has its 15 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick${formatted:+; a USB stick formatted as$formatted without a password}"
+pass "Help has its 17 sections, K8's limits and only the installed features; .exe opens the Windows-program explainer; Format refuses Flint's own stick${formatted:+; a USB stick formatted as$formatted without a password}"

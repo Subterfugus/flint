@@ -105,6 +105,7 @@
     <li><a href="#accounts">Your accounts</a></li>
     <li><a href="#privacy">Privacy</a></li>
     <li><a href="#limits">What Flint protects, and what it can't</a></li>
+    <li><a href="#windows-starts">If Windows starts instead of Flint</a></li>
     <li><a href="#secure-boot">When a computer won't start Flint</a></li>
     <li><a href="#stuck">Stuck?</a></li>
     <li><a href="#support">How long Flint gets updates</a></li>
@@ -284,9 +285,10 @@
     <strong>Screens</strong> in the Start menu: with two screens, click the one you
     want and choose <strong>Primary</strong>; with three or more, choose <strong>Change
     Screen Priorities…</strong> and move it to the top.</li>
-    <li>If only one of your screens shows a picture, Flint may have started with
-    basic graphics, which can use one screen only. Restart, and let the start-up menu
-    choose by itself.</li>
+    <li>If only one of your screens shows a picture, or everything is slow, Flint may
+    be using basic graphics on this computer. Open the Start menu and choose
+    <strong>Try normal graphics again</strong>. If they don't work, the screen may stay
+    black for two minutes; then Flint goes back by itself.</li>
     <li>Light or dark look: Settings &gt; Quick Settings.</li>
   </ul>
 </section>
@@ -428,15 +430,32 @@
   </ul>
 </section>
 
+<section id="windows-starts">
+  <h2>If Windows starts instead of Flint</h2>
+  <p>Many computers do that, also when Flint restarts by itself (during setup and
+  after updates): "start from the stick" counts for one start only. Nothing is lost,
+  and Flint carries on where it was.</p>
+  <ol>
+    <li>In Windows, hold <kbd>Shift</kbd> while you click <strong>Restart</strong>,
+    and choose <strong>Use a device</strong>, then your Flint stick (often named
+    "UEFI" and the stick's maker).</li>
+    <li>If there is no "Use a device": choose Restart, and as soon as the screen goes
+    dark, tap the start-up menu key over and over until a menu appears (often
+    <kbd>F12</kbd>, <kbd>Esc</kbd>, <kbd>F11</kbd> or <kbd>F9</kbd>). Choose the line
+    with "UEFI" and the stick's name.</li>
+    <li>On a Mac, hold <kbd>Option</kbd> (⌥) while it starts. On a Microsoft Surface,
+    shut Windows down, then hold <strong>Volume Down</strong> while you press the
+    power button.</li>
+    <li>The stick isn't in the menu? Plug it straight into the computer, not into a
+    hub, or try another port.</li>
+  </ol>
+</section>
+
 <section id="secure-boot">
   <h2>When a computer won't start Flint</h2>
   <ul>
-    <li><strong>The computer starts Windows instead:</strong> restart and tap the
-    start-up menu key over and over as soon as the screen goes dark (often
-    <kbd>F12</kbd>, <kbd>Esc</kbd>, <kbd>F11</kbd> or <kbd>F9</kbd>), then choose
-    the line with "UEFI" and the stick's name. Or, in Windows, hold
-    <kbd>Shift</kbd> while you click Restart, and choose <strong>Use a
-    device</strong>.</li>
+    <li><strong>The computer starts Windows instead:</strong> see
+    <a href="#windows-starts">above</a>.</li>
     <li><strong>The screen talks about security.</strong> It may say
     "Security Policy Violation" and then switch itself off, or show a blue box
     saying "Verification failed: Security Violation", or the computer's own
@@ -497,6 +516,11 @@
 <!--endif-->
     <li>Still stuck? Note what you were doing and what the screen said (a photo with
     your phone is perfect), then ask someone you trust who knows computers.</li>
+    <li><strong>If they ask about your computer:</strong> open <strong>Save a hardware
+    report</strong> in the Start menu. It puts a file about this computer in your
+    Documents and sends nothing. It also offers <strong>Save a copy for
+    Windows</strong>: "Flint hardware report.txt", on the small part of the stick that
+    isn't encrypted, so anyone who has the stick can read it.</li>
   </ul>
 </section>
 

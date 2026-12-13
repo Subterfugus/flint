@@ -134,7 +134,7 @@ if [ -f /usr/share/applications/org.kde.discover.desktop ]; then
 fi
 
 # ---- 5. Flint's own entries ------------------------------------------------------
-for id in flint-help.desktop flint-wifi-signin.desktop flint-format-drive.desktop flint-screens.desktop; do
+for id in flint-help.desktop flint-wifi-signin.desktop flint-format-drive.desktop flint-screens.desktop flint-normal-graphics.desktop; do
     f=$(effective "$id") || { problems+=("$id is missing"); continue; }
     [ "$(key "$f" NoDisplay)" = true ] && problems+=("$id is hidden")
     echo "ok    $id: $(key "$f" Name) -> $(key "$f" Exec)"
