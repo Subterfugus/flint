@@ -2404,3 +2404,18 @@ a suggested rewording:
     → **Done** (`b28584f`): the names were checked in Debian's Plasma 6.3.6
     packages, and the texts follow them.
 
+
+## Audit fixes, section 2: updates and sources (2026-12-13)
+
+- **B2, the pin.** Not done by renaming `flint-vendors.pref` (a dozen files
+  name it). Instead `installer-sources --limit`, which apt runs after every
+  install and before every list update, copies each maker's rules into
+  `00flint-installers.pref` and writes every "everything else: never" as
+  `Package: /./`. That file sorts before `flint-backports.pref`, and apt uses
+  the first rule that names a package. `flint-vendors.pref` stays the one place
+  to edit. Proven before and after by `tools/test/b2-backports-pin.sh`.
+- **B1.** apt's own daily timer downloads Debian's updates
+  (`APT::Periodic`, in flint-updates); it never installs. Installing stays the
+  App Store and "Install Updates and Restart", which keep an undo copy. U-10
+  also comes when a Debian security update has been available for 7 days,
+  prepared or not.
