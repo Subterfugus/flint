@@ -101,8 +101,21 @@ repo "$W/www/debian" Debian Debian-Security trixie-security debian@flint.invalid
 # An update file's source, as update-from-file leaves it (tools/release/make-update.sh).
 repo "$R/var/lib/flint/repo" Flint Flint trixie "" "$W/debs/flint-online-test_1.5_all.deb"
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-python3 -m http.server -b 127.0.0.2 -d "$W/www" "$PORT" >/dev/null 2>&1 & SERVERS+=($!)
-python3 -m http.server -b 127.0.0.1 -d "$W/www" "$PORT" >/dev/null 2>&1 & SERVERS+=($!)
+# (Always the whole file: the repositories change within a second, which "If-Modified-Since" can't tell.)
+cat > "$W/serve.py" <<'PY2'
+import functools, http.server, sys
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def send_head(self):
+        del self.headers["If-Modified-Since"]
+        return super().send_head()
+    def log_message(self, *args):
+        pass
+http.server.ThreadingHTTPServer((sys.argv[2], int(sys.argv[3])),
+                                functools.partial(Handler, directory=sys.argv[1])).serve_forever()
+PY2
+serve() { python3 "$W/serve.py" "$W/www" "$1" "$PORT" >/dev/null 2>&1 & }
+serve 127.0.0.2; SERVERS+=($!)
+serve 127.0.0.1; SERVERS+=($!)
 sleep 1
 
 # ---- Into the image's system ----------------------------------------------------------------
@@ -195,7 +208,7 @@ is "2  flint-* from Flint at 500" "$(g flint_prio "$W/out1")" 500
 is "2  another package from Flint: never (sudo's priority)" "$(g sudo_from_flint "$W/out1")" -1
 case $(g cand_sudo "$W/out1") in 99:1) bad "2  sudo from Flint would be installed" ;; *) ok "2  sudo stays the image's ($(g cand_sudo "$W/out1"))" ;; esac
 is "2  it installs" "$(g installed "$W/out1")" 2.0
-is "3  the U-10 reminder counts it" "$(g u10 "$W/out1")" "flint-online-test"
+is "3  the U-10 reminder counts it (with \"Debian's\" security update)" "$(g u10 "$W/out1")" "base-files flint-online-test"
 case " $(g sources "$W/out1") " in *" flint.sources "*) ok "4  installer-sources --limit leaves flint.sources on" ;; *) bad "4  flint.sources was switched off: $(g sources "$W/out1")" ;; esac
 is "4  ... and writes no rule for its address" "$(g rules "$W/out1")" 0
 is "4  --list doesn't list it" "$(g list "$W/out1")" 0
@@ -221,7 +234,7 @@ is "6  apt update: no error" "$(g errors "$W/out6")" 0
 is "6  ... exit status 0" "$(g exit "$W/out6")" 0
 is "6  nothing set aside" "$(g away "$W/out6")" 0
 is "6  no notice" "$(g notices "$W/out6")" ""
-python3 -m http.server -b 127.0.0.2 -d "$W/www" "$PORT" >/dev/null 2>&1 & SERVERS[0]=$!
+serve 127.0.0.2; SERVERS[0]=$!
 sleep 1
 
 for case in 404 empty wrong-key; do
@@ -248,7 +261,11 @@ echo "cand=\$(cand flint-online-test)"
 echo "notices=\$(ls /var/lib/flint/updates/notices 2>/dev/null | tr '\n' ' ')"
 EOF
     grep -E '^  apt' "$W/out7" | sort -u || :
-    is "7  $case: apt update fails before it is set aside" "$(sed -n 's/^exit=//p' "$W/out7" | head -n 1)" 100
+    # (A wrong signature on a source that worked before is only a warning: apt keeps
+    # the lists it had. On one that never worked, it is an error, like the others.)
+    before=$(sed -n 's/^exit=//p' "$W/out7" | head -n 1)
+    if [ "$case" = wrong-key ]; then echo "  info  $case: apt update before it is set aside: exit $before"
+    else is "7  $case: apt update fails before it is set aside" "$before" 100; fi
     is "7  $case: flint-updates-daily sets it aside" "$(g away "$W/out7")" 1
     is "7  $case: then apt update works" "$(g exit "$W/out7")" 0
     is "7  $case: ... with no error" "$(g errors "$W/out7")" 0

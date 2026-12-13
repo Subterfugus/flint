@@ -492,7 +492,9 @@ def release_date(text):
 
 
 def hosts_of(uris):
-    return sorted({re.sub(r"^[a-z+]+://", "", u).split("/")[0].lower() for u in uris} - {""})
+    """The server names in these addresses (apt's settings per server have no port)."""
+    return sorted({re.sub(r"^[a-z+]+://", "", u).split("/")[0].rsplit("@", 1)[-1].split(":")[0].lower()
+                   for u in uris} - {""})
 
 
 def probe(source, why=None):
