@@ -22,7 +22,9 @@ IMAGE = os.environ.get("FLINT_IMAGE", "")
 VMDIR = os.path.join(FLINT_DIR, "out", "vm")
 OVERLAY = os.path.join(VMDIR, f"{MODE}.qcow2")
 SERIAL = os.path.join(VMDIR, f"{MODE}-serial.log")
-MEMORY = "3072"
+# (MB. Brave's profile is only in memory from 5 GiB on: for a PC like most today's,
+# FLINT_VM_MEMORY=8192.)
+MEMORY = os.environ.get("FLINT_VM_MEMORY", "3072")
 GiB = 1 << 30
 
 # What build.sh gives a release image, and nothing a dev image has more.
