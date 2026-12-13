@@ -7,9 +7,11 @@
 #
 # Priority 990: higher than any Debian version (500), so a Debian update
 # without the fixes doesn't replace it silently; lower than 1000, so apt never
-# goes back to it from something newer. Only this exact version is named: on
-# a stick without it, this file does nothing and Debian's plymouth updates as
-# usual. When Debian's plymouth carries the fixes, this file goes.
+# goes back to it from something newer. Only Flint's builds of this Debian
+# version are named ("+0flint1", and a later "+0flint2" that comes from
+# Flint's own source): on a stick without one, this file does nothing and
+# Debian's plymouth updates as usual. When Debian's plymouth carries the
+# fixes, this file goes.
 Package: plymouth libplymouth5 plymouth-label plymouth-themes
-Pin: version 24.004.60-5+0flint1
+Pin: version 24.004.60-5+0flint*
 Pin-Priority: 990
