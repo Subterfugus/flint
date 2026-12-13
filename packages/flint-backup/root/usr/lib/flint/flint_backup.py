@@ -271,10 +271,20 @@ def locked_part(disk):
     """The ID of a stick's encrypted part, or "" if it has none (or it's damaged)."""
     if not disk.layout:
         return ""
-    with contextlib.suppress(fl.LuksError):
-        found = fs.low_probe(disk.part(4))
-        if found.get("TYPE") == "crypto_LUKS":
-            return found.get("UUID", "").lower()
+
+    def path_is_there():
+        return os.path.realpath(disk.part(4)) == f"/dev/{disk.parts[4].name}"
+    # While udev renews the path to it, it's missing for a moment. That must not look
+    # like a damaged spare, which the window offers to erase.
+    for _ in range(25):
+        there = path_is_there()
+        with contextlib.suppress(fl.LuksError):
+            found = fs.low_probe(disk.part(4))
+            if found.get("TYPE") == "crypto_LUKS":
+                return found.get("UUID", "").lower()
+        if there and path_is_there():
+            break
+        time.sleep(0.2)
     return ""
 
 

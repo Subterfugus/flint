@@ -105,6 +105,29 @@ for kind, want in (("backup", 1), ("check", 0), ("", 0)):
     if len([w for w in written if w.get("last_failure")]) != want:
         note(f"shutting down during {kind or 'nothing'}: noted {written}")
 
+# --- A path that is missing for a moment is not a damaged spare ------------------------------------------
+links, looks, probe, sleep = tempfile.mkdtemp(prefix="flint-links-"), [], fs.low_probe, time.sleep
+try:
+    spare = types.SimpleNamespace(layout=True, parts={4: types.SimpleNamespace(name="sdz4")}, part=lambda n: f"{links}/p{n}")
+
+    def slow(dev):
+        """udev makes the path a moment after the first look."""
+        looks.append(os.path.islink(dev))
+        if looks[-1]:
+            return locked
+        os.symlink("/dev/sdz4", dev)
+        return {}
+    fs.low_probe, time.sleep = slow, lambda seconds: None
+    locked = {"TYPE": "crypto_LUKS", "UUID": "ABC"}
+    if fb.locked_part(spare) != "abc" or looks != [False, True]:
+        note(f"a spare whose path udev is renewing looks damaged: {looks}")
+    locked = {}
+    if fb.locked_part(spare) != "" or len(looks) != 3:
+        note(f"a spare that is really damaged is looked at {len(looks) - 2} times, or not noticed")
+finally:
+    fs.low_probe, time.sleep = probe, sleep
+    shutil.rmtree(links)
+
 # --- The snapshots for the next backup ----------------------------------------------------------------
 deleted, waited = [], []
 store = tempfile.mkdtemp(prefix="flint-store-")
