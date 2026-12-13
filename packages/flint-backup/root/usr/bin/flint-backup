@@ -105,6 +105,12 @@ def covered(value, today=None):
     return f"{t:%H:%M} " + ("today" if days <= 0 else "yesterday" if days == 1 else f"on {day(value)}")
 
 
+def newest(status):
+    """The spare with the newest backup that there still is, or None."""
+    spares = [s for s in status.get("spares") or [] if when(s.get("last_ok"))]
+    return max(spares, key=lambda s: when(s["last_ok"]), default=None)
+
+
 def size(n):
     gb = n / 1e9
     return f"{gb:.0f} GB" if gb >= 10 else f"{gb:.1f} GB" if gb >= 1 else f"{max(1, round(n / 1e6))} MB"
@@ -360,15 +366,16 @@ class HomePage(Page):
     def update_state(self, state):
         self.sticks.fill(state["sticks"], state.get("looked", True))
         status, here = state["status"], state["here"]
-        words = "You haven't made a backup yet. If this stick is lost or stops working, everything on it is gone."
+        words = "You don't have a backup. If this stick is lost or stops working, everything on it is gone."
         if status.get("last_success"):
             t = when(status["last_success"])
             words = f"Last backup: {ago(status['last_success'])}" + (
                 f" ({day(status['last_success'])}, {t:%H:%M})." if t else ".")
         if status.get("last_failure"):
             words = f"Your last backup didn't finish ({day(status['last_failure'])}). " + (
-                f"Your previous backup from {day(status['last_success'])} is still fine. "
-                if status.get("last_success") else "") + "Plug in the stick and try again."
+                f"Your previous backup from {day(status['last_success'])} is still there. "
+                if status.get("last_success") else "You don't have a backup at the moment. ") + (
+                "Plug in the stick and try again.")
         if status.get("old_password"):
             words += " Your spare still opens with your old password until the next backup."
         self.status.setText(words)
@@ -471,15 +478,17 @@ class ProgressPage(Page):
     HEADS = {"backup": "Backing up Flint", "check": "Checking the stick", "repair": "Repairing the stick",
              "lock": "Repairing the lock", "copy": "Copying your files", "open": "Opening the stick"}
 
-    def __init__(self, window, kind):
+    def __init__(self, window, kind, plan=""):
+        """plan: what the backup does with the stick ("format": it erases it first)."""
         super().__init__(window)
         self.what, self.bar = text(STAGES[""]), QProgressBar()
         self.bar.setRange(0, 0)
         self.bar.setAccessibleName("Progress")
         self.add(text(self.HEADS[kind], big=True), self.what, self.bar)
         if kind == "backup":
-            self.add(text("Keep both sticks plugged in. If something interrupts the backup, your previous backup stays "
-                          "as it was."),
+            self.add(text("Keep both sticks plugged in. " + (
+                         "There is no backup on that stick until this one is finished." if plan in ("format", "resume")
+                         else "If something interrupts the backup, the one that is on the stick now stays as it is.")),
                      text("You can keep working (programs may open more slowly), and close this window: you'll get a "
                           "notice when it's done. Don't shut down or restart until then."),
                      text("Flint won't go to sleep or lock the screen on its own until then. Press Windows+L before you "
@@ -716,7 +725,8 @@ class Window(QStackedWidget):
                 return
         elif first:
             if job and job["running"] and job["kind"] in ProgressPage.HEADS:
-                self.follow(job["number"], job["kind"])     # started from an earlier window
+                # (started from an earlier window)
+                self.follow(job["number"], job["kind"], job.get("plan") or "")
             else:
                 self.home()
             return
@@ -748,12 +758,12 @@ class Window(QStackedWidget):
             failed(code.lower(), words)
         self.ask(method, *args, then=started, failed=refused)
 
-    def follow(self, number, kind):
+    def follow(self, number, kind, plan=""):
         self.kind = kind
         self.waiting = (number, {"backup": self.backup_done, "copy": self.copied, "repair": self.repaired,
                                  "lock": self.lock_repaired, "open": self.files_open}.get(kind, self.checked),
                         self.backup_failed if kind == "backup" else self.job_failed)
-        self.show_page(ProgressPage(self, kind))
+        self.show_page(ProgressPage(self, kind, plan))
 
     def trouble(self, words):
         QMessageBox.information(self, "Back up Flint", words)
@@ -793,7 +803,7 @@ class Window(QStackedWidget):
             self.kind = "backup"
             password, self.password = self.password, b""
             self.start_job("Start", self.stick["id"], facts["token"], dbus.ByteArray(password), then=self.backup_done,
-                           failed=self.backup_failed, page=ProgressPage(self, "backup"))
+                           failed=self.backup_failed, page=ProgressPage(self, "backup", facts["plan"]))
         if facts["plan"] == "format" and facts["kind"] != "unfinished":
             self.show_page(ConfirmPage(
                 self, "Erase this stick?",
@@ -897,12 +907,15 @@ class Window(QStackedWidget):
         if code in ("need-password", "wrong-password") and self.stick:
             self.ask_password(words if code == "wrong-password" else "")
             return
-        before = (self.state or {}).get("status", {}).get("last_success")
+        # (Only of spares that still have a whole copy: one that was erased for this
+        # backup isn't among them.)
+        before = newest((self.state or {}).get("status", {}))
         more = []
         if code not in ("fake", "too-small", "changed", "busy", "setup", "keys", "password-pending", "own-stick",
                         "not-allowed", "in-use", "read-only"):
-            more.append(f"Your previous backup from {day(before)} is still there." if before else
-                        "The stick doesn't have a working backup yet.")
+            more.append(f"Your backup from {day(before['last_ok'])} on your spare stick {before['name']} is still "
+                        "there." if before else
+                        "You don't have a backup at the moment. Keep this stick safe, and start the backup again.")
         head = "The backup was stopped" if code == "cancelled" else "This backup didn't finish"
         buttons = [button("OK", self.home, default=True)]
         if code in ("too-full-erase", "damaged"):

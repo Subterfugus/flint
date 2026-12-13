@@ -221,6 +221,10 @@ def write_status(**changes):
     status.update(changes)
     status["spares"] = [{"uuid": p.id, "name": p.name, "last_ok": p.last_ok,
                          "proven": p["proven"] or ""} for p in pairs]
+    # The last backup that there still is: of the spares that have a whole copy,
+    # and no others. (Not kept from the run that made it: that spare may have been
+    # erased or forgotten since, and "your backup is still there" would be a lie.)
+    status["last_success"] = max((p.last_ok for p in pairs), key=epoch, default="") or None
     status["spare_untried"] = any(not p["proven"] for p in pairs)
     status["old_password"] = next((p.name for p in pairs if ks and p["password_generation"] != ks["generation"]), "")
     status["spare_errors"] = next((p.name for p in pairs if p["errors"]), "")
@@ -368,7 +372,7 @@ def inspect(job, disk, password=None):
         facts["name"] = pair.name
         with Stick(disk, job, "look", readonly=True) as stick:
             if stick.unlock(pair.key(), PAIRING_SLOT):
-                if pair["state"] == "formatting":
+                if pair["state"] in ("formatting", "erasing"):
                     return dict(facts, plan="format", kind="unfinished")
                 try:
                     top = mount_to_look(stick)
@@ -540,7 +544,7 @@ def inside(top, name):
 
 # --- The check for sticks that lie about their size ---------------------------------------------------
 
-def capacity_probe(job, disk):
+def capacity_probe(job, disk, before_writing=lambda: None):
     """Does the stick hold as much as it says? DESTROYS what is on it.
 
     Counterfeit sticks take everything, but keep only part of it: what is written
@@ -548,7 +552,8 @@ def capacity_probe(job, disk):
     block at every whole GB and at the very end; write a 16 MB area near the start
     where no two blocks are alike; then read a block every 16 MB over the whole
     stick. If the stick wraps around, one of those must come from that area, and
-    its number gives the real size. Returns the real size, or None if all is well."""
+    its number gives the real size. Returns the real size, or None if all is well.
+    before_writing is called when the stick is open and nothing was written yet."""
     window, window_at, step = 16 * MiB, MiB, 16 * MiB
     seed = os.urandom(16)
 
@@ -568,6 +573,7 @@ def capacity_probe(job, disk):
             with job.step():
                 if os.pwritev(fd, [memoryview(buf)[:len(data)]], offset) != len(data):
                     raise OSError(errno.EIO, "short write")
+        before_writing()
         job.total = len(marks) + last // step + 1
         for i, offset in enumerate(marks):
             put(offset, b"".join(block(b"m", offset + n) for n in range(8)))
@@ -824,7 +830,7 @@ class Backup:
                 os.unlink(running)
             with contextlib.suppress(OSError, fl.LuksError):
                 fl.remove_file(notes)
-        write_status(last_success=self.cutoff or now_text(), last_failure=None)
+        write_status(last_failure=None)
         self.become_a_main_stick()
         speed = self.sent / self.seconds if self.seconds > 5 else 0
         return {"first": first, "bytes": self.sent, "switched_off": off, "name": self.pair.name, "covers": self.cutoff,
@@ -911,7 +917,7 @@ class Backup:
                           f"holds {nice_size(disk.size)}.")
         # Records of earlier attempts, and of the spare this stick was until now.
         was = locked_part(disk)
-        outdated = [p for p in Pair.all() if p["state"] == "formatting" or p.id == was]
+        outdated = [p for p in Pair.all() if p["state"] in ("formatting", "erasing") or p.id == was]
         ident = str(uuid.uuid4())
         pair = self.pair = Pair(ident)
         make_store()
@@ -920,7 +926,17 @@ class Backup:
                   state="formatting")
         job.stage("probe")
         disk.check()
-        real = capacity_probe(job, disk)
+
+        def gone():
+            """The copy on this stick is lost from here on, whatever happens next:
+            noted before the first block is written, so that nothing (this window,
+            the notices) ever says it's still there."""
+            for old in outdated:
+                if old["state"] != "formatting":
+                    old.save(state="erasing")
+            write_status()
+            point("old-copy-gone")
+        real = capacity_probe(job, disk, gone)
         if real is not None:
             raise Problem("fake", f"This stick isn't as big as it says (it really holds about {nice_size(real)}). It "
                           "would lose your files. Please use a different stick.")

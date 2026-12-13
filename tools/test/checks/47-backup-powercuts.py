@@ -487,7 +487,7 @@ def set_up():
     # These sticks are far smaller than any real one: no minimum size, and no
     # letting go of snapshots because there's "only" 2 GB free.
     fb.space_needed = lambda: GiB
-    fb.release_space = lambda job: None
+    fb.release_space = lambda job, keep="": None
     rescue.GiB = MiB
     Main.make()
 
@@ -619,6 +619,44 @@ def saved_during_copy():
                 note("a file saved after the snapshot is on the spare")
     finally:
         os.unlink(saved)
+
+
+def erased_and_failed():
+    """Audit G1: the spare is erased for a new copy, and that stops. From before the
+    first block is written, nothing says any more that there is a backup; and the
+    next backup works."""
+    status = lambda: fl.read_json(fb.state_file("backup-status.json")) or {}
+    if not status().get("last_success") or not status().get("spares"):
+        note(f"before the test there should be a backup: {status()}")
+    seen = []
+
+    def stop(point):
+        if point == "old-copy-gone":
+            with open(SPARE, "rb") as f:
+                f.seek(GiB)                 # (the size check's first mark goes here)
+                seen.append((status(), hashlib.sha256(f.read(4096)).hexdigest()))
+        if point == "probed":
+            raise fs.Problem("failed", "stopped by the check")
+    with open(SPARE, "rb") as f:
+        f.seek(GiB)
+        before = hashlib.sha256(f.read(4096)).hexdigest()
+    fb.Places.fault = stop
+    try:
+        with Plugged() as disk:
+            expect("failed", lambda: fb.Backup(fs.Job(), disk, "format", PASSWORD).run(), "the backup that stops")
+    finally:
+        fb.Places.fault = None
+    if not seen or seen[0][0].get("last_success") or seen[0][0].get("spares"):
+        note(f"while the spare is being erased, Flint still counts its backup: {seen}")
+    elif seen[0][1] != before:
+        note("the spare was written to before its backup was noted as gone")
+    now = status()
+    if now.get("last_success") or now.get("spares") or not now.get("last_failure"):
+        note(f"after the spare was erased and the backup failed, Flint says: {now}")
+    back_up(plan="format")
+    settled()
+    if look() != now_here() or not status().get("last_success") or status().get("last_failure"):
+        note(f"the backup after that: {status()}")
 
 
 def nested_in_home():
@@ -1087,11 +1125,18 @@ def put_away():
 
 
 began = time.monotonic()
+ONLY = sys.argv[1:]             # names of steps (a quick look: the first backup is made without cuts then)
 try:
     set_up()
-    for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home, passwords,
-                 lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
+    if ONLY:
+        with open(SPARE, "wb") as f:
+            f.truncate(3 * GiB)
+        back_up(plan="format")
+    for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home,
+                 erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
                  repair_last_look):
+        if ONLY and step.__name__ not in ONLY:
+            continue
         print(f"--- {step.__name__} ({time.monotonic() - began:.0f} s)", flush=True)
         try:
             step()
