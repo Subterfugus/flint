@@ -258,7 +258,29 @@ is searched for planted marks and the stick's key, the VM is off).
 `sudo test/selftest.sh` tries parts of the program in seconds without a VM, on
 made-up data: wiping the key of an encrypted file in use, emptying in-memory
 disks without touching a real one, and steps that hang. It passed on 2026-12-12.
-**The clearing as a whole has not run yet, in a VM or on a real PC.**
+
+**What has run as a whole** (tools/test/INTEGRATION-LOG-trial1.md, 2026-12-12; this
+paragraph corrected 2026-12-13, audit D4):
+
+- In a VM (UEFI with Secure Boot, a dev image of that evening), check 99: the VM
+  was off 3.9 s after the pull, and the planted marks and the stick's key were gone
+  from its memory. Of a file read from the stick, 137 of 8192 pages (3 %) were
+  still found; not proven to be btrfs' buffers rather than the file's cache.
+- In a VM, release image `flint-20261212-231725`, by hand with Brave open: the text
+  on the screen from 0.6 s, off a little after 4 s.
+
+**Still unproven:**
+
+- **A real PC.** The clearing has never run on real hardware: no stick has been
+  pulled from a running Flint on a PC.
+- **The PC's own watchdog**, the last net if the clearing hangs. On the Lenovo Yoga 9
+  2-in-1 14ILL10 (Intel Lunar Lake) there is none: Debian's kernel has no driver for
+  its SMBus chip (8086:a822), so `iTCO_wdt` finds nothing. No Flint setting can
+  change that; on such PCs a hang stays a hang until the power button is held.
+- **The first seconds after the password.** On that laptop about 3 s passed
+  between the unlocking (22.2 s) and flint-unplugd's start (25.2 s); a pull in
+  those seconds is not watched.
+- Sleep (cases B and D) and a dead stick (case C) only in a VM.
 
 The rest of `test/` holds the tools used to test case A by hand in a Flint VM (`tools/run-vm.sh`,
 where the stick is a QEMU USB storage device):
