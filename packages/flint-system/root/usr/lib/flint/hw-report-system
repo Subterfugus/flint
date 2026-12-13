@@ -162,6 +162,14 @@ def first_messages():
     return "\n".join(out)
 
 
+def unplugging():
+    """What happens when the stick is pulled out on this PC. The watchdog is the
+    PC's own, the last resort if everything hangs (flint-unplugd's README)."""
+    dogs = [f"{os.path.basename(dog)}: {read(dog + '/identity')}" for dog in sorted(glob.glob("/sys/class/watchdog/*"))]
+    return "the PC's own watchdog: " + (", ".join(dogs) or "none") \
+        + "\n" + run("/usr/sbin/flint-unplugd", "--check")
+
+
 SECTIONS = (
     ("The stick", stick),
     ("The stick's speed now", speed),
@@ -169,6 +177,7 @@ SECTIONS = (
                                 if line.startswith(("phase=", "tail_state=", "interruptions=", "grow_", "start_files=")))),
     ("Basic graphics kept for a PC", lambda: "\n".join(sorted(os.listdir("/boot/grub/flint-graphics")))
      if os.path.isdir("/boot/grub/flint-graphics") else "(nothing)"),
+    ("Pulling the stick out", unplugging),
     ("Slowest parts of the start-up", lambda: "\n".join(run("systemd-analyze", "blame", "--no-pager").splitlines()[:30])),
     ("Flint's own jobs since start-up", lambda: log("-b", "0", "-u", "flint-*", lines=400)),
     ("Warnings since start-up", lambda: log("-b", "0", "-p", "warning", lines=600)),

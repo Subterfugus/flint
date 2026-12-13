@@ -27,6 +27,8 @@ done
 sed -n "/===== The stick =====/,/===== Setup =====/p" "$out"
 grep -q ' kernel: Linux version ' "$out" || fail "the report has no kernel messages"
 grep -Eq '^scheduler: .*\[[a-z-]+\]' "$out" || fail "the report doesn't name the stick's I/O scheduler"
+grep -q "^the PC's own watchdog: " "$out" || fail "the report doesn't say whether the PC has a watchdog"
+grep -q "^flint-unplugd: root .* is on disk " "$out" || fail "the report doesn't say what happens at a pull"
 for words in "reading in a row: [0-9]+ MB/s" "small reads here and there: [0-9]+ a second" \
              "small saves, .*: [0-9.]+ a second" "writing in a row: [0-9]+ MB/s"; do
     grep -Eq "^$words" "$out" || fail "the report lacks the stick's speed: $words"
