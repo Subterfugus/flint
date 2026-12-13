@@ -332,6 +332,11 @@ def notice_text(nid, f, args):
                  "offers the fix as soon as there is one. "
                  "Until then, be careful with files and links from people you don't know.",
                  [("ok", "OK")]),
+        # Flint keeps its own plymouth (written by flint-updates-daily; audit D1).
+        "U-22": ("A newer start-up screen from Debian is waiting",
+                 "Flint keeps its own for now, because Debian's still briefly shows a "
+                 "screen of numbers at start-up. The next version of Flint decides "
+                 "between them. You don't have to do anything.", [("ok", "OK")]),
     }
     return T[nid]
 
@@ -342,7 +347,7 @@ URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
 # (H-8 isn't picked from this list, and B-3 and B-5 are not in it: they say what is going on right now,
 # so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-21", "U-12",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-21", "U-22", "U-12",
          "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 

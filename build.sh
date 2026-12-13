@@ -982,6 +982,11 @@ check_overlay_vs_packages
 remove_work_dir "$ROOTFS/tmp/flint-debs"
 mkdir -p "$ROOTFS/tmp/flint-debs"
 cp "$OUT"/debs/flint-*.deb "$ROOTFS/tmp/flint-debs/"
+# Plymouth with three fixes from its makers (tools/build-plymouth.sh says why). It must
+# be these files: the same ones go into the update file (make-update.sh --extra-deb).
+(cd "$OUT/plymouth" && sha256sum --quiet -c SHA256SUMS) \
+    || die "out/plymouth is missing or damaged: run tools/build-plymouth.sh and copy its out/ there"
+cp "$OUT"/plymouth/*.deb "$ROOTFS/tmp/flint-debs/"
 in_chroot "$ROOTFS" sh -c 'apt-get install -y --reinstall --no-remove --no-install-recommends \
     -o Dpkg::Options::=--force-confnew /tmp/flint-debs/*.deb'
 remove_work_dir "$ROOTFS/tmp/flint-debs"

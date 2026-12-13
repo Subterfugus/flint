@@ -22,6 +22,8 @@
 #             allows its app (installer-sources --allow)
 #       U-21  Debian fixed its own kernel 14 days ago and the backports kernel
 #             Flint uses has no newer version since (weekly)
+#       U-22  Debian has a newer start-up screen (plymouth) than Flint's own
+#             build, which flint-plymouth.pref keeps
 #       U-16  the stick is nearly full, and the last undo copy can only go
 #             after a full restart
 #   - writes /var/lib/flint/update-status.json for Settings > About this
@@ -343,6 +345,19 @@ def check_backports_kernel(memory):
         clear("U-21")
 
 
+def check_start_screen():
+    """U-22: Flint keeps its own build of the start-up screen (plymouth, see
+    /etc/apt/preferences.d/flint-plymouth.pref). Debian's newer one isn't
+    installed by itself then, and that must not go unnoticed."""
+    _, have = run("dpkg-query", "-W", "-f", "${Version}", "plymouth")
+    newer = [v for v in madison("plymouth").values()
+             if "flint" in have and run("dpkg", "--compare-versions", v, "gt", have)[0] == 0]
+    if newer:
+        notice("U-22", {}, 90)
+    else:
+        clear("U-22")
+
+
 def check_support_end():
     """U-13: the end of Debian's long-term support, 90 days before."""
     codename = ""
@@ -660,6 +675,7 @@ def main():
             check_support_end()
             check_blocked_sources()
             check_backports_kernel(memory)
+            check_start_screen()
             write_json(MEMORY, memory)
 
         # Once a day, or sooner if the PC was offline then. (A clock that was
