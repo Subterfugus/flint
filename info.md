@@ -119,6 +119,13 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   `out/briefs/in-os-audit.md` (report only; Flint's promises to test; areas
   A to G; report in `~/flint-audit.md` on the laptop). Wait for that audit,
   then plan one fix round from it with the owner.
+- **The owner's biggest issue so far (2026-12-13, about 01:40, their words):**
+  "my biggest issue is that a lot of super basic linux stuff doesn't come
+  preinstalled lol. don't mess with it yet, but just keep that in mind". No
+  examples given yet (the scan found `rfkill` missing; `zramctl` is there but
+  in /usr/sbin). Not acted on, by their order. For the fix round: ask which
+  tools they reached for, and compare Flint's package lists with a standard
+  Debian KDE desktop install.
 - **First scan from that laptop** (read-only, by the agent there):
   `out/trial-2/flint-scan-yoga9.txt`, list of problems at its end. Flint
   starts and works there; graphics accelerated; Brave uses the GPU. Wrong:
