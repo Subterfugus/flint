@@ -1,0 +1,17 @@
+// Flint (flint-desktop): the App Store can't switch update sources on or off
+// (audit E8).
+//
+// App Store > Settings lists Debian's sources with ticks. One wrong click there
+// would stop Debian's updates, security updates included. The page can't be
+// hidden without changing the App Store itself, so the change is refused
+// instead: the tick doesn't stay off, and nothing else changes. Flint doesn't
+// use this permission for anything; apps' own sources are looked after by
+// /usr/lib/flint/installer-sources. (Removing Flathub there still asks for the
+// password, Flatpak's own rule; the Snap that "Missing Backends" offers is
+// blocked in /etc/apt/preferences.d/flint.pref.)
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.packagekit.system-sources-configure") {
+        return polkit.Result.NO;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
