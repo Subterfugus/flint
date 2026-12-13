@@ -89,6 +89,37 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-13 08:45 ET)
 
+**IN PROGRESS SINCE 2026-12-13 12:05: FLINT'S ONLINE UPDATE SOURCE.**
+The owner applied the first update file on the laptop (fetched 11:54 over the
+home network; its result is not yet reported) and then asked why Flint's own
+updates need a terminal. Answer: no signed source existed. The owner: "okay.
+do it then. agents please." Brief: `out/briefs/online-source.md`.
+
+- **The key exists** (12:07): ed25519, no expiry, fingerprint
+  `4F23 6062 7DA8 8D0D 2B55 D8EF C2FB 6C56 F1D9 9F81`, in the WSL user's
+  GnuPG, protected by a passphrase that only the owner has (in their password
+  manager; asked for with the private card, never in chat, not kept on this
+  PC, gpg's memory of it cleared). Public half committed:
+  `tools/repo/keys/flint-archive-keyring.pgp`. Backup copies for the owner to
+  attach to their password manager entry: `~/flint-signing-key-SECRET.asc`
+  (still protected by the passphrase) and `~/flint-signing-key-revoke.rev` in
+  WSL. Only the coordinator signs, each time with a new card from the owner;
+  agents never use the key.
+- **The hosting exists:** public repository `flint-apt` under the owner's
+  GitHub account, served at `https://subterfugus.github.io/flint-apt/`
+  (answers, HTTPS enforced). Clone on this PC: `out/flint-apt` (pushes happen
+  from Windows). Nothing published in it yet.
+- **`flint-archive-keyring` is switched on** in `packages/` with that address.
+- **Plan:** two builders (stick's side; publishing tools and the next update
+  file), code only, then ONE build-and-test agent (image, packages, update
+  file 2, virtual PCs with a test key and a local copy of the source). Then
+  the coordinator pushes `main`, asks the owner for the passphrase a second
+  time, signs, pushes `flint-apt`, and the build agent checks a virtual stick
+  against the real source. Last, the owner applies update file 2 (served over
+  the home network as the first was).
+- The owner's go-ahead covers this publishing: the key, the hosting, pushing
+  `main` for it and publishing the signed packages. Not an image release.
+
 **THE REPO IS PUBLIC SINCE 2026-12-13 (about 11:50). THIS FILE IS PUBLIC TOO.**
 Write nothing here that should not be read by strangers: no serial numbers,
 nothing about the owner's devices or network beyond what a fault needs, no
