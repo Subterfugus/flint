@@ -250,7 +250,7 @@ def settle(user, typed):
     `typed` is that password, or None if it isn't known (it expired, or
     nobody typed one). The caller holds the LUKS lock."""
     for flag in ("change-unused", "change-finished", "change-undone", "recovery-boot",
-                 "keyslots-mismatch"):
+                 "keyslots-mismatch", "password-matched"):
         fl.clear_flag(flag)
     ks = fl.read_keyslots()
     if ks is None:
@@ -298,6 +298,7 @@ def settle(user, typed):
     elif j is None:
         if not fl.account_has_password(user, typed):
             fl.set_account_password(user, typed)
+            fl.set_flag("password-matched")     # not silently (audit G10)
             log("unlock-sync: account password re-synced with the start-up password")
     elif opened == j["new"]:
         finish(dev, j, user, typed)
