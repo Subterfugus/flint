@@ -7,7 +7,7 @@ Architecture: all
 Section: admin
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: systemd, systemd-timesyncd, systemd-zram-generator, systemd-oomd, btrfs-progs, util-linux, python3, libnotify-bin, polkitd, xdg-user-dirs
+Depends: systemd, systemd-timesyncd, systemd-zram-generator, systemd-oomd, btrfs-progs, util-linux, python3, libnotify-bin, polkitd, pkexec, xdg-user-dirs
 Recommends: kde-cli-tools, systemsettings, pciutils, usbutils
 Description: Flint's clock, sleep, memory and stick-health settings
  Keeps the host PC's hardware clock untouched (read as local time, as

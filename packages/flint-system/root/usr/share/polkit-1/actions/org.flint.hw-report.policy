@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- A copy of the hardware report for Windows goes to the part of the stick that isn't
+     encrypted: the password each time, so that no program can put files there by
+     itself (package flint-system, /usr/lib/flint/hw-report). -->
+<policyconfig>
+  <vendor>Flint</vendor>
+  <action id="org.flint.hw-report">
+    <description>Save a copy of the hardware report for Windows</description>
+    <message>Enter your password to save a copy of the report that Windows can read</message>
+    <icon_name>flint</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flint/hw-report-system</annotate>
+  </action>
+</policyconfig>

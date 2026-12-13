@@ -2,8 +2,9 @@
 # hw-report: "Save a hardware report" (decisions M5; docs/research/
 # hardware-compatibility.md §6.3). Writes a plain text file about this PC to
 # Documents, for asking for help. Nothing is sent anywhere. Serial numbers,
-# network (MAC and IP) addresses, disk and partition IDs, Wi-Fi names and the
-# user and computer names are removed before the file is written. Runs as the
+# network (MAC and IP) addresses, disk and partition IDs, names of Wi-Fi networks,
+# Bluetooth devices and files, and the person's and the computer's names are removed
+# before the file is written (hw_report_clean.py). Runs as the
 # signed-in user; what only the system may read (the kernel's messages, the
 # stick's speed) comes from flint-hw-report.service (hw-report-system).
 #
@@ -12,6 +13,8 @@
 #                      menu's entry). It goes to the stick's start-up partition,
 #                      which isn't encrypted, so only if the person says yes.
 set -u
+# (zramctl is in the folder for the system's own programs.)
+PATH=$PATH:/usr/sbin:/sbin
 say() {   # say TITLE TEXT: one notice, replaced by the next
     notice=$(notify-send --app-name=Flint --icon=flint --print-id \
         ${notice:+--replace-id="$notice"} "$1" "$2" 2>/dev/null) || notice=""
@@ -66,7 +69,10 @@ cmd() {   # cmd TITLE COMMAND...: run it if installed, never fail
     cmd "Screens" kscreen-doctor -o
     cmd "OpenGL" eglinfo -B
     cmd "Network devices" nmcli -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.DRIVER,GENERAL.STATE dev show
-    cmd "Radios" rfkill list
+    section "Radios"
+    for r in /sys/class/rfkill/*; do
+        [ -e "$r/type" ] && echo "$(cat "$r/type") ($(cat "$r/name")): switched off by software: $(cat "$r/soft"), by a switch or key: $(cat "$r/hard")"
+    done
     cmd "Sound" wpctl status
     cmd "Battery and power" upower -d
     section "Sleep modes"; cat /sys/power/mem_sleep 2>/dev/null
@@ -80,32 +86,13 @@ cmd() {   # cmd TITLE COMMAND...: run it if installed, never fail
     cat "$system" && : > "$system"
 } > "$tmp" 2>&1
 
-# Remove anything that identifies the PC, the person or their networks.
-# Flint's computer name is always the generic "flint", and "flint" is also
-# in every Flint package name, so that word is only removed in home folder
-# paths (the dev images' test user is called flint).
-host=$(hostname 2>/dev/null || echo flint)
-user=$(id -un)
-[ "$host" = flint ] && host='<no-such-name>'
-userword=$user
-[ "$user" = flint ] && userword='<no-such-name>'
-# The person's full name, with every sign that means something to sed taken literally.
-full=$(getent passwd "$user" | cut -d: -f5 | cut -d, -f1 | sed 's/[][\.*^$|+?(){}/&]/\\&/g')
-case "$full" in ?|??|""|[Ff]lint*) full='<no-such-name>' ;; esac
-sed -E \
-    -e "s|/home/$user\\b|/home/<user>|g" \
-    -e 's/([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}/XX:XX:XX:XX:XX:XX/g' \
-    -e 's/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/<id>/g' \
-    -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g' \
-    -e 's/\b([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b/<ip>/g' \
-    -e 's/\b[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4})*::[0-9A-Fa-f:]*[0-9A-Fa-f]\b/<ip>/g' \
-    -e 's/(([Ss]erial|SSID|ssid|[Uu]uid|UUID)[^:=]*[:=]).*/\1 <removed>/' \
-    -e 's/(iSerial[[:space:]]+[0-9]+).*/\1 <removed>/' \
-    -e 's/(input: ).*( \(AVRCP\))/\1<a Bluetooth device>\2/' \
-    -e "s/$full/<user>/g" \
-    -e "s/\\b$userword\\b/<user>/g" \
-    -e "s/\\b$host\\b/<computer>/g" \
-    "$tmp" > "$out"
+# Remove anything that identifies the PC, the person, their networks, devices or
+# files. If that fails there is no report: better none than one with names in it.
+(umask 077 && /usr/lib/flint/hw_report_clean.py < "$tmp" > "$out") || {
+    rm -f "$out"
+    say "The hardware report couldn't be saved" "Nothing was sent anywhere. Try again after restarting Flint."
+    exit 1
+}
 chmod 0600 "$out"
 
 say "Hardware report saved" "It is in Documents, named \"${out##*/}\". Nothing was sent anywhere."
@@ -115,12 +102,15 @@ echo "$out"
 kdialog --title "Hardware report" --icon flint --yes-label "Save a copy for Windows" --no-label "No, thanks" \
     --yesno "The report is in Documents.
 
-Do you also want a copy that can be read from Windows? This copy is not encrypted: anyone who has your stick can read it." \
+Do you also want a copy that can be read from Windows? This copy is not encrypted: anyone who has your stick can read it. Flint will ask for your password." \
     2>/dev/null || exit 0
 copy=/run/user/$(id -u)/flint-hw-report.txt
 trap 'rm -f "$tmp" "$copy"' EXIT
 rm -f "$copy"
-if (umask 077 && cat "$out" > "$copy") && systemctl start flint-hw-report-copy.service 2>/dev/null; then
+(umask 077 && cat "$out" > "$copy") && pkexec /usr/lib/flint/hw-report-system save-copy 2>/dev/null
+result=$?
+[ "$result" = 126 ] && exit 0        # the person closed the password window
+if [ "$result" = 0 ]; then
     kdialog --title "Hardware report" --icon flint --msgbox "The copy is on your stick, named \"Flint hardware report.txt\", in the small part the PC starts from (FLINT-EFI).
 
 Windows may not show that part by itself. Whoever helps you can open it." 2>/dev/null

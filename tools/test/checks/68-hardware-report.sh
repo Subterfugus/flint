@@ -3,7 +3,7 @@
 # report is written to Documents as the user, private to them, with no
 # network addresses, IDs, serial numbers, or user or computer names in it.
 # The kernel's messages and the stick's speed are in it (trial 1: they weren't), and
-# a copy can go where Windows reads it, only when asked.
+# a copy can go where Windows reads it, only when asked and with the password.
 # smoke-timeout: 400
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
@@ -11,6 +11,10 @@ desk=/usr/share/applications/flint-hw-report.desktop
 [ -f "$desk" ] || fail "no Start menu entry $desk"
 desktop-file-validate "$desk" 2>&1 || true
 uid=$(id -u "$FLINT_USER")
+# Made-up lines like those a real PC writes; none of these words may be in the report.
+logger -p user.warning 'dev-disk-by\x2did-nvme\x2dMADEUPDISK_SER4711XYZ.device: Job timed out'
+logger -p user.warning "can't open /home/$FLINT_USER/Documents/Madeup letter.pdf: no such file"
+logger -p user.warning 'not connected to "Madeup Wi-Fi"'
 out=$(sudo -u "$FLINT_USER" XDG_RUNTIME_DIR=/run/user/$uid \
       DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus /usr/lib/flint/hw-report | tail -n1)
 echo "report: $out"
@@ -38,6 +42,13 @@ leaks=$(grep -nE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{8}-[0-9a-fA-F]{
 [ -z "$leaks" ] || { echo "$leaks"; fail "the report contains addresses or IDs"; }
 grep -n "/home/$FLINT_USER" "$out" && fail "the report contains the user name"
 grep -nE "flint-extra|iSerial +[0-9]+ [^<]" "$out" && fail "the report contains serial numbers"
+grep -niE "SER4711XYZ|Madeup letter|Madeup Wi-Fi|\b$(cat /etc/machine-id)\b" "$out" && fail "the report names a disk, a file, a network or this installation"
+grep -Eq 'root=UUID=<id> .*panic=10' "$out" || fail "the kernel options in the report are cut short"
+grep -A1 "===== Swap in memory" "$out" | grep -q "not available" && fail "the report lacks the swap in memory"
+# What the system hands over is already clean when the person's programs can read it.
+systemctl start flint-hw-report.service || fail "the system's part of the report can't be made"
+grep -nE "SER4711XYZ|Madeup letter|$(cat /etc/machine-id)" /run/flint-hw-report/system.txt && fail "the system hands over an uncleaned log"
+: > /run/flint-hw-report/system.txt
 
 # The copy for Windows: on the stick's own start-up partition, as the person asked,
 # and the check of the start-up files doesn't take it for a stranger.
@@ -54,8 +65,10 @@ strange=$(/usr/lib/flint/boot-files strangers --esp "$esp" | grep "hardware repo
 rm -f "$esp/Flint hardware report.txt"; sync -f "$esp"; umount "$esp"; rmdir "$esp"
 [ -z "$strange" ] || fail "after saving a copy, Flint would warn that its start-up files have changed"
 pid=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n1)
-for unit in flint-hw-report.service flint-hw-report-copy.service; do
-    pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
-        --detail unit $unit --detail verb start || fail "the person may not start $unit without a password"
-done
+may() { pkcheck --action-id "$1" --process "$pid" "${@:2}" >/dev/null 2>&1; }
+may org.freedesktop.systemd1.manage-units --detail unit flint-hw-report.service --detail verb start \
+    || fail "the person may not start flint-hw-report.service without a password"
+may org.freedesktop.systemd1.manage-units --detail unit flint-hw-report-copy.service --detail verb start \
+    && fail "any program may copy a file to the unencrypted part without the password"
+may org.flint.hw-report && fail "the copy for Windows doesn't ask for the password"
 pass "report saved to Documents ($(wc -l < "$out") lines), private, no addresses, IDs, serials or names"

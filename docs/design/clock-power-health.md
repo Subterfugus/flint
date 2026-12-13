@@ -719,8 +719,15 @@ only the system may read: the kernel's messages, Flint's own jobs, the stick's I
 scheduler, and a small speed test of the stick (about 100 MB read and 34 MB written, at
 most 8 s a part). `flint-hw-report.service` collects that. At the end the Start menu's
 entry asks whether to **also save a copy that can be read from Windows**, and says
-that this copy is not encrypted. On a yes, `flint-hw-report-copy.service` writes "Flint
-hardware report.txt" to the stick's start-up partition (partition 2, FAT32).
+that this copy is not encrypted. On a yes, and with the Flint password,
+`flint-hw-report-copy.service` writes "Flint hardware report.txt" to the stick's
+start-up partition (partition 2, FAT32).
+
+What names the PC, the person, their networks, devices or files is taken out by
+`hw_report_clean.py`, already in the system's part, before the person's programs can
+read the kernel's messages. Made-up lines for it: `tools/test/hw-report-clean.py`. It
+can't know everything: a file name with spaces and no quotes around it, or the name of a
+Wi-Fi network this stick never joined, can stay in a program's warning.
 
 Windows gives such a partition no drive letter by itself. To read it there, in a
 PowerShell window opened as administrator (N is the stick's number in `Get-Disk`):
