@@ -66,8 +66,8 @@ ENV = dict(os.environ, LC_ALL="C", LANGUAGE="C")
 
 # What people call it, by the address of the source.
 NAMES = {
-    "deb.debian.org": "Flint and its built-in apps",
-    "security.debian.org": "Flint and its built-in apps",
+    "deb.debian.org": "The system and its built-in apps",
+    "security.debian.org": "The system and its built-in apps",
     "brave-browser-apt-release.s3.brave.com": "Brave",
     "packages.element.io": "Element",
     "repo.protonvpn.com": "Proton VPN",

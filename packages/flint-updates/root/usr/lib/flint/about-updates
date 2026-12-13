@@ -44,8 +44,11 @@ def main():
         lines += [f"{name}: no longer kept up to date by its maker." for name in status.get("ended", [])]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
+    # Until Flint has its own update source (audit C1), say how its own parts are updated.
+    lines.append("Flint's own parts: not updated from the internet yet. "
+                 "Fixes to them come as an update file, from wherever you got Flint.")
     print("Software updates:")
-    print(NEW_LINE.join(lines) or "Not checked yet. Flint checks once a day when it's online.")
+    print(NEW_LINE.join(lines))
 
 
 main()
