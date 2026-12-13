@@ -106,7 +106,7 @@ Terms used throughout:
 - **The last resorts need no terminal.**
   - The third start in a row that didn't work shows the start-up menu for 10
     seconds and picks the previous kernel, or basic graphics if there is none;
-    the fourth tries the other one (§7.3).
+    the fourth tries the other one (§7.3). Both for that start only.
   - A PC on which Flint starts without a picture is remembered by the start-up
     menu and gets basic graphics from then on (§7.3).
   - "Undo the last update" swaps the system back to the snapshot, either from
@@ -853,7 +853,7 @@ options), through the shared `grub-entry.sh`.
 | `flint-setup` | `05_flint` | first setup, until the new password is proven | `rd.luks.key=…:/etc/flint/factory.key`, `flint.setup=factory` |
 | `flint-proof` | `05_flint` | first setup is waiting for the password to be typed | `tries=4` (3 typed attempts; W0.2), `flint.proof=handover` |
 | `flint-check` | `11_flint` | a password change is waiting for its check | `tries=4`, `flint.proof=change flint.hint=changed`, `flint.kbd=<new>` if the layout changes |
-| `flint-previous` | `41_flint` | `kernel-ok` names an installed kernel older than the newest | that kernel, `flint.fallback=1` |
+| `flint-previous` | `41_flint` | there is a second kernel: the one `kernel-ok` names, or else the next newest (on a new stick Debian 13's own 6.12) | that kernel, `flint.fallback=1` |
 | `flint-undo` | `41_flint` | a usable undo copy exists: complete, unused, at most 30 days old, its kernel still in `/boot` | that kernel, `flint.undo=<name>` |
 | `flint-safe-graphics` | `41_flint` | always ("Flint with basic graphics") | `nomodeset` (or `module_blacklist=nouveau` on a PC remembered as having two graphics chips), `flint.safegfx=1` |
 
@@ -880,7 +880,8 @@ calculate, so the steps are written out:
 - Starts armed with `boot-once` (a password check, an Undo) don't count.
 - During first setup the counter runs too, and its fallback is setup's own entry
   with basic graphics, because no other entry can open the stick yet.
-- A start abandoned at the password prompt counts as one that didn't work.
+- A start abandoned at the password prompt counts as one that didn't work. That's
+  why nothing GRUB chooses because of the count is kept by itself (§7.4).
 - Only GRUB and `flint-boot-ok` write `grubenv` at a start: Debian's `grub-common.service`
   (it removes `recordfail`, which Flint doesn't use) is masked (`hooks/20-services.sh`).
 
@@ -895,7 +896,9 @@ files:
   Flint started but showed no picture, and then restarts the PC. On a laptop with
   two graphics chips, one of them NVIDIA, it first tries `hybrid` (only the NVIDIA
   driver off), then `basic`.
-- A start that succeeded only through `flint-safe-graphics` writes one too.
+- The person can, with "Always use basic graphics on this PC" in the notice (below).
+  A start that came through `flint-safe-graphics` by itself writes none.
+  *(Changed 2026-12-12, decisions D11.)*
 - A PC whose maker or model is empty, a placeholder ("To be filled by O.E.M.") or
   can't be a file name isn't stored. It gets the one-time fallback only.
 - All PCs of that model get basic graphics then, which is nearly always right: the
@@ -903,24 +906,51 @@ files:
 - `/boot` isn't encrypted, so whoever finds the stick can read that some PC of this
   model **needed basic graphics**. No other PC is ever recorded, and files named
   after a PC's ID by earlier builds are deleted.
-- With `nomodeset` there is no graphics driver in Debian 13's kernel, so the desktop
+- With `nomodeset` there is no graphics driver in Debian's kernels, so the desktop
   and setup's screens run on X11 for that start (`basic-session`, decisions K7).
-- "Try normal graphics next time" in notice U-20 removes the PC's file. After a new
-  kernel arrives, PCs where only the picture had failed get a fresh try by
-  themselves; PCs where Flint hadn't started at all do not.
+- After a new kernel arrives, every PC gets a fresh try by itself, except where the
+  person chose basic graphics.
+
+**The notice.** `graphics-notice` runs at every sign-in and speaks only when the start
+is different (`flint.safegfx=1` or `flint.fallback=1`). It comes a few seconds after
+the desktop and stays in the list of notifications, so the way back is always there:
+
+| This start | Says | Buttons |
+|---|---|---|
+| basic graphics, remembered | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. Everything works, but it may be slower, and only one screen can be used. … | Try normal graphics again |
+| the same, chosen by the person | **This PC is using basic graphics** — You chose that. … | Use normal graphics again |
+| basic graphics, because of the count or the menu | **Flint started with basic graphics this time** — The last starts didn't finish, or you chose it. … The next start uses normal graphics again. | Restart with normal graphics · Always use basic graphics on this PC |
+| without the NVIDIA card | **This PC's NVIDIA graphics are switched off** — They didn't work with Flint, so it uses this PC's other graphics. … | Try them again |
+| the previous kernel, though the newest has worked before | **Flint started with its previous version this time** — … The next start uses the newest version again. If that one doesn't start on this PC, keep the previous one. | Restart now · Keep the previous version |
+
+The buttons need no password (`org.flint.graphics.policy`). U-20 isn't posted any more.
+
+**Waiting for the drivers.** The start-up files have no graphics drivers, so they are
+loaded from the stick after the password. `flint-graphics-ready.service` holds back
+the sign-in and setup's screens until every graphics card has its driver, or nothing is
+being looked for any more, or 30 seconds have passed.
 
 ### 7.4 Marking a good start: `flint-boot-ok`
 
-`flint-boot-ok.service` starts with the desktop, waits 120 seconds, and counts the
-start as good if the sign-in screen or a session is still there. A PC that is
-switched off earlier also counts as good if someone had signed in. It then:
+*(Changed 2026-12-12 after the first real-PC trial, decisions D11.)*
 
-- sets the start counter back;
-- writes `kernel-ok`;
-- if the start came through `flint-previous`, makes that the default until the next
-  kernel arrives (`saved_entry=flint-previous`) and posts U-15;
-- if it came through `flint-safe-graphics`, remembers this PC (§7.3) and posts U-20;
-- runs `update-grub` if any of that changes the menu.
+`flint-boot-ok.service` starts with the desktop and looks every 3 seconds whether
+there is **a picture**: a screen is connected, and the desktop's window manager
+answers and its taskbar runs. (Where nobody is signed in by itself: the sign-in
+screen. In setup: setup's screens. With basic graphics there is no driver that knows
+whether a screen is connected.) `picture-lib.sh` holds this test; the watchdog uses it
+too.
+
+- After 15 seconds of picture it sets the start counter back. A PC that is switched
+  off properly before that counts as good if there was a picture at all. In setup it
+  also notes the kernel and ends.
+- After 2 minutes
+  - it writes `kernel-ok`;
+  - if the start came through `flint-previous` and the newest kernel **has never
+    worked**, it makes the previous one the default until the next kernel arrives
+    (`saved_entry=flint-previous`) and posts U-15. If the newest has worked before,
+    nothing is kept, and the notice in §7.3 offers it;
+  - it runs `update-grub` if any of that changes the menu.
 
 `/etc/kernel/postinst.d/zz-flint-default` clears `saved_entry` whenever a kernel
 newer than every installed one arrives, so each new kernel gets a fresh try.
@@ -929,14 +959,16 @@ What the user sees in each case:
 
 - **The newest kernel fails on this PC** (it hangs, or no USB): two starts
   don't finish, the third start picks the previous kernel by itself after a
-  visible 10-second menu, and Flint keeps using it until the next kernel update
-  (U-15).
+  visible 10-second menu. If that kernel has never worked anywhere, Flint keeps
+  using the previous one until the next kernel update (U-15); otherwise the notice
+  offers to keep it.
 - **Flint starts but the screen stays black:** the watchdog restarts the PC within
-  about 90 seconds and Flint comes back with basic graphics (U-20).
-- **Two starts abandoned at the password prompt** count the same way. The user
-  then simply runs one kernel version older until the next update. That is the
-  accepted cost of a rule that needs no expert.
-- **A failure after the sign-in screen has been up for 2 minutes** isn't
+  about 90 seconds and Flint comes back with basic graphics, and says so. If even
+  those show nothing, plain text says that Flint can't show its desktop on this PC,
+  that the files are safe, and what to try.
+- **Two starts abandoned at the password prompt** count the same way. The third then
+  runs one kernel version older, says so, and the one after that is normal again.
+- **A failure after the desktop has been up for 15 seconds** isn't
   detected. Undo remains for that case.
 
 ### 7.5 Start menu: "Undo the last update"
@@ -1223,7 +1255,7 @@ gone; `flint-health` shows them and remembers what it has shown.
 | `update-repair` (and its online run) | U-1, U-2, U-3 |
 | `after-undo` | U-9 |
 | `flint-updates-daily` | U-10 to U-14, U-12b, U-16 |
-| `flint-boot-ok` | U-15, U-20 |
+| `flint-boot-ok` | U-15 (U-20 is replaced by `graphics-notice`, §7.3) |
 | `flint-boot-verify` | U-17 |
 | `install-bootloader` | U-3 (a new shim without the 2023 signature), U-18 |
 

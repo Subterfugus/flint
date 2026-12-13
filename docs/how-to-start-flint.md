@@ -148,7 +148,8 @@ switch Secure Boot on again afterwards.
 ### The Flint logo appears, then the screen goes black
 
 Wait two minutes: Flint usually notices and restarts with basic graphics by
-itself. If it doesn't, restart, and in the menu that shows for a few seconds
+itself, and tells you so on the desktop. (On a slow stick it can take five minutes.)
+If it doesn't, restart, and in the menu that shows for a few seconds
 choose **"Flint with basic graphics"** (arrow keys, then Enter). Everything
 works with basic graphics, but it may be slower.
 

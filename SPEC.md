@@ -189,7 +189,7 @@ design before the code was written.
 | Boot splash: SDDM waits for it; layout indicator and outline | **Built** (W1.8), tested in VM | `packages/flint-theme` |
 | Languages beyond the build's defaults, input methods, Orca, high contrast | **Built** (W1.5), tested in VM | `config/packages/55-languages.list`, `packages/flint-desktop`, `packages/flint-theme` |
 | Basic graphics fallback and the graphics watchdog | **Built** (W3.1), tested in VM; the desktop runs on X11 there (K7) | `packages/flint-boot`; `docs/research/hardware-compatibility.md` §1.5 |
-| Backports kernel | **Decided, deferred** (W3.3's kernel part; W0.5's kernel test never ran) | `docs/research/hardware-compatibility.md` |
+| Kernel, firmware and Mesa from backports; 6.12 as the way back | **Built** after the first real-PC trial; not yet tested on a PC | `config/apt/flint-backports.pref`, `hooks/bootstrap/fallback-kernel.sh`; `docs/research/hardware-compatibility.md` |
 | Real-hardware testing | **Not started** | build plan W5 |
 
 ## Decisions at a glance
@@ -206,7 +206,7 @@ design before the code was written.
 | Browser | Brave Origin |
 | App store | KDE Discover ("App Store") with Flathub and Debian packages; its front page shows the apps people look for |
 | Updates | One button; installed at the next restart; Undo the last update |
-| Drivers | Non-free firmware and codecs; open NVIDIA driver (nouveau/NVK) so Secure Boot always works; trixie-backports kernel and Mesa once tested |
+| Drivers | Non-free firmware and codecs; open NVIDIA driver (nouveau/NVK) so Secure Boot always works; kernel, firmware and Mesa from trixie-backports, with Debian 13's 6.12 kernel beside them |
 | Host PC | Never written to; internal disks hidden, refused and read-only |
 | External drives | USB drives and SD cards work normally, and can be formatted from Files |
 | Backup | "Back up Flint" makes a spare stick that starts on its own |
@@ -281,8 +281,15 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   `/dev/disk/by-diskseq`, never by name. `grub-pc` stays blocked.
 - **Initramfs.** `dracut`, generic (`hostonly=no`), with all storage and USB
   drivers.
-  - GPU drivers (nouveau, amdgpu, radeon) are left out. The start-up screen
-    doesn't need them, and it keeps `/boot` small.
+  - No graphics drivers (amdgpu, nouveau, i915, xe, radeon and the rest): the
+    password box is drawn on the plain picture the PC's firmware set up. A
+    graphics driver can't turn the box into plain text then, or hang before it, and
+    the start-up files stay about 100 MB smaller. The drivers are loaded from the
+    unlocked stick, and the desktop waits for them
+    (`flint-graphics-ready.service`, 30 seconds at most). The cost: until then the
+    picture is on one screen only, in the resolution the firmware chose.
+  - The driver for Renesas USB 3 chips is added (`xhci-pci-renesas`); without it
+    a stick in such a port wasn't found.
   - The `dracut` and `update-grub` wrappers replace files only by atomic rename.
   - Flint's dracut modules are `91flint-unlock` (start-up keyboard, hints, and
     the clock), `91flint-undo` and `91flint-spare` (which copy a spare starts). Debian's `console-setup` dracut module is left out:
@@ -315,21 +322,27 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   first checks that `grub.cfg` has the entry, because `grub-reboot` with a
   missing entry silently starts the default (W0.2).
 - **When a start fails.**
-  - GRUB counts starts. A start counts as good when the sign-in screen or
-    desktop has been up for 2 minutes.
-  - On the third start in a row that doesn't count as good, GRUB shows its menu
-    for 10 seconds. The default is the previous kernel if there is one,
-    otherwise basic graphics; the fourth tries the other one.
+  - GRUB counts starts. The count ends once the desktop with its taskbar (or
+    setup's screens) has been on a connected screen for 15 seconds. After 2 minutes
+    the kernel is noted as one that works.
+  - On the third start in a row that didn't get that far, GRUB shows its menu
+    for 10 seconds. The default is the previous kernel (on a new stick Debian 13's
+    own 6.12); the fourth start tries basic graphics. Both are for that one
+    start, because the count also goes up when someone switches off at the
+    password box.
   - A graphics watchdog switches a PC to basic graphics when there is no
-    picture 90 seconds after start (slow sticks need that long), remembers it
-    for that kind of PC (its maker and model, kept on the stick's unencrypted
-    `/boot`; never an ID of the PC itself), and restarts. It does this at most
-    twice per PC, never from basic graphics.
-    Notice U-20 offers "Try normal graphics next time".
+    picture 90 seconds after start (5 minutes while a desktop is still loading from
+    a slow stick), remembers it for that kind of PC (its maker and model, kept on
+    the stick's unencrypted `/boot`; never an ID of the PC itself), and restarts.
+    It does this at most twice per PC, also in first setup. If basic graphics show
+    nothing either, it says so in plain text and doesn't restart.
+  - A notice says at once when a start uses basic graphics or the previous kernel,
+    and why, with a button back to normal and, where it was for this start only, one
+    to keep it (`graphics-notice`).
 - **Boot splash.** Plymouth with the Flint theme. The password box is part of
   the splash, with the start-up keyboard's short code (for example "fr") and
-  systemd's prompt sentence, which names the disk "Flint" because partition 4
-  is called that (W2.6).
+  the sentence "Type your password to start Flint". Num Lock is on, except on
+  laptops.
   - The sign-in screen waits until the splash has quit
     (`After=plymouth-quit.service`, and a leftover frozen `plymouthd` is
     killed). Without that, a splash that crashed or froze while closing made
@@ -337,9 +350,10 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - Debian's `plymouthd` crashes by itself in about 1 in 6 VM starts, before
     the splash closes; the splash just ends early. It looks like a Plymouth
     bug fixed upstream but not in Debian 13.
-  - In some BIOS starts (2 of 35 in VMs) Plymouth shows its plain text prompt
-    instead, because of a timing race inside Plymouth; the keyboard and
-    password still work there. Nothing essential depends on the theme.
+  - Plymouth used to show a plain text prompt in some starts, because of a race
+    with the graphics drivers inside it. There are none in the start-up files any
+    more, and Plymouth waits 3 seconds for one instead of 8 (decision D9). If it
+    still happens, the keyboard and password work there too.
 - **Start-up file check.** After each start, `flint-boot-verify` compares the
   start-up files with the checksums Flint recorded when it wrote them, and
   says plainly if they changed outside Flint (decision D8).

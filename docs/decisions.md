@@ -754,6 +754,9 @@ number.
       otherwise "safe graphics".
     - Separately, a graphics watchdog notices a display that failed within
       60 seconds. It switches safe graphics on for that PC and restarts.
+    - **Changed 2026-12-12 (first real-PC trial):** the count ends after 15 seconds
+      of desktop on a connected screen, not after 2 minutes, and what GRUB chose
+      because of the count is never kept by itself (D11).
     - Per-PC memory, keyed by the PC's SMBIOS ID, is used only if test HW-T3
       shows Debian's signed GRUB can read that ID. Otherwise safe graphics stays
       a visible menu entry plus the automatic third-start fallback. (UP §7.3, HW §1.5)
@@ -837,12 +840,22 @@ number.
     - **The plain text prompt** appears in some BIOS starts (2 of 35; 0 of 20
       with Secure Boot; W0.2 saw 3 of 13). Cause: a timing race inside
       Plymouth: the graphics output isn't ready, so Plymouth falls back to
-      text and keeps it for the whole start. Not a theme problem. **Open,
-      with two untested ideas:** a short `ShowDelay=` in Plymouth's
-      settings, or a Plymouth patch. W3.3 repeats the count once graphics
-      drivers leave the start-up files (M3).
-  - **You'll notice:** at worst, a plainer password screen, or a splash that
-    ends a moment early.
+      text and keeps it for the whole start. Not a theme problem.
+      **Settled 2026-12-12, after it happened at the first real-PC trial:** no
+      graphics driver is in the start-up files any more (M3), so none can appear
+      while the password is asked for, and Plymouth waits 3 seconds for one
+      (`DeviceTimeout=3` in its settings, set by `update-boot-splash`) instead of 8
+      before it draws on the firmware's plain picture. Not chosen: leaving the
+      drivers in and taking the upstream fix into a Plymouth package of our own. That
+      is a package to look after for good, about 100 MB more in `/boot`, and a driver
+      that hangs would hang before the password box. The count is
+      `31-prompt-is-drawn.host.py`.
+    - **The sentence** is "Type your password to start Flint" since then, not
+      systemd's "Please enter passphrase for disk … (luks-…)" (`flint-boot-ask` in
+      the start-up files; systemd's own takes over if it fails).
+  - **You'll notice:** the password box always looks the same. On several screens it
+    is on one of them until the password is typed, and on a very sharp screen
+    it can be small.
 
 - **D10. Q:** What did building `flint-boot`, part 1, settle? (W2.1)
   - **Decided:**
@@ -870,8 +883,24 @@ number.
     - The graphics watchdog waits **90 seconds**, not 60, because of slow
       sticks.
     - Switching off early isn't a failed start if someone had signed in.
-    - A new kernel gets a fresh try on PCs where only the picture failed, not
-      where Flint didn't start at all.
+    - ~~A new kernel gets a fresh try on PCs where only the picture failed, not
+      where Flint didn't start at all.~~
+    - **Changed 2026-12-12 (first real-PC trial):** that PC had been given basic
+      graphics for good only because two starts had been cut short, and said
+      nothing. Now:
+      - Basic graphics are remembered for a PC only if Flint saw that there was no
+        picture, or if the person asks for it. The previous kernel is kept only if
+        the newest has never worked, or if the person asks for it.
+      - A good start needs a desktop that answers, with its taskbar, on a connected
+        screen. "Someone has signed in" is always true, because Flint signs in by
+        itself.
+      - The watchdog also runs in first setup. A desktop that is there but still
+        loading gets 5 minutes. Where basic graphics show nothing either, plain text
+        says so.
+      - A notice at each such start says what is different and why, with a button back
+        to normal and one to keep it (`graphics-notice`; U-20 isn't used any more).
+      - A new kernel gets a fresh try everywhere except where the person chose basic
+        graphics.
     - The list of correct start-up files is made at the first check after
       setup; the check runs 4 minutes after each start (U-17).
     - ~~The ID of a PC that needed basic graphics is stored unencrypted in
@@ -1856,9 +1885,18 @@ number.
 - **M1. Q:** Which kernel and graphics stack?
   - **Decided:** Debian's newer kernel, firmware and Mesa from
     trixie-backports, pinned, as the default. Debian's stable 6.12 kernel is
-    kept as a menu entry under "older version of Linux". This is switched on
+    kept as a menu entry under "older version of Linux". ~~This is switched on
     only after the milestone 3 A/B test (HW-T1) shows the backports kernel
-    starts under Secure Boot and works on the test machines. (HW decision 2)
+    starts under Secure Boot and works on the test machines.~~ (HW decision 2)
+  - **Switched on 2026-12-12** (the owner's decision after the first real-PC trial,
+    where Debian 13's graphics drivers were too old for the PC's NVIDIA card):
+    - `config/apt/flint-backports.pref` takes exactly these from backports: the
+      kernel, `linux-base`, the firmware and Mesa. Updates come from there too.
+    - Debian 13's 6.12 kernel is installed beside it
+      (`hooks/bootstrap/fallback-kernel.sh`) and is "the previous version of Linux"
+      in the start-up menu from the first start. A stick doesn't get newer 6.12
+      kernels by itself; a newer image has the newest.
+    - HW-T1 hasn't been run. The next real-PC trial is that test.
   - **Why:** newer laptops' Wi-Fi and graphics need the newer kernel.
     Secure Boot needs a Debian-signed kernel, which backports provides.
 - **M2. Q:** Which NVIDIA driver?
@@ -1871,6 +1909,11 @@ number.
     - It's used automatically as in D5.
     - Graphics drivers stay out of the start-up files: the start-up screen
       doesn't need them, and it keeps `/boot` small. (HW decisions 3, 4)
+      **Done 2026-12-12** for all of them (`overlay/etc/dracut.conf.d/10-flint.conf`;
+      until then only some were left out). Debian's kernels have no driver of their
+      own for the firmware's plain picture (simpledrm), but Plymouth can draw on it.
+      The sign-in waits until the real drivers are there
+      (`flint-graphics-ready.service`).
   - **Changed 2026-12-12:** with `nomodeset` the desktop runs on X11 for that
     start, because Wayland can't (K7).
 - **M4. Q:** Which hardware is not supported?
