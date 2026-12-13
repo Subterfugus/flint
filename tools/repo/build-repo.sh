@@ -403,6 +403,9 @@ mv "$WORK/Release" "$NEW/$DIST/Release"
 
 # f) GitHub Pages: publish the files as they are (no "Jekyll" processing).
 touch "$NEW/.nojekyll"
+#    Git must never change these files' line endings (a clone on Windows
+#    would, and then the signature no longer fits).
+printf '* -text\n' > "$NEW/.gitattributes"
 #    The hosting repository's README.md is the owner's and stays; if there is
 #    none, a short one says what this is.
 if [ ! -f "$REPO_DIR/README.md" ]; then
@@ -437,7 +440,7 @@ total=$(du -sm "$NEW" | cut -f1)
 if [ "$DRY_RUN" = yes ]; then
     rm -rf "$FLINT/out/repo-dry-run"
     mkdir -p "$FLINT/out"
-    cp -a "$NEW" "$FLINT/out/repo-dry-run"
+    cp -R --preserve=timestamps "$NEW" "$FLINT/out/repo-dry-run"
     say "dry run: the unsigned result is in out/repo-dry-run/ (out/repo/ untouched)"
     if [ "$PROBLEMS" -gt 0 ]; then
         say "dry run found $PROBLEMS problem(s); a real run would refuse"
@@ -477,9 +480,10 @@ say "signature checked with $(basename "$PUBKEY")"
 # =============================================================================
 mkdir -p "$REPO_DIR"
 find "$REPO_DIR" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md -exec rm -rf {} +
-cp -a "$NEW/." "$REPO_DIR/"
+# (Not "cp -a": the folder may be on a Windows drive, which keeps no owners.)
+cp -R --preserve=timestamps "$NEW/." "$REPO_DIR/"
 say "done: $REPO_DIR is ready to upload (nothing was uploaded)."
 if [ -d "$REPO_DIR/.git" ]; then
     say "changes in the hosting repository:"
-    git -C "$REPO_DIR" status --short
+    git -C "$REPO_DIR" status --short 2>/dev/null || say "(git here can't read that folder; look with git on Windows)"
 fi

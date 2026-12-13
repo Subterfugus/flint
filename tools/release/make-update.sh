@@ -203,8 +203,16 @@ for deb in "$DEBS"/*.deb ${EXTRA[@]+"${EXTRA[@]}"}; do
         flint-*) ;;
         *) [ -n "$old" ] || { say "left out: $name (sticks don't have it)"; continue; } ;;
     esac
-    [ -z "$old" ] || dpkg --compare-versions "$version" ge "$old" \
-        || die "$name $version is older than what sticks have ($old)"
+    if [ -n "$old" ] && dpkg --compare-versions "$version" lt "$old"; then
+        # Lower only by the commit's name, same commit date: the commit numbers were
+        # changed on 2026-12-13 (docs/old-commit-numbers.txt); same files. Sticks keep
+        # theirs (update-from-file: "already newer").
+        if [[ $version == *.g* ]] && [ "${version%.g*}" = "${old%.g*}" ]; then
+            say "note: $name $version is the same commit as $old on sticks, under its new number; they keep theirs"
+        else
+            die "$name $version is older than what sticks have ($old)"
+        fi
+    fi
     cp "$deb" "$P/repo/pool/main/"
     echo "$name $version $arch" >> "$P/flint-packages"
     # Settings files: Flint's own only. (Those of a rebuilt Debian package may have been
