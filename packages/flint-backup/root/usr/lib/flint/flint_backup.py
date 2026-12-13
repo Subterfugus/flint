@@ -8,6 +8,8 @@ What a spare looks like inside its encrypted part:
   @  @home  @snapshots       the spare's own system, files and undo copies
   .flint-backup/root-N       read-only copies as they came from the main stick
   .flint-backup/home-N       (number N); @ and @home are made from them
+  .flint-backup/home-N       (an older number) the files of earlier backups, kept
+                             while there is room; made.json says from when each is
   @.new  @home.new           the next copy while it's being prepared, and the
                              previous one for a moment after the switch
   .flint-backup/arriving     the copy that isn't completely on the stick yet; it
@@ -61,6 +63,10 @@ import password_change as pc
 from flint_luks import log
 from flint_sticks import GiB, KiB, MiB, Cancelled, Problem, Stick, Subvolume, nice_size, read_text
 
+# Besides its present copy a spare keeps the files (not the system) of up to this
+# many backups before it, while there is room: a file that was deleted here by
+# mistake isn't gone from both sticks with one click (audit G7).
+KEEP_EARLIER = 3
 PAIRING_SLOT = 31
 PASSWORD_SLOTS, RECOVERY_SLOTS = (0, 1), (30, 29)
 ANY = tuple(range(256))
@@ -344,6 +350,19 @@ def live_copy(top):
         return 0, ""
 
 
+def earlier(top):
+    """The earlier states of Home that a spare keeps: {number: when it was made}.
+    What isn't in its list never was a finished backup, and isn't counted."""
+    live, kept = live_copy(top)[0], {}
+    folder = inside(top, ".flint-backup")
+    dates = (fl.read_json(os.path.join(folder, "made.json")) if folder else None) or {}
+    for number, made in dates.items() if isinstance(dates, dict) else ():
+        path = inside(folder, f"home-{number}") if re.fullmatch(r"\d{1,9}", str(number)) else None
+        if path and int(number) != live and epoch(made) and os.path.isdir(path) and os.lstat(path).st_ino == 256:
+            kept[int(number)] = made
+    return dict(sorted(kept.items(), reverse=True))
+
+
 def used_since(pair, top):
     """Was the spare started, or changed, since the copy was made?"""
     if os.path.exists(top + "/@/var/lib/flint/boots.log"):
@@ -410,6 +429,7 @@ def inspect(job, disk, password=None):
                         return dict(facts, plan="resume", kind="unfinished")
                     facts["password"] = need_new_password(pair, top)
                     facts["made"] = live_copy(top)[1] or pair.last_ok
+                    facts["earlier"] = list(earlier(top).values())
                     facts["proven"] = proven_on(top) or pair["proven"] or ""
                     if used_since(pair, top):
                         facts["used"] = boots(top + "/@")[-5:]
@@ -1070,6 +1090,21 @@ class Backup:
         if proven:
             self.pair.save(proven=proven)
 
+    def kept(self):
+        """The earlier states of Home on the spare: {number: when it was made}. (Not
+        the two that this run needs: the copy it has now, and the new one.)"""
+        return {k: made for k, made in earlier(self.top).items() if k != self.number}
+
+    def note_dates(self):
+        """made.json: from when each copy of Home on the spare is."""
+        number, made = live_copy(self.top)
+        dates = {str(k): m for k, m in earlier(self.top).items()}
+        if number and made:
+            dates[str(number)] = made
+        dates[str(self.number)] = self.cutoff or now_text()
+        with self.job.step():
+            fl.write_json(self.received + "/made.json", dates)
+
     def unfinished(self, n):
         """The spare was switched to copy n (its menu says so): is anything of that
         switch still to do?"""
@@ -1228,6 +1263,15 @@ class Backup:
             return st.f_bavail * st.f_frsize
         if expected is None or free() >= expected + GiB:
             return
+        # Earlier states are only kept while there is room. The oldest goes first.
+        for k in sorted(self.kept(), key=int):
+            log(f"backup: making room on the spare: its files of backup {k} go")
+            fs.delete_subvolume(self.job, f"{self.received}/home-{k}")
+            fs.sync_fs(self.job, self.top)
+            self.job.stage("tidying")
+            fs.wait_for_space(self.job, self.top)
+            if free() >= expected + GiB:
+                return
         # What an interrupted run left was deleted a moment ago and may still count.
         log(f"backup: {free()} bytes free on the spare, {expected} needed; waiting for deleted copies")
         self.job.stage("tidying")
@@ -1424,6 +1468,7 @@ class Backup:
         self.write_menus()
         self.forget_this_stick(new)
         self.sync_keys(new)
+        self.note_dates()
         self.keep_header(mine, fl.device(), old_ids["luks"], f"{new}/var/lib/flint/sticks", own_fs,
                          fl.read_keyslots(), read_text(os.path.join(Places.root, "etc/flint/boot-keyboard")))
         folder = f"{new}/var/lib/flint/backup"
@@ -1777,9 +1822,17 @@ class Backup:
         self.keyslots["discard"] = []
         with job.step():
             fl.write_json(top + "/@/var/lib/flint/keyslots.json", self.keyslots)
+        # Of the copies before it only the files stay, of the last few, while there is
+        # room: at most one state goes here for lack of it, because its room is free
+        # only later. (Where the next backup needs more, room_for() makes it.)
+        kept, st = list(self.kept()), os.statvfs(top)
+        stay = kept[:KEEP_EARLIER]
+        if len(stay) == len(kept) and stay and st.f_bavail < st.f_blocks // 7:
+            stay.pop()
         for k in self.numbers(self.received) - {n}:
-            for kind in ("root", "home"):
-                fs.delete_subvolume(job, f"{self.received}/{kind}-{k}")
+            fs.delete_subvolume(job, f"{self.received}/root-{k}")
+            if k not in stay:
+                fs.delete_subvolume(job, f"{self.received}/home-{k}")
         # The spare's own undo copies belong to the system that was just replaced.
         if not os.path.isdir(top + "/@snapshots") or os.listdir(top + "/@snapshots"):
             fs.delete_subvolume(job, top + "/@snapshots.new")

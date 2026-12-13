@@ -37,7 +37,8 @@
 #        (polkit shows the question). Error Cancelled: they closed it,
 #        or gave up after wrong passwords
 #    CopyFiles(s id, ay password) -> i
-#    OpenFiles(s id, ay password) -> i          result: {"folder"}
+#    OpenFiles(s id, ay password) -> i          result: {"folder", "earlier":
+#        [{"made", "folder"}]}, the files of the backups before that it still has
 #    CloseFiles()
 #    Cancel() -> b        false: it's finishing, which takes only a moment
 #    Dismiss(i number)    the result of that job has been seen
@@ -458,7 +459,7 @@ class Service(dbus.service.Object):
     def OpenFiles(self, ident, password, sender):
         def work(job, disk, key):
             self.files = rescue.OpenFiles(job, disk, key)
-            return {"folder": self.files.folder()}
+            return {"folder": self.files.folder(), "earlier": self.files.earlier()}
         return self.rescue(sender, "open", work, ident, password)
 
     def rescue(self, sender, kind, what, ident, password):

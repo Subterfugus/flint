@@ -188,8 +188,11 @@ def notice_text(nid, f, args):
                 "give it your new one.",
                 [("backup", "Open Back up Flint"), ("snooze7", "Remind me in a week")]),
         "B-5": ("Your spare stick is plugged in",
-                "Update your backup now? You can keep working while it copies.",
-                [("backup", "Open Back up Flint"), ("ok", "Not now")]),
+                "It has your files" + (f" from {a['date']}" if a.get("date") else "") +
+                ". Do you need back something you deleted or changed since then? "
+                "Open its files first. A new backup replaces them.",
+                [("openspare", "Open its files"), ("backup", "Update my backup"),
+                 ("ok", "Not now")]),
         "B-6": ("Your spare stick has errors",
                 f"{a.get('name') or 'It'} made mistakes the last time Flint "
                 "checked it. It may be worn out. Please back up to a different "
@@ -665,7 +668,8 @@ def decide(f, s):
     elif s.get("spare_seen") != plugged.get("uuid"):
         s["spare_seen"] = plugged.get("uuid")
         if not f.get("backup_running") and now - (plugged.get("last_ok") or 0) >= DAY / 2:
-            current.append(("B-5", {}))
+            at = plugged.get("last_ok")
+            current.append(("B-5", {"date": nice_date(at) if at else ""}))
 
     # ---- Not shut down properly (H-8): first three times ever ----
     unclean = f.get("unclean")
@@ -757,7 +761,7 @@ def list_all():
                 "H-4": {"free": 2.8e9}, "H-7": {"days": 15},
                 "T-2": {"pc": 3600, "flint": "New York (UTC−05:00)"},
                 "L-1": {"gb": 4}, "B-1": {"date": "3 December 2026"},
-                "B-3": {"date": "3 December 2026"}, "B-4": {"name": "SanDisk Ultra"},
+                "B-3": {"date": "3 December 2026"}, "B-5": {"date": "3 December 2026"}, "B-4": {"name": "SanDisk Ultra"},
                 "B-6": {"name": "SanDisk Ultra"},
                 "U-3": {"date": "3 December 2026"}, "U-5": {"n": 2},
                 "U-9": {"date": "3 December 2026"}, "U-10": {"n": 9},
@@ -868,6 +872,8 @@ def act(chosen, p):
         spawn("kde-open", os.path.expanduser("~")) or spawn("xdg-open", os.path.expanduser("~"))
     elif chosen == "backup":
         spawn(BACKUP_TOOL)
+    elif chosen == "openspare":
+        spawn(BACKUP_TOOL, "--open-spare")
     elif chosen == "tz":
         spawn("systemsettings", "kcm_clock")
     elif chosen == "help":

@@ -361,8 +361,10 @@ class HomePage(Page):
         self.sticks.itemDoubleClicked.connect(lambda _: self.go())
         self.hint = text("")
         self.go_button = button("Back up", self.go, default=True)
+        self.files_button = button("Open its files…", self.files)
         self.add(text("Back up Flint", big=True), self.status, self.here, line(),
-                 text("Plug in a USB stick to back up to:"), self.sticks, self.hint, row(self.go_button), line(),
+                 text("Plug in a USB stick to back up to:"), self.sticks, self.hint,
+                 row(self.files_button, self.go_button), line(),
                  row(button("Check or repair another Flint stick…", window.show_rescue),
                      button("My spare…", window.show_spares), right=False))
 
@@ -392,8 +394,10 @@ class HomePage(Page):
     def choose(self):
         s = self.sticks.chosen()
         self.go_button.setEnabled(bool(s))
+        self.files_button.setVisible(bool(s) and s["kind"] == "spare")
         if s and s["kind"] == "spare":
-            self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile.")
+            self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile. Do you "
+                              "need back something that you deleted or changed here? Open its files first.")
         else:
             self.hint.setText("The first backup copies everything. On an ordinary USB stick that can take an hour or "
                               "more. You can keep working meanwhile, but programs may open more slowly. Later backups are much quicker. " + APART)
@@ -402,6 +406,11 @@ class HomePage(Page):
         s = self.sticks.chosen()
         if s:
             self.main.inspect(s)
+
+    def files(self):
+        s = self.sticks.chosen()
+        if s:
+            self.main.rescue("OpenFiles", s)
 
 
 class PasswordPage(Page):
@@ -652,6 +661,7 @@ class Window(QStackedWidget):
         self.stick = None               # the stick this is about
         self.kind = ""                  # kind of the job on screen
         self.leave = None
+        self.open_spare = False         # asked for by the notice: "Open its files"
         self.show_page(WaitPage(self, "One moment…"))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -734,6 +744,11 @@ class Window(QStackedWidget):
                 self.home()
             return
         self.currentWidget().update_state(self.state)
+        if self.open_spare and not self.waiting and self.state.get("looked"):
+            self.open_spare = False
+            spare = next((s for s in self.state["sticks"] if s["kind"] == "spare" and s.get("readable")), None)
+            if spare and not self.state.get("files"):
+                self.rescue("OpenFiles", spare)
 
     def start_job(self, method, *args, then, failed=None, page=None):
         failed = failed or self.job_failed
@@ -815,8 +830,22 @@ class Window(QStackedWidget):
                 "I understand that everything on this stick will be erased.", "Erase and back up", go))
         elif facts["plan"] == "replace":
             self.confirm_replace(facts, go)
+        elif facts["plan"] == "update":
+            self.confirm_update(facts, go)
         else:
             go()
+
+    def confirm_update(self, facts, go):
+        """Before the files on the spare are replaced by those here (audit G7)."""
+        self.show_page(MessagePage(
+            self, "Update your backup?",
+            f"{facts['title']} has your files as they were at {covered(facts['made'])}. After this backup it has them as "
+            "they are on this stick now: what you deleted or changed here since then is deleted or changed there too.",
+            button("Cancel", self.home), button("Open its files", lambda: self.rescue("OpenFiles", self.stick)),
+            button("Update my backup", go, default=True),
+            more=["Do you miss a file, or need an older version of one? Open the spare's files first and copy it from "
+                  "there. (While there is room, the spare also keeps your files as they were at the last few backups "
+                  "before this one.)"]))
 
     @staticmethod
     def whats_on_it(facts):
@@ -877,11 +906,19 @@ class Window(QStackedWidget):
         def done():
             self.ask("CloseFiles", then=lambda _: self.home())
         run_quietly("xdg-open", result["folder"])
-        self.show_page(MessagePage(
+        page = MessagePage(
             self, "That stick's files are open in Files",
             "You can look at them and copy what you need to this stick, or to another drive. Nothing can be changed or "
             "deleted there.\n\nWhen you are done, close those windows and come back here.",
-            button("I'm done", done, default=True)))
+            button("I'm done", done, default=True))
+        if result.get("earlier"):
+            at = page.box.count() - 2       # above the empty space and the button
+            page.box.insertWidget(at, text("It also has your files as they were at earlier backups:"))
+            for n, old in enumerate(result["earlier"]):
+                page.box.insertLayout(at + 1 + n, row(button(
+                    f"Open the files from {covered(old['made'])}",
+                    lambda folder=old["folder"]: run_quietly("xdg-open", folder)), right=False))
+        self.show_page(page)
 
     def backup_done(self, result):
         # What it covers is what was saved when the copy began, not when it ended
@@ -1113,7 +1150,7 @@ class Window(QStackedWidget):
 
 # --- One window at a time -------------------------------------------------------------------------------------
 
-def only_one():
+def only_one(open_spare=False):
     """The socket that says "here I am", or None after calling the window that's
     there already."""
     name = f"\0flint-backup-{os.getuid()}"
@@ -1124,7 +1161,7 @@ def only_one():
     except OSError:
         pass
     try:
-        here.sendto(b"show", name)
+        here.sendto(b"open" if open_spare else b"show", name)
     except OSError:
         pass
     here.close()
@@ -1132,7 +1169,8 @@ def only_one():
 
 
 def main():
-    here = only_one()
+    open_spare = "--open-spare" in sys.argv[1:]     # (the notice's "Open its files")
+    here = only_one(open_spare)
     if here is None:
         return 0
     signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -1141,10 +1179,12 @@ def main():
     app.setDesktopFileName("flint-backup")
     app.setQuitOnLastWindowClosed(False)
     window = Window()
+    window.open_spare = open_spare
 
     def called():
         try:
-            here.recv(16)
+            if here.recv(16) == b"open":
+                window.open_spare = True
         except OSError:
             return
         window.come_back()

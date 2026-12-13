@@ -244,7 +244,10 @@ class Plugged:
     def __enter__(self):
         self.loop = attach(self.path)
         fs.Paths.test_disks.add(self.loop)
-        return fs.Disk(self.loop)
+        disk = fs.Disk(self.loop)
+        if disk.layout:
+            disk.wait_for_links()       # (as the desktop does: nobody is faster than udev)
+        return disk
 
     def __exit__(self, *exc):
         fs.clean_up_leftovers()
@@ -392,8 +395,13 @@ def settled(path=SPARE, password=PASSWORD):
             if names != [".flint-backup", "@", "@home", "@snapshots"]:
                 note(f"left over on the spare: {names}")
             n = fb.live_copy(s.top)[0]
-            for folder in (s.top + "/.flint-backup", pair.snaps):
-                if sorted(os.listdir(folder)) != [f"home-{n}", f"root-{n}"]:
+            # (On the spare also the files of the last few backups before this one.)
+            before = fb.earlier(s.top)
+            if len(before) > fb.KEEP_EARLIER or any(k >= n for k in before):
+                note(f"copy {n} is in use, and these earlier states are kept: {before}")
+            kept = [*(f"home-{k}" for k in before), "made.json"]
+            for folder, more in ((s.top + "/.flint-backup", kept), (pair.snaps, [])):
+                if sorted(os.listdir(folder)) != sorted([f"home-{n}", f"root-{n}", *more]):
                     note(f"copy {n} is in use, but {folder} has {sorted(os.listdir(folder))}")
             left = [p for p in os.listdir(s.boot) if "staging" in p or p.endswith(".flint-new")]
             if left:
@@ -699,6 +707,79 @@ def what_is_on_it():
         if found != want:
             note(f"a stick, {name}: Flint says {found}, not {want}")
     os.unlink(path)
+
+
+def earlier_states():
+    """Audit G7: a file deleted by mistake, and the spare updated before anyone
+    noticed: it can still be fetched from the spare. Only the last few states are
+    kept, and they make room for a new backup."""
+    lost = f"{HOME}/ann/Documents/deleted by mistake.txt"
+    write(lost, "the only copy\n")
+    made = [back_up(plan="update")["covers"]]
+    os.unlink(lost)
+    time.sleep(1.1)
+    made.append(back_up(plan="update")["covers"])
+    settled()
+    if look() != now_here():
+        note("with earlier states kept, the spare isn't a copy of the main stick any more")
+    with Plugged() as disk:
+        facts = fb.inspect(fs.Job(), disk, None)
+        if facts["plan"] != "update" or made[0] not in facts.get("earlier", []):
+            note(f"the spare should still have the files from {made[0]}: {facts}")
+        files = rescue.OpenFiles(fs.Job(), disk, None)
+        try:
+            if os.path.exists(f"{files.where}/ann/Documents/{os.path.basename(lost)}"):
+                note("the latest backup still has the deleted file")
+            old = next((e["folder"] for e in files.earlier() if e["made"] == made[0]), "")
+            if not old or content(f"{old}/Documents/{os.path.basename(lost)}") != b"the only copy\n":
+                note(f"the deleted file can't be fetched from the backup before: {files.earlier()}")
+            else:
+                try:
+                    write(f"{old}/Documents/x", "x")
+                    note("an earlier state can be written to")
+                except OSError:
+                    pass
+            places = [where for _, where in files.before]
+        finally:
+            files.close()
+        if any(os.path.exists(p) for p in places):
+            note("closing the files left folders of earlier states behind")
+    for n in range(3):
+        time.sleep(1.1)
+        back_up(plan="update")
+    settled()
+    # No room: the earlier states go first, and only then is the spare too full.
+    write(f"{HOME}/ann/big2.bin", os.urandom(30 * MiB))
+    real, asked = os.statvfs, []
+
+    def tight(path):
+        st = real(path)
+        if not str(path).endswith("/top") and "spare" not in str(path):
+            return st
+        with Looking(str(path)) as left:
+            asked.append(left)
+        return types.SimpleNamespace(f_bavail=(4 - len(asked[-1])) * GiB // 2, f_bfree=st.f_bfree, f_frsize=1,
+                                     f_blocks=64 * GiB)
+
+    class Looking:
+        def __init__(self, at):
+            self.at = at
+
+        def __enter__(self):
+            return list(fb.earlier(self.at))
+
+        def __exit__(self, *exc):
+            pass
+    fb.os.statvfs = tight
+    try:
+        back_up(plan="update")
+    finally:
+        fb.os.statvfs = real
+    if not asked or len(asked[0]) != 3 or min(map(len, asked)) >= len(asked[0]):
+        note(f"for lack of room the earlier states should go one by one: {asked}")
+    os.unlink(f"{HOME}/ann/big2.bin")
+    back_up(plan="update")
+    settled()
 
 
 def nearly_full():
@@ -1192,7 +1273,7 @@ try:
             f.truncate(3 * GiB)
         back_up(plan="format")
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home,
-                 what_is_on_it, nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
+                 what_is_on_it, earlier_states, nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
                  repair_last_look):
         if ONLY and step.__name__ not in ONLY:
             continue

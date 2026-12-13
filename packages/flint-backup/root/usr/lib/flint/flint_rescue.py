@@ -1350,10 +1350,13 @@ def write_skipped(target, who, names):
 
 class OpenFiles:
     """The other stick's Home, read-only, at /run/flint/other-stick, where the
-    file manager can see it. (The service itself has its own list of mounts.)"""
+    file manager can see it. (The service itself has its own list of mounts.)
+    And the files of the backups before it that a spare keeps (audit G7), each in
+    /run/flint/other-stick-DATE; earlier() lists them."""
     where = "/run/flint/other-stick"
 
     def __init__(self, job, disk, password):
+        self.before = []                    # [(when it was made, folder)], newest first
         self.stick = Stick(disk, job, "files", readonly=True)
         try:
             open_stick(self.stick, other_stick(disk), password, old_lock=True)
@@ -1361,17 +1364,13 @@ class OpenFiles:
             if not inside or inside in fs.own_filesystems():
                 raise Problem("unreadable", "That stick's contents can't be read.")
             home_on(look_inside(self.stick, LOOKS[:2]))
-            os.makedirs(self.where, mode=0o755, exist_ok=True)
-            last = None
-            for way in ("ro", "ro,rescue=nologreplay"):
-                try:
-                    self.outside("mount", "-t", "btrfs", "-o", f"{way},subvol=@home,{fs.APART}",
-                                 self.stick.mapper, self.where)
-                    break
-                except fl.LuksError as e:
-                    last = e
-            else:
-                raise Problem("unreadable", "That stick's contents can't be read.") from last
+            self.show("@home", self.where)
+            # (If one of these can't be shown, the stick's files are open all the same.)
+            for number, made in fb.earlier(self.stick.top).items():
+                where = f"{self.where}-{made[:10]}-{number}"
+                with contextlib.suppress(Problem, OSError):
+                    self.show(f".flint-backup/home-{number}", where)
+                    self.before.append((made, where))
             self.stick.unmount(self.stick.top)
         except BaseException:
             self.close()
@@ -1381,20 +1380,40 @@ class OpenFiles:
     def outside(*args, ok=(0,)):
         return fl.run(["nsenter", "--mount=/proc/1/ns/mnt", "--", *args], timeout=120, ok=ok)
 
-    def folder(self):
+    def show(self, subvolume, where):
+        os.makedirs(where, mode=0o755, exist_ok=True)
+        last = None
+        for way in ("ro", "ro,rescue=nologreplay"):
+            try:
+                self.outside("mount", "-t", "btrfs", "-o", f"{way},subvol={subvolume},{fs.APART}", self.stick.mapper,
+                             where)
+                return
+            except fl.LuksError as e:
+                last = e
+        raise Problem("unreadable", "That stick's contents can't be read.") from last
+
+    def folder(self, where=None):
         """The person's own folder, if there is only one."""
+        where = where or self.where
         try:
-            names = [n for n in os.listdir(self.where) if not n.startswith(".")]
+            names = [n for n in os.listdir(where) if not n.startswith(".")]
         except OSError:
             names = []
-        return os.path.join(self.where, names[0]) if len(names) == 1 else self.where
+        return os.path.join(where, names[0]) if len(names) == 1 else where
+
+    def earlier(self):
+        return [{"made": made, "folder": self.folder(where)} for made, where in self.before]
 
     def close(self):
         """Raises Problem if a program still has one of the files open."""
-        if fl.run(["mountpoint", "-q", self.where], timeout=30, ok=ANY).returncode == 0:
-            done = self.outside("umount", self.where, ok=ANY)
-            if done.returncode != 0:
-                if self.stick.disk.same_disk():
-                    raise Problem("in-use", "Close the files you opened from that stick first.")
-                self.outside("umount", "--lazy", self.where, ok=ANY)
+        for where in [w for _, w in self.before] + [self.where]:
+            if fl.run(["mountpoint", "-q", where], timeout=30, ok=ANY).returncode == 0:
+                done = self.outside("umount", where, ok=ANY)
+                if done.returncode != 0:
+                    if self.stick.disk.same_disk():
+                        raise Problem("in-use", "Close the files you opened from that stick first.")
+                    self.outside("umount", "--lazy", where, ok=ANY)
+            if where != self.where:
+                with contextlib.suppress(OSError):
+                    os.rmdir(where)
         self.stick.close()

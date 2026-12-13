@@ -29,6 +29,7 @@ loader.exec_module(health)
 BUTTONS = [
     ("H-3", {"free": 0.9e9}, "files", ("dolphin",), ""),
     ("H-2", {}, "backup", ("flint-backup", "back up flint"), ""),
+    ("B-5", {}, "openspare", ("flint-backup", "back up flint"), ""),
     ("T-1", {}, "tz", ("systemsettings",), ""),
     ("", {}, "restart", (), "ksmserver-logout-greeter"),
     ("", {}, "undo", ("polkit", "authentication"), ""),
