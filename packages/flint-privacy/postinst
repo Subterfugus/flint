@@ -13,6 +13,8 @@ case "$1" in
         if [ -d /run/systemd/system ]; then
             # The LogLevelMax drop-ins in /etc/systemd/system/*.service.d/.
             systemctl daemon-reload || true
+            # Kernel settings (/usr/lib/sysctl.d/60-flint-hardening.conf).
+            systemctl restart systemd-sysctl.service || true
             # Finding printers and Chromecasts, with Flint's own settings.
             # (Printing itself follows at the next start: something may be printing.)
             systemctl try-restart avahi-daemon.service || true
