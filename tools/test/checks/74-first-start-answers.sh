@@ -24,6 +24,9 @@ ls_state=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["bra
            "$cfg/BraveSoftware/Brave-Origin/Local State" 2>&1)
 echo "Brave Local State free_tier_accepted: $ls_state"
 [ "$ls_state" = True ] || problems+=("Brave 'Local State' doesn't accept the free tier ($ls_state)")
+cam=$(python3 -c 'import json, sys; print("enable-webrtc-pipewire-camera@1" in json.load(open(sys.argv[1]))["browser"]["enabled_labs_experiments"])' \
+      "$cfg/BraveSoftware/Brave-Origin/Local State" 2>&1)
+[ "$cam" = True ] || problems+=("Brave 'Local State' doesn't switch on PipeWire cameras (audit F5): $cam")
 owner=$(stat -c %U "$cfg/BraveSoftware/Brave-Origin/Local State" 2>/dev/null)
 [ "$owner" = "$user" ] || problems+=("the copied Brave files belong to ${owner:-nobody}, not the new user")
 
