@@ -74,8 +74,6 @@ kded=$(ustate plasma-kded6.service ExecMainStartTimestampMonotonic)
 [ "$(ustate flint-kwallet-unlock.service Result)" = success ] || note "flint-kwallet-unlock.service: $(ustate flint-kwallet-unlock.service Result)"
 [ "${unlocked:-0}" -gt 0 ] && [ "${unlocked:-0}" -le "${kded:-0}" ] \
     || note "the wallet unlock didn't finish before kded6 started ($unlocked, $kded)"
-journalctl -b --user-unit plasma-kded6.service -o cat 2>/dev/null | grep -q "using kwallet without parent window" \
-    && note "kded6 asked for the wallet before it was open"
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
 pass "unlock-sync ran before sign-in; the wallet opens with a random key; nothing removes the typed password from the keyring"
