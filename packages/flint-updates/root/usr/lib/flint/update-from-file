@@ -45,6 +45,9 @@ COPY_NOTE=/var/lib/flint/updates/from-file-copy     # the undo copy, until it's 
 KEPT_LOG=/var/lib/flint/updates/from-file-failed.log    # (LOG itself goes away with Undo)
 
 KEYRING=/usr/share/keyrings/flint-archive-keyring.pgp
+# The SHA-256 of each whole file that began installing here: the same file may run again
+# (after a power cut, or to see that nothing is left), also the one that brought the key.
+TAKEN=/var/lib/flint/updates/from-file-taken
 
 DIR="" CHECK=no UNSIGNED=no
 for arg in "$@"; do
@@ -86,6 +89,9 @@ if [ -n "$DIR" ] && [ -f "$DIR" ]; then
     elif [ -e "$file.sig" ]; then
         echo "This file is NOT from Flint: its signature doesn't match Flint's key. It was not started. Nothing was changed."
         exit 1
+    elif grep -qxF "$(sha256sum < "$held/update.run" | cut -c1-64)" "$TAKEN" 2>/dev/null; then
+        echo "This is the same file that was started on this stick before."
+        how=again
     elif [ "$UNSIGNED" = yes ]; then
         echo "This file has no signature. You said to start it all the same."
         how=unsigned
@@ -402,6 +408,9 @@ fi
 # the next start.
 trap '' HUP INT TERM
 trap - EXIT
+if [[ ${FLINT_UPDATE_SUM:-} =~ ^[0-9a-f]{64}$ ]] && ! grep -qxF "$FLINT_UPDATE_SUM" "$TAKEN" 2>/dev/null; then
+    mkdir -p "${TAKEN%/*}" && echo "$FLINT_UPDATE_SUM" >> "$TAKEN" && sync "$TAKEN"
+fi
 tell "Installing. Please don't unplug Flint or turn off the computer. This can take 10 to 30 minutes..."
 tell "(If the power goes all the same: start Flint, let it repair itself, then start this again.)"
 

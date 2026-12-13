@@ -35,6 +35,9 @@ if ! mkdir "$dir/update" || ! tar -x --no-same-owner -f "$dir/payload.tar" -C "$
     exit 1
 fi
 rm -f "$dir/payload.tar"
+# (So that the stick knows this file again, after a power cut: update-from-file.)
+FLINT_UPDATE_SUM=$(sha256sum < "$0" | cut -d' ' -f1)
+export FLINT_UPDATE_SUM
 
 if [ ! -d /run/systemd/system ]; then
     bash "$dir/update/update-from-file" "$dir/update" ${args[@]+"${args[@]}"}
@@ -48,7 +51,7 @@ fi
 : > "$dir/says"
 systemd-run --quiet --collect --wait --unit=flint-update-from-file --service-type=exec \
     --property="StandardOutput=append:$dir/says" --property=StandardError=journal --property=TimeoutStopSec=infinity --property=KillMode=mixed \
-    --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin --setenv=FLINT_UPDATE_SUM="$FLINT_UPDATE_SUM" \
     systemd-inhibit --what=shutdown:sleep:idle:handle-lid-switch --mode=block --who=Flint --why="Flint is being updated" \
     bash -c 'd=$1; shift; bash "$d/update/update-from-file" "$d/update" "$@"; s=$?; rm -rf "${d:?}/update"; exit "$s"' \
     flint-update "$dir" ${args[@]+"${args[@]}"} 2>/dev/null &

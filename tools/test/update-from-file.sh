@@ -206,6 +206,7 @@ cp "$W/in/second.run" "$W/in/signed.run"
 cp "$W/in/second.run" "$W/in/wrong.run"
 gpg --batch --yes --local-user "test key B" --detach-sign -o "$W/in/wrong.run.sig" "$W/in/second.run"
 cp "$W/in/second.run" "$W/in/changed.run"; echo >> "$W/in/changed.run"; cp "$W/in/signed.run.sig" "$W/in/changed.run.sig"
+{ head -n 1 "$W/in/second.run"; echo "# a copy of its own: another file, the same packages"; tail -n +2 "$W/in/second.run"; } > "$W/in/other.run"
 gpgconf --kill all 2>/dev/null || :
 inside "$W/stick.img" <<EOF
 $COMMON
@@ -224,11 +225,12 @@ echo "audit2=[\$(dpkg --audit)]"
 # 8b. The stick has a key now: a throw-away one in place of Flint's.
 cp /usr/share/keyrings/flint-archive-keyring.pgp /root/real-key.pgp
 cp test-key.pgp /usr/share/keyrings/flint-archive-keyring.pgp
-bash second.run; echo "unsigned=\$?"
+bash second.run; echo "again=\$?"
+bash other.run; echo "unsigned=\$?"
 bash wrong.run; echo "wrong=\$?"
 bash changed.run; echo "changed=\$?"
 bash signed.run; echo "signed=\$?"
-bash second.run --without-signature; echo "said-so=\$?"
+bash other.run --without-signature; echo "said-so=\$?"
 cp /root/real-key.pgp /usr/share/keyrings/flint-archive-keyring.pgp
 EOF
 check "the second file installs" says "second-file=0"
@@ -245,6 +247,8 @@ check "a file changed after signing: refused" says "changed=1"
 check "a signed file is taken" says "signed=0"
 check "... and said to be from Flint" says "This file is signed by Flint."
 check "--without-signature: taken" says "said-so=0"
+check "the file that brought the key, again: taken (power cut)" says "again=0"
+check "... known as the same file" says "same file that was started"
 [ "$failed" = 0 ] || cat "$W/in/said"
 fi
 
