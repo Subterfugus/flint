@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 23:55: the trial-2 image is built and walked through in a virtual PC (`out/final/flint-20261212-231725.img`); it is NOT on the stick yet because Windows does not see the stick; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 23:55: the trial-2 image is built and walked through in a virtual PC (`out/final/flint-20261212-231725.img`); it is on the stick since 00:04 on 2026-12-13, trial 2 not yet run; see "WHERE THINGS STAND"._
 
 ---
 
@@ -89,7 +89,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-12 23:55 ET)
 
-**THE TRIAL-2 IMAGE IS READY, NOT YET ON THE STICK (2026-12-12 23:55).**
+**THE TRIAL-2 IMAGE IS ON THE STICK (2026-12-13 00:04, read back and matching). Trial 2 is the owner's next step.**
 
 - **Image:** `out/final/flint-20261212-231725.img` (uncompressed, 9,161,408,512
   bytes, sha256 `8fa5da0c…f8ecbb`, checked on the Windows copy; `.img.sha256`
@@ -97,15 +97,20 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   cards are in `out/final/` too (`flint-card.html`, `real-pc-card.html`).
 - **Git:** `m2-integration` (head `35b2af0`) is merged into `main` (merge
   `7521e41`). Nothing pushed.
-- **NEXT STEP: write the stick.** Windows has not seen the stick (SanDisk,
-  serial `04013fc09e457281bed9`, 123060879360 bytes) since the trial: checked
-  19:15, 19:26, 21:45, 22:38, 23:47, 23:49. The owner was asked to replug it in
-  a rear port. When it shows: tell the owner about the one admin prompt, then
-  run `out/final/write-stick.ps1` elevated with `-Image` (the .img above),
-  `-ImageSha256`, `-Serial`, `-DiskSize`, `-Log`. A different stick needs the
-  owner's OK and its own serial and size. Before writing, try to read the old
-  stick's `/boot` (partition 3, unencrypted) for the trial-1 start counts: it
-  is lost once the stick is overwritten (not needed for the fixes).
+- **The stick was written at 00:00 on 2026-12-13** (the owner had taken it
+  to a laptop, which is why Windows did not see it; it came back at 23:58).
+  Log `out/final/write-stick-2.log`; script `out/final/write-stick-keep-head.ps1`
+  (saves the unencrypted start of the stick first, then calls
+  `write-stick.ps1`).
+- **Evidence kept from the trial-1 stick:** its first 2.5 GB (start-up
+  partitions, nothing personal) in `out/trial-1/stick-head-after-trial-1.img`;
+  `/boot` is ext4 at offset 538968064 (mount with `ro,noload,loop,offset=…`).
+  Found: `flint_tries=3` in `grub/grubenv` (three starts in a row without two
+  good minutes; on the old image the third forces basic graphics), no
+  `grub/flint-graphics` folder, the encrypted partition had grown to 112 GiB.
+  The owner also said "it's not booting on my laptop" about this OLD image
+  (set up on the desktop PC); make, model and what the screen showed were
+  asked and are not yet known. Those laptop tries may be part of the count.
 - **Then trial 2** with `out/final/real-pc-card.html`. Look first at: a drawn
   password box with the orange F (not plain text); the desktop on the NVIDIA
   card; Brave opening a page; and save the hardware report with "Save a copy
