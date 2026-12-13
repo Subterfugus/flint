@@ -371,9 +371,10 @@ use `fsync`.
 - The filesystem usually survives a pull without repair. On a cheap stick that
   reorders writes, a pull can occasionally damage it beyond repair. **Keep a
   backup.**
-- Pull-to-shutdown clears the screen and the session within about a second. It
-  can't save anything, and it does not wipe the disk key from RAM (powering off
-  doesn't zero memory; it decays).
+- After a pull, Flint wipes the stick's key, ends all programs, clears memory and
+  switches the PC off within seconds, with each step on the screen. It can't save
+  anything, and it can't clear the graphics card's own memory (that fades once the
+  power is off). (Decision G6, changed 2026-12-12.)
 
 ---
 
@@ -751,10 +752,24 @@ events (`DEVTYPE=partition`, as during the grow step's `partx`/BLKPG calls),
 dm events and every other disk, including the backup target and a second Flint
 stick.
 
-**Action:** write one line to the kernel log and power off at once: no `sync()` (it
-could block forever on a missing device), no D-Bus, no disk access. If the PC ignores
-the power-off for about 10 seconds (some do), it restarts it instead, through the
-kernel's emergency key (`/proc/sysrq-trigger`).
+**Action** (changed 2026-12-12, decision G6; not yet run as a whole): write one line to
+the kernel log, then, each step in a thread of its own with a time limit:
+
+1. wipe the stick's key (suspend the encrypted volume without flushing, the dm-crypt
+   message `key wipe`) and replace the volume by one of type `error`, so that nothing
+   can wait for the stick or write to a wrong one;
+2. start the PC's watchdog, freeze systemd, kill every other process;
+3. take over the screen as a text console and show each step;
+4. delete files kept in memory, `sync()` for other drives (the stick now answers
+   with errors, so this can't block on it; left out in case D), wipe other drives'
+   keys, switch zram off, drop the kernel's file caches;
+5. leave the text up for 3 seconds, power off.
+
+No D-Bus, no other program, nothing read from the stick. With `init_on_free=1` the
+kernel zeroes all memory as it is given back. If the PC ignores the power-off for
+about 10 seconds (some do), or hangs in it for 15, it is restarted instead, through the
+kernel's emergency key (`/proc/sysrq-trigger`); if the whole kernel hangs, the PC's
+watchdog resets it after 30 seconds. What can't be cleared: the package's README.
 
 **Limits.** An SD card pulled out of a card reader looks like an empty reader, not a
 removed disk, so trigger A doesn't fire; trigger D does after a sleep. After a wake, a
@@ -772,7 +787,7 @@ false trigger. `usbreset` on the stick must not trigger it.
 
 | Situation | What the daemon does |
 |---|---|
-| Normal use, stick pulled | Trigger A, power-off in well under 1 s |
+| Normal use, stick pulled | Trigger A; memory cleared, text on the screen, power-off in about 5 s (aim) |
 | Second stick or backup target pulled | Nothing (different devpath) |
 | Asleep (suspend) | Frozen with everything else |
 | Wake, stick kept by USB-persist | B and D find the same stick; nothing |
@@ -782,14 +797,15 @@ false trigger. `usbreset` on the stick must not trigger it.
 | Back up Flint, main stick pulled | Power-off; the spare keeps its last complete backup (H4 order) |
 | Back up Flint, target pulled | Nothing; Back up Flint says: **"The backup stick was removed. Your spare still has the backup from <date>."** |
 | Updates running, stick pulled | Power-off; H6 repair at next boot |
-| Shutting down | Keeps watching until systemd's final kill (no `Conflicts=shutdown.target`) |
-| Daemon crashes | `Restart=always` (stick present, so restart works) |
+| Shutting down | It is stopped when a clean shutdown or restart begins. A pull after that isn't handled |
+| Daemon crashes | `Restart=on-failure` (stick present, so restart works) |
 
 ### 8.4 Unit and the "not shut down properly" marker
 
-`flint-unplugd.service` starts before everything else and runs until the very end
-(no `Conflicts=shutdown.target`), restarts if it crashes, and may do two things only:
-power off and stay in memory (`CAP_SYS_BOOT`, `CAP_IPC_LOCK`). `flint-unplugd --check`
+`flint-unplugd.service` starts as soon as the disks are mounted, runs until a clean
+shutdown begins, and restarts if it crashes. To clear memory it needs
+nearly all of root's rights and the system's own view of the disks (its unit says which
+and why). `flint-unplugd --check`
 says whether it would watch this PC's stick (exit 0), has nothing to watch (3: the
 root isn't on USB) or couldn't find out (4).
 
@@ -856,7 +872,8 @@ shown is below 3.
   `systemctl suspend`, then QMP `system_wakeup`. The screen is locked, no
   power-off happens, the journal shows no flint-unplugd line.
 - **CK-S3, pulled while asleep.** Suspend, QMP `device_del` the stick,
-  `system_wakeup`: the VM powers off within 5 s of waking (W0.5 measured 2.9–3.7 s).
+  `system_wakeup`: the VM powers off within 30 s of waking (W0.5 measured 2.9–3.7 s,
+  before clearing memory was added).
 - **CK-S4, swapped while asleep.** The same, but put a second Flint stick with the
   same model and serial number in its place, and once the same stick changed in
   another VM meanwhile: power-off within 5 s both times.
@@ -875,7 +892,8 @@ shown is below 3.
 - **CK-U1, unplugd stays quiet:** `partx -u /dev/sda`; `partprobe`;
   `udevadm trigger --action=change /dev/sda`; `usbreset` on the stick;
   hot-plug and remove a second `usb-storage` disk; CK-S2. No power-off.
-- **CK-U2, unplugd fires:** QMP `device_del` of the stick (≤ 1 s to power-off);
+- **CK-U2, unplugd fires:** QMP `device_del` of the stick (text on the screen, power-off within 30 s, planted marks
+  and the stick's key gone from the VM's memory);
   `echo -n <intf> > /sys/bus/usb/drivers/usb-storage/unbind` (power-off);
   `echo offline > /sys/block/sda/device/state` (power-off after about 10 s).
   Each time the serial console shows the kmsg line.

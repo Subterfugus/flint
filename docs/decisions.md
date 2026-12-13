@@ -1226,7 +1226,28 @@ number.
     - the kernel has given up on the disk for 10 seconds.
 
     On a PC that ignores the power-off it restarts instead. It doesn't save
-    anything and can't wipe keys from memory, and SPEC says so. (CK §8, M-16)
+    anything. (CK §8, M-16)
+  - **Changed 2026-12-12** (the owner, after the first real-PC trial: "Upon
+    unplug, it does not appear to wipe the ram. At least, it doesn't pop up the
+    screen thing"): a pull clears memory, as in Tails, and shows it. Before, the PC
+    went dark within milliseconds and nothing was cleared, on purpose. Now:
+    - the stick's key is wiped from the kernel first (milliseconds), then all
+      programs are ended and memory is cleared; plain text lines show each
+      step; the PC is off a few seconds later;
+    - the kernel runs with `init_on_free=1`: memory is zeroed when it is given back.
+      It costs a few percent on heavy work; the owner accepted that;
+    - a second thread and the PC's own watchdog restart a PC that hangs while
+      switching off. Linux stops Intel's and AMD's watchdogs just before it
+      switches devices off, so `watchdog.stop_on_reboot=0` is needed too;
+    - all inside `flint-unplugd`, from its locked memory. Not Tails' way (systemd's
+      shutdown from a copy of the start-up files in memory): systemd may wait for
+      ever for the missing stick;
+    - the price: `flint-unplugd` now has nearly all of root's rights.
+
+    Not cleared: the graphics card's own memory, what the kernel never gives back.
+    Written, parts tried on made-up data, not yet run as a whole.
+  - **You'll notice:** after a pull, a text screen for a few seconds, then the PC is
+    off.
 - **G7. Q:** How is wear on the stick reduced?
   - **Decided:**
     - Brave's cache lives in memory.

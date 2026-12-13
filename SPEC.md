@@ -85,7 +85,8 @@ privacy setting ever gets in the way of normal use, it gets dialled back.
 - **Pulling the stick out while Flint runs** loses up to about 30 seconds of
   saved work plus anything not yet saved, on a stick that writes in order.
   Flint makes no stronger promise: a cheap stick may not really finish writing
-  when asked, and a pull can damage its filesystem. Flint powers off at once when its stick disappears, but that
+  when asked, and a pull can damage its filesystem. When its stick disappears,
+  Flint clears the PC's memory and switches off within seconds, but that
   protects nothing already lost. That's why Back up Flint exists.
 - **A tampered or infected PC** can capture the password as it's typed.
   Someone who secretly changes the stick's unencrypted start-up files can do
@@ -169,7 +170,7 @@ design before the code was written.
 | Maker repos pinned to their own packages; key refresh; sandbox permissions | **Built** | `config/apt/flint-vendors.pref`, `overlay/usr/lib/flint/` |
 | Host-PC protection (disk classifier, polkit refusal, read-only firmware variables, no pstore) | **Built**, untested on hardware | `packages/flint-hostguard` |
 | Network privacy (firewall, per-network identity, DNS, sign-in pages, no telemetry, log cap) | **Built**, untested on networks | `packages/flint-privacy` |
-| Pull-to-shutdown, trigger A | **Built**, tested in VM | `packages/flint-unplugd` |
+| Pull-to-shutdown, trigger A | **Built**, tested in VM; clearing memory and the text screen (D2 of trial 1) written, not yet run | `packages/flint-unplugd` |
 | VM smoke test (three modes, guest command channel, checks, destructive pull test) | **Built**, green on the integrated image | `tools/test/` |
 | Package versions by date, conffiles, signed-repo builder | **Built** (the repository is not live) | `packages/build-debs.sh`, `tools/repo/` |
 | First setup (handover), the factory image, the setup screens, the welcome window | **Built** (W2.6, W2.3, W2.4, W2.5), tested in VM with power cuts in every part | `packages/flint-firstboot`, `packages/flint-welcome`, `build.sh`; `docs/design/first-boot-handover.md` |
@@ -296,6 +297,7 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
   - `flint.kbd=<layout>`, the start-up keyboard
   - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`
+  - from `flint-unplugd`: `init_on_free=1 watchdog.stop_on_reboot=0`
 
   `rd.lvm=0 rd.md=0` act only in the initramfs. The blocked packages cover the
   running system.
@@ -965,27 +967,40 @@ smoke-tested). Decisions G1–G11.
 Owner: `packages/flint-unplugd`; `clock-power-health.md` §8. All triggers below
 are tested in virtual PCs.
 
-`flint-unplugd` is a small static C daemon, locked into RAM.
+`flint-unplugd` is a small static C daemon, locked into RAM. After the first
+real-PC trial (2026-12-12) the owner asked for what Tails does on a pull, and to see
+it: clearing memory and the text screen are written, not yet run as a whole.
 
 - **What it watches.** It finds the USB device behind the root filesystem:
   btrfs → LUKS → partition → disk → USB, also behind hubs. It listens to kernel
   device events.
-- **When it acts.** It powers off at once (`reboot(LINUX_REBOOT_CMD_POWER_OFF)`,
-  no `sync`, no writing) when:
-  - the kernel deletes that disk (162 ms in the VM);
+- **When it acts:**
+  - the kernel deletes that disk;
   - the disk is gone after waking from sleep;
   - the kernel has given up on the disk for 10 seconds;
   - after waking, another stick is in its place, or the same stick was used in
     another PC meanwhile. It sees that by reading two small blocks, the file
     system's header and its spare copy (decision G11).
 
-  A PC that ignores the power-off is restarted instead.
+- **What it then does,** each step with a time limit, shown as plain text lines on
+  the PC's screens:
+  1. it wipes the stick's key from the kernel, and every further access to the
+     stick gets an error;
+  2. it freezes systemd and ends all programs. With the kernel option
+     `init_on_free=1`, memory is overwritten with zeros as it is given back;
+  3. it deletes files kept in memory (`/tmp`, `/run`, `/dev/shm`), writes out what
+     other drives wait for, wipes their keys, empties zram and drops the
+     kernel's copies of files;
+  4. it leaves the text up for 3 seconds and powers off.
+
+  A PC that ignores the power-off, or hangs in it, is restarted: by `flint-unplugd`,
+  or by the PC's own watchdog (`watchdog.stop_on_reboot=0` keeps that running).
 - **What it ignores.**
   - other disks and sticks, partition re-reads and replayed events;
   - systems whose root isn't on USB;
   - everything once a clean shutdown starts.
-- **Limits.** It is best effort. It saves nothing, and it can't clear keys
-  from memory any faster than powering off does. If sticks are swapped while the
+- **Limits.** It is best effort, and it saves nothing. It can't clear the graphics
+  card's own memory, or memory the kernel never gives back. If sticks are swapped while the
   PC sleeps, a write that was already waiting can still reach the wrong stick, and
   in a rare case the swap isn't noticed. Don't swap sticks while the PC sleeps.
 
