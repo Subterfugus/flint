@@ -25,9 +25,13 @@ The design is in `docs/design/flint-apt-repo.md`; publishing is in
   the U-10 reminder like Debian's security updates. While the source answers
   without a signed index (its pages gone, an empty page, a signature that
   doesn't verify), it writes `/etc/apt/apt.conf.d/60flint-own-source-away`,
-  which keeps apt away from it, so that apt's other sources still update and
-  nothing shows an error; it takes it away as soon as the source answers
-  properly. Offline is only a warning to apt and changes nothing.
+  which keeps apt away from it, so that apt's other sources still update
+  (`apt-get update` and apt's daily job end without an error); it takes it
+  away as soon as the source answers properly. Offline is only a warning to
+  apt and changes nothing. PackageKit (the App Store's refresh) still counts
+  that source as failed while it is set aside, as for a 404 (seen in a
+  virtual PC, 2026-12-13): only a published, signed index makes it quiet
+  there, so publish before an update file brings this package to anyone.
 - An update file's source, `flint-local.sources` and `flint-local.pref`, stays
   next to it: both are `Origin: Flint` with the same rules, so the higher
   version wins. It isn't taken away: the repair after a power cut in the middle
