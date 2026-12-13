@@ -95,9 +95,22 @@ the right password, desktop with the welcome window, Brave arriving.
 **Build 3** (release, from 05:53, budget 12 min): the same with the fix of the gap. Then the update file again,
 its two tests, and the walk. Stop: it ends.
 
+Result (05:59): **built** in 7 min 29 s: `flint-20261213-055213.img`, commit `60a3866`. The update file from it:
+`flint-update-20261213.run`, SHA-256 `1a04b6d5...18b574`. `update-from-file.sh`: **all 40 checks passed**, now with two
+cut points and a look at the start-up files.
+
+**Run 5** (the update test again with THAT file, 231725 set up anew, from 06:10, budget 45 min). Result (06:33): **passes.**
+- On a stick like the owner's (`flash-trial`): 116 packages in 3 min 47 s, desktop running.
+- Restart: three wrong passwords, box back each time, right one, desktop in 13 s; `running`, no failed unit, no package gone.
+- Undo from the menu: the same packages as before, a file written after the update is kept. (`degraded`: the OLD
+  plymouth crashed, as it does on 231725 without any update.)
+- Again, **cut while a start-up file was being written** (`initrd.img-7.3.4....flint-new` half there): starts, wrong then right
+  password, desktop in 12 s, no package half installed. The file again: "What was left of the update is in now", both start-up
+  files new. Restart: `running`, everything of the person's there.
+**Handed over 06:35** to `out/final/`: the update file and the image, each with its .sha256, copies checked.
+
 ## Now / Next
-Build 3, `make-update.sh --new` with it (and the four plymouth .debs as `--extra-deb`),
-`update-from-file.sh`, the update once more in a VM from 231725, the walk of the release image; then hand over to
-`out/final/`. If time is left: a dev image from the same commit and the corrected checks.
+The walk of release image 055213; then a dev image from the same commit (build 4) and the corrected checks, 26 to 29,
+48, 49. Then the report. The hand-over is done: what is left only adds evidence.
 Helpers in WSL: `~/d1.py` (password starts), `~/rcx.py` (drives a release image's screens), `~/serve` (port 80:
 the test agent's installer for a release VM, and a made-up app source).
