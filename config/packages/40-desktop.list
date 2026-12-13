@@ -6,3 +6,13 @@ kwin-wayland
 plasma-nm
 pipewire-audio
 wireplumber
+# On-screen keyboard for KWin, the lock screen and touch screens (audit E2: a
+# folded 2-in-1 could not be typed on, nor unlocked). Maliit is the only one in
+# Debian 13 that works under KWin on Wayland. KWin shows it only when a text
+# field is touched, never on a PC used with a keyboard, unless asked for from
+# the taskbar's keyboard icon. It needs the small fonts-noto bundle, which
+# config/apt/flint.pref therefore allows (its 620 MB of extras stay blocked).
+# apt's simulation against image 20261212-231725: 15 packages, about 192 MB
+# (most of it word lists and Chinese input data). Switched on in
+# /etc/xdg/kwinrc ([Wayland] InputMethod, flint-desktop).
+maliit-keyboard
