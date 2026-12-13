@@ -28,6 +28,11 @@ The design is in `docs/design/flint-apt-repo.md`; publishing is in
   which keeps apt away from it, so that apt's other sources still update and
   nothing shows an error; it takes it away as soon as the source answers
   properly. Offline is only a warning to apt and changes nothing.
+- This package's own first install (`postinst`, also in the image build)
+  writes that file already, so the source stays set aside until it has
+  answered properly once: apt's daily job or the App Store may ask before
+  `flint-updates-daily` first runs (10 minutes after start-up). `postrm`
+  takes it away with the package.
 - An update file's source, `flint-local.sources` and `flint-local.pref`, stays
   next to it: both are `Origin: Flint` with the same rules, so the higher
   version wins. It isn't taken away: the repair after a power cut in the middle

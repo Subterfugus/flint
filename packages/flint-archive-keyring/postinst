@@ -1,0 +1,40 @@
+#!/bin/sh
+# flint-archive-keyring: runs after install/upgrade (also in the image build's chroot).
+#
+# On the first install, Flint's own source is set aside until it has answered
+# properly once: /usr/lib/flint/flint-updates-daily takes the file below away as
+# soon as the source answers with a signed index (it asks past the file), and
+# writes it again only while the source answers without one. Without this, apt's
+# own daily job or the App Store could ask the source before flint-updates-daily
+# first runs (10 minutes after start-up), and a source without an index yet is
+# an error for apt, which stops Debian's updates from downloading by themselves
+# and shows an error in the App Store. With the file, apt sees "can't connect",
+# a warning, as when offline.
+set -e
+
+AWAY=/etc/apt/apt.conf.d/60flint-own-source-away
+SOURCE=/etc/apt/sources.list.d/flint.sources
+
+case "$1" in
+    configure)
+        if [ -z "$2" ] && [ ! -e "$AWAY" ] && [ -s "$SOURCE" ]; then
+            hosts=$(sed -n 's|^URIs:||p' "$SOURCE" | tr ' ' '\n' \
+                    | sed -n 's|^https\{0,1\}://\([^/:]*\).*|\1|p' | sort -u)
+            if [ -n "$hosts" ]; then
+                {
+                    echo "// Written by flint-archive-keyring at its first install, taken away by"
+                    echo "// /usr/lib/flint/flint-updates-daily as soon as Flint's own update source"
+                    echo "// answers with a signed index."
+                    for h in $hosts; do
+                        echo "Acquire::http::Proxy::$h \"http://127.0.0.1:9\";"
+                        echo "Acquire::https::Proxy::$h \"http://127.0.0.1:9\";"
+                    done
+                } > "$AWAY.new"
+                chmod 0644 "$AWAY.new"
+                mv -f "$AWAY.new" "$AWAY"
+            fi
+        fi
+        ;;
+esac
+
+exit 0

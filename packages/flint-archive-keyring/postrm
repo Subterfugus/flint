@@ -1,0 +1,13 @@
+#!/bin/sh
+# flint-archive-keyring: after it is removed. Without the source, the setting
+# that keeps apt away from it means nothing (flint-updates-daily would take it
+# away too).
+set -e
+
+case "$1" in
+    remove|purge)
+        rm -f /etc/apt/apt.conf.d/60flint-own-source-away
+        ;;
+esac
+
+exit 0
