@@ -2530,3 +2530,57 @@ a suggested rewording:
   switch (`Local State`). An existing profile is left alone: it may be held
   in memory by brave-profile and saved back at sign-out, and a safe merge
   needs to hook into that, which was not done.
+
+## Audit fixes, section 5: the desktop (2026-12-13)
+
+- **E1: Flint's own "Remove this app".** Apps the App Store can't remove get
+  it in their Start-menu right-click menu: every package with a Start-menu
+  entry that no Debian source offers in any version (the six makers' apps,
+  apps from downloaded .deb files), never `flint-*`. `/usr/lib/flint/remove-app`
+  decides (`--list`), asks once, takes the password (`org.flint.remove-app`)
+  and runs `apt-get remove` of that one package only: if apt wants to take
+  anything else along, it refuses and says so. "Uninstall or Manage
+  Add-Ons…" is gone from the Start menu for every app: Plasma shows it while
+  some app opens `appstream://` links, so rename-apps drops that claim from
+  Discover's URL handler. Debian's and Flathub's apps are removed in App Store
+  > Installed (Help says both ways). A website's `appstream://` link no longer
+  opens the App Store; nothing in Flint uses one.
+- **E5: the button is removed, not made to work.** Making it work would open
+  the Global Theme page, which offers KDE's stock looks that undo Flint's.
+  Removing it without patching Plasma: the landing page shows it while KDE
+  finds `kcm_lookandfeel.desktop`; flint-desktop diverts that file out of
+  `/usr/share/applications` (dpkg keeps the diversion across Plasma updates).
+  Right-click entries of other apps that open hidden pages (Settings' "Global
+  Theme", "Users") are dropped by rename-apps.
+- **E6.** `kcm_fcitx5=false` for everyone; `input-method` writes
+  `kcm_fcitx5=true` into the person's own kdeglobals while Fcitx is on for
+  them, checked at every sign-in.
+- **E8: partly.** Discover's Settings page is compiled into Discover and has
+  no setting that hides it. A polkit rule refuses PackageKit's
+  `system-sources-configure` instead, so its ticks for Debian's sources do
+  nothing. Flathub's bin still asks for the password (Flatpak's own rule);
+  Snap was already blocked in flint.pref.
+- **E9.** Discover's `kns-backend.so` is diverted to
+  `/usr/lib/flint/discover-off/`; no route into the App Store loads it.
+- **E14.** "Format drive…" left Files' right-click menu: KIO 6.13 has no key
+  that shows an entry only on a drive's folder (no `X-KDE-ShowIfDBusCall`),
+  and on every folder it was noise. The tray pop-up and Start > Format drive
+  (which lists the drives) stay. "Try normal graphics again" is hidden at
+  sign-in by a marked copy in the person's own Start-menu folder unless the
+  PC is on basic graphics. About shows "Flint version: YYYY.MM.DD.HHMM", the
+  newest installed flint-* package's date (UTC), so update files move it.
+- **F1.** `BatteryCriticalAction=8` (shut down) at Plasma's 5 %, after its
+  10 % warning and its 60-second notice with Cancel. Flint can't hibernate.
+- **F2.** `systemd-backlight@` is skipped (drop-in condition) unless the
+  start-up line has `flint.backlight=restore`.
+- **F10.** `[Libinput][Defaults][Touchpad] NaturalScroll=true` in
+  `/etc/xdg/kcminputrc`: touchpads only, and a person's own setting wins.
+- **C3.** brave-profile tells the person with an urgent notice when a save
+  fails, retries every minute (Brave running or not) and says when it works
+  again; not at sign-out (no desktop left to show it).
+- **C6.** format-drive asks flint-hostguard's classifier: "host" is never
+  offered, and a disk udisks marks as the system's only when the classifier
+  says "removable". Over 2 TiB: GPT, exFAT only.
+- **E2 (with section 6).** `/etc/xdg/kwinrc` sets Maliit as KWin's input
+  method with `VirtualKeyboardEnabled=true`; setup's session sets it empty
+  (setup has its own touch keyboard). People with Fcitx keep Fcitx.
