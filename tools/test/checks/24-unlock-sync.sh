@@ -65,6 +65,17 @@ uid=$(id -u "$FLINT_USER")
 open=$(runuser -u "$FLINT_USER" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
     busctl --user call org.kde.kwalletd6 /modules/kwalletd6 org.kde.KWallet isOpen s kdewallet 2>&1)
 [ "$open" = "b true" ] || note "KDE Wallet isn't open: $open"
+# Audit D2: the wallet is opened before kded6 asks for it, so KWallet never
+# shows a password window nobody can answer.
+ustate() { runuser -u "$FLINT_USER" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user show -p "$2" --value "$1"; }
+unlocked=$(ustate flint-kwallet-unlock.service ExecMainExitTimestampMonotonic)
+kded=$(ustate plasma-kded6.service ExecMainStartTimestampMonotonic)
+[ "$(ustate flint-kwallet-unlock.service Result)" = success ] || note "flint-kwallet-unlock.service: $(ustate flint-kwallet-unlock.service Result)"
+[ "${unlocked:-0}" -gt 0 ] && [ "${unlocked:-0}" -le "${kded:-0}" ] \
+    || note "the wallet unlock didn't finish before kded6 started ($unlocked, $kded)"
+journalctl -b --user-unit plasma-kded6.service -o cat 2>/dev/null | grep -q "using kwallet without parent window" \
+    && note "kded6 asked for the wallet before it was open"
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
 pass "unlock-sync ran before sign-in; the wallet opens with a random key; nothing removes the typed password from the keyring"
