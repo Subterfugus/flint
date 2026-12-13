@@ -159,7 +159,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   (Claude 2) and unplug, updates-backup, tests (Claude 1). No build, no VM.
   **Claude 2 hit its 5-hour limit at about 19:43 (resets 23:20):** its four
   builders died with nothing committed; all four were restarted on Claude 1
-  between 19:45 and 19:55 as "(continued)", told to take over the
+  by 19:46 as "(continued)", told to take over the
   uncommitted edits in their own files. So all seven now run on Claude 1.
   If Claude 1 hits its limit too, restart the unfinished ones on Claude 2
   after 23:20 the same way (check `git status` for their half-done edits).
