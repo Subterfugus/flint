@@ -955,7 +955,9 @@ def act(chosen, p):
     elif chosen == "help":
         spawn("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
     elif chosen == "undo":
-        spawn("pkexec", "/usr/lib/flint/undo-request")
+        # Waited for, not spawned: pkexec does nothing for a program that has ended.
+        subprocess.run(["pkexec", "/usr/lib/flint/undo-request"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif chosen in ("allow0", "allow1", "allow2") and nid == "U-20":
         allow_app(args, int(chosen[-1]))
     elif chosen == "restart":
