@@ -115,6 +115,15 @@ check "apt-get update accepts the signature" apt-get -q "${APT[@]}" update
 apt-cache "${APT[@]}" policy flint-demo plymouth > "$T/policy" 2>&1 || :
 check "flint-demo at 500 (pin)" grep -q '^ *1.0+20261213.120000.gbbbbbbb 500$' "$T/policy"
 check "plymouth at 500 (on the list)" grep -q '^ *24.004.60-5+0flint2 500$' "$T/policy"
+check ".gitattributes keeps line endings" grep -qx '\* -text' "$T/repo/.gitattributes"
+check "check-repo.sh: OK with the public key alone" bash "$HERE/check-repo.sh" --pubkey "$T/pub.pgp" "$T/repo"
+cp -a "$T/repo" "$T/bad1"; echo >> "$T/bad1/dists/trixie/InRelease"
+cp -a "$T/repo" "$T/bad2"; d=$(ls "$T"/bad2/pool/main/f/flint-demo/*.deb); echo x >> "$d"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key "other key" ed25519 sign never 2>/dev/null
+gpg --export "other key" > "$T/other.pgp"
+if bash "$HERE/check-repo.sh" --pubkey "$T/pub.pgp" "$T/bad1" >/dev/null 2>&1; then fail "check-repo.sh: a changed InRelease"; else ok "check-repo.sh: a changed InRelease fails"; fi
+if bash "$HERE/check-repo.sh" --pubkey "$T/pub.pgp" "$T/bad2" >/dev/null 2>&1; then fail "check-repo.sh: a changed package"; else ok "check-repo.sh: a changed package fails"; fi
+if bash "$HERE/check-repo.sh" --pubkey "$T/other.pgp" "$T/repo" >/dev/null 2>&1; then fail "check-repo.sh: another key"; else ok "check-repo.sh: another key fails"; fi
 
 # 5. The hosting repository's own README stays.
 echo "the owner's own text" > "$T/repo/README.md"
