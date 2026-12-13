@@ -172,9 +172,27 @@ or a startable `flint-boot-ask`.
 **Build 6** (release; the coordinator allowed it at 23:19, with its walk, until about
 00:15; the last one tonight, whatever comes): the image to hand over.
 
+**Proof on the dev image** (23:14 to 23:17): question: is it the line order? Yes. Wrong
+order: 0 of 3 parts in the initramfs, plain text, the password works. Then the new
+`update-boot-splash`, run as an update of the theme would run it: it rebuilt both
+kernels' initramfs itself, 3 of 3 parts in each, the password box is back.
+
+Built 23:17 to 23:24 (6 min 52 s), `flint-20261212-231725.img`, sha256
+`8fa5da0cdc6ecd9e817c41580318d85e9a4e1023f258fa9f9cab84b36ef8ecbb`, head `3f11684`. The new
+guard passed. Listed by hand: both initramfs (6.12.121, 66 MB; 7.3.4, 68 MB) hold 44
+entries of `themes/flint`, `two-step.so`, `flint-boot-ask` (0755), `systemd-reply-password`.
+
+**Run 11** (walk of build 6, 6 GB, slow stick, from 23:24 until about 00:15): questions:
+the box at setup's check, three ordinary starts and one on 6.12; the time to the first
+desktop; Brave; the pull. So far: setup's password check at 23:28: **the box is drawn.**
+
+**Open, not built tonight:** nothing on a running stick would notice that the start-up
+picture has gone missing from an initramfs. `flint-boot-verify` only compares files with
+what was recorded. A kernel update rebuilds through dracut from the same
+`plymouthd.conf`; a theme update goes through `update-boot-splash`, which now stops with
+an error if the theme isn't found.
+
 ## Now / Next
-Now: a short proof on the dev image (wrong order: text; new script: box), then build 6.
-Next: list its initramfs contents; its walk (setup's password check, 3 ordinary starts
-and one on 6.12 (`boot-once flint-previous`) with a picture of each prompt, desktop,
-Brave, the pull); copy to `out/final/` with `.sha256`; report. If build 6 fails for a new
-reason: hand over the better of builds 5 and 6, faults named first. No seventh build.
+Now: run 11. Next: copy build 6 to `C:\Users\Owner\flint\out\final\` with `.sha256`;
+report. If the walk fails for a new reason: hand over the better of builds 5 and 6,
+faults named first. No seventh build.
