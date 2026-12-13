@@ -21,4 +21,15 @@ for img in /boot/initrd.img-*; do
         echo "ERROR: $img does not contain the factory key" >&2
         exit 1
     fi
+    # No graphics card may appear while the password is asked for, and a stick
+    # in a Renesas USB 3 port must be found (overlay/etc/dracut.conf.d/10-flint.conf).
+    if grep -E 'drivers/gpu/drm/.*/(amdgpu|radeon|nouveau|i915|xe)\.ko|lib/firmware/(nvidia|amdgpu)/' <<<"$contents" >&2; then
+        echo "ERROR: $img contains graphics drivers or their firmware" >&2
+        exit 1
+    fi
+    if ! grep -q 'xhci-pci-renesas\.ko' <<<"$contents"; then
+        echo "ERROR: $img lacks the USB driver xhci-pci-renesas" >&2
+        exit 1
+    fi
+    echo "$img: $(($(stat -c %s "$img") / 1048576)) MB"
 done

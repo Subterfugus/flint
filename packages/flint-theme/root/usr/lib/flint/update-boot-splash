@@ -20,6 +20,20 @@ if [ "$(plymouth-set-default-theme 2>/dev/null || true)" != "$THEME" ]; then
     plymouth-set-default-theme "$THEME"
 fi
 
+# How long Plymouth waits for a graphics card before it draws on the plain
+# picture of the PC's firmware: 3 seconds instead of Debian's 8. Flint's
+# initramfs has no graphics drivers (overlay/etc/dracut.conf.d/10-flint.conf
+# says why), so no card ever comes at that point, and every second here is a
+# black screen before the password box. Not less: if the plain picture isn't
+# announced yet when the time is up (a slow PC), Plymouth asks in plain text.
+# (Plymouth reads this file before its own plymouthd.defaults.)
+CONF=/etc/plymouth/plymouthd.conf
+if ! grep -qx 'DeviceTimeout=3' "$CONF" 2>/dev/null; then
+    grep -q '^\[Daemon\]' "$CONF" 2>/dev/null || echo '[Daemon]' >> "$CONF"
+    sed -e '/^DeviceTimeout[[:blank:]]*=/d' -e 's/^\[Daemon\]$/[Daemon]\nDeviceTimeout=3/' "$CONF" > "$CONF.new"
+    mv -f "$CONF.new" "$CONF"
+fi
+
 # The keyboard layout indicator beside the password box ("de", "fr", ...).
 # Plymouth draws it only when the theme has keyboard.png and keymap-render.png,
 # and keymap-render.png must match the layout table compiled into the installed
