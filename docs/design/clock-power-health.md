@@ -362,6 +362,12 @@ external drives. Total bytes written barely change: rewrites of the same file wi
 10 s are still merged, and apps that rewrite constantly (browser databases) already
 use `fsync`.
 
+**Who goes first** (2026-12-12): `/usr/lib/udev/rules.d/91-flint-stick-queue.rules` gives
+the stick Flint runs from the `bfq` scheduler (the desktop's reads before background
+work) and `rotational=0`. Other drives keep the kernel's choice. Both only order
+requests that still wait in memory, so a pull loses no more. Not measured yet on a
+real stick; the hardware report shows the scheduler in use. Check 63.
+
 ### 3.3 Honest statements (replace the spec's)
 
 - Files saved more than about **30 seconds** before the stick is pulled are
@@ -459,9 +465,8 @@ together.
 - {Braces} are filled in.
 - **If Back up Flint isn't installed**, *Back up now* becomes *Open Files* and the
   text says to copy important files to another drive instead.
-- While first setup's background cleaner still runs (`/var/lib/flint/tail-state` says
-  `unread` or `dirty`), H-3 and H-4 are held back: free space is then about 1 GB by design
-  and grows by itself (`first-boot-handover.md` §4.8).
+- H-3 and H-4 are never held back: setup gives Flint the whole stick before the first
+  desktop (`first-boot-handover.md` §4.5), so little free space is always real.
 - Nothing is shown during first setup.
 
 **The stick (H)**
@@ -535,9 +540,8 @@ each; U-9a is a question, not a notice, and is there)
 | `flint-hostguard` | A Windows disk is opened that Windows didn't fully shut down | **This Windows disk is read-only** — This Windows disk is read-only here, because Windows wasn't fully shut down. You can open and copy files from it. To change files on it, start Windows, hold Shift while you click Shut down, then plug the disk in again. |
 | `flint-hostguard` | A Windows drive is opened that was unplugged without *Eject* | **This Windows drive is read-only** — This drive is read-only here, because Windows hasn't finished with it. You can open and copy files from it. To change files on it, plug it into the Windows computer, right-click the drive in File Explorer and choose Eject, then plug it in here again. |
 | `flint-hostguard` | A Windows drive is opened that Flint couldn't check | **This Windows drive is read-only** — Flint couldn't check whether Windows has finished with this drive, so it's read-only here to be safe. You can open and copy files from it. To let Flint check it again, eject the drive, unplug it and plug it in again. |
-| `flint-firstboot` (cleaner, a stick that seems new) | First sign-in after setup | **Flint is getting the rest of your stick ready** — It checks the space it hasn't used yet. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
-| `flint-firstboot` (cleaner, a reused stick) | First sign-in after setup | **Flint is cleaning your stick** — It is clearing leftovers from this stick's earlier use. Free space grows as it goes. You can switch Flint off at any time; it carries on next time. |
-| the same | Cleaning is finished | **All space is available** — Flint can now use the whole stick. *(On a reused stick:* Flint has finished cleaning your stick.*)* |
+| `flint-firstboot` (`stick-grow`) | A stick with a bad place during setup has come right | **All space is available** — Flint can now use the whole stick. |
+| the same | After three starts a place still can't be read or written; once | **Part of your stick can't be used** — Flint couldn't read or write part of this stick, so it uses only the first {size} GB. Your files are safe there. If this stick is old or was cheap, consider moving to a new one from a known brand. |
 | the same | What was written doesn't come back | **This stick holds less than it says** — Part of it doesn't keep what is written there, so Flint won't use more of it. Your files are safe in the part that works. Consider moving to a stick from a known brand. |
 | `password-notice` (`flint-unlock`, once per sign-in; app name "Password") | The password change was finished at start-up | **Your new password is set** — Your backup sticks still open with your old password until you next back up to them. *(If the old start-up keyboard was kept:* Your startup keyboard is still {keyboard}: that's the one you typed it on. …*)* |
 | the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — Your old password still works until then. |
@@ -551,9 +555,8 @@ each; U-9a is a question, not a notice, and is there)
 
 The Windows-disk notices must appear the moment the disk is opened, and the others
 belong to the moment their program acts, so they don't go through `flint-health`'s
-one-per-sign-in queue. Whether the cleaner's notices should go through `flint-health`
-instead is still open, and so is whether one non-urgent notice per sign-in is enough
-(`decisions.md`, "For the integration task to check", points 6 and 5).
+one-per-sign-in queue. Whether one non-urgent notice per sign-in is enough is still
+open (`decisions.md`, "For the integration task to check", point 5).
 
 The baseline for the error counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of

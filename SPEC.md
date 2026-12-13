@@ -400,8 +400,8 @@ committed in `config/factory.key`. First setup replaces it, in this order:
       cheap stick in a USB 2 port. The screens stay usable meanwhile, if
       slower. After the bar reaches 100 % it says "Finishing securing…" for up
       to a few minutes.
-   3. Setup checks the stick isn't counterfeit, then grows partition 4 and LUKS
-      to fill it. The file system follows after setup, 1 GiB at a time (below).
+   3. Setup checks the stick isn't counterfeit, then grows partition 4, LUKS
+      and the file system to fill it. That takes seconds (below).
 
    A pull or power cut at any point resumes at the next start, and the
    filesystem is checked afterwards. A cut in the last minutes of securing,
@@ -433,16 +433,17 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    It appears at each sign-in until it has been closed once, and stays in the
    Start menu.
 
-After setup a background cleaner reads the rest of **every** stick once, 1 GiB at a
-time, and adds it to Flint's space. Whatever isn't empty it first overwrites
-through the encryption, so a reused stick's old contents become unreadable. A new
-stick is practically only read (about 4 MiB are written), so it isn't worn: its full
-size is there after about a quarter of an hour for 64 GB at 100 MB/s, or an hour at
-30 MB/s. Until then about 1 GB is free. A reused stick can take up to a day or more
-of use. The cleaner rests between its steps and waits with writing while the PC runs
-on battery (apart from the first 64 MiB of each start); a notice comes at the start
-and at the end, and low-space notices wait for it. A disk that isn't a USB stick or
-SD card keeps its size.
+**The whole stick from the first desktop** (decisions B8, 2026-12-12). Setup itself
+gives Flint all of the stick's space, in seconds. Before that it looks at samples
+all over the stick, well under a minute, to catch a fake. Nothing ever reads or
+writes the whole stick unless you ask for it. If a place on the stick can't be read
+or written during setup, Flint uses the space before it and looks again at the next
+starts, up to three times; one error never marks a stick as fake. A disk that isn't
+a USB stick or SD card keeps its size.
+
+What the stick held before isn't wiped: until Flint writes over it, someone who has
+the stick could recover old files beyond the first 9 GB or so. They were never
+protected by Flint, and Flint's own files always are.
 
 **Build modes.**
 - `FLINT_DEV=1`, the default for now, keeps the dev user `flint`/`flint` with
@@ -958,7 +959,7 @@ smoke-tested). Decisions G1–G11.
   warner is off. Every notice's exact text and buttons are in one table:
   `docs/design/clock-power-health.md` §4.3. A few one-time messages come
   straight from the program concerned (a read-only Windows disk, the password
-  after a change, setup's cleaner); they are in the same table.
+  after a change, a stick whose last part can't be used); they are in the same table.
 - **Fewer writes.**
   - Brave's cache is in RAM.
   - File search indexes names only.
@@ -1232,7 +1233,10 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
 - **Tested models.** `docs/hardware-tested.md` lists every model tested, with
   what worked (task W5.1). Others may work; nothing is promised for them.
 - **Hardware report.** Settings → "Save a hardware report" writes a text file
-  to Documents for a helper to read. Nothing is uploaded.
+  to Documents for a helper to read: the PC, the kernel's messages, the stick's
+  speed. Nothing is uploaded. Afterwards you can also save a copy where Windows can
+  read it (the stick's small start-up partition). It asks first and says that this
+  copy isn't encrypted.
 
 ## Build system
 
@@ -1328,7 +1332,7 @@ Everything Flint makes is a small Debian package built from
 | `flint-system` | clock, sleep, zram/oomd/sysctl, scrub, `flint-health`, apt conffile behaviour | built |
 | `flint-boot` | all start-up code: `install-bootloader`, `own-disk`, `boot-once`, wrappers, GRUB scripts, start counter, graphics watchdog, `flint-boot-verify` | built |
 | `flint-unlock` | password rules, start-up keyboard, unlock-sync, Password app, recovery key, wallet key | built |
-| `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, cleaner | built |
+| `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, using the whole stick | built |
 | `flint-welcome` | first-desktop tour | built |
 | `flint-updates` | offline-update drop-in, preflight, repair, Undo | built |
 | `flint-backup` | Back up Flint app and helper, rescue | built |
@@ -1604,9 +1608,9 @@ switch to the new copy with power cuts, R13.)
   also shows an "Update Issue" box and, faintly, "Unable to load applications" for its
   internet-only sections; it crashed once in five offline opens
   (`tools/test/INTEGRATION-LOG-closing.md`, section 6).
-- Three points at the end of `decisions.md`: how many notices per sign-in (5), the
-  cleaner's own notices (6), and the day Debian ships a 2023-only shim (8).
-- How long an update and the background cleaner take on a cheap stick, and
+- Two points at the end of `decisions.md`: how many notices per sign-in (5), and the
+  day Debian ships a 2023-only shim (8).
+- How long an update takes on a cheap stick, and
   whether Brave's profile writes make a cheap stick feel slow (decisions, "SSD
   speed" section).
 - Plymouth's plain text prompt in some BIOS starts (seen once in UEFI too): two untested ideas,

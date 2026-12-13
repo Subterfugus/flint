@@ -737,7 +737,7 @@ the ID in the first column, and counts for all the IDs listed with it.
 | PW-S1 | HO-7 | The start-up password in root's kernel keyring, read with `KeyringMode=shared`; never unlinked |
 | PW-B1 + HO-5 + PW-PR1 | — | One scripted test with three cases: normal start (`tries=0`, never restarts), handover proof (`tries=4`, 3 typed attempts, restart into setup within 15 s), change check (`tries=4`, back to the old password) |
 | HO-13 | UC-6, BK-12 | Fake-capacity probe (one `capacity-probe`, run from setup and from backup) |
-| HO-10 | UC-7 | A reused stick's old contents are unreadable after the cleaner |
+| HO-10 | UC-7 | A reused stick has its whole size at the first desktop (the old contents are no longer wiped, decision B8) |
 | HO-15 | UC release assertions, A1's non-dev build check | A `FLINT_DEV=0` image contains no dev user, test agent or autologin |
 | HO-17 | BK-9, UP-6(a) | Two sticks with the same image, or a spare, attached at start-up and during updates |
 | UP-19 | HG efivars tests | Host firmware variables unchanged across updates; no `fbx64.efi` |

@@ -25,9 +25,8 @@
 > 2. **First-boot steps (§7)** are owned by `first-boot-handover.md`:
 >    - the counterfeit check runs at the grow step and does not stop setup
 >      (decisions B9);
->    - the cleaner overwrites through the mapper, with this document's fill
->      file as the fallback if test HO-9 fails, and without discard
->      (decisions B8);
+>    - nothing wipes the rest of the stick (decisions B8, changed 2026-12-12),
+>      so the fill file isn't needed;
 >    - the state file is `/var/lib/flint/handover/state` (reconciled).
 > 3. **Decision 7 (per-stick identity)** is narrowed for v1 to new GPT GUIDs
 >    and lookup by PARTUUID (decisions B10), extended by HO-17 (W0.3): the

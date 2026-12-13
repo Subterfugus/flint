@@ -328,6 +328,16 @@ number.
   - **You'll notice:** two notices, when it starts and when it's done; free
     space grows in between. A reused stick's old files become unreadable
     within the first hours of use.
+  - **Changed 2026-12-12 (first real-PC trial, the owner's decision): no wiping, and
+    the whole stick from the first desktop.** On a 115 GB stick the cleaner above
+    kept the file system nearly full and the stick busy for hours. Now:
+    - setup grows the file system to the end of the stick itself, in seconds;
+    - no job reads or writes the whole stick unless the person asks for it;
+    - old contents are **not** overwritten. Someone who has the stick could recover
+      a previous owner's files until Flint happens to write over them (H-06 is
+      accepted). Flint's own files are always encrypted;
+    - `flint-grow.service` is left only for a stick that had a bad place during
+      setup (B9), and for sticks set up before this change. (HO §4.5, §4.8)
 - **B9. Q:** What happens if the stick is fake (it reports more space than it has)?
   - **Decided:** the stick is checked before growing, with the stride probe
     (HO §4.5 G2: every 16 MiB read is compared with three 16 MiB reference
@@ -343,6 +353,13 @@ number.
   - **Why:** growing onto a fake stick destroys the encryption header (M-21).
     Stopping before setup, which UC proposed, would strand you for no gain.
   - **You'll notice:** only on fake sticks.
+  - **Changed 2026-12-12 (first real-PC trial):** one error no longer brands a stick
+    fake for good. Each place is tried three times. Only samples that show the
+    start of the stick again, or test blocks that don't come back in two full
+    rounds, count as fake. A place that can't be read or written makes the stick
+    `partial`: Flint uses the space before it, looks again at the next starts (three
+    looks in all), and then says "Part of your stick can't be used". The whole
+    check reads samples only, well under a minute. (HO §4.5)
 - **B10. Q:** Does each stick get its own disk identity?
   - **Decided (changed by W0.3, HO-17 failed):**
     - Setup gives each stick its own LUKS and `/boot` IDs in phase A, before
@@ -409,6 +426,10 @@ number.
     too, half as long as the read took. On battery it waits only with writing, and
     only after the first 64 MiB of each start, so a new stick gets its full size on
     battery as well. (HO §4.8)
+  - **Changed again 2026-12-12 (first real-PC trial):** there is no cleaner any more
+    (B8). The start-up files without the public key are now made at the end of
+    setup, behind its "Finishing" page, instead of during the first minutes of the
+    first desktop; if that fails, the next start still does it.
 - **B13. Q:** What did building the setup screens and the welcome tour settle?
   (W2.4, W2.5)
   - **Decided:**
@@ -1194,6 +1215,10 @@ number.
       become "lock only" on any model. (CK decision 4, PW decision 5, M9 of the
       ease-of-use audit)
   - **You'll notice:** laptop lids behave as on Windows.
+  - **Changed 2026-12-12 (first real-PC trial, the owner's decision):** on mains power
+    Flint never sleeps by itself; the screen still turns off and locks. On battery
+    it sleeps after 10 minutes as before, and closing the lid or choosing Sleep
+    works everywhere. (CK §2.1)
 - **G4. Q:** How much is lost when the stick is pulled out?
   - **Decided:**
     - SPEC states it honestly: about 30 seconds of saved files, plus anything
@@ -1291,9 +1316,21 @@ number.
       T-1 asks for it at each sign-in, and changing the zone needs no password.
     - At most one non-urgent notice per sign-in.
     - Low-space notices wait while setup's background cleaner still runs.
+      (**Changed 2026-12-12:** there is no cleaner any more, B8; they never wait.)
   - **Rough edges:** "Choose time zone" opens Settings on the Date & Time page,
     not its time-zone tab. Sleep, a real scrub and long pull runs are untested.
     (CK §1.4, §3.2, §4.2, §4.3)
+  - **Changed 2026-12-12 (first real-PC trial):**
+    - The stick gets the `bfq` I/O scheduler and is marked as a drive without moving
+      parts, so what the desktop reads goes before background work. Both only change
+      the order of waiting requests, so a pulled stick loses no more than before.
+      Not measured yet.
+    - **Not taken**, because each can change what a pull loses and needs a pull
+      test first: btrfs metadata once instead of twice, `commit=30`, btrfs's `ssd`
+      mode. dm-crypt without its work queues is left too: nobody has measured that
+      it helps.
+    - The monthly check keeps its 10 MB/s also when it's resumed, stops before the
+      PC sleeps, and starts only on mains power. (CK §3.2, §4.2)
 - **G11. Q:** What happens to the stick when the PC sleeps? (W0.5, W1.7)
   - **Decided:** sleep stays on (G3), and `flint-unplugd` checks the stick
     every time the PC wakes. W0.5 tried six cases in a virtual PC whose USB
@@ -1787,6 +1824,12 @@ number.
   - **Decided:** yes. Settings has "Save a hardware report". It writes a text
     file to Documents, never to the ESP, so the start-up files keep their single
     writer. (HW decision 10, changed)
+  - **Changed 2026-12-12 (first real-PC trial):** it says "Saving…" at once, and the
+    report now holds the kernel's messages, the stick's speed and its I/O scheduler.
+    After saving, it offers **a copy for Windows** on the stick's start-up partition
+    (the ESP), as one file, "Flint hardware report.txt". It is written only when
+    the person clicks for it, and the question says that this copy isn't encrypted.
+    The check of the start-up files leaves this one file out. (CK §4.3)
 - **M6. Q:** What does someone need to know before starting a PC from the stick?
   - **Decided:** the "How to start Flint on a PC" guide (UC §8) and a printed
     card. They cover the boot-menu key, BitLocker and Fast Startup advice, and
@@ -1797,6 +1840,10 @@ number.
     boot order; name a USB keyboard as the fallback at the password box; and
     carry the trusted-PC, tampered-stick and lost-stick advice. (HW decision
     11, UC §8 and "Changed after the gap analysis")
+  - **Changed 2026-12-12 (first real-PC trial, the owner's decision):** Windows can
+    start instead of Flint after any restart, because Flint never changes a PC's
+    own start-up settings. Each setup page before a restart now says so, with the
+    boot-menu key of this PC's maker, and that nothing is lost. (HO §4.2)
 - **M7. Q:** Which PCs does Flint promise to start on?
   - **Decided:** none by blanket promise. SPEC says "aims to start on most
     64-bit PCs from about the last 10 years", lists what can't work (Apple
@@ -1850,8 +1897,8 @@ number.
   - **You'll notice:** download every file on the release page into one
     folder, double-click the checker, wait for the green line.
 - **N4. Q:** What is wiped when a used stick becomes a Flint stick?
-  - **Decided:** the image overwrites its own size. Setup's cleaner makes the
-    rest unreadable (B8). (UC decision 6)
+  - **Decided:** the image overwrites its own size. The rest isn't
+    wiped (B8, changed 2026-12-12). (UC decision 6)
 - **N5. Q:** What are image files called, and how is a dev build kept apart?
   - **Decided:**
     - Release images are named `flint-<YYYYMMDD>-<HHMMSS>.img.zst`, as built;
@@ -2049,7 +2096,7 @@ What the builders did:
 | 2 | 256 MB of saved data may wait in memory (G4) | **Settled:** `vm.dirty_bytes` = 64 MiB (about 4–13 s on a cheap stick), so the "about 30 seconds" statement holds. W1.2's smoke test ran with it | CK §3.2, G10 |
 | 3 | Brave's profile databases flush constantly (G7) | **Nothing built.** Only Brave's cache is in memory | below |
 | 4 | 4 KiB encryption sectors (M1 deviation; R2) | **Unchanged:** `build.sh` and Back up Flint still use `--sector-size 4096` | below |
-| 5 | The background cleaner competes with the desktop (B8, HO §4.8) | **Partly built:** it rests as long as each write took (half speed at most), waits with writing while on battery, and low-space notices wait for it. It doesn't watch whether the desktop is busy, and no screen says how long it will take | HO §4.8, B12 |
+| 5 | The background cleaner competes with the desktop (B8, HO §4.8) | **Settled 2026-12-12** by the first real-PC trial: it did, for hours. The cleaner is gone, and setup gives Flint the whole stick | HO §4.8, B8 |
 
 **Still open** (decide with W5.2's measurements on a cheap stick):
 
@@ -2063,9 +2110,6 @@ What the builders did:
   a torn write then loses a whole 4 KiB sector. btrfs's copy-on-write protects file
   data, but not files written in place (the system log) or the superblock area.
   W5.2's pull tests should compare the two before this is kept.
-- **The cleaner on a busy desktop (5).** Measure how much it slows the desktop on a
-  large cheap stick; if it does, pause it while the desktop is busy, and add an
-  estimate to its first notice.
 
 ---
 
@@ -2108,7 +2152,7 @@ suggestion. `out/integration-todo.md` has the builders' own requests; these are
 extra.
 
 **State on 2026-12-12:** 14 are done, 3 needs no change, 4 is done except for a
-rest, and **5, 6 and 8 are open**. Each item ends with its state.
+rest, and **5 and 8 are open**. Each item ends with its state.
 
 **Behaviour**
 
@@ -2161,6 +2205,9 @@ rest, and **5, 6 and 8 are open**. Each item ends with its state.
    (`stick-grow`), under the name "Flint", and don't repeat once shown; the words
    have changed (CK §4.3). Deciding needs a yes or no: accept them as an exception
    to G5, or move them into `flint-health`.
+   → **Settled 2026-12-12:** the cleaner and its first notice are gone (B8). The
+   other two, and "Part of your stick can't be used", appear at most once, and only
+   on a stick with a fault; they stay in `stick-grow`.
 
 **Privacy and security**
 
