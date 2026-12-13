@@ -24,7 +24,6 @@
 # =============================================================================
 import json
 import os
-import shutil
 import subprocess
 import sys
 
@@ -163,21 +162,26 @@ def texts(name, desktop, status, app_state):
             status.get("percent") if phase == "working" else None, ["ok"])
 
 
-def launch_real(path, urls):
-    """Start the real app the way the Start menu does, with its "starting..."
-    sign and its window in front: KDE's own starter does that, and gets the
-    click's token (this only happens in the moment between the app's arrival
-    and the Start menu noticing it)."""
-    starter = shutil.which("kioclient")
-    if starter and not urls:
-        subprocess.Popen([starter, "exec", path], start_new_session=True)
-        return
+def launch_real(path, urls, in_front=False):
+    """Start the real app (this only happens in the moment between its
+    arrival and the Start menu noticing it). Its window may come to the front:
+    it inherits the click's token from the Start menu, or, from a button of
+    this program's window (in_front), gets one through flint_launch."""
     import gi
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio
     info = Gio.DesktopAppInfo.new_from_filename(path)
-    if info is not None:
-        info.launch_uris(urls, None)
+    if info is None:
+        return
+    if in_front:
+        sys.path.insert(0, "/usr/lib/flint")
+        try:
+            import flint_launch
+            flint_launch.launch(info)
+            return
+        except ImportError:
+            pass
+    info.launch_uris(urls, None)
 
 
 def main():
@@ -286,7 +290,7 @@ def window(desktop, name, heading, body, percent, buttons):
     def open_real():
         real = real_entry(desktop)
         if real:
-            launch_real(real, [])
+            launch_real(real, [], in_front=True)
         dialog.accept()
 
     signin.clicked.connect(lambda: subprocess.Popen([WEB, SIGNIN], start_new_session=True))
