@@ -245,6 +245,9 @@ def copy():
     os.makedirs(where, mode=0o700, exist_ok=True)
     subprocess.run(["mount", "-t", "vfat", "-o", "rw,noatime,umask=0077,flush", device, where], check=True, timeout=60)
     try:
+        # (While /boot/efi is open, read-only since 2026-12-13, this mount comes out
+        # read-only as well: mount only warns about it.)
+        subprocess.run(["mount", "-o", "remount,rw,noatime,umask=0077,flush", where], check=True, timeout=60)
         # (".flint-new": the check of the start-up files knows such names.)
         new = f"{where}/{COPY_NAME}.flint-new"
         with open(new, "wb") as f:
