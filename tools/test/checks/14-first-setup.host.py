@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.environ["FLINT_DIR"], "tools", "test", "lib")
 import setup_vm as sv
 import unlock_vm as vm
 from setup_vm import ask, look, wait_for
-from unlock_vm import MODE, VMError, guest, note
+from unlock_vm import MODE, VMError, guest, note, vmctl
 
 PASSWORD = "lazy yodel 58 zebra"            # y and z are swapped on German keyboards
 USER, FULL_NAME, ZONE = "quillon", "Quillon Vexwright", "Pacific/Chatham"
@@ -144,31 +144,34 @@ done
 
 
 def three_wrong_passwords(boot):
-    """HO-5: back to setup by itself, nothing lost, and "Try again" works."""
+    """HO-5, since 2026-12-13: wrong passwords at setup's check. The box comes back
+    after every one, with "not right" under it, and the PC never restarts by itself
+    (on a real PC a restart lands wherever the firmware starts, usually not the
+    stick). Turning it off and on goes back to setup, nothing lost, "Try again"
+    works. Written 2026-12-13 for the next round with VMs: not run yet."""
     if vm.wait_up(boot, 40):
         note("the check start didn't ask for a password")
         return boot
     starts = sv.firmware_starts()
-    for number in (1, 2, 3):
-        if number == 3:
-            vm.screenshot("check-after-2-wrong")
-            if sv.firmware_starts() != starts:
-                note("the check start gave up after two wrong passwords")
+    for number in (1, 2, 3, 4):
         vm.keys(vm.us_keys(f"plonk vortex {number}"))
-        last = time.monotonic()
-        while number < 3 and time.monotonic() - last < 12:
+        time.sleep(2)               # (the box goes away as soon as Enter is pressed)
+        end = time.monotonic() + 30 * vm.SLOW
+        while time.monotonic() < end and not vm.prompt_shown():
             time.sleep(1)
-    while sv.firmware_starts() == starts and time.monotonic() - last < 60:
-        time.sleep(0.5)
-    took = time.monotonic() - last
-    print(f"restarted {took:.0f} s after the third wrong password")
-    if took > 20:           # 15 s, and a little for the slow VM
-        note(f"the restart after three wrong passwords took {took:.0f} s")
+        vm.screenshot(f"check-after-{number}-wrong")
+        if sv.firmware_starts() != starts:
+            note(f"the check start restarted the PC after wrong password {number}")
+            break
+        if not vm.prompt_shown():
+            note(f"no password box after wrong password {number}")
+    # The way back to setup: off and on (the box says so after the third).
+    vmctl.qmp(MODE, "system_reset", {})
     if not vm.wait_up(boot, 180):
-        raise VMError("no start after three wrong passwords")
-    now = sv.wait_engine("after three wrong passwords")
+        raise VMError("no start after turning the PC off and on at the check")
+    now = sv.wait_engine("after wrong passwords and off and on")
     if now["Phase"] != "proof-failed" or now["UnlockedBy"] != "key":
-        note(f"after three wrong passwords: {now}")
+        note(f"after wrong passwords and off and on: {now}")
     # Now the old key still reads everything, so this also proves the search.
     found = search(public, [CANARY, PASSWORD, "plonk vortex"], on_the_stick=True)
     if CANARY not in found:
