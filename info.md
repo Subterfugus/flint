@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents are finding out why; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents found the causes (`out/trial-1/SUMMARY.md`); waiting for the owner's decisions; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,7 +87,7 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 19:15 ET)
+### WHERE THINGS STAND (2026-12-12 19:30 ET)
 
 **THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, between about 18:25 and 19:05).
 "Proven in VMs" turned out to mean little. Read this block first.**
@@ -127,10 +127,25 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   the stick attached to WSL (usbipd-win is not installed; needs admin) and
   the owner's stick password (ask with the private secret card, never in
   chat). Offered to the owner; not done yet.
-- **Next:** when the twelve reports are in, merge them into one ranked list
-  for the owner (causes, fixes with sizes, decisions that are theirs), in
-  plain words. Do NOT start fixing or building before the owner has seen
-  it. The O8 code (apps at first online start) is still unbuilt.
+- **ALL TWELVE REPORTS ARE IN (19:27).** They took 7 to 14 minutes each,
+  far less than the 60 to 90 asked for, so treat "certain" as "certain from
+  a quick read"; the main causes were each found by two or three agents
+  independently. Combined result: **`out/trial-1/SUMMARY.md`** (causes by
+  the owner's points, why the tests passed, a 12-item fix round, the
+  owner's four decisions). The coordinator's first guess (missing NVIDIA
+  driver or firmware) was WRONG: both are in the start-up files. Main
+  causes: about 0.3 GB free at the first desktop plus `stick-grow` cleaning
+  all 115 GB (80+ min on a used stick); Brave without GPU (Chromium blocks
+  nouveau on Mesa 25.0; the backports kernel and Mesa fix it); possibly
+  basic graphics kept for good after two early pulls (check
+  `/boot/grub/flint-graphics/*.basic` on the stick's partition 3, no
+  password needed); Plymouth's text fallback; launch signs that stop after
+  5 s; notice buttons whose apps get killed; unplug shows and wipes nothing
+  by design. The O8 code has faults of its own (review-desktop-apps 1-5).
+- **Waiting for the owner:** their four decisions and a go-ahead for the
+  fix round. Do NOT start fixing or building before that. The stick's log
+  is still unread: Windows did not see the stick when it was plugged back
+  in (no USB storage device present at 19:15 and 19:26).
 
 
 **AFTER THE ROUND CLOSED (2026-12-12 18:00). The owner answered the open
