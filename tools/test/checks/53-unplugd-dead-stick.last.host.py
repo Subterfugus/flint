@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.join(os.environ["FLINT_DIR"], "packages/flint-unplugd
 import vmstick                                                   # noqa: E402
 from vmstick import failed, passed, VMError                      # noqa: E402
 
-EARLIEST, LATEST = 8, 40      # seconds; meant to be 10 to 12, more if the PC must be restarted instead
+EARLIEST, LATEST = 8, 60      # seconds; meant to be 10 to 17 (10 to wait, the rest to clear memory and
+                              # show the text), more if the PC must be restarted instead
 
 vm = vmstick.VM()
 try:

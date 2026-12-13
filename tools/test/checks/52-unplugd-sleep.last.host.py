@@ -26,9 +26,9 @@ from vmstick import failed, passed, VMError                      # noqa: E402
 # power-off, see tools/exp/hardware/RESULTS.md) until its next start.
 SLEEPS_ONCE = os.environ["FLINT_MODE"] == "bios"
 
-# Seconds from waking up to power-off. In such a VM flint-unplugd has to restart
+# Seconds from waking up to power-off, 3 of them to show the text. In such a VM flint-unplugd has to restart
 # the PC instead, which takes it longer.
-LIMIT = 60 if SLEEPS_ONCE else 8
+LIMIT = 75 if SLEEPS_ONCE else 30
 
 
 def backing_file(overlay):

@@ -1,7 +1,7 @@
 #!/bin/bash
 # flint-unplugd (packages/flint-unplugd) is running and armed: it found the USB
-# stick that holds / and will really power off when it is pulled (no test
-# mode). The real tests: 51 to 54, and the pull itself, 99-pull-stick.last.host.py.
+# stick that holds /, will really act when it is pulled (no test mode), and can
+# then wipe the stick's key, clear memory and take over the screen. The real tests: 51 to 54, and the pull itself, 99-pull-stick.last.host.py.
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 state=$(systemctl is-active flint-unplugd)
@@ -18,6 +18,13 @@ case $rc in
 esac
 grep -q '^flint-unplugd: check after sleep: ' <<< "$out" \
     || fail "it can't check after sleep that the stick is still the same one"
+
+# What it needs to clear memory after a pull.
+grep -q "a pull forgets the stick's key: yes; clears memory: yes" <<< "$out" \
+    || fail "a pull would not clear everything (see its notes above)"
+grep -q "can't open" <<< "$out" && fail "it can't open something it needs (see above)"
+grep -qw 'watchdog.stop_on_reboot=0' /proc/cmdline \
+    || fail "the kernel would stop the PC's watchdog before switching off (watchdog.stop_on_reboot=0 is missing)"
 
 # Test mode must be off: no option file, nothing on the kernel command line.
 if [ -e /etc/default/flint-unplugd ]; then
@@ -37,5 +44,16 @@ pid=$(systemctl show -p MainPID --value flint-unplugd)
 grep -E '^Vm(Lck|RSS):' "/proc/$pid/status"
 lck=$(awk '/^VmLck:/ {print $2}' "/proc/$pid/status")
 [ "${lck:-0}" -gt 0 ] || fail "it is not locked into RAM (VmLck 0)"
+
+# It must see the same disks and programs as everybody else, or it would take
+# away /tmp and /run only for itself. And it must have the rights it needs.
+[ "$(readlink "/proc/$pid/ns/mnt")" = "$(readlink /proc/1/ns/mnt)" ] \
+    || fail "it has its own view of the disks (a Protect... or Private... setting in its unit)"
+caps=$(capsh --decode="$(awk '/^CapEff:/ {print $2}' "/proc/$pid/status")" 2>/dev/null); echo "rights: $caps"
+open_files=$(find "/proc/$pid/fd" -type l -printf '%l\n' | sort -u); echo "open: $open_files"
+for needed in /dev/mapper/control /sys/fs/cgroup/init.scope/cgroup.freeze /proc/sys/vm/drop_caches \
+              /proc/sys/kernel/printk /proc/sysrq-trigger; do
+    grep -qxF "$needed" <<< "$open_files" || fail "the running service doesn't have $needed open"
+done
 
 pass "active, armed (not test mode), locked in RAM; $(grep -m 1 ' is on disk ' <<< "$out")"
