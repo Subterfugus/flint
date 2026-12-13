@@ -373,7 +373,8 @@ real stick; the hardware report shows the scheduler in use. Check 63.
 - Files saved more than about **30 seconds** before the stick is pulled are
   kept, on a stick that writes in order. A file being saved at that moment may
   come back as its previous version, or cut short. Work not yet saved in an open
-  app is lost.
+  app is lost. Where Brave's profile is in memory (§6), up to about 5 minutes
+  of its history, tabs and bookmarks are lost too.
 - The filesystem usually survives a pull without repair. On a cheap stick that
   reorders writes, a pull can occasionally damage it beyond repair. **Keep a
   backup.**
@@ -633,7 +634,7 @@ password it holds.
 | Downloaded packages deleted | `/etc/apt/apt.conf.d/20-flint-no-keep`: `APT::Keep-Downloaded-Packages "false";` | Saves space (hundreds of MB per update round) | None |
 | Clock stamp | `SaveIntervalSec=3600` (§1.3) | One idle write a minute removed | None |
 | Thumbnails | unchanged (`~/.cache/thumbnails`) | Small | Kept for usability |
-| Browser profile (bookmarks, history, logins, open tabs) | **not changed**: it stays on the stick and Brave forces its small databases out as it goes | Nothing is lost beyond the normal 30 seconds | Brave's constant small writes are the largest remaining wear and stutter on a cheap stick. Not measured (test CK-W1, then W5.2); see `decisions.md`, open SSD-speed choices |
+| Browser profile (bookmarks, history, logins, open tabs) | **In RAM since 2026-12-12** on PCs with 5 GiB or more: `flint-apps`' `flint-brave-profile@UID.service` lays a copy in memory over the folder while the person is signed in. Saved every 5 minutes while Brave runs, when it closes, at sign-out and shutdown; only changed files, and of big ones only the changed pieces | Brave no longer waits for the stick's small writes, the largest remaining cause of stutter and wear | A pulled stick loses up to about 5 minutes of history, tabs and bookmarks. On smaller PCs, or with a very big profile, it stays on the stick as before. Not measured yet (CK-W1, W5.2) |
 | Core dumps | `Storage=none` (audit 3 L2, other design) | Avoids large crash files | None |
 
 The journal settings (in `flint-privacy`):

@@ -173,11 +173,13 @@ Each check is one small file in `checks/`, run in name order:
 | `70-first-apps-one-maker.sh` | one maker's server missing or dead: the other apps are installed, the missing one stays on the list ("retry") and arrives at the next round |
 | `70-first-apps-portal.sh` | without Brave, a sign-in page opened the desktop's way (`kioclient exec`) loads in the plain page window (`flint-web`); with Brave back, Brave opens web addresses again |
 | `70-first-apps-real.sh` | stage 2: all six apps from their makers' real servers in one round (about 600 MB) |
+| `70-first-apps-rules.py` | the first-online job's decisions with made-up servers and networks: Brave first and alone, the others one at a time, every wait and its text, downloads beside the App Store, removed Proton apps left alone |
 | `70-packages-present.sh` | every package in `config/packages/*.list` and in `/usr/share/flint/first-apps` is installed |
 | `73-wanted-apps.sh` | the App Store finds the apps people look for (`lib/wanted-apps.tsv`: Steam, Discord, Spotify...) |
 | `75-packages-blocked.py` | nothing blocked in `config/apt/*.pref` is installed |
 | `76-vendor-pins.sh` | after `apt-get update`: each maker's repo supplies only its own apps (Proton's `python3-dbus-fast` at -1), vendor apps at 500, no `brave-browser` candidate, the local Proton repo's pin works (tested with a throwaway repo of the same origin), `full-upgrade` holds nothing back. Needs the VM's network |
 | `77-app-sandbox.sh` | every vendor app's `chrome-sandbox` is 0755 (not setuid); nothing world-writable in `/usr`, `/opt`, `/etc` |
+| `78-brave-profile-in-memory.sh` | Brave's profile is in memory while signed in; every save reaches the stick whole, also after a kill or a cut-off save (lowers the 5 GiB limit for itself) |
 | `80-pinned-apps.sh` | every pinned app's `.desktop` file exists |
 | `81-every-app-opens.py` | every app in the Start menu is opened once: a window comes, and something moves within 2 s of the click |
 | `82-settings-links.py` | the pages Settings links to open, and none of its buttons leads nowhere |
