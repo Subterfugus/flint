@@ -85,6 +85,11 @@ vlc
 # Camera: KDE's small camera app, for photos and videos from the webcam (audit
 # E14: there was none). 25 packages, about 12 MB.
 kamoso
+# Webcams that are not USB: the Intel IPU6/IPU7 cameras of many laptops since
+# 2021 work only through libcamera. These are its PipeWire part and its image
+# tuning (audit F5). 6 packages, about 4 MB.
+libspa-0.2-libcamera
+libcamera-ipa
 
 # --- Fonts: every script in the world, plus colour emoji ---------------------
 fonts-noto-core
