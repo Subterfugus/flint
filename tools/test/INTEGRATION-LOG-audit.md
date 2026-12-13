@@ -69,9 +69,35 @@ middle, fault in the middle, Undo.
 kind of stick, lived in, take the file, start, sign in, keep everything; second time; Undo; a power cut in
 the middle? Stop: a start or a sign-in that fails after the update, or 06:30.
 
+Result (until 05:43): **passes, with one gap found and fixed.** In the order of the test:
+- 231725 set up through its real screens, signed in. **It has the wrong-password fault**: one wrong password, then
+  no box for 55 s, and the right one does nothing. Only switching off helps.
+- Lived in: files, a light colour scheme and other settings, a saved Wi-Fi network, curl and cowsay by hand, an app from a
+  source added by hand, a Brave bookmark, a line in /etc/hosts.
+- `--check`: 116 packages, none removed. The file itself, in Konsole, with the desktop running: 2 min 23 s (fast stick).
+- Restart from the Start menu: box, two wrong passwords, the box back each time, right one, desktop in 11 s. Nothing of the
+  person's is missing; no failed unit; Brave draws a page and has its bookmark; sysctl, groups, oomd,
+  pins, tools, plymouth are the new ones; both kernels' start-up files have the new script.
+- A second time: "nothing to do". Undo from the Start menu: back to the old packages, a file written after the update is
+  still there, starts (with the NEW start-up files, so the password fix stays).
+- On a stick like the owner's (`flash-trial`): again, power cut after 1 min 45 s, in the middle of dpkg. The next
+  start says "Finishing an update" and is at the desktop after 77 s, all packages in.
+  **Gap:** the file then said "nothing to do", and the older Linux kept its old start-up file. Fixed
+  (`update-from-file` goes on while its note of the undo copy is there); seen working in the VM, and the older
+  Linux starts too, wrong then right password.
+- "Undo the last update" opens from the menu in seconds: check 65's failure in run 1 was not the program.
+- "Remove this app" is in the Start menu's right-click menu.
+
+**Run 4** (walk of release image 045100, fast stick, from 05:45, budget 12 min). Question: does first setup work with
+the new code, before the last build? Result (05:52): **yes**: every screen, password check, a wrong then
+the right password, desktop with the welcome window, Brave arriving.
+
+**Build 3** (release, from 05:53, budget 12 min): the same with the fix of the gap. Then the update file again,
+its two tests, and the walk. Stop: it ends.
+
 ## Now / Next
-Build 2, then `make-update.sh --new` with it (and the four plymouth .debs as `--extra-deb`),
-`tools/test/update-from-file.sh`, then the update test in a VM set up from 231725; then the walk of the
-release image (`release-check.py`); then hand over to `out/final/`.
+Build 3, `make-update.sh --new` with it (and the four plymouth .debs as `--extra-deb`),
+`update-from-file.sh`, the update once more in a VM from 231725, the walk of the release image; then hand over to
+`out/final/`. If time is left: a dev image from the same commit and the corrected checks.
 Helpers in WSL: `~/d1.py` (password starts), `~/rcx.py` (drives a release image's screens), `~/serve` (port 80:
 the test agent's installer for a release VM, and a made-up app source).
