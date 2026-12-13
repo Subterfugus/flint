@@ -316,6 +316,9 @@ log "     checking what a wrong start-up password does (tools/test/wrong-passwor
 mkdir -p "$OUT"
 bash "$FLINT_DIR/tools/test/wrong-password.sh" > "$OUT/wrong-password-$STAMP.txt" 2>&1 \
     || { cat "$OUT/wrong-password-$STAMP.txt"; die "a wrong start-up password doesn't ask again (see above)"; }
+log "     checking what a source added by hand may supply (tools/test/installer-sources-allow.sh)"
+bash "$FLINT_DIR/tools/test/installer-sources-allow.sh" > "$OUT/installer-sources-allow-$STAMP.txt" 2>&1 \
+    || { cat "$OUT/installer-sources-allow-$STAMP.txt"; die "a source added by hand can't be allowed its app (see above)"; }
 
 # =============================================================================
 #  Releasing what this build attached, opened and mounted
