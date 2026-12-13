@@ -474,10 +474,12 @@ def check_sources(memory):
     known = memory.setdefault("sources", {})
     listed, failing, quiet, expiring = [], [], [], []
     for s, worked, date, expired, when in results:
-        m = known.setdefault(s["name"], {"last_ok": NOW, "fail_days": []})
+        # A new source hasn't worked yet: its first check must not show as "ok"
+        # (audit C7). "since" is when Flint first saw it, to count the days.
+        m = known.setdefault(s["name"], {"last_ok": None, "since": NOW, "fail_days": []})
         # (Debian's two sources share a name: one that fails, fails for both.)
         if worked:
-            m["last_ok"] = max(m["last_ok"], when)
+            m["last_ok"] = max(m["last_ok"] or 0, when)
             if s["name"] not in failing:
                 m["fail_days"] = []
         elif today not in m["fail_days"]:
@@ -493,7 +495,7 @@ def check_sources(memory):
         # A check that failed once or twice means nothing (a hotel Wi-Fi, the
         # maker's server being down): it must have failed on 3 days, with the
         # other sources working.
-        elif not worked and len(m["fail_days"]) >= 3 and NOW - m["last_ok"] >= 30 * DAY:
+        elif not worked and len(m["fail_days"]) >= 3 and NOW - (m["last_ok"] or m.get("since") or NOW) >= 30 * DAY:
             failing.append(s["name"])
         if not s["debian"] and worked and m.get("newest") and NOW - m["newest"] > QUIET_DAYS * DAY:
             quiet.append(s["name"])
@@ -519,7 +521,7 @@ def check_sources(memory):
         notice("U-11", dict({"app": name}, **({"date": nice_date(end)} if end else {})), 30, name)
     clear_others("U-11", ends)
     for name in set(failing):
-        notice("U-12", {"app": name, "n": int((NOW - known[name]["last_ok"]) // DAY)}, 14, name)
+        notice("U-12", {"app": name, "n": int((NOW - (known[name]["last_ok"] or known[name].get("since") or NOW)) // DAY)}, 14, name)
     clear_others("U-12", failing)
     for name in quiet:
         notice("U-12b", {"app": name}, 30, name)
