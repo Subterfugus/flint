@@ -546,7 +546,7 @@ each; U-9a is a question, not a notice, and is there)
 | the same | The stick's keyslots don't match Flint's record (urgent, stays) | **Flint needs attention** — Flint found something unexpected about how your stick is locked. Your files are fine. Back up Flint now, and don't change your password until this message goes away. |
 | the same | Started with the recovery key, or with the old password during a change | Opens the Password app with its own question (`password-and-unlock.md` §9.5, §10.4) |
 | `dev-notice` (`flint-desktop`) | Each sign-in on a development image | **Development build** (never on a release image) |
-| `hw-report` (`flint-system`) | A hardware report was saved | **Hardware report saved** — It is in Documents, named "{file}". Nothing was sent anywhere. |
+| `hw-report` (`flint-system`) | A hardware report is asked for, and saved | **Saving a hardware report…** — Flint is looking at this PC and at how fast your stick is. This can take a minute or two. Then **Hardware report saved** — It is in Documents, named "{file}". Nothing was sent anywhere. |
 | Back up Flint (`flint-backup`) | A job ended while its window was hidden | The same headline and text as the window's result page (`backup.md` §9.5) |
 
 The Windows-disk notices must appear the moment the disk is opened, and the others
@@ -700,6 +700,24 @@ and `version` (≥ 3.00 means a USB 3 stick). The host has a USB 3 port if any
 **Hardware report.** "Save a hardware report" (`hw-report`, in the Start menu and in
 Help) writes a text file about the PC and what Flint uses on it, without serial
 numbers or network names, for whoever helps the user. Nothing is sent.
+
+Since 2026-12-12 (trial 1) it says "Saving a hardware report…" at once, and it has what
+only the system may read: the kernel's messages, Flint's own jobs, the stick's I/O
+scheduler, and a small speed test of the stick (about 100 MB read and 34 MB written, at
+most 8 s a part). `flint-hw-report.service` collects that. At the end the Start menu's
+entry asks whether to **also save a copy that can be read from Windows**, and says
+that this copy is not encrypted. On a yes, `flint-hw-report-copy.service` writes "Flint
+hardware report.txt" to the stick's start-up partition (partition 2, FAT32).
+
+Windows gives such a partition no drive letter by itself. To read it there, in a
+PowerShell window opened as administrator (N is the stick's number in `Get-Disk`):
+
+```powershell
+mkdir C:\flint-efi
+Add-PartitionAccessPath -DiskNumber N -PartitionNumber 2 -AccessPath C:\flint-efi
+copy "C:\flint-efi\Flint hardware report.txt" $HOME\Desktop
+Remove-PartitionAccessPath -DiskNumber N -PartitionNumber 2 -AccessPath C:\flint-efi
+```
 
 **Slow boot before the splash** (136 MB initramfs over BIOS on old PCs) is
 fixed by slimming the initramfs (H6/T9). Nothing can be shown to the user

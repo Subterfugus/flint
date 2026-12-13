@@ -2,7 +2,9 @@
 # "Save a hardware report" (decisions M5): the Start menu entry exists; the
 # report is written to Documents as the user, private to them, with no
 # network addresses, IDs, serial numbers, or user or computer names in it.
-# smoke-timeout: 150
+# The kernel's messages and the stick's speed are in it (trial 1: they weren't), and
+# a copy can go where Windows reads it, only when asked.
+# smoke-timeout: 400
 . "$FLINT_REPO/tools/test/lib/common.sh"
 
 desk=/usr/share/applications/flint-hw-report.desktop
@@ -18,11 +20,40 @@ home=$(getent passwd "$FLINT_USER" | cut -d: -f6)
 [[ "$out" == "$home"/*/"Flint hardware report "*.txt ]] || fail "report not in the user's Documents: $out"
 [ "$(stat -c '%U %a' "$out")" = "$FLINT_USER 600" ] || fail "report is not private to the user: $(stat -c '%U %a' "$out")"
 wc -l "$out"
-for section in Computer "PCI devices" "USB devices" Disks "Warnings since start-up"; do
+for section in Computer "PCI devices" "USB devices" Disks "The stick" "The stick's speed now" \
+        "Warnings since start-up" "Kernel messages since start-up" "Your programs' warnings since start-up"; do
     grep -q "===== $section =====" "$out" || fail "report has no '$section' section"
 done
+sed -n "/===== The stick =====/,/===== Setup =====/p" "$out"
+grep -q ' kernel: Linux version ' "$out" || fail "the report has no kernel messages"
+grep -Eq '^scheduler: .*\[[a-z-]+\]' "$out" || fail "the report doesn't name the stick's I/O scheduler"
+for words in "reading in a row: [0-9]+ MB/s" "small reads here and there: [0-9]+ a second" \
+             "small saves, .*: [0-9.]+ a second" "writing in a row: [0-9]+ MB/s"; do
+    grep -Eq "^$words" "$out" || fail "the report lacks the stick's speed: $words"
+done
+grep -n "(failed: \|(not everything: " "$out" && fail "a part of the report failed"
 leaks=$(grep -nE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-|\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "$out" | grep -v 'XX:XX' | head)
 [ -z "$leaks" ] || { echo "$leaks"; fail "the report contains addresses or IDs"; }
 grep -n "/home/$FLINT_USER" "$out" && fail "the report contains the user name"
 grep -nE "flint-extra|iSerial +[0-9]+ [^<]" "$out" && fail "the report contains serial numbers"
+
+# The copy for Windows: on the stick's own start-up partition, as the person asked,
+# and the check of the start-up files doesn't take it for a stranger.
+esp=$(mktemp -d)
+see() { mount -t vfat -o ro "$(/usr/lib/flint/own-disk --part 2)" "$esp" && ls "$esp" && umount "$esp"; }
+see | grep -q "Flint hardware report" && fail "there is a copy for Windows though nobody asked for one"
+sudo -u "$FLINT_USER" install -m 600 "$out" "/run/user/$uid/flint-hw-report.txt"
+systemctl start flint-hw-report-copy.service || fail "the copy for Windows can't be made"
+rm -f "/run/user/$uid/flint-hw-report.txt"
+see | grep -qx "Flint hardware report.txt" || fail "the copy for Windows isn't on the start-up partition"
+mount -t vfat -o rw "$(/usr/lib/flint/own-disk --part 2)" "$esp"
+tr -d '\r' < "$esp/Flint hardware report.txt" | tail -c +4 | cmp - "$out" || fail "the copy for Windows differs"
+strange=$(/usr/lib/flint/boot-files strangers --esp "$esp" | grep "hardware report")
+rm -f "$esp/Flint hardware report.txt"; sync -f "$esp"; umount "$esp"; rmdir "$esp"
+[ -z "$strange" ] || fail "after saving a copy, Flint would warn that its start-up files have changed"
+pid=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n1)
+for unit in flint-hw-report.service flint-hw-report-copy.service; do
+    pkcheck --action-id org.freedesktop.systemd1.manage-units --process "$pid" \
+        --detail unit $unit --detail verb start || fail "the person may not start $unit without a password"
+done
 pass "report saved to Documents ($(wc -l < "$out") lines), private, no addresses, IDs, serials or names"

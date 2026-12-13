@@ -1,0 +1,12 @@
+# Flint (flint-system): the system's part of "Save a hardware report" (kernel
+# messages, the stick's speed). Started by /usr/lib/flint/hw-report as the
+# signed-in person, allowed by /usr/share/polkit-1/rules.d/50-flint-system.rules.
+# It writes only to memory, but for a small test file it removes again.
+[Unit]
+Description=Flint: collect what a hardware report needs from the system
+RequiresMountsFor=/var/lib/flint
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/hw-report-system
+TimeoutStartSec=180

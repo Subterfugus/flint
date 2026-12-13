@@ -4,19 +4,33 @@
 # Documents, for asking for help. Nothing is sent anywhere. Serial numbers,
 # network (MAC and IP) addresses, disk and partition IDs, Wi-Fi names and the
 # user and computer names are removed before the file is written. Runs as the
-# signed-in user; it reads only what any user may read.
+# signed-in user; what only the system may read (the kernel's messages, the
+# stick's speed) comes from flint-hw-report.service (hw-report-system).
+#
+#   hw-report          save it, say so in a notice, print the file's name
+#   hw-report --ask    then also offer a copy that Windows can read (the Start
+#                      menu's entry). It goes to the stick's start-up partition,
+#                      which isn't encrypted, so only if the person says yes.
 set -u
+say() {   # say TITLE TEXT: one notice, replaced by the next
+    notice=$(notify-send --app-name=Flint --icon=flint --print-id \
+        ${notice:+--replace-id="$notice"} "$1" "$2" 2>/dev/null) || notice=""
+}
+notice=""
+# At once: on a slow stick the rest takes a minute or two.
+say "Saving a hardware report…" "Flint is looking at this PC and at how fast your stick is. This can take a minute or two."
 docs=$(xdg-user-dir DOCUMENTS 2>/dev/null || echo "$HOME/Documents")
 mkdir -p "$docs"
 out="$docs/Flint hardware report $(date +%Y-%m-%d\ %H%M).txt"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
+system=/run/flint-hw-report/system.txt
 
 section() { printf '\n===== %s =====\n' "$1"; }
 cmd() {   # cmd TITLE COMMAND...: run it if installed, never fail
     section "$1"; shift
     if command -v "$1" >/dev/null 2>&1; then
-        timeout 20 "$@" 2>&1 | head -n 400
+        timeout 8 "$@" 2>&1 | head -n 400
     else
         echo "(not available: $1)"
     fi
@@ -58,8 +72,12 @@ cmd() {   # cmd TITLE COMMAND...: run it if installed, never fail
     section "Sleep modes"; cat /sys/power/mem_sleep 2>/dev/null
     cmd "Start-up time" systemd-analyze
     cmd "Services that failed" systemctl --failed --no-pager
-    cmd "Warnings since start-up" journalctl -b 0 -p warning --no-pager -q -n 300
-    cmd "Warnings from the previous start-up" journalctl -b -1 -p warning --no-pager -q -n 200
+    cmd "Your programs' warnings since start-up" journalctl --user -b 0 -p warning --no-pager -q -n 300
+    cmd "Your programs' warnings from the previous start-up" journalctl --user -b -1 -p warning --no-pager -q -n 200
+    # The rest only the system may read.
+    why=$(timeout 190 systemctl start flint-hw-report.service 2>&1) || {
+        section "From the system"; echo "(not everything: ${why:-no answer})"; }
+    cat "$system" && : > "$system"
 } > "$tmp" 2>&1
 
 # Remove anything that identifies the PC, the person or their networks.
@@ -71,6 +89,9 @@ user=$(id -un)
 [ "$host" = flint ] && host='<no-such-name>'
 userword=$user
 [ "$user" = flint ] && userword='<no-such-name>'
+# The person's full name, with every sign that means something to sed taken literally.
+full=$(getent passwd "$user" | cut -d: -f5 | cut -d, -f1 | sed 's/[][\.*^$|+?(){}/&]/\\&/g')
+case "$full" in ?|??|""|[Ff]lint*) full='<no-such-name>' ;; esac
 sed -E \
     -e "s|/home/$user\\b|/home/<user>|g" \
     -e 's/([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}/XX:XX:XX:XX:XX:XX/g' \
@@ -80,11 +101,30 @@ sed -E \
     -e 's/\b[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4})*::[0-9A-Fa-f:]*[0-9A-Fa-f]\b/<ip>/g' \
     -e 's/(([Ss]erial|SSID|ssid|[Uu]uid|UUID)[^:=]*[:=]).*/\1 <removed>/' \
     -e 's/(iSerial[[:space:]]+[0-9]+).*/\1 <removed>/' \
+    -e 's/(input: ).*( \(AVRCP\))/\1<a Bluetooth device>\2/' \
+    -e "s/$full/<user>/g" \
     -e "s/\\b$userword\\b/<user>/g" \
     -e "s/\\b$host\\b/<computer>/g" \
     "$tmp" > "$out"
 chmod 0600 "$out"
 
-notify-send --app-name=Flint --icon=flint "Hardware report saved" \
-    "It is in Documents, named \"${out##*/}\". Nothing was sent anywhere." 2>/dev/null || true
+say "Hardware report saved" "It is in Documents, named \"${out##*/}\". Nothing was sent anywhere."
 echo "$out"
+
+[ "${1:-}" = --ask ] && command -v kdialog >/dev/null 2>&1 || exit 0
+kdialog --title "Hardware report" --icon flint --yes-label "Save a copy for Windows" --no-label "No, thanks" \
+    --yesno "The report is in Documents.
+
+Do you also want a copy that can be read from Windows? This copy is not encrypted: anyone who has your stick can read it." \
+    2>/dev/null || exit 0
+copy=/run/user/$(id -u)/flint-hw-report.txt
+trap 'rm -f "$tmp" "$copy"' EXIT
+rm -f "$copy"
+if (umask 077 && cat "$out" > "$copy") && systemctl start flint-hw-report-copy.service 2>/dev/null; then
+    kdialog --title "Hardware report" --icon flint --msgbox "The copy is on your stick, named \"Flint hardware report.txt\", in the small part the PC starts from (FLINT-EFI).
+
+Windows may not show that part by itself. Whoever helps you can open it." 2>/dev/null
+else
+    kdialog --title "Hardware report" --icon flint --sorry "The copy for Windows couldn't be saved. The report in Documents is fine." 2>/dev/null
+fi
+exit 0
