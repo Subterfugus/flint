@@ -109,8 +109,32 @@ cut points and a look at the start-up files.
   files new. Restart: `running`, everything of the person's there.
 **Handed over 06:35** to `out/final/`: the update file and the image, each with its .sha256, copies checked.
 
+**Run 6** (walk of release image 055213, `flash-trial`, 64 GB, 4 GB memory, from 06:36, budget 25 min). Result (06:53): **passes.**
+First setup through the screens (10 min from the password on), wrong twice then the right password, desktop in 24 s,
+makers' apps arrive, `running`, no failed unit, no crash; restart, wrong then right, desktop in 13 s; off in
+9 s. Both kernels' start-up files have the new script, theme and two-step. The update file on it: "already has this update".
+
+**Build 4** (dev, from 06:53): built in 8 min from `b47b9c3` (the release commit plus facts and log).
+
+**Run 7** (dev image, the corrected checks and what was open, from 07:02; single checks again in fresh sessions until
+07:36). Result: 24, 26, 34, 35, 36-bootloader, 36-locks, 73 (both), 81 (both), 82 (three), 83 (both), 97-apps
+pass. After correcting the checks once more: 36-start-file-check and 68 pass. 89 (screen reader) and 97-click (Brave draws its page)
+fail after other checks and pass in a fresh session: leftovers of those checks. 29 expected the restart
+after 3 wrong passwords that `15fe6d1` took out on purpose: rewritten.
+- **Real, small, old: the button "Undo the last update" in the notice "Flint couldn't finish an update" did nothing**
+  (pkexec refuses a program whose parent has ended). Fixed (`f1ad89f`), clicked with the mouse in the VM. NOT in the
+  handed-over files: a new build would have needed the whole update test again. The Start menu's Undo works.
+- Open: 70-first-apps-cut: a cut while a maker's app is being installed. The repair at the next start can't
+  finish it without the internet (it doesn't look in first-apps' own download folder); the apps' job does a moment later,
+  and all is in at the end. 55-app-updates needs 3 GB free, which a dev image doesn't have.
+
+Also passed (07:48): 27 (password and keyboard changed, old one back, recovery key, all typed at the real prompt)
+and 29 (three wrong passwords in a check start, then the right one).
+
+**Run 8** (dev image, check 49: back up to a spare and start from it, from 07:50). Question: do this round's changes to
+backup (G1, G7) leave the spare working? Stop: 08:30, finished or not.
+
 ## Now / Next
-The walk of release image 055213; then a dev image from the same commit (build 4) and the corrected checks, 26 to 29,
-48, 49. Then the report. The hand-over is done: what is left only adds evidence.
+Run 8, then the report. The hand-over is done (06:35).
 Helpers in WSL: `~/d1.py` (password starts), `~/rcx.py` (drives a release image's screens), `~/serve` (port 80:
 the test agent's installer for a release VM, and a made-up app source).
