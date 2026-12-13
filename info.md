@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 19:40: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents are finding out why; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents are finding out why; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,9 +87,9 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 19:40 ET)
+### WHERE THINGS STAND (2026-12-12 19:15 ET)
 
-**THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, about 18:45-19:05).
+**THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, between about 18:25 and 19:05).
 "Proven in VMs" turned out to mean little. Read this block first.**
 
 - The owner started the release image `flint-20261212-144521` from the
@@ -106,7 +106,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 - **Owner's instructions for this:** find the causes with agents, WITHOUT
   starting any VM ("PLEASE"), then come back to them; 5 to 10 Opus agents
   for a full code review are allowed.
-- **Running since 19:35, all READ-ONLY (no code changes, no VM, no build):**
+- **Running since 19:12, all READ-ONLY (no code changes, no VM, no build):**
   six investigations on Claude 2 (slow, graphics, appstore, buttons,
   unplug, tails) and six area reviews on Claude 1 (boot, setup-storage,
   updates, backup, desktop-apps, build-tests). Briefs:
@@ -1380,5 +1380,5 @@ git clone <repo-url> flint && cd flint
   slow to the point of unusable, text password screen, no monitor settings,
   App Store too small, dead buttons, no screen on unplug (their words in
   `out/briefs/trial-1-common.md`). Twelve read-only Opus agents started at
-  19:35 (six investigations, six area reviews), no VMs by the owner's order.
+  19:12 (six investigations, six area reviews), no VMs by the owner's order.
   The O8 code-only work finished at 18:22 (12 commits, unbuilt).
