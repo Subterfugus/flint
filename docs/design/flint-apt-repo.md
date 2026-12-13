@@ -515,7 +515,10 @@ the stick's program by themselves, so `sudo bash flint-update-….run` still wor
 from anyone but Flint's maker should be started as
 `sudo /usr/lib/flint/update-from-file flint-update-….run`, which no file can get around.
 Without a `.sig` it is refused, unless the person adds `--without-signature`; a `.sig`
-that doesn't fit is always refused.
+that doesn't fit is always refused. One exception: the exact file that already began
+installing on this stick (its SHA-256 is noted in `/var/lib/flint/updates/from-file-taken`)
+is taken again, so the file that brought the key can still be run again after a power
+cut.
 
 The package source the file sets up (`flint-local.sources`) keeps `Trusted: yes`: it is a
 folder only root can change, filled from a file that was checked. **Don't give an
