@@ -128,6 +128,9 @@ K=$W/build/keyring; mkdir -p "$K/DEBIAN"; cp -a "$P/flint-archive-keyring/root/.
 grep -v '^#' "$P/flint-archive-keyring/control" | sed 's/^Version: .*/Version: 1.0+test/' > "$K/DEBIAN/control"
 bash "$P/flint-archive-keyring/prepare.sh" "$K" "$FLINT"
 (cd "$K" && find etc -type f | sed 's|^|/|') > "$K/DEBIAN/conffiles"
+for s in preinst postinst prerm postrm; do
+    [ ! -f "$P/flint-archive-keyring/$s" ] || install -m 0755 "$P/flint-archive-keyring/$s" "$K/DEBIAN/$s"
+done
 chmod -R u=rwX,go=rX "$K"
 dpkg-deb --root-owner-group -b "$K" "$R/var/tmp/flint-archive-keyring.deb" >/dev/null
 mkdir -p "$R/var/tmp/aside"
