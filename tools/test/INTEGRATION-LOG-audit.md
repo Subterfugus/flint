@@ -59,6 +59,16 @@ Result (until 04:50): **one serious fault found and fixed; D1 ships.**
 **Build 2** (release, `FLINT_DEV=0`, from 04:52, budget 12 min). Question: does the release image build from the
 commit the update file will have? Stop: it ends.
 
+Result (04:58): **built** in 7 min 38 s: `flint-20261213-045100.img`, commit `079b9be`.
+
+**The update file** (04:58): `flint-update-20261213.run`, 4 MB, same commit, SHA-256 `1f77880a...`.
+`update-from-file.sh` with 231725: **all 33 checks passed** (05:05): refusals, install, second time, cut in the
+middle, fault in the middle, Undo.
+
+**Run 3** (the update test, VM set up from 231725, uefi-sb, 6 GB, from 05:06, budget 75 min). Question: does the owner's
+kind of stick, lived in, take the file, start, sign in, keep everything; second time; Undo; a power cut in
+the middle? Stop: a start or a sign-in that fails after the update, or 06:30.
+
 ## Now / Next
 Build 2, then `make-update.sh --new` with it (and the four plymouth .debs as `--extra-deb`),
 `tools/test/update-from-file.sh`, then the update test in a VM set up from 231725; then the walk of the
