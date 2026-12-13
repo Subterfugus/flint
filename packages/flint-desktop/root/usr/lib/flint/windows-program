@@ -5,13 +5,18 @@
 #
 #  Windows programs don't run on Flint, and Flint doesn't offer Wine. Instead
 #  of an error or nothing at all, a small window says so plainly and offers
-#  to look for the app in the App Store, using the program's name without
-#  the usual installer words ("SpotifySetup.exe" -> "Spotify").
+#  the next step (decision D5):
+#    - a program people often bring (known() below): its page in the App Store, or
+#      the app on Flint that does the same;
+#    - any other: a search in the App Store for the program's name without the
+#      usual installer words ("SpotifySetup.exe" -> "Spotify"), and what to do if
+#      that finds nothing.
 #
 #  /etc/xdg/mimeapps.list (flint-apps) sends .exe and .msi files here,
 #  through /usr/share/applications/flint-windows-program.desktop.
 #
 #  For tests:  windows-program --search-term FILE   prints the search words
+#              windows-program --known FILE         prints what known() says
 # =============================================================================
 set -u
 
@@ -26,6 +31,58 @@ search_term() {
         s/ +/ /g; s/^ //; s/ $//'
 }
 
+# What the well-known installers are called (small letters), and what Flint has:
+#   store ID NAME        its page in the App Store (Flathub's ID)
+#   have LAUNCHER NAME   an app that is on Flint already and does the same
+known() {
+    case "$(basename -- "$1" | tr '[:upper:]' '[:lower:]')" in
+        steamsetup*)                       echo "store com.valvesoftware.Steam Steam" ;;
+        discordsetup*|discord*setup*)      echo "store com.discordapp.Discord Discord" ;;
+        spotify*)                          echo "store com.spotify.Client Spotify" ;;
+        zoom*)                             echo "store us.zoom.Zoom Zoom" ;;
+        tsetup*|telegram*)                 echo "store org.telegram.desktop Telegram" ;;
+        slack*)                            echo "store com.slack.Slack Slack" ;;
+        teams*|msteams*)                   echo "store com.github.IsmaelMartinez.teams_for_linux Portal for Teams" ;;
+        chromesetup*|googlechrome*)        echo "store com.google.Chrome Google Chrome" ;;
+        firefox*)                          echo "store org.mozilla.firefox Firefox" ;;
+        microsoftedge*)                    echo "store com.microsoft.Edge Microsoft Edge" ;;
+        operasetup*)                       echo "store com.opera.Opera Opera" ;;
+        vscode*)                           echo "store com.visualstudio.code Visual Studio Code" ;;
+        obs-studio*)                       echo "store com.obsproject.Studio OBS Studio" ;;
+        gimp*)                             echo "store org.gimp.GIMP GIMP" ;;
+        audacity*)                         echo "store org.audacityteam.Audacity Audacity" ;;
+        blender*)                          echo "store org.blender.Blender Blender" ;;
+        krita*)                            echo "store org.kde.krita Krita" ;;
+        inkscape*)                         echo "store org.inkscape.Inkscape Inkscape" ;;
+        obsidian*)                         echo "store md.obsidian.Obsidian Obsidian" ;;
+        dropbox*)                          echo "store com.dropbox.Client Dropbox" ;;
+        bitwarden*)                        echo "store com.bitwarden.desktop Bitwarden" ;;
+        minecraft*)                        echo "store com.mojang.Minecraft Minecraft" ;;
+        epicinstaller*|epicgames*)         echo "store com.heroicgameslauncher.hgl Heroic, which plays Epic Games' games" ;;
+        qbittorrent*)                      echo "store org.qbittorrent.qBittorrent qBittorrent" ;;
+        calibre*)                          echo "store com.calibre_ebook.calibre calibre" ;;
+        anki-*)                            echo "store net.ankiweb.Anki Anki" ;;
+        anydesk*)                          echo "store com.anydesk.Anydesk AnyDesk" ;;
+        putty*)                            echo "store uk.org.greenend.chiark.sgtatham.putty PuTTY" ;;
+        filezilla*)                        echo "store org.filezillaproject.Filezilla FileZilla" ;;
+        npp.*|notepad++*)                  echo "store com.github.dail8859.NotepadNext Notepad Next, which is much like Notepad++" ;;
+        officesetup*|setupprod_offscrub*|libreoffice*)
+                                           echo "have libreoffice-startcenter.desktop LibreOffice" ;;
+        vlc*)                              echo "have vlc.desktop VLC" ;;
+        7z*|winrar*|winzip*)               echo "have org.kde.ark.desktop Archive Manager" ;;
+        acrordr*|readerdc*|reader_*)       echo "have org.kde.okular.desktop PDF Viewer" ;;
+        bravebrowser*|braveorigin*)        echo "have brave-origin.desktop Brave" ;;
+        signal-desktop*)                   echo "have signal-desktop.desktop Signal" ;;
+        protonvpn*)                        echo "have proton.vpn.app.gtk.desktop Proton VPN" ;;
+        protonmail*|proton*mail*)          echo "have proton-mail.desktop Proton Mail" ;;
+        protonpass*|proton*pass*)          echo "have proton-pass.desktop Proton Pass" ;;
+    esac
+}
+
+if [ "${1:-}" = --known ]; then
+    known "${2:-}"
+    exit 0
+fi
 if [ "${1:-}" = --search-term ]; then
     search_term "${2:-}"
     exit 0
@@ -40,19 +97,43 @@ term=$(search_term "$name")
 # otherwise come first ("Spotify" finds a "Spotify Plasmoid" before Spotify).
 BACKENDS=packagekit-backend,flatpak-backend
 
+ask() {     # the button, then the last lines of the text
+    kdialog --title "Windows program" --icon application-x-ms-dos-executable \
+        --yes-label "$1" --no-label "Close" \
+        --yesno "<p><b>“$name” is a Windows program.</b></p>
+<p>Windows programs don't run on Flint, but most popular apps have a Flint
+version in the App Store.</p>
+$2"
+}
+
+# shellcheck disable=SC2046  # (three parts: what, ID, name)
+set -- $(known "$name")
+if [ $# -ge 3 ]; then
+    what=$1 id=$2
+    shift 2
+    if [ "$what" = have ]; then
+        for dir in /usr/share/applications /usr/local/share/applications; do
+            [ -f "$dir/$id" ] || continue
+            ask "Open $*" "<p>You don't need to install anything: <b>$*</b> is already on your Flint
+stick.</p>" || exit 0
+            exec gio launch "$dir/$id"
+        done
+    else
+        ask "Show it in the App Store" "<p>The App Store has <b>$*</b>.</p>" || exit 0
+        exec plasma-discover --backends "$BACKENDS" --application "appstream://$id"
+    fi
+fi
+
 if [ -n "$term" ]; then
     question="Search the App Store for “$term”?"
 else
     question="Look for it in the App Store?"
 fi
 
-kdialog --title "Windows program" --icon application-x-ms-dos-executable \
-    --yes-label "Search the App Store" --no-label "Close" \
-    --yesno "<p><b>“$name” is a Windows program.</b></p>
-<p>Windows programs don't run on Flint, but most popular apps have a Flint
-version in the App Store.</p>
-<p>$question</p>"
-[ $? -eq 0 ] || exit 0
+ask "Search the App Store" "<p>$question</p>
+<p>If it isn't there, look on the maker's website for a download for Linux
+(for Debian or Ubuntu). Or search the App Store for what the program does, such
+as “photo editor”.</p>" || exit 0
 
 if [ -n "$term" ]; then
     exec plasma-discover --backends "$BACKENDS" --search "$term"

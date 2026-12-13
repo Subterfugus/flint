@@ -1615,6 +1615,10 @@ number.
     "Windows program" file type; `.msi` works through `mimeapps.list`. The
     App Store opens with only the Debian and Flathub sources, so the search
     shows apps, not KDE add-ons.
+  - **Added 2026-12-12 (first real-PC trial, D5):** about 40 well-known installers
+    lead straight to the app's page in the App Store, or to the app that is already
+    on the stick (LibreOffice for Office, Archive Manager for 7-Zip). For any other,
+    the window also says what to do if the search finds nothing.
 - **J7. Q:** When an app is both in Debian and on Flathub, which does the App
   Store prefer?
   - **Decided:** Debian. It gets security fixes along with the system. Flathub

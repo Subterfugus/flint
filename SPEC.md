@@ -611,7 +611,9 @@ first login.
 - **Windows programs.** Opening a `.exe` or `.msi` shows: "“SpotifySetup.exe”
   is a Windows program. Windows programs don't run on Flint, but most popular
   apps have a Flint version in the App Store. Search the App Store for
-  “Spotify”?" It offers [Search the App Store] and [Close]. It doesn't mention
+  “Spotify”?" It offers [Search the App Store] and [Close]. For about 40 well-known
+  programs it offers the app's own page instead, or the app that is on the stick
+  already; for the rest it says what to do if the search finds nothing. It doesn't mention
   Flathub or `.deb` files; Help explains downloads from a maker's website in
   plain words (decision J6).
 - **Help.** A Start-menu entry **Help** opens "Getting started with Flint". It

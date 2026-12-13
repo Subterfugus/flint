@@ -141,6 +141,18 @@ Firefox_Setup_128.0.exe|Firefox
 OBS-Studio-30.0-Full-Installer-x64.exe|OBS Studio
 WhatsApp Installer.exe|WhatsApp
 EOF
+# Programs people often bring lead straight to the app (decision D5): each is in
+# Flathub's list, or on the stick (the makers' apps may still be on their way).
+catalog=$(zcat /var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz 2>/dev/null | grep -oP '(?<=<id>)[^<]+' | sed 's/\.desktop$//')
+while read -r kind id; do
+    case "$kind" in
+        store) grep -qxF "$id" <<< "$catalog" || problems+=("the explainer offers $id, which Flathub doesn't have") ;;
+        have)  [ -f "/usr/share/applications/$id" ] || echo "note: $id isn't installed (the explainer then searches the App Store)" ;;
+    esac
+done < <(grep -oE 'echo "(store|have) [^ ]+' /usr/lib/flint/windows-program | cut -d'"' -f2)
+[ "$(/usr/lib/flint/windows-program --known SteamSetup.exe)" = "store com.valvesoftware.Steam Steam" ] \
+    || problems+=("the explainer doesn't know SteamSetup.exe")
+[ -z "$(/usr/lib/flint/windows-program --known MyTool-1.2.exe)" ] || problems+=("the explainer claims to know MyTool-1.2.exe")
 
 # ---- Format drive... ------------------------------------------------------------
 [ -f /usr/share/kio/servicemenus/flint-format-drive.desktop ] || problems+=("Files has no Format drive... entry")
