@@ -1,5 +1,7 @@
 # Flint's apt repository: design
 
+**Until it is live, updates come as a file: section 10 (built 2026-12-13).**
+
 **Status:** decided, not live. The tools that build a signed repository
 exist (`tools/repo/`); nothing has been published, no key has been made, and
 no stick trusts a Flint repository yet. The owner's answers are in section 8.
@@ -345,6 +347,96 @@ so their packages have exactly the published versions.
   `flint-archive-keyring`, point it at a local copy of `out/repo/` and check
   that an update from the previous published version installs, and that
   `apt-cache policy` shows the pin working.
+
+## 10. Until then: an update that comes as a file (2026-12-13)
+
+Audit finding C1: no fix to Flint could reach a stick already in use. Publishing
+needs the owner's key and hosting, so until then a fix travels as **one file that the
+owner copies to the PC and one command**:
+
+```sh
+sudo bash flint-update-20261213.run            # install it
+sudo bash flint-update-20261213.run --check    # only say what it would do
+```
+
+| Part | What it does |
+|---|---|
+| `tools/release/make-update.sh` | makes the file from `out/debs` and the new image |
+| `tools/release/images/VERSION.facts.gz` | the packages of an image that is on people's sticks, and the checksums of its files under `/etc` (`make-update.sh --facts IMAGE`, once per image given to someone) |
+| `tools/release/update-header.sh` | the first lines of the file: checks and unpacks the rest, starts the program as a job of its own, so that closing the window doesn't cut it off |
+| `/usr/lib/flint/update-from-file` | does the work on the stick (flint-updates; the file brings its own copy, because sticks from before have none) |
+| `tools/test/update-from-file.sh` | tries all of it on a throw-away copy of an image, without a virtual PC |
+
+### 10.1 It is already the real source, only its address is different
+
+The file holds a small apt repository with the suite and `Origin: Flint` of section 2.
+On the stick it goes to `/var/lib/flint/repo` and becomes
+`/etc/apt/sources.list.d/flint-local.sources`, a name `installer-sources` treats as
+Flint's own, with the rule of section 4 (only `flint-*`, and any package of Debian's
+that Flint had to build itself, by name) in `preferences.d/flint-local.pref`. apt, the
+App Store and Flint's notices therefore see Flint's packages as having a source. Once
+there is a signed source, `flint.sources` stands next to it; the higher version wins,
+and `flint-archive-keyring` can then take `flint-local.*` away.
+
+The address is `copy:`, not `file:`. apt then puts the packages with its other
+downloads, where the repair after a power cut looks for them, and `installer-sources`
+doesn't take them for something the person downloaded.
+
+### 10.2 What happens on the stick
+
+1. Check the file, the version of Flint (not older than the oldest known image), and
+   the questions of `update-preflight`: the right stick, the battery, nothing half
+   installed, no backup running.
+2. Work out everything with apt in a folder in memory that has the new source and
+   rules. **If apt would remove anything, or fetch anything from elsewhere than Debian
+   or this file, it stops.** Download everything. Until here nothing has changed.
+3. The undo copy, made by `undo-copies`: "Undo the last update" works as after any
+   update. Without room for it there is no update.
+4. Install with `SYSTEMD_OFFLINE=1`, as the repair does: services are told nothing, so
+   nobody loses the network or the desktop; the new versions start with the restart.
+   **So a postinst must not count on `systemctl start`: what has to run once must also
+   be enabled for the next start.**
+5. Make the start-up files for every installed kernel (Debian's trigger only does the
+   newest), and look whether what opens the stick is in them.
+
+**A fault in the middle:** one more try, then the start-up files are put back from a
+copy and Undo is set for the next start. The log is kept in
+`/var/lib/flint/updates/from-file-failed.log`, because `/var/log` goes back too.
+**The power goes:** `update-repair` finishes what had begun at the next start; running
+the file again brings the rest, and Undo still goes back to before the first try.
+
+### 10.3 What is added from Debian
+
+Every package the new image has and a known old image lacks, by name. The stick skips
+those it has. Not the versions: newer ones come through the App Store as always.
+Kernels are left out (their name is their version). A package that is gone from the new
+image stays on sticks; `make-update.sh` names it.
+
+### 10.4 Files under /etc
+
+dpkg keeps a settings file that was changed on the stick, and says so to nobody. Two
+kinds look changed to it although no person touched them: files the image build put
+there itself (`overlay/`, `config/apt/`), and such files that a package has taken over
+since. So the file carries the checksums those had in the images: **a file that is
+still exactly as in an image is replaced, one that isn't stays, and one that was
+deleted stays deleted** (setup deletes the dracut setting with the factory key).
+
+### 10.5 Trust
+
+There is no key yet, so no signature. The person compares nothing; what vouches for the
+file is the SHA-256 the owner gets with it, and that they copy it themselves. The place
+for the check is marked in `update-from-file` ("THE PLACE FOR THE SIGNATURE CHECK");
+with a key, `Trusted: yes` becomes `Signed-By:`. Until then **don't give such a file to
+anyone else, and don't offer it for download**: whoever starts it gives it all rights.
+
+### 10.6 Making one
+
+```sh
+bash packages/build-debs.sh          # (build.sh does this)
+sudo FLINT_DEV=0 ./build.sh
+sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img
+sudo tools/test/update-from-file.sh out/flint-20261212-231725.img out/flint-update-DATE.run
+```
 
 ## Appendix: overlay files that should become package files (audit 6 L13)
 

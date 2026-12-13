@@ -2639,3 +2639,18 @@ a suggested rewording:
 - **E11, E13: mostly not done.** Window titles (Dolphin, Discover...) and KDE's
   own wording come from the apps and their translations; changing them means
   patching each app. Only Flint's own "colours" became "colors".
+
+## Audit fixes, section 7: an update for a stick already in use (2026-12-13)
+
+- **C1: until Flint has a signed source, its fixes come as one file**
+  (`flint-update-DATE.run`, started with `sudo bash`; flint-apt-repo.md §10). It puts a
+  small package source on the stick that looks like the future one, so later only the
+  address and the signature change.
+- **It installs while Flint runs, not at the next start.** PackageKit's installer at
+  start-up only takes updates of what is there, and this also adds programs. Services are
+  told nothing meanwhile, and the new parts start with the restart.
+- **If it can't finish, Undo is set for the next start**, so the stick goes back to how
+  it was without a question. It never removes a package: if apt wants to, it stops.
+- **A settings file that is still as in the image is replaced**, also where dpkg would
+  keep it; one the person changed or deleted stays that way.
+- **No signature check yet** (no key). The file is for the owner's own sticks only.

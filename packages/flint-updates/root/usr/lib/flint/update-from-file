@@ -1,0 +1,464 @@
+#!/bin/bash
+# =============================================================================
+#  /usr/lib/flint/update-from-file: brings Flint's own fixes to a stick that is
+#  already in use, from one file (tools/release/make-update.sh makes it).
+#  docs/design/flint-apt-repo.md, section 10, says why it works like this.
+#
+#      sudo bash flint-update-DATE.run            install it
+#      sudo bash flint-update-DATE.run --check    only say what it would do
+#
+#  That file unpacks itself and runs the copy of this program inside it, so it also
+#  works on a stick from before this program existed. By hand, as root:
+#      update-from-file FOLDER [--check]          FOLDER = the unpacked file
+#
+#  What happens, in this order. Until step 5 nothing on the stick has changed.
+#    1. Is the file whole, is this a Flint it fits, is the stick in good order?
+#    2. Flint's packages go into a small package source on the stick
+#       (/var/lib/flint/repo). What is missing from Debian is looked up.
+#    3. apt works out what it would do. If it wants to remove anything: stop.
+#    4. Everything is downloaded.
+#    5. The undo copy, the same one every update makes ("Undo the last update").
+#    6. Installing, then the start-up files for every version of Linux.
+#  If installing fails and can't be finished, the start-up files are put back and Undo
+#  is set for the next start: Flint then goes back to the copy of step 5. If the power
+#  goes, update-repair finishes the job at the next start, as after any other update.
+#
+#  What the person reads goes to standard output, everything else to LOG.
+# =============================================================================
+set -u
+umask 022
+
+LOG=/var/log/flint-update-from-file.log
+REPO=/var/lib/flint/repo                            # the package source on the stick
+SOURCE=/etc/apt/sources.list.d/flint-local.sources
+PREF=/etc/apt/preferences.d/flint-local.pref
+BOOT_BEFORE=/var/lib/flint/updates/boot-before      # the start-up files from before
+COPY_NOTE=/var/lib/flint/updates/from-file-copy     # the undo copy, until it's all in
+KEPT_LOG=/var/lib/flint/updates/from-file-failed.log    # (LOG itself goes away with Undo)
+
+DIR="" CHECK=no
+for arg in "$@"; do
+    case $arg in
+        --check) CHECK=yes ;;
+        -*) echo "usage: update-from-file FOLDER [--check]" >&2; exit 2 ;;
+        *) DIR=$arg ;;
+    esac
+done
+
+tell() { printf '%s\n' "$*"; printf '## %s\n' "$*" >&2; }
+
+STAGE="" REPO_SWAPPED=no
+put_back() {
+    if [ "$REPO_SWAPPED" = yes ]; then
+        rm -rf "${REPO:?}"
+        [ ! -d "$REPO.old" ] || mv "$REPO.old" "$REPO"
+        REPO_SWAPPED=no
+    fi
+    rm -rf "${REPO:?}.new"
+    [ -z "$STAGE" ] || rm -rf "${STAGE:?}"
+}
+# stop TEXT: only while nothing has been installed yet.
+stop() {
+    trap - EXIT
+    put_back
+    tell ""
+    tell "$1"
+    tell "Nothing on your stick was changed."
+    exit 1
+}
+
+[ "$(id -u)" = 0 ] || { echo "Start this with sudo, like this:  sudo bash flint-update-....run"; exit 1; }
+DIR=$(cd "${DIR:-/nowhere}" 2>/dev/null && pwd) || { echo "usage: update-from-file FOLDER [--check]" >&2; exit 2; }
+touch "$LOG" && chmod 0640 "$LOG"
+exec 2>>"$LOG"
+echo "==== $(date -u +%Y-%m-%dT%H:%M:%SZ) update-from-file $*" >&2
+trap put_back EXIT
+
+# ---- 1. The file, the stick -------------------------------------------------------------
+(cd "$DIR" && sha256sum --quiet -c SHA256SUMS >&2) \
+    || stop "This file is damaged, or it wasn't copied completely. Copy it to the laptop again."
+# THE PLACE FOR THE SIGNATURE CHECK. Off: Flint has no signing key yet (making it is the
+# owner's, docs/design/flint-apt-repo.md §1). Until then the SHA-256 that came with the
+# file is the only proof of where it is from. With a key:
+#     gpgv --keyring /usr/share/keyrings/flint-archive-keyring.pgp \
+#         "$DIR/SHA256SUMS.sig" "$DIR/SHA256SUMS" || stop "This file isn't from Flint."
+# and "Trusted: yes" in flint-local.sources becomes "Signed-By:" that key.
+
+value() { sed -n "s/^$1=//p" "$DIR/manifest" | head -n 1; }
+[ "$(value format)" = 1 ] || stop "This file is for a different version of Flint."
+if [ ! -r /etc/flint/build-info ] || [ ! -r /usr/lib/flint/updates-lib.sh ] || [ ! -x /usr/lib/flint/undo-copies ]; then
+    stop "This isn't a Flint stick, so the update isn't for it."
+fi
+build=$(sed -n 's/^FLINT_BUILD=//p' /etc/flint/build-info | tr -d '"' | head -n 1)
+[[ $build =~ ^[0-9]{8}-[0-9]{6}$ ]] || stop "This Flint doesn't say which version it is, so the update can't be installed on it."
+[[ ! $build < $(value oldest) ]] \
+    || stop "This Flint (version $build) is too old for this update. It is made for $(value oldest) and newer."
+
+# (Read now, as a whole: the update replaces that file and this one.)
+. /usr/lib/flint/updates-lib.sh
+export LC_ALL=C.UTF-8 LANGUAGE="" DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
+    APT_LISTCHANGES_FRONTEND=none
+
+declare -A have=()
+while IFS='|' read -r status name version; do
+    case $status in ?i*) have[$name]=$version ;; esac
+done < <(dpkg-query -W -f '${db:Status-Abbrev}|${Package}|${Version}\n')
+
+# Flint's packages. One per line: NAME VERSION ARCH
+wanted=() newer=""
+while read -r name version _; do
+    old=${have[$name]:-}
+    if [ -z "$old" ] || dpkg --compare-versions "$old" lt "$version"; then
+        wanted+=("$name=$version")
+    elif [ "$old" != "$version" ]; then
+        newer="$newer $name"
+    fi
+done < "$DIR/flint-packages"
+[ -z "$newer" ] || echo "already newer on this stick:$newer" >&2
+
+# From Debian: what the new Flint has and the one before it lacked. NAME and one of
+#   manual         Flint asks for it by name
+#   auto           it only came along with another one
+#   newer:VERSION  sticks have it, but the new Flint takes it from backports
+debian=()
+declare -A auto=()
+while read -r name how; do
+    case $how in
+        newer:*)
+            [ -n "${have[$name]:-}" ] && dpkg --compare-versions "${have[$name]}" lt "${how#newer:}" || continue ;;
+        *)
+            [ -z "${have[$name]:-}" ] || continue
+            [ "$how" != auto ] || auto[$name]=1 ;;
+    esac
+    debian+=("$name")
+done < "$DIR/debian-packages"
+
+# Files under /etc that the new Flint has different. One that is still exactly as it was
+# in an image was never touched by its owner, so the new one may take its place, also
+# where dpkg can't know that. Anything else stays. (§10.4)
+declare -A known=() known_path=() loose=()
+while IFS= read -r line; do known[$line]=1; known_path[${line:66}]=1; done < "$DIR/etc-known"
+while IFS= read -r path; do loose[$path]=1; done < "$DIR/etc-loose"
+settings=()
+while IFS= read -r line; do
+    path=${line:66}
+    if [ ! -e "/$path" ]; then
+        # Deleted on this stick (setup does that too), or it comes with its package.
+        [ -z "${known_path[$path]:-}" ] && [ -n "${loose[$path]:-}" ] || continue
+    else
+        now=$(sha256sum < "/$path" | cut -d' ' -f1)
+        [ "$now" != "${line:0:64}" ] || continue
+        if [ -z "${known["$now  $path"]:-}" ]; then
+            echo "kept, because it was changed on this stick: /$path" >&2
+            continue
+        fi
+    fi
+    settings+=("$path")
+done < "$DIR/etc-new"
+
+if [ ${#wanted[@]} -eq 0 ] && [ ${#debian[@]} -eq 0 ] && [ ${#settings[@]} -eq 0 ]; then
+    tell "This stick already has this update. There is nothing to do."
+    exit 0
+fi
+tell "Flint update $(value date), for the stick you are using now (Flint $build)."
+echo "from the file: ${wanted[*]}" >&2
+echo "from Debian: ${debian[*]}" >&2
+echo "settings: ${settings[*]}" >&2
+
+# The same questions as before any other update (update-preflight).
+[ ! -e /var/lib/flint/handover/active ] || stop "Finish setting up Flint first, then start this again."
+mountpoint -q /.snapshots || stop "The place for the undo copy isn't there. Restart Flint and try again."
+boot_is_there || stop "Flint's start-up area isn't there. Restart Flint and try again."
+/usr/lib/flint/own-disk >/dev/null || stop "Flint couldn't be sure which stick it is running from. Unplug other USB sticks and try again."
+[ ! -e "$UNDONE" ] || stop "Flint hasn't finished undoing the last update. Restart, then start this again."
+if [ -e "$ONLINE" ] || [ -e "$FAST" ] || [ -e "$MARKER" ] || ! dpkg_clean; then
+    stop "Another installation isn't finished yet. Wait a few minutes, or restart Flint so that it can finish. Then start this again."
+fi
+battery_low() {
+    local s charge how low=1
+    if [ -r /etc/flint/test-battery ]; then         # test images: "20 discharging"
+        read -r charge how < /etc/flint/test-battery
+        [ "${charge:-100}" -lt 30 ] && [ "${how:-}" != charging ]
+        return
+    fi
+    for s in /sys/class/power_supply/*; do
+        [ -r "$s/type" ] && [ "$(cat "$s/scope" 2>/dev/null)" != Device ] || continue
+        case $(cat "$s/type") in
+            Battery)
+                charge=$(cat "$s/capacity" 2>/dev/null)
+                case $charge in ''|*[!0-9]*) ;; *) [ "$charge" -ge 30 ] || low=0 ;; esac ;;
+            Mains|USB*)
+                [ "$(cat "$s/online" 2>/dev/null)" != 1 ] || return 1 ;;
+        esac
+    done
+    return "$low"
+}
+! battery_low || stop "The battery is low. Plug in the charger, then start this again."
+lock_folder || stop "Flint couldn't prepare the update."
+exec 7>"$LOCKS/update-repair"
+flock -n 7 || stop "Flint is still finishing another update. Wait a few minutes, then start this again."
+exec 6>"$LOCKS/backup"
+flock -n 6 || stop "A backup is being made. Wait until it's done, then start this again."
+exec 6>&-
+
+# ---- 2. The package source, and apt's view with it ---------------------------------------
+# "copy:" in flint-local.sources, not "file:": apt then puts the packages with its other
+# downloads, where the repair after a power cut looks for them, and installer-sources
+# doesn't take them for something the person downloaded.
+rm -rf "${REPO:?}.new"
+mkdir -p "${REPO%/*}" && cp -r "$DIR/repo" "$REPO.new" && chmod -R u=rwX,go=rX "$REPO.new" \
+    || stop "Your Flint stick is too full for this update."
+if [ -d "$REPO" ]; then rm -rf "${REPO:?}.old"; mv "$REPO" "$REPO.old"; fi
+REPO_SWAPPED=yes
+mv "$REPO.new" "$REPO"
+
+# Until it's certain that all of it works, apt gets its sources and rules from a folder
+# in memory, with the new ones among them.
+mkdir -p "$RUN"
+STAGE=$(mktemp -d "$RUN/from-file.XXXXXX") && chmod 0755 "$STAGE" || stop "Flint couldn't prepare the update."
+mkdir "$STAGE/sources" "$STAGE/only" "$STAGE/preferences"
+cp -p /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list "$STAGE/sources/" 2>/dev/null
+cp -p /etc/apt/preferences.d/* "$STAGE/preferences/" 2>/dev/null
+for path in "${settings[@]}"; do
+    case $path in
+        etc/apt/preferences.d/*) cp "$DIR/files/$path" "$STAGE/preferences/" ;;
+        etc/apt/sources.list.d/*) cp "$DIR/files/$path" "$STAGE/sources/" ;;
+    esac
+done
+cp "$DIR/flint-local.sources" "$STAGE/sources/${SOURCE##*/}"
+cp "$DIR/flint-local.sources" "$STAGE/only/${SOURCE##*/}"
+cp "$DIR/flint-local.pref" "$STAGE/preferences/${PREF##*/}"
+VIEW=(-o "Dir::Etc::SourceParts=$STAGE/sources" -o "Dir::Etc::PreferencesParts=$STAGE/preferences")
+apt_get() {
+    apt-get -y -q "${VIEW[@]}" -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+        -o APT::Get::AutomaticRemove=false -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 \
+        -o "APT::Install-Recommends=$(value recommends)" "$@"
+}
+# refresh OPTION...: apt-get update. The App Store may be fetching its lists right now, and
+# for that apt doesn't wait by itself.
+refresh() {
+    local said tries=0
+    until said=$(apt-get -q "$@" update 2>&1); do
+        printf '%s\n' "$said" >&2
+        case $said in *"Could not get lock"*|*"is held by process"*) ;; *) return 1 ;; esac
+        tries=$((tries + 1))
+        [ "$tries" -ne 1 ] || tell "Waiting for the App Store to finish..."
+        [ "$tries" -lt 120 ] || stop "The App Store is still busy. Close it, wait a few minutes, then start this again."
+        sleep 5
+    done
+    printf '%s\n' "$said" >&2
+}
+refresh -o Dir::Etc::SourceList=/dev/null -o "Dir::Etc::SourceParts=$STAGE/only" -o APT::Get::List-Cleanup=0 \
+    || stop "The packages in this file can't be read. Copy it to the laptop again."
+if [ ${#debian[@]} -gt 0 ]; then
+    tell "Looking up what Debian has now..."
+    refresh "${VIEW[@]}" -o Acquire::Retries=3 || echo "not every source could be reached" >&2
+fi
+
+# ---- 3. What would happen? ------------------------------------------------------------------
+# Debian no longer has something that only came along with another program? Left out. But
+# what Flint asks for by name must be there.
+ask=()
+for name in "${debian[@]}"; do
+    if apt-cache "${VIEW[@]}" policy "$name" 2>/dev/null | grep -q '^  Candidate: [^(]'; then
+        ask+=("$name")
+    elif [ -n "${auto[$name]:-}" ]; then
+        echo "not in Debian any more, left out: $name" >&2
+    else
+        stop "Debian's list of programs couldn't be loaded, or \"$name\" isn't in it. Check the internet connection, then start this again."
+    fi
+done
+packages=("${wanted[@]}" "${ask[@]}")
+plan=""
+if [ ${#packages[@]} -gt 0 ]; then
+    if ! plan=$(apt_get -s install "${packages[@]}" 2>&1); then
+        printf '%s\n' "$plan" >&2
+        stop "This update doesn't fit together with the programs on your stick. The details are in $LOG."
+    fi
+    printf '%s\n' "$plan" >&2
+fi
+remove=$(printf '%s\n' "$plan" | awk '$1 == "Remv" || $1 == "Purg" {print $2}' | paste -sd' ')
+[ -z "$remove" ] || stop "This update would have to remove programs from your stick, so it wasn't installed: $remove"
+coming=$(printf '%s\n' "$plan" | awk '$1 == "Inst" {print $2}')
+# Only from this file or from Debian's own addresses, whatever a source calls itself.
+if [ ${#packages[@]} -gt 0 ]; then
+    strange=$(apt_get --print-uris install "${packages[@]}" 2>/dev/null | sed -n "s/^'\([^']*\)' .*/\1/p" |
+        grep -vE '^(copy:/var/lib/flint/repo/|https://(deb|security)\.debian\.org/)' | paste -sd' ')
+    [ -z "$strange" ] || { echo "from elsewhere: $strange" >&2
+        stop "Some programs for this update would come from somewhere else than Debian, so it wasn't installed. The details are in $LOG."; }
+fi
+count=$(printf '%s\n' "$coming" | grep -c .)
+
+# Space: reckoned as in update-preflight, but never without the undo copy.
+size=0
+if [ "$count" -gt 0 ]; then
+    # shellcheck disable=SC2086
+    size=$(apt-cache "${VIEW[@]}" --no-all-versions show $coming 2>/dev/null |
+        awk '/^Installed-Size:/ {t += $2} END {printf "%.0f\n", t * 1024}')
+fi
+need=$((${size:-0} + 3 * GiB))
+echo "installed size of what comes: $size; free: $(free_bytes)" >&2
+if [ "$CHECK" = yes ]; then
+    trap - EXIT
+    put_back
+    tell ""
+    tell "It would work: $count packages would be installed or renewed, and none removed. The list is in $LOG."
+    tell "Nothing on your stick was changed."
+    exit 0
+fi
+if [ "$(free_bytes)" -lt "$need" ]; then /usr/lib/flint/undo-copies tidy "$need" >&2; fi
+room=$(free_bytes)
+[ "$room" -ge "$need" ] || stop "Your Flint stick is too full. Free about $(( (need - room) / 1000000000 + 1 )) GB, then start this again."
+boot_room=$(df -B1 --output=avail /boot | tail -n 1 | tr -d ' ')
+[ "$boot_room" -ge $((200 * MiB)) ] || stop "There isn't enough room in Flint's start-up area."
+
+# ---- 4. Everything onto the stick first ----------------------------------------------------------
+if [ "$count" -gt 0 ]; then
+    tell "Downloading..."
+    apt_get --no-remove --download-only install "${packages[@]}" >&2 \
+        || stop "Not everything could be downloaded. Check the internet connection, then start this again."
+fi
+
+# ---- 5. The undo copy ------------------------------------------------------------------------------
+# Was this cut off once already (a pulled stick)? Then the copy from before that stays the
+# one to go back to, not one of a half-updated Flint.
+copy=$(cat "$COPY_NOTE" 2>/dev/null)
+if [ -n "$copy" ] && [ -s "$COPIES/$copy.info" ] && [ ! -e "$COPIES/$copy.used" ] \
+    && [ "$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)" = "$copy" ]; then
+    echo "undo copy, from the first try: $copy" >&2
+else
+    tell "Making the undo copy..."
+    copy=$(/usr/lib/flint/undo-copies create) && [ -n "$copy" ] && write_file "$COPY_NOTE" "$copy" \
+        || stop "Flint couldn't make the undo copy, so it didn't install the update."
+    echo "undo copy: $copy" >&2
+fi
+
+# ---- 6. Installing ------------------------------------------------------------------------------------
+# From here on nothing stops half-way: it ends with everything in, or with Undo set for
+# the next start.
+trap '' HUP INT TERM
+trap - EXIT
+tell "Installing. Please don't unplug Flint or turn off the computer. This can take 10 to 30 minutes..."
+tell "(If the power goes all the same: start Flint, let it repair itself, then start this again.)"
+
+# The start-up files are outside of the undo copy. The new ones are made from the same
+# version of Linux under the same name, so the old ones are kept until it's all in.
+swap_in() {     # swap_in FILE NAME: as flint-boot's dracut does it
+    cp "$1" "/boot/$2.flint-new" && sync "/boot/$2.flint-new" || return 1
+    /usr/lib/flint/boot-files expect "boot/$2" "/boot/$2.flint-new" >&2
+    mv -f "/boot/$2.flint-new" "/boot/$2" && sync -f /boot
+    /usr/lib/flint/boot-files settle "boot/$2" >&2
+}
+boot_back() {
+    local f name
+    for f in "$BOOT_BEFORE"/initrd.img-*; do
+        name=${f##*/}
+        [ -s "$f" ] && ! cmp -s "$f" "/boot/$name" || continue
+        swap_in "$f" "$name" || echo "could not put back $name" >&2
+    done
+    rm -rf "${BOOT_BEFORE:?}"
+}
+
+# While this is set, services are told nothing: what runs now goes on as it is, and the
+# new versions start with the restart (as in update-repair). So nobody loses the network
+# or the desktop half-way.
+export SYSTEMD_OFFLINE=1
+go_back() {
+    echo "it did not work: $1" >&2
+    : > "$MARKER"
+    boot_back
+    tell ""
+    if /usr/lib/flint/boot-once flint-undo >&2; then
+        put_back
+        tell "The update didn't work. Restart Flint now: while it starts, it goes back by itself to how it was before. That takes a few minutes."
+    else
+        # The repair at the next start still needs the source.
+        rm -rf "${STAGE:?}"
+        tell "The update didn't work. Restart Flint now: it tries to finish the update by itself. If something is still wrong afterwards, choose \"Undo the last update\" in the Start menu."
+    fi
+    tell "Your files are safe. What went wrong is in $KEPT_LOG."
+    install -m 0640 "$LOG" "$KEPT_LOG"
+    sync
+    exit 1
+}
+
+rm -rf "${BOOT_BEFORE:?}"
+if ! mkdir -p "$BOOT_BEFORE" || ! cp -p /boot/initrd.img-* "$BOOT_BEFORE/" || ! sync -f "$BOOT_BEFORE"; then
+    rm -rf "${BOOT_BEFORE:?}"
+    stop "Your Flint stick is too full for this update."
+fi
+boot_print=$(boot_fingerprint)
+install -m 0644 "$DIR/flint-local.sources" "$SOURCE" && install -m 0644 "$DIR/flint-local.pref" "$PREF" \
+    || go_back "$SOURCE"
+for path in "${settings[@]}"; do
+    mkdir -p "/${path%/*}" && cp -p "$DIR/files/$path" "/$path.flint-new" && chown 0:0 "/$path.flint-new" \
+        && mv -f "/$path.flint-new" "/$path" || go_back "/$path"
+done
+
+# Written the fast way, with the list of what to check after a power cut
+# (update-preflight, step 9).
+checks=$(printf '%s\n' "$plan" | sed -n 's/^Inst \([^ ]*\) .*(\([^ ]*\) .*\[\([a-z0-9]*\)\]).*/\1 \2 \3/p')
+if [ "$(printf '%s\n' "$checks" | grep -c .)" = "$count" ] && [ "$count" -gt 0 ] \
+    && write_file "$CHECK_LIST" "$checks" && sync "$UPD"; then
+    : > "$FAST" && sync "$FAST" "$UPD" \
+        && write_file "$FAST_CONF" '// Only while an update is installed (flint-updates, update-from-file).
+DPkg::Options { "--force-unsafe-io"; };'
+fi
+everything_in() {
+    local p state
+    dpkg_clean || return 1
+    for p in "${packages[@]}"; do
+        state=$(dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "${p%%=*}" 2>/dev/null)
+        case $state in ?i*) ;; *) echo "not installed: $p" >&2; return 1 ;; esac
+        [ "${p%%=*}" = "$p" ] || [ "${state#*|}" = "${p#*=}" ] || { echo "not renewed: $p" >&2; return 1; }
+    done
+}
+if [ "$count" -gt 0 ] && ! apt_get --no-download --no-remove install "${packages[@]}" >&2; then
+    # Once more, the way the repair does it. Then it's enough.
+    dpkg --force-confdef --force-confold --configure -a >&2
+    apt_get --no-download --no-remove -f install >&2
+    apt_get --no-download --no-remove install "${packages[@]}" >&2
+fi
+everything_in || go_back "not everything is installed (above)"
+: > "$MARKER"           # (apt's own ended with it; the rest counts too)
+fast_off
+[ ${#auto[@]} -eq 0 ] || apt-mark auto "${!auto[@]}" >&2
+
+# ---- The start-up files, for every version of Linux --------------------------------------------------------
+tell "Preparing Flint's start-up files. This is the slowest step..."
+# Installing made some of them already. Made again: those from before the last package.
+last=$(stat -c %Y /var/lib/dpkg/info/*.list | sort -n | tail -n 1)
+for release in $(kernels | cut -d' ' -f1 | sort -rV); do
+    [ -s "/boot/vmlinuz-$release" ] || continue
+    image=/boot/initrd.img-$release
+    if [ ! -s "$image" ] || [ "$(stat -c %Y "$image")" -le "$last" ]; then
+        dracut --force --quiet --kver "$release" "$image" >&2 || go_back "no start-up file for $release"
+    fi
+    # One that can't ask for the password, open the stick or undo must not stay.
+    list=$(lsinitrd "$image" 2>/dev/null)
+    for part in bin/systemd-cryptsetup btrfs.ko flint-undo-swap bin/plymouthd; do
+        case $list in *"$part"*) ;; *) go_back "$image has no $part" ;; esac
+    done
+done
+FLINT_STRICT=1 update-grub >&2 || go_back "the start-up menu could not be made"
+/usr/lib/flint/install-bootloader --self --quiet >&2 || echo "the start-up programs could not all be renewed" >&2
+
+# ---- Done -------------------------------------------------------------------------------------------------------
+# What the App Store had waiting was worked out before this; it finds it again by itself.
+rm -f "${TRIGGER:?}" "${PREPARED:?}" "${ACTION:?}" "${CHOSEN:?}" "${COPY:?}" "${REARM:?}"
+if [ "$(boot_fingerprint)" != "$boot_print" ]; then
+    write_file "$NEED_START" "$(cat /proc/sys/kernel/random/boot_id)"
+fi
+apt-get clean
+rm -rf "${STAGE:?}" "${REPO:?}.old" "${BOOT_BEFORE:?}"
+rm -f "${COPY_NOTE:?}" "${KEPT_LOG:?}"
+/usr/lib/flint/undo-copies surplus >&2
+sync
+rm -f "${MARKER:?}"
+unset SYSTEMD_OFFLINE
+[ ! -d /run/systemd/system ] || systemctl daemon-reload >&2
+tell ""
+tell "Done. $count packages were installed or renewed, and nothing was removed."
+tell "Now restart Flint (Start menu, Restart). The new parts are used from then on."
+tell "If something doesn't work afterwards, \"Undo the last update\" in the Start menu goes back to how it was before."
+exit 0
