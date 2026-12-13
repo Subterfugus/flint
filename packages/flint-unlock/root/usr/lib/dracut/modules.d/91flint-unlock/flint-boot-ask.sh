@@ -4,8 +4,12 @@
 # (luks-6e1f...)": right, but no help to anybody.)
 #
 # systemd writes one file /run/systemd/ask-password/ask.* per try, with the
-# address the answer goes to (Socket=). Plymouth shows the box and hands what was
-# typed straight to systemd-reply-password; it never goes through this script.
+# address the answer goes to (Socket=). Plymouth shows the box, this script hands
+# what was typed to systemd-reply-password (never as an argument or in a file).
+# NOT with Plymouth's own --command: with it Plymouth first hands over every
+# password typed earlier in this start, without showing a box. After one wrong
+# password it would answer each new try with that same wrong one, for ever, and the
+# right one could never be typed (seen on 2026-12-13).
 # Whether it's the right password, and how often it's asked, is decided as before
 # by systemd-cryptsetup. If anything goes wrong here, systemd's agent takes over.
 ASK=${FLINT_ASK_DIR:-/run/systemd/ask-password}         # (another one only in tests)
@@ -29,7 +33,8 @@ while :; do
         [ -S "$socket" ] || continue
         case $socket in *[[:space:]]*) stock "odd socket name" ;; esac
         failed=0
-        until plymouth ask-for-password --prompt="$SENTENCE" --number-of-tries=1 --command="$REPLY 1 $socket"; do
+        until typed=$(plymouth ask-for-password --prompt="$SENTENCE") && [ -n "$typed" ] &&
+              printf '%s' "$typed" | "$REPLY" 1 "$socket"; do
             [ -S "$socket" ] || break
             # Enter with nothing typed: ask again. (Systemd never hears of it, so it
             # isn't a wrong password.) Twenty times: the box doesn't work.
@@ -37,6 +42,7 @@ while :; do
             [ "$failed" -lt 20 ] || stock "the password box doesn't work"
             sleep 0.2
         done
+        typed=''
     done
     sleep 0.2
 done
