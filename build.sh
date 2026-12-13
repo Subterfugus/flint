@@ -1007,7 +1007,18 @@ in_chroot "$ROOTFS" /bin/bash -euc '
         /run/*) mkdir -p "${target%/*}"; cat > "$target" ;;
         *) echo "ERROR: /etc/resolv.conf does not point into /run ($target)" >&2; exit 1 ;;
     esac
-    apt-get update -q
+    # Flint'"'"'s own update source (flint-archive-keyring) on its own: until it is
+    # published it has no index, which must not stop the build; sticks fetch it later.
+    own=/etc/apt/sources.list.d/flint.sources
+    parts=$(mktemp -d)
+    for f in /etc/apt/sources.list.d/*; do [ "$f" = "$own" ] || ln -s "$f" "$parts/"; done
+    apt-get update -q -o Dir::Etc::sourceparts="$parts"
+    rm -rf "$parts"
+    if [ -s "$own" ]; then
+        apt-get update -q -o Dir::Etc::sourcelist="$own" -o Dir::Etc::sourceparts=- \
+            -o APT::Get::List-Cleanup=0 \
+            || echo "NOTE: Flint'"'"'s own update source has no signed index yet (not published?); sticks fetch it later"
+    fi
     appstreamcli refresh-cache --force >/dev/null
     flatpak update --system --appstream flathub
     ls /var/lib/apt/lists/*_dep11_Components-amd64.yml* >/dev/null 2>&1 \
