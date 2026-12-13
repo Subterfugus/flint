@@ -69,7 +69,8 @@ open=$(runuser -u "$FLINT_USER" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/
 # shows a password window nobody can answer.
 ustate() { runuser -u "$FLINT_USER" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user show -p "$2" --value "$1"; }
-unlocked=$(ustate flint-kwallet-unlock.service ExecMainExitTimestampMonotonic)
+# ("active" = it said that it is ready; its process ends a moment later.)
+unlocked=$(ustate flint-kwallet-unlock.service ActiveEnterTimestampMonotonic)
 kded=$(ustate plasma-kded6.service ExecMainStartTimestampMonotonic)
 [ "$(ustate flint-kwallet-unlock.service Result)" = success ] || note "flint-kwallet-unlock.service: $(ustate flint-kwallet-unlock.service Result)"
 [ "${unlocked:-0}" -gt 0 ] && [ "${unlocked:-0}" -le "${kded:-0}" ] \

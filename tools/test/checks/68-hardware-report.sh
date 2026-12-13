@@ -15,8 +15,8 @@ uid=$(id -u "$FLINT_USER")
 logger -p user.warning 'dev-disk-by\x2did-nvme\x2dMADEUPDISK_SER4711XYZ.device: Job timed out'
 logger -p user.warning "can't open /home/$FLINT_USER/Documents/Madeup letter.pdf: no such file"
 logger -p user.warning 'not connected to "Madeup Wi-Fi"'
-out=$(sudo -u "$FLINT_USER" XDG_RUNTIME_DIR=/run/user/$uid \
-      DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus /usr/lib/flint/hw-report | tail -n1)
+# (In the person's own session, as from the Start menu: elsewhere polkit says no.)
+out=$(systemd-run --user --machine="$FLINT_USER@.host" --quiet --wait --pipe /usr/lib/flint/hw-report | tail -n1)
 echo "report: $out"
 [ -f "$out" ] || fail "no report file written"
 trap 'rm -f "$out"' EXIT

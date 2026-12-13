@@ -10,6 +10,7 @@
 # (security review, finding 3).
 # smoke-timeout: 2400
 . "$FLINT_REPO/tools/test/lib/common.sh"
+start_partition_writable
 
 problems=()
 note() { echo "PROBLEM: $*"; problems+=("$*"); }
@@ -37,7 +38,7 @@ cleanup() {
     /usr/lib/flint/install-bootloader --self --check --force --quiet
     dracut --force --quiet --kver "$kver" "$img" < /dev/null
 }
-trap cleanup EXIT
+trap "cleanup; start_partition_as_usual" EXIT
 
 systemctl -q is-enabled flint-boot-verify.timer || note "the check isn't switched on"
 [ ! -e $NOTICE ] || note "a notice about changed start-up files on a fresh image"
@@ -181,7 +182,7 @@ cleanup_old() {
     /usr/lib/flint/boot-files record boot/vmlinuz-$old boot/initrd.img-$old
     update-grub > /dev/null 2>&1
 }
-trap 'cleanup_old; cleanup' EXIT
+trap 'cleanup_old; cleanup; start_partition_as_usual' EXIT
 mkdir -p "$pretend/DEBIAN" /lib/modules/$old/kernel
 printf 'Package: linux-image-%s\nVersion: 1\nArchitecture: all\nMaintainer: Flint\nDescription: check 36\n' $old > "$pretend/DEBIAN/control"
 dpkg-deb --build "$pretend" "$pretend.deb" > /dev/null && dpkg -i "$pretend.deb" > /dev/null || note "the pretend kernel can't be installed"

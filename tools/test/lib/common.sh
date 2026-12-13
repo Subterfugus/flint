@@ -9,6 +9,22 @@ pass() { echo "$*"; exit 0; }    # the check passed
 fail() { echo "$*"; exit 1; }    # the check failed (any exit status but 0 and 77 counts as failed)
 skip() { echo "$*"; exit 77; }   # the check doesn't apply here (e.g. Secure Boot in BIOS mode)
 
+# The stick's start partition is mounted read-only at /boot/efi (audit C7). For a check
+# that has to damage files there: from now on for writing.
+start_partition_writable() {
+    mkdir -p /run/systemd/system/boot-efi.mount.d
+    printf '[Mount]\nOptions=rw,umask=0077,noatime,nofail\n' > /run/systemd/system/boot-efi.mount.d/99-check.conf
+    systemctl daemon-reload
+    umount /boot/efi 2>/dev/null
+    ls /boot/efi > /dev/null
+}
+start_partition_as_usual() {
+    rm -f /run/systemd/system/boot-efi.mount.d/99-check.conf
+    systemctl daemon-reload
+    umount /boot/efi 2>/dev/null
+    true
+}
+
 # Variables every check can use (set by tools/test/smoke.py):
 #   FLINT_MODE         uefi-sb, uefi or bios: which kind of PC the VM pretends to be
 #   FLINT_USER         the user who should be logged in (the dev user, "flint")
