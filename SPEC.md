@@ -71,8 +71,13 @@ privacy setting ever gets in the way of normal use, it gets dialled back.
 2. **The PC's own disks and firmware settings are never written.**
    - Its internal drives are hidden, refused and set read-only.
    - Flint writes no firmware boot entries and no firmware variables.
-   - One exception is inherent to Secure Boot: Debian's shim may raise the
-     PC's SBAT revocation level, as every Linux stick does.
+   - One exception, from Debian's shim (the first start-up program; Flint
+     doesn't change it): it may write the PC's SBAT revocation level
+     (`SbatLevel`), a list of start-up programs the PC refuses. With Secure
+     Boot on it may raise it, as every Linux stick does. With Secure Boot off
+     it very likely sets it back to shim's own oldest list at every start,
+     which can undo a newer list that Windows or another Linux stored there
+     (audit 2026-12-13, A1; read in shim's source, not yet measured on a PC).
 3. **Nobody is ever stranded.**
    - A wrong password can always be retried.
    - Every start-up failure leads to a restart or a plain screen with a way
@@ -908,8 +913,11 @@ H1–H6.
   - Flint's own disk is found from what is mounted at `/`, `/boot` and
     `/boot/efi`; nothing uses labels.
 - **Host disks** are hidden (`UDISKS_IGNORE`). They are refused by polkit even
-  with the password. They are set read-only in the kernel, but only once Flint's
-  own disk has been positively identified.
+  with the password, so they can't be mounted from the desktop. They are set
+  read-only in the kernel, but only once Flint's own disk has been positively
+  identified. Someone with administrator rights in a terminal (sudo) could
+  lift both: this keeps the PC's disks safe from mistakes and from apps, not
+  from the person who owns the stick (audit 2026-12-13, A2).
 - **Never installed:** the RAID, LVM, bcache, ZFS, multipath and SMART tools.
   Assembly rules and timers are masked too, and `systemd.gpt_auto=0` is set.
 - **Firmware variables** are read-only while Flint runs. Crash records never go
@@ -917,7 +925,9 @@ H1–H6.
   - `fwupd`, `efibootmgr`, `systemd-boot`, `refind` and `grub-pc` are blocked.
   - `systemd-hibernate-clear` is masked.
   - `ntfs-3g` loses its setuid bit.
-- **The one exception:** shim's `SbatLevel` update. MokManager (`mmx64.efi`,
+- **The one exception:** shim's `SbatLevel` writes (Promise 2: raised with
+  Secure Boot on; very likely set back to shim's oldest list at every start
+  with Secure Boot off, audit A1). MokManager (`mmx64.efi`,
   shipped with shim) appears after a refused GRUB and would write `MokList`
   variables if the user enrolled anything there; Help tells the user not to
   press keys in it.
@@ -939,8 +949,8 @@ H1–H6.
   fully portable os. nothing should be saved on the host pc anyway." Checked
   against every part (decision H6): internal disks, firmware settings, boot
   entries, the hardware clock and hibernation are all left untouched. The
-  only write is shim's one-time `SbatLevel` update above, which Secure Boot
-  itself makes. A USB drive the user saves files to on purpose is the user's
+  only write is shim's `SbatLevel` above, made by Debian's shim before Flint
+  starts. A USB drive the user saves files to on purpose is the user's
   choice, as on Windows.
 
 ## Sleep, clock and stick health
