@@ -19,6 +19,8 @@ case "$1" in
         dpkg-divert --package flint-desktop --rename \
             --remove /usr/share/applications/kcm_lookandfeel.desktop >/dev/null || true
         rmdir /usr/lib/flint/hidden-pages 2>/dev/null || true
+        # ...and KDE's help viewer (see preinst; Flint's stand-in is gone by now).
+        dpkg-divert --package flint-desktop --rename --remove /usr/bin/khelpcenter >/dev/null || true
         if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
             deb-systemd-helper purge flint-app-store-list-look.service flint-app-store-list.timer >/dev/null || true
             rm -f /var/lib/flint/app-store-list

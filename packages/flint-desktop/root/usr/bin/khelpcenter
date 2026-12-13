@@ -1,0 +1,10 @@
+#!/bin/sh
+# /usr/bin/khelpcenter: Flint's Help instead of KDE's manuals (audit E7; from
+# the flint-desktop package; KDE's own viewer is /usr/bin/khelpcenter.kde).
+#
+# The Help buttons in Settings and the Help menus of KDE's apps start
+# "khelpcenter" by this name. It showed KDE's manuals, many of them years old
+# ("Revision Plasma 5.20") and naming things Flint hides or renames, and first
+# built a search index. Flint's Help is the page a person can use; it opens
+# instead, whichever manual page was asked for.
+exec kde-open /usr/share/flint/help/index.html
