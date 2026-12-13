@@ -309,7 +309,7 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
     instead of dropping to a dead screen
   - `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
   - `flint.kbd=<layout>`, the start-up keyboard
-  - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`
+  - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable panic=10`
   - from `flint-unplugd`: `init_on_free=1 watchdog.stop_on_reboot=0`
 
   `rd.lvm=0 rd.md=0` act only in the initramfs. The blocked packages cover the
@@ -844,7 +844,7 @@ first login.
   - Proton's app lists Proton's own Tor servers (marked with an onion, paid
     plans only). That is fine: the rule is that Flint never forces traffic
     through Tor, and these are used only if you pick one. Flint leaves the app
-    as Proton ships it (decision I8).
+    as Proton ships it (decision I8), but for its reports, which start switched off.
 - **Proton Mail** sends crash and usage reports to Proton. The app has no
   setting for it; Help says so and names the account-wide "Collect usage
   diagnostics" switch on Proton's website. The address is not blocked
@@ -865,9 +865,11 @@ may cause a "why doesn't this work?" moment.
   - USB phone tethering is left alone.
 - **Hostname:** `flint`.
   - LLMNR and mDNS responding are off.
-  - Avahi only browses, for printers and Chromecasts.
-  - `flint.local` is still announced until test PV-4 shows USB printers work
-    without it.
+  - Avahi only browses, for printers and Chromecasts. `flint.local` and the PC's
+    addresses are no longer announced on networks; inside the PC the name still
+    works, which USB printers need.
+- **Printing.** The print service runs only while something prints, and listens
+  only inside the PC. Printing needs no password; adding or changing a printer does.
 - **Firewall.**
   - firewalld refuses all incoming traffic except mDNS replies (printer,
     scanner and Chromecast discovery) and DHCPv6.
@@ -891,12 +893,20 @@ may cause a "why doesn't this work?" moment.
   - No popularity-contest.
   - KDE User Feedback is off system-wide.
   - Brave Origin has no pings.
+  - Proton VPN's crash reports and statistics start switched off. Its settings can
+    turn them on.
+  - The App Store doesn't ask KDE's review server, so it shows no reviews or stars.
   - Crash dumps are not kept, and DrKonqi can't upload.
 - **System log.**
   - 50 MB and two weeks at most.
   - NetworkManager, wpa_supplicant and Avahi log warnings only, so the list of
     joined networks isn't kept. The kernel still logs the access point's
     address, which helps with Wi-Fi faults.
+  - Written to the stick at least once a minute (before: every five minutes), so that
+    a crash leaves a trace.
+- **Between programs.** A program can't look into another one it didn't start
+  (`ptrace_scope=1`), nor into Flint's password window. Kernel addresses
+  are for the system only. The sandboxes of Brave and the apps stay as they are.
 - **Debian sources** use HTTPS, with components `main non-free-firmware` only.
 - **TRIM through LUKS** reveals which blocks are in use, but not their contents.
   This is accepted.
@@ -1285,9 +1295,10 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
   what worked (task W5.1). Others may work; nothing is promised for them.
 - **Hardware report.** Settings → "Save a hardware report" writes a text file
   to Documents for a helper to read: the PC, the kernel's messages, the stick's
-  speed. Nothing is uploaded. Afterwards you can also save a copy where Windows can
-  read it (the stick's small start-up partition). It asks first and says that this
-  copy isn't encrypted.
+  speed. Serial numbers, addresses and names are taken out. Nothing is uploaded.
+  Afterwards you can also save a copy where Windows can read it (the stick's small
+  start-up partition). It asks first, says that this copy isn't encrypted, and needs
+  the Flint password.
 
 ## Build system
 
@@ -1607,8 +1618,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
       load with scrub after each (CK R-tests), and the fake-capacity check.
 - [ ] Sleep and lid on at least three laptops. Decide per model whether lid
       close stays "sleep".
-- [ ] Real sign-in pages (hotel or café), USB printers with and without
-      `flint.local` (PV-4), Proton VPN with an account, scanning,
+- [ ] Real sign-in pages (hotel or café), USB printers with
+      the print service asleep (PV-4), Proton VPN with an account, scanning,
       Bluetooth calls, phone transfers, Office files, an input method (W5.3).
 - [ ] `docs/hardware-tested.md` published (W5.1).
 
@@ -1678,7 +1689,7 @@ switch to the new copy with power cuts, R13.)
 - Element under XWayland on a high-DPI screen (W1.4).
 - Sleep on real laptops (R2).
 - The backports kernel under Secure Boot (R3).
-- `flint.local` and USB printers (PV-4).
+- USB printers on a real PC, now that `flint.local` is no longer announced (PV-4).
 - Brave's DNS fallback for local names such as `fritz.box` (privacy `TESTS.md`).
 - Real Windows disks with Fast Startup (H5, W5.1).
 - The makers' apps arriving at the first online start on a real stick and a

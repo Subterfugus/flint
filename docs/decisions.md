@@ -1534,6 +1534,8 @@ number.
 - **I4. Q:** Is the name `flint.local` announced on the network?
   - **Decided:** it is switched off if test PV-4 shows USB printers still work
     without it. Otherwise it stays, as now. Nothing else is announced. (A3 report)
+  - **Settled 2026-12-13 (audit B7):** no longer announced on networks. Inside the
+    PC the name stays, because USB printers are found through it.
 - **I5. Q:** Is the firewall strict enough, and does it break anything?
   - **Decided:** incoming connections are refused except printer and scanner
     discovery and IPv6 setup. Two features are given up: Proton VPN's port
@@ -2654,3 +2656,33 @@ a suggested rewording:
 - **A settings file that is still as in the image is replaced**, also where dpkg would
   keep it; one the person changed or deleted stays that way.
 - **No signature check yet** (no key). The file is for the owner's own sticks only.
+
+## Audit fixes, section 3: privacy and hardening (2026-12-13)
+
+- **B3: the person leaves the printer group (lpadmin).** The print service
+  starts when something prints and ends by itself; it listens inside the PC only.
+  Printing and stopping one's own job need no password; adding or changing a
+  printer may ask for it. On a stick in use, the change counts from the next start.
+- **B4: no reviews in the App Store, stars included.** Discover 6.3.6 has no setting for
+  them, so `/etc/hosts` points KDE's review server (odrs.gnome.org) to nowhere.
+  Discover isn't rebuilt. Its "Write a Review" button stays and does nothing useful.
+- **B5, B13: one file of kernel settings** (`60-flint-hardening.conf`):
+  ptrace_scope=1, no kexec, kernel addresses hidden, hardened BPF, no line disciplines
+  loaded by programs, no ICMP redirects. User namespaces stay: the sandboxes of Brave
+  and Flatpak need them. Flint's password window also can't be looked into.
+- **B7: the announcements are stopped by a small firewall table, not by Avahi's
+  `disable-publishing`.** That switch would also stop USB printers (ipp-usb
+  announces them to this PC only). The table lets Avahi ask, but not tell.
+- **B8: Proton VPN's crash reports and statistics start off.** Set at each sign-in, and
+  only where the app has no answer yet, so a person who turns them on keeps them.
+  Signing out in the app deletes its settings: off again from the next sign-in to Flint.
+- **B9, C5: the hardware report is cleaned in the system's part**, and copying it to the
+  unencrypted part of the stick needs the password. Making the report does not.
+- **B10: the person also leaves netdev.** Connecting to Wi-Fi goes by the person being at
+  the PC, not by that group. plugdev stays (cameras), and so does bluetooth.
+- **C2: the out-of-memory watch is set on the session's top slice itself.** Plasma has
+  the person's systemd reload at each sign-in, which then reported "no watch" for
+  it. A setting of the same value in the person's systemd keeps both in step.
+- **D5: after a kernel crash the PC restarts by itself after 10 seconds** (`panic=10`).
+- **D6: the log is written out every minute** instead of every five. Warnings that matter
+  most (critical ones) were always written at once.
