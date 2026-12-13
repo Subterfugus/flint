@@ -27,8 +27,10 @@
 #    1. Waits for: a connection (not a sign-in page; NetworkManager's "limited"
 #       is tried anyway, because its test page may just be blocked); a
 #       connection that isn't metered, unless the user pressed "Install now";
-#       no update armed for the next restart (installing now would drop it);
-#       no backup running.
+#       no update armed for the next restart within the last 15 minutes
+#       (someone is about to restart for it, and installing now would drop it;
+#       one that has waited for longer may wait for days, decision D11, and
+#       must not keep the browser away); no backup running.
 #    2. Brave first, alone, at once: only Brave's own list is refreshed (a
 #       few seconds), then Brave is downloaded and installed. A person on a
 #       new stick needs a browser before anything else.
@@ -115,6 +117,7 @@ GUESS_INSTALLED = 400 * MiB    # one package apt doesn't know yet (Proton Mail, 
 GUESS_DOWNLOAD = 130 * MiB
 WAIT_SPACE = 10 * 60           # how long one round waits for room (the timer comes back in 30 min)
 WAIT_BACKUP = 3 * 3600
+ARMED_FRESH = 15 * 60          # an update armed this recently is about to be installed
 WAIT_SETUP = 4 * 3600          # how long one round waits for setup's own work
 PROTON_TIMEOUT = 3600
 ENV = dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C", DEBIAN_FRONTEND="noninteractive",
@@ -345,6 +348,14 @@ def splash(text):
         pass
 
 
+def update_about_to_start():
+    """An update was armed for the next restart only minutes ago."""
+    try:
+        return 0 <= time.time() - os.lstat(ARMED_UPDATE).st_mtime < ARMED_FRESH
+    except OSError:
+        return False
+
+
 def dev_image():
     try:
         with open(BUILD_INFO, encoding="utf-8") as f:
@@ -572,7 +583,7 @@ def ready_to_start(status, args, test):
                 status.set("metered")
                 log("the connection is metered: waiting for another one, or for \"Install now\"")
                 return None
-        if os.path.exists(ARMED_UPDATE):
+        if update_about_to_start():
             status.set("waiting-update")
             log("an update waits for the next restart: the apps come after it")
             return None
