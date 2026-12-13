@@ -782,7 +782,12 @@ def show(nid, args, f, dry):
     unit = "flint-notice-" + nid.replace("-", "") + "-" + secrets.token_hex(3)
     # Each notice waits for its click in its own short-lived service, so this
     # run ends at once and the next one can still post urgent notices.
+    # KillMode=process: when the click is handled the service ends, and only its
+    # own process may go. Without it systemd ends everything the click started
+    # (Back up Flint, Settings, a password question) a moment later: a button
+    # that "does nothing" (trial 1, buttons.md F2).
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
+                    "--property=KillMode=process",
                     sys.executable, os.path.abspath(__file__), "--notify", payload],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
