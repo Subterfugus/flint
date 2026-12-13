@@ -6,6 +6,23 @@
 # under /usr/share/flint; no network, and no service is started there.
 set -e
 
+# KDE Store add-ons (strangers' widgets, scripts, Files menu entries and themes,
+# installed with one click and no password) can't come in through the App Store
+# by any route (audit E9): its add-on part is moved out of the folder the App
+# Store loads its parts from. Before, only the Start menu's App Store entry left
+# it out (--backends, see rename-apps), and another way in started the store
+# with it. dpkg keeps the file moved when plasma-discover is updated. Runs
+# before rename-apps, so a failure here can't leave the menus half made; it
+# never fails the package.
+KNS=/usr/lib/x86_64-linux-gnu/qt6/plugins/discover/kns-backend.so
+case "$1" in
+    configure)
+        mkdir -p /usr/lib/flint/discover-off
+        dpkg-divert --package flint-desktop --rename \
+            --divert /usr/lib/flint/discover-off/kns-backend.so --add "$KNS" >/dev/null || true
+        ;;
+esac
+
 case "$1" in
     configure|triggered)
         # App Store, Files, Settings, Task Manager (see the script).

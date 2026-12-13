@@ -11,6 +11,10 @@ case "$1" in
         rm -f /usr/share/flint/help/index.html
         rmdir /usr/share/flint/help 2>/dev/null || true
         rmdir /usr/share/flint 2>/dev/null || true
+        # The App Store's KDE Store part goes back (see postinst).
+        dpkg-divert --package flint-desktop --rename \
+            --remove /usr/lib/x86_64-linux-gnu/qt6/plugins/discover/kns-backend.so >/dev/null || true
+        rmdir /usr/lib/flint/discover-off 2>/dev/null || true
         if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
             deb-systemd-helper purge flint-app-store-list-look.service flint-app-store-list.timer >/dev/null || true
             rm -f /var/lib/flint/app-store-list
