@@ -42,6 +42,26 @@ if grep -A5 '^\[ScreenReader\]' "${XDG_CONFIG_HOME:-$HOME/.config}/kaccessrc" 2>
     export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
 fi
 
+# 2c. Start > "Try normal graphics again" only on a PC that Flint put on basic
+#     graphics (audit E14): elsewhere it only said "nothing to change". The
+#     stick moves between PCs, so this is decided at every sign-in, with a
+#     hidden copy of the entry in the person's own Start-menu folder (marked,
+#     so only Flint's own copy is ever removed again).
+flint_ng=/usr/share/applications/flint-normal-graphics.desktop
+flint_own=${XDG_DATA_HOME:-$HOME/.local/share}/applications/flint-normal-graphics.desktop
+if [ -e "$flint_ng" ]; then
+    if [ -z "$(/usr/lib/flint/pc-graphics show 2>/dev/null)" ] && ! grep -qw nomodeset /proc/cmdline; then
+        if [ ! -e "$flint_own" ] || grep -qx '# flint: hidden here' "$flint_own" 2>/dev/null; then
+            mkdir -p "${flint_own%/*}" 2>/dev/null
+            { sed '/^NoDisplay=/d' "$flint_ng"; echo 'NoDisplay=true'; echo '# flint: hidden here'; } \
+                > "$flint_own.new" 2>/dev/null && mv -f "$flint_own.new" "$flint_own" 2>/dev/null
+        fi
+    elif grep -qx '# flint: hidden here' "$flint_own" 2>/dev/null; then
+        rm -f "$flint_own"
+    fi
+fi
+unset flint_ng flint_own
+
 # 3. The usual folders (Documents, Downloads, Music, Pictures, Videos...)
 #    exist before anything on the desktop starts. Debian's autostart entry
 #    creates them too, but a moment too late on a user's first login: by then
