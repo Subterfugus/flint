@@ -2621,3 +2621,20 @@ a suggested rewording:
   shutdown) doesn't wait in that queue. "Slow USB port" asks the stick itself
   whether it can do USB 3 (its BOS descriptor) instead of trusting its name for
   the speed it has now. H-5 says how much is missing to 4 GiB free.
+
+## Audit fixes, section 5, continued (2026-12-13)
+
+- **E7: Help buttons point to Flint's Help.** Settings' Help buttons and KDE
+  apps' Help menus start `khelpcenter` by name (KCMUtils looks it up in PATH),
+  so flint-desktop's preinst diverts KDE's to `/usr/bin/khelpcenter.kde` and
+  ships a stand-in that opens Flint's Help page, whatever manual was asked
+  for. Removing the buttons would need a patched Plasma.
+- **E12: partly.** Kickoff's Places > Computer list (`systemApplications`
+  default, in pin-apps' copy) drops Info Center. About's "More System
+  Information" button and KRunner in Places are left: not found where they
+  could be changed without patching.
+- **E14: Sign out.** A Start-menu entry "Sign out" (search finds it under
+  sign out, log out, log off) opens Plasma's own sign-out question.
+- **E11, E13: mostly not done.** Window titles (Dolphin, Discover...) and KDE's
+  own wording come from the apps and their translations; changing them means
+  patching each app. Only Flint's own "colours" became "colors".
