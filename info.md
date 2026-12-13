@@ -87,7 +87,7 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 20:20 ET)
+### WHERE THINGS STAND (2026-12-12 20:15 ET)
 
 **THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, between about 18:25 and 19:05).
 "Proven in VMs" turned out to mean little. Read this block first.**
@@ -187,7 +187,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   hardware report with "Save a copy for Windows" to the FAT start-up
   partition; slow-stick, two-screen and clicking checks, a decisions gate,
   a real-PC card (`tools/release/real-pc-card.html`).
-- **ONE build-and-test agent started at 20:17 on Claude 1**: brief
+- **ONE build-and-test agent started at 20:15 on Claude 1**: brief
   `out/briefs/trial-1-build.md` (loose ends between the builders, static
   sweep, one dev image, uefi-sb only, the first hour on a slow stick-sized
   disk, the pull, two screens, one smoke run, then a release image taken
