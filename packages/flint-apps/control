@@ -30,7 +30,7 @@ Description: Flint's app setup: defaults, first-start answers, app updates
  .
   * which app opens which kind of file (web pages in Brave Origin, PDFs in
     PDF Viewer, music in Music, videos in VLC, Windows programs in a short
-    explainer...), and the App Store prefers Debian's apps over Flathub's
+    explainer...), and the App Store shows Flathub's apps as well as Debian's
   * Brave Origin's settings: crash reports locked off, its cache kept in
     memory instead of on the stick, no "free on Linux" or welcome screens
   * first-start questions answered for LibreOffice, VLC and KDE Wallet; the

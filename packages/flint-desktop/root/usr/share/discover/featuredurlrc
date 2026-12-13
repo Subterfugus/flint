@@ -1,0 +1,4 @@
+# The App Store's front page (Discover reads this file before KDE's own list of
+# featured apps): Flint's list, which is on the stick, so nobody is asked for it.
+[Software]
+FeaturedListingURL=file:///usr/share/flint/front-page-apps.json

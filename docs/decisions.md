@@ -1619,6 +1619,15 @@ number.
   Store prefer?
   - **Decided:** Debian. It gets security fixes along with the system. Flathub
     is for apps Debian doesn't have. (ease-of-use decision 7)
+  - **Changed 2026-12-12 (first real-PC trial):** Flathub. The App Store's front
+    page shows apps from its preferred source only, and Steam, Discord, Spotify and
+    most others people look for are only on Flathub. With Debian preferred they
+    could never be there. The front page now has Flint's own list of 24 such apps
+    (`front-page-apps.json`), which is on the stick.
+  - **The price:** of an app that both have, Flathub's version is offered first. It
+    is newer, gets its updates from Flathub, and the first such app brings 1 to 2 GB
+    of shared parts. What Flint installs itself still comes from Debian, and Debian's
+    version can be chosen on the app's page.
 - **J8. Q:** Is it OK that Proton VPN's split tunnelling doesn't work?
   - **Decided:** it stays off. Its switch is hidden if Proton's settings allow
     that. Otherwise the help page says it isn't available on Flint. (L-44)

@@ -1,18 +1,20 @@
 # The App Store (Discover), for every user (SPEC.md "Apps", decision J7).
 #
-# When an app is offered both by Debian and by Flathub, the App Store shows
-# Debian's version first: it gets security fixes together with the rest of
-# the system. Flathub is for apps Debian doesn't have. ("packagekit-backend"
-# is Discover's name for the Debian source; "flatpak-backend" is Flathub's.)
-# This is also Discover's own default today (plasma-discover 6.3,
-# ResourcesModel::applicationSourceName); writing it down keeps it if that
-# default ever changes. A user who picks another default source in the App
-# Store's settings keeps their choice (it is saved in their home folder).
+# Discover's front page shows apps from ONE source only, its "default source"
+# (plasma-discover 6.3, AbstractAppsModel::setUris). Steam, Discord, Spotify and
+# most of what people look for exist only on Flathub, so with Debian there, the
+# front page could never show them (first real-PC trial, 2026-12-12; decision D5).
+# So it is Flathub; the list is /usr/share/flint/front-page-apps.json (flint-desktop).
+# The price: of an app that both have, the App Store offers Flathub's version first,
+# which is newer but a bigger download. Debian's is one click away on the app's page
+# ("packagekit-backend" is Discover's name for the Debian source, "flatpak-backend"
+# is Flathub's.) A user who picks another default source in the App Store's
+# settings keeps their choice (it is saved in their home folder).
 #
 # Other packages must not ship a second discoverrc: KDE reads only one per
 # folder.
 [ResourcesModel]
-currentApplicationBackend=packagekit-backend
+currentApplicationBackend=flatpak-backend
 
 # Updates are downloaded while you work and installed at the next restart,
 # before any program is open, with an undo copy from just before (package

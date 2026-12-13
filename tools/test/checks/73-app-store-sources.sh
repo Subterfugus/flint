@@ -1,8 +1,11 @@
 #!/bin/bash
-# The App Store (Discover) prefers Debian over Flathub (decision J7), and
+# The App Store (Discover) has Flathub as its default source (decision J7), and
 # Flathub is set up system-wide with its signing key (flint-apps' postinst):
-#   - the desktop user's Discover settings resolve to the Debian
-#     (PackageKit) source, and that source's plugin is installed;
+#   - the desktop user's Discover settings resolve to the Flathub source, the only
+#     one its front page shows, and both sources' plugins are installed;
+#   - the front page's apps (flint-desktop) are all in Flathub's list;
+#   - the App Store opens with the list at once: its date is kept young
+#     (flint-app-store-list.timer), so Discover doesn't fetch it at every start;
 #   - "flathub" is a system remote that checks signatures, and its keyring
 #     holds Flathub's signing key (fingerprint in flathub.flatpakrepo);
 #   - a copy of the app list dated in the future (the clock was ahead) is
@@ -15,7 +18,7 @@
 
 problems=()
 
-# --- 1. Debian first in Discover ---------------------------------------------------
+# --- 1. Flathub on the front page, Debian there as well ------------------------------
 shell=$(pgrep -u "$FLINT_USER" -x plasmashell | head -n 1)
 [ -n "$shell" ] || fail "the desktop (plasmashell) isn't running"
 mapfile -d '' session_env < "/proc/$shell/environ"
@@ -24,10 +27,12 @@ as_user() { runuser -u "$FLINT_USER" -- env -i "${session_env[@]}" "$@"; }
 pref=$(as_user kreadconfig6 --file discoverrc --group ResourcesModel --key currentApplicationBackend)
 echo "Discover's preferred source for $FLINT_USER: ${pref:-(not set)}"
 grep -n . /etc/xdg/discoverrc | grep -v ':#' || true
-[ "$pref" = packagekit-backend ] || problems+=("Discover prefers '${pref:-nothing}', not packagekit-backend (Debian)")
-plugin=$(ls /usr/lib/*/qt6/plugins/discover/packagekit-backend.so 2>/dev/null | head -n 1)
-echo "Debian source plugin: ${plugin:-MISSING}"
-[ -n "$plugin" ] || problems+=("Discover's PackageKit (Debian) plugin is missing")
+[ "$pref" = flatpak-backend ] || problems+=("Discover's front page shows '${pref:-nothing}', not flatpak-backend (Flathub)")
+for p in packagekit-backend flatpak-backend; do
+    plugin=$(compgen -G "/usr/lib/*/qt6/plugins/discover/$p.so" | head -n 1)
+    echo "$p: ${plugin:-MISSING}"
+    [ -n "$plugin" ] || problems+=("Discover's plugin $p is missing")
+done
 
 # --- 2. Flathub, system-wide, signed ------------------------------------------------
 echo "=== flatpak remotes --system"
@@ -72,9 +77,23 @@ fh=/var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz
 ls -l "$fh" 2>&1
 [ -s "$fh" ] && [ "$(zcat "$fh" | grep -c '<component')" -gt 1000 ] \
     || problems+=("no Flathub app list (or under 1000 apps) in $fh")
+# The front page's own apps, and the date Discover goes by.
+front=$(sed -n 's/^FeaturedListingURL=file:\/\///p' /usr/share/discover/featuredurlrc)
+mapfile -t ids < <(grep -o 'appstream://[^"]*' "${front:-/nonexistent}" | cut -d/ -f3)
+lost=$(comm -23 <(printf '%s\n' "${ids[@]}" | sort) \
+                <(zcat "$fh" | grep -oP '(?<=<id>)[^<]+' | sed 's/\.desktop$//' | sort -u) | tr '\n' ' ')
+echo "front page: ${#ids[@]} apps, not in Flathub's list: ${lost:-none}"
+[ ${#ids[@]} -gt 10 ] || problems+=("the App Store's front page has ${#ids[@]} apps of Flint's")
+[ -z "$lost" ] || problems+=("on the front page, but not in Flathub's list: $lost")
+for u in flint-app-store-list-look.service flint-app-store-list.timer; do
+    [ "$(systemctl is-enabled "$u" 2>/dev/null)" = enabled ] || problems+=("$u isn't enabled")
+done
+age=$(($(date +%s) - $(stat -c %Y /var/lib/flatpak/appstream/flathub/x86_64/.timestamp 2>/dev/null || echo 0)))
+echo "date of Flathub's list as the App Store sees it: $age s ago"
+[ "$age" -lt 21600 ] || problems+=("the App Store will fetch Flathub's list again and show nothing until then ($age s old)")
 st=$(systemctl --global is-enabled flint-app-lists.service 2>/dev/null || true)
 echo "flint-app-lists.service (all users): ${st:-not present}"
 [ "$st" = enabled ] || problems+=("flint-app-lists.service is ${st:-not present}, not enabled for every user")
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
-pass "Discover prefers Debian (packagekit-backend); Flathub is a signed system remote with key ${want: -16}; copies of the app list from the future go; Debian's and Flathub's app lists are on the stick"
+pass "Discover's front page shows ${#ids[@]} apps from Flathub, with no list to fetch first; Debian is there too; Flathub is a signed system remote with key ${want: -16}; copies of the app list from the future go; Debian's and Flathub's app lists are on the stick"

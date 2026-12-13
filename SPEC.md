@@ -203,7 +203,7 @@ design before the code was written.
 | Desktop | KDE Plasma 6, set up to be familiar and simple |
 | Login | Unlocking the stick logs you in. The same password locks the screen and approves changes. |
 | Browser | Brave Origin |
-| App store | KDE Discover ("App Store") with Debian packages first and Flathub |
+| App store | KDE Discover ("App Store") with Flathub and Debian packages; its front page shows the apps people look for |
 | Updates | One button; installed at the next restart; Undo the last update |
 | Drivers | Non-free firmware and codecs; open NVIDIA driver (nouveau/NVK) so Secure Boot always works; trixie-backports kernel and Mesa once tested |
 | Host PC | Never written to; internal disks hidden, refused and read-only |
@@ -703,7 +703,7 @@ first login.
 | Messaging | Signal Desktop; Element | Signal's and Element's apt repos, the first time the stick is online |
 | Email, passwords | Proton Mail, Proton Pass | Proton's `.deb`s via Flint's checked local repo, the first time the stick is online |
 | VPN | Proton VPN (its own app) | Proton's apt repo, the first time the stick is online |
-| App store | Discover (App Store): Debian first, then Flathub | Debian |
+| App store | Discover (App Store): Flathub and Debian (J7) | Debian |
 | Everyday tools | Ark (Archive Manager), Okular (PDF Viewer), KWrite (Text Editor), Spectacle (Screenshot), KCalc (Calculator) | Debian |
 | Printing, scanning | CUPS with driverless, Gutenprint and HP drivers; Skanlite (Scanner) | Debian |
 | Bluetooth | BlueZ + Bluedevil | Debian |

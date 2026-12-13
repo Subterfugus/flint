@@ -1,0 +1,66 @@
+#!/bin/sh
+# =============================================================================
+#  /usr/lib/flint/app-store-list [--look]: keeps Flathub's list of apps fresh in
+#  the background, so that the App Store never makes anybody wait for it.
+#
+#  The App Store fetches that list anew whenever its copy is over 6 hours old, that
+#  is at nearly every start, and shows no app from Flathub until it is done: minutes
+#  from a slow stick, with a front page that stays empty (first real-PC trial,
+#  2026-12-12, point 3). It goes by the date of one small file. So:
+#    - at every start and every hour (flint-app-store-list.timer) that date is set to
+#      now, as long as there is a list;
+#    - the list itself is fetched when the last time is a week ago, in the
+#      background, when the PC is online, not on a phone's hotspot, and nothing else
+#      big is going on.
+#  Which versions of the apps are the newest isn't in this list: updates are found as
+#  before.
+#
+#  --look    only the first part (at the start of the PC)
+#  Tests: FLINT_APP_STORE_LIST (the list's folder), FLINT_APP_STORE_NOTE
+# =============================================================================
+set -u
+LIST=${FLINT_APP_STORE_LIST:-/var/lib/flatpak/appstream/flathub/x86_64}
+NOTE=${FLINT_APP_STORE_NOTE:-/var/lib/flint/app-store-list}     # its date: the last real fetch
+DAYS=7
+
+say() { echo "app-store-list: $*"; }
+age_days() { echo $((($(date +%s) - $(stat -c %Y "$1" 2>/dev/null || echo 0)) / 86400)); }
+
+have() { [ -s "$LIST/active/appstream.xml.gz" ] || [ -s "$LIST/active/appstream.xml" ]; }
+fresh() { have && touch "$LIST/.timestamp"; }
+
+if [ ! -e "$NOTE" ] && have; then
+    # The first time: the list is as old as the image (the link's own date).
+    mkdir -p "$(dirname "$NOTE")"
+    touch -d "@$(stat -c %Y "$LIST/active")" "$NOTE"
+fi
+fresh
+[ "${1:-}" != --look ] || exit 0
+
+age=$(age_days "$NOTE")
+# (Below 0: noted while the clock was ahead.)
+if have && [ "$age" -ge 0 ] && [ "$age" -lt $DAYS ]; then
+    exit 0
+fi
+
+for unit in flint-handover-finish.service flint-grow.service flint-first-apps.service \
+            flint-first-apps-now.service flint-app-updates.service; do
+    if systemctl -q is-active "$unit" || [ "$(systemctl is-active "$unit")" = activating ]; then
+        say "waits for $unit"; exit 0
+    fi
+done
+[ "$(nmcli -t networking connectivity 2>/dev/null)" = full ] || { say "waits for the internet"; exit 0; }
+case "$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+        org.freedesktop.NetworkManager Metered 2>/dev/null)" in
+    "u 1"|"u 3") say "waits for a connection that isn't a phone's hotspot"; exit 0 ;;
+esac
+
+if flatpak update --system --appstream --noninteractive flathub; then
+    mkdir -p "$(dirname "$NOTE")"
+    touch "$NOTE"
+    say "fetched"
+else
+    say "couldn't fetch it; the next hour tries again"
+fi
+fresh
+exit 0

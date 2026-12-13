@@ -73,6 +73,10 @@ flint-after-undo.service
 flint-updates-daily.timer
 # ... and once a day new versions of Brave, Signal, Element, Proton Mail and Pass.
 flint-app-updates.timer
+# flint-desktop: at the start, marks the App Store's list of apps as usable (a
+# moment); the timer looks every hour and fetches a new list once a week.
+flint-app-store-list-look.service
+flint-app-store-list.timer
 # flint-backup: one line per start (tells whether a spare was used on its own);
 # the first start of a new copy on a spare makes that spare's start-up menu (else
 # skipped); once a day, a look whether kept snapshots should make room.
