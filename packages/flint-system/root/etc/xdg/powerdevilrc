@@ -8,3 +8,13 @@
 # Check: tools/test/checks/62-sleep.sh.
 [AC][SuspendAndShutdown]
 AutoSuspendAction=0
+
+# Empty battery (audit F1): shut down at the critical level (5 %) instead of
+# sleeping. Asleep, the PC drains to nothing and the work is lost anyway;
+# Flint can't hibernate (its memory swap doesn't survive a power-off).
+# The warning comes first: "low battery" at 10 %, then at 5 % Plasma says the
+# PC will shut down in 60 seconds, with a button to stop it. Apps are asked to
+# close properly, so most of them offer to save.
+# Key: PowerDevil 6.3 PowerDevilGlobalSettings.kcfg; 8 = shut down.
+[BatteryManagement]
+BatteryCriticalAction=8
