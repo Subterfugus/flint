@@ -1240,9 +1240,10 @@ Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L9 and O6.
   It never appears while a PC is used with its keyboard.
 - **v1 limits.**
   - No speech at the start-up password prompt.
-  - No on-screen keyboard at the start-up password prompt. On the sign-in
+  - No on-screen keyboard at the start-up password prompt, nor on the sign-in
     screen (seen only after signing out, since setup turns on automatic
-    sign-in) there is one only once its theme has a keyboard button.
+    sign-in). The sign-in screen runs on X11, and Qt's keyboard there would
+    break accents typed with two keys in the password box.
 
 ## Hardware
 

@@ -2432,10 +2432,12 @@ a suggested rewording:
   now blocks fonts-noto-extra, -ui-extra, -cjk-extra and -unhinted instead of
   the bundle. KWin shows the keyboard only when a text field is touched. The
   switch is a `[Wayland] InputMethod` line in flint-desktop's kwinrc (section
-  5). The sign-in screen runs on X11, so it needs Qt's own keyboard behind a
-  button in the theme. That is left to section 4, and its three pieces must
-  ship together (`out/briefs/section6-signin-keyboard.md`). The start-up
-  password has no on-screen keyboard: open.
+  5). The sign-in screen gets none. It runs on X11, and Qt's own keyboard there
+  would be on for everyone and break accents typed with two keys on a real
+  keyboard (setup's flint-setup-ui says so), so a password with é could stop
+  working. It is seen only after signing out (setup turns on automatic
+  sign-in). The real fix, a sign-in screen on Wayland under KWin, is open, and
+  so is a keyboard at the start-up password.
 - **F4: the sensor hub's driver stays out of the initramfs.** The other way,
   putting every maker's ISH firmware into it, costs about 10 MB at every start,
   and the list would have to follow each new laptop. The password prompt needs
