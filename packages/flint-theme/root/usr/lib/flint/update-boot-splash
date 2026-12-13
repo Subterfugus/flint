@@ -75,11 +75,22 @@ if systemd-detect-virt --chroot >/dev/null 2>&1; then
     exit 0
 fi
 
+# A kernel whose initramfs can't be rebuilt now (a full /boot, say) keeps its
+# old one, with the old splash: dracut (Flint's wrapper) only ever swaps in a
+# complete new file. That must not stop flint-theme from being set up (until
+# 2026-12-13 it did, under "set -e": audit C7), so it is reported, the
+# fingerprint isn't saved, and the next run of this script tries again. A
+# kernel update rebuilds the initramfs with the new splash anyway.
+failed=""
 for kernel in /boot/vmlinuz-*; do
     [ -e "$kernel" ] || continue
     kver=${kernel#/boot/vmlinuz-}
     [ -d "/lib/modules/$kver" ] || continue
     echo "flint-theme: updating the boot splash for kernel $kver..."
-    dracut --force --kver "$kver" "/boot/initrd.img-$kver"
+    dracut --force --kver "$kver" "/boot/initrd.img-$kver" || failed="$failed $kver"
 done
+if [ -n "$failed" ]; then
+    echo "flint-theme: the boot splash could not be updated for kernel(s)$failed; they keep the old one" >&2
+    exit 0
+fi
 echo "$new" > "$STAMP"
