@@ -20,3 +20,16 @@ BorderActivate=9
 
 [ElectricBorders]
 TopLeft=None
+
+# On-screen keyboard (audit E2; maliit-keyboard, config/packages/40-desktop.list).
+# KWin shows it only when a text field is touched on a touch screen (or from
+# the taskbar's keyboard icon), never while a PC is used with its keyboard.
+# This also gives the lock screen its "Virtual Keyboard" button. Someone who
+# types Chinese, Japanese, Korean, Vietnamese or an Indic script has Fcitx here
+# instead, in their own kwinrc (/usr/lib/flint/input-method), and someone who
+# picked "None" in Settings > Virtual Keyboard keeps that: their own file wins.
+# Setup's screens have their own keyboard and switch this off
+# (/usr/lib/flint/flint-setup-session).
+[Wayland]
+InputMethod[$e]=/usr/share/applications/com.github.maliit.keyboard.desktop
+VirtualKeyboardEnabled=true
