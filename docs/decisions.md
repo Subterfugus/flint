@@ -939,7 +939,7 @@ number.
   - **Decided:**
     - Installing a *new* app is immediate, as in the App Store, and asks for the
       password.
-    - *Updates* wait for the restart (E1).
+    - *Updates* wait for the restart (E1), except those of five makers' apps (E13).
     - Flatpak apps update immediately, because each update installs as a
       separate copy and switches over atomically. (UP §3.7)
   - **You'll notice:** new apps appear straight away.
@@ -1012,6 +1012,17 @@ number.
     where the screen is plain text; old undo copies are deleted during an update,
     not while the person works; the log says how long each part took (UP §3.5,
     §3.6, §8.1).
+- **E13. Q:** Does every new version of Brave cost a restart?
+  - **Decided (2026-12-12, review after trial 1):** no. Brave, Signal, Element,
+    Proton Mail and Proton Pass are updated in the background, once a day, without
+    a restart and without a click. Everything from Debian, and Proton VPN, still
+    waits for "Install Updates and Restart" (E1). No undo copy is made for them, as
+    for a newly installed app; after an Undo the job brings the new versions again.
+  - **Why:** their makers publish every week or two. Each time meant a restart, the
+    update screen and a copy of the whole system, and people stop updating their
+    browser then. A pull in the middle is repaired at the next start (E3).
+  - **You'll notice:** these apps stay new by themselves; the App Store asks for a
+    restart less often. Brave may offer to relaunch. (UP §3.7)
 
 ## F. Back up Flint
 
@@ -2061,7 +2072,7 @@ What the builders did:
 ## Count
 
 - **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 on 2026-12-12.
-- **Decided:** 152 entries (L8 and N3 record owner answers), plus the 35
+- **Decided:** 153 entries (L8 and N3 record owner answers), plus the 35
   gap-analysis verdicts in section R, as follows.
 
 | Group | Topic | Count |
@@ -2070,7 +2081,7 @@ What the builders did:
 | B | First setup | 15 |
 | C | Password and unlocking | 14 |
 | D | Start-up and the start-up menu | 11 |
-| E | Updates and recovery | 12 |
+| E | Updates and recovery | 13 |
 | F | Back up Flint | 14 |
 | G | Clock, sleep and stick health | 11 |
 | H | Protecting the host PC | 7 |

@@ -1,13 +1,13 @@
 [Desktop Entry]
 # Start > Wi-Fi sign-in page (decision I9): for hotel, café and airport
-# Wi-Fi whose sign-in page doesn't pop up by itself. It opens Debian's
-# plain-HTTP connectivity-check address in the browser; the network's own
-# sign-in page then appears in its place. Help explains it.
+# Wi-Fi whose sign-in page doesn't pop up by itself. /usr/lib/flint/wifi-signin
+# looks first how the PC is connected: it opens the sign-in page, or shows the
+# Wi-Fi networks if there's no connection yet, or says that all is well.
 Type=Application
 Name=Wi-Fi sign-in page
 Comment=Opens the sign-in page of hotel, café or airport Wi-Fi when it doesn't appear by itself
 Icon=network-wireless
-Exec=kde-open http://network-test.debian.org/nm
+Exec=/usr/lib/flint/wifi-signin
 Terminal=false
 Categories=Network;
 Keywords=Wi-Fi;WiFi;Wireless;Hotel;Hotspot;Captive portal;Login;Log in;Sign in;Internet;

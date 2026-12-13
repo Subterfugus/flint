@@ -1,0 +1,10 @@
+#!/bin/sh
+# Started by flint_launch.py (see there) with XDG_ACTIVATION_TOKEN set, which the
+# app started here inherits: so its window may come to the front.
+PATH=${FLINT_PATH:-/usr/local/bin:/usr/bin:/bin}
+export PATH
+unset FLINT_PATH
+case "${1:-}" in
+    flint-app:/*) exec gio launch "${1#flint-app:}" ;;
+    *) exec xdg-open "$@" ;;
+esac

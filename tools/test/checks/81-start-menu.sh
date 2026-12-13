@@ -134,17 +134,20 @@ if [ -f /usr/share/applications/org.kde.discover.desktop ]; then
 fi
 
 # ---- 5. Flint's own entries ------------------------------------------------------
-for id in flint-help.desktop flint-wifi-signin.desktop flint-format-drive.desktop; do
+for id in flint-help.desktop flint-wifi-signin.desktop flint-format-drive.desktop flint-screens.desktop; do
     f=$(effective "$id") || { problems+=("$id is missing"); continue; }
     [ "$(key "$f" NoDisplay)" = true ] && problems+=("$id is hidden")
     echo "ok    $id: $(key "$f" Name) -> $(key "$f" Exec)"
 done
-f=$(effective flint-wifi-signin.desktop) && [ "$(key "$f" Exec)" = "kde-open http://network-test.debian.org/nm" ] \
+f=$(effective flint-wifi-signin.desktop) && [ -x "$(key "$f" Exec)" ] \
+    && grep -q '^PAGE = "http://network-test.debian.org/nm"' "$(key "$f" Exec)" \
     || problems+=("Wi-Fi sign-in page doesn't open http://network-test.debian.org/nm")
+command -v plasmawindowed > /dev/null && [ -d /usr/share/plasma/plasmoids/org.kde.plasma.networkmanagement ] \
+    || problems+=("without a connection, Wi-Fi sign-in page can't show the networks (no plasmawindowed, or no network icon)")
 f=$(effective flint-help.desktop) && help=$(key "$f" Exec) && [ -f "${help#kde-open }" ] \
     || problems+=("Help's page ${help#kde-open } is missing")
 f=$(effective flint-format-drive.desktop) && [ -x "$(key "$f" Exec)" ] \
     || problems+=("Format drive's launcher doesn't start /usr/lib/flint/format-drive")
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
-pass "$visible launchers visible, no terminal or hidden tool among them; $renamed plain names (with German); drive pop-up says Import photos; Element via XWayland; App Store without KDE Store; Help, Wi-Fi sign-in and Format drive present"
+pass "$visible launchers visible, no terminal or hidden tool among them; $renamed plain names (with German); drive pop-up says Import photos; Element via XWayland; App Store without KDE Store; Help, Wi-Fi sign-in, Screens and Format drive present"

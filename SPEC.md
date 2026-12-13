@@ -848,7 +848,8 @@ may cause a "why doesn't this work?" moment.
   check runs on each network, and Debian learns only that a Debian system is
   online. If one doesn't pop up, the Start menu's **Wi-Fi sign-in page** opens
   Debian's plain check address in Brave Origin (decision I9), or in the plain
-  page window before Brave has arrived (O8).
+  page window before Brave has arrived (O8). Without a connection it shows the
+  Wi-Fi networks instead, and when the PC is online it says so.
 - **No telemetry.**
   - No popularity-contest.
   - KDE User Feedback is off system-wide.
