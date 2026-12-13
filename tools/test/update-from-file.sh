@@ -213,12 +213,13 @@ first=\$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)
 dpkg-query -W -f '\${Package} \${Version}\n' | sort > versions.before
 bash second.run; echo "second-file=\$?"
 dpkg-query -W -f '\${Package} \${Version}\n' | sort > versions.after
-echo "names-in-log=\$(grep -o '(flint-update-[0-9-]*, commit' \$LOG | sort -u | wc -l)"
+name=\$(tar -xOf <(tail -n +\$((\$(grep -anm 1 '^#--- the packages follow ---\$' second.run | cut -d: -f1) + 1)) second.run) ./manifest | sed -n 's/^name=//p')
+grep -q "^==== .*(\$name, commit" \$LOG && echo "named-in-log"
 [ "\$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)" != "\$first" ] && echo new-undo-copy
 dpkg-query -W -f '\${db:Status-Abbrev}' flint-archive-keyring | grep -q '^ii' && echo has-keyring
 [ -s /etc/apt/sources.list.d/flint.sources ] && [ -s /etc/apt/preferences.d/flint-archive.pref ] && echo keyring-files
 find /etc \( -name '*.dpkg-dist' -o -name '*.dpkg-new' -o -name '*.dpkg-old' -o -name '*.ucf-dist' \) | sed 's/^/stray: /'
-grep -i "configuration file\|conffile" \$LOG | sed 's/^/question: /'
+grep "^Configuration file '" \$LOG | sed 's/^/question: /'      # (dpkg's question about a changed file)
 echo "audit2=[\$(dpkg --audit)]"
 # 8b. The stick has a key now: a throw-away one in place of Flint's.
 cp /usr/share/keyrings/flint-archive-keyring.pgp /root/real-key.pgp
@@ -231,7 +232,7 @@ bash second.run --without-signature; echo "said-so=\$?"
 cp /root/real-key.pgp /usr/share/keyrings/flint-archive-keyring.pgp
 EOF
 check "the second file installs" says "second-file=0"
-check "... under its own name in the log" says "names-in-log=2"
+check "... under its own name in the log" says named-in-log
 check "... with an undo copy of its own" says new-undo-copy
 check "flint-archive-keyring is in" says has-keyring
 check "... with its source and its rule" says keyring-files
