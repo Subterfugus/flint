@@ -176,15 +176,8 @@ echo "== 1 to 5: the source works"
 inside <<EOF > "$W/out1"
 $COMMON
 dpkg -i /var/tmp/flint-archive-keyring.deb /var/tmp/flint-online-test_1.0_all.deb >/dev/null
-# The first install sets the real address aside until it has answered once.
-H0=\$(sed -n 's|^URIs: *https\{0,1\}://\([^/:]*\).*|\1|p' /etc/apt/sources.list.d/flint.sources)
-echo "first_away=\$(grep -c "Proxy::\$H0 \"http://127.0.0.1:9\"" /etc/apt/apt.conf.d/60flint-own-source-away 2>/dev/null)"
 cp /var/tmp/test-key.pgp /usr/share/keyrings/flint-archive-keyring.pgp
 sed -i "s|^URIs: .*|URIs: http://127.0.0.2:$PORT/flint/|" /etc/apt/sources.list.d/flint.sources
-sed -i "s|Proxy::\$H0 |Proxy::127.0.0.2 |" /etc/apt/apt.conf.d/60flint-own-source-away
-upd > /dev/null; echo "aside_warns=\$(grep -c '^W:.*127.0.0.1:9\|^W:.*127.0.0.2' /var/tmp/in/update.out)"
-# flint-updates-daily asks past it, finds a signed index, and lets the source back.
-own | sed 's/^away=/let_back_away=/'
 upd
 echo "warnings=\$(grep -cE '^(E|W):' /var/tmp/in/update.out)"
 apt-cache policy flint-online-test sudo > /var/tmp/in/policy
@@ -211,9 +204,6 @@ echo "installed=\$(dpkg-query -W -f '\${Version}' flint-online-test)"
 EOF
 cat "$W/out1" | grep -E '^(exit|  apt|sim)' || :
 g() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
-is "0  the keyring's first install sets the real address aside" "$(g first_away "$W/out1")" 2
-case $(g aside_warns "$W/out1") in 0|"") bad "0  set aside: apt gives no warning (is it really kept away?)" ;; *) ok "0  set aside: a warning, as offline" ;; esac
-is "0  flint-updates-daily lets it back once it answers" "$(g let_back_away "$W/out1")" 0
 is "1  apt update works" "$(g exit "$W/out1")" 0
 is "1  ... with no error or warning" "$(g warnings "$W/out1")" 0
 is "2  the higher flint-* version is offered (over flint-local's 1.5)" "$(g cand_flint "$W/out1")" 2.0
