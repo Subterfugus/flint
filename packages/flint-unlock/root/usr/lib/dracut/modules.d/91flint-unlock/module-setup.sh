@@ -32,6 +32,9 @@ install() {
     inst_multiple /usr/lib/systemd/systemd-reply-password systemd-tty-ask-password-agent
     inst_simple "$moddir/flint-boot-ask.conf" \
         "$systemdsystemunitdir/systemd-ask-password-plymouth.service.d/flint-boot-ask.conf"
+    inst_multiple udevadm sh
+    inst_simple "$moddir/flint-boot-screen.conf" \
+        "$systemdsystemunitdir/plymouth-start.service.d/flint-boot-screen.conf"
     inst_simple "$moddir/flint-boot-keyboard.service" "$systemdsystemunitdir/flint-boot-keyboard.service"
     inst_simple "$moddir/flint-boot-hints.service" "$systemdsystemunitdir/flint-boot-hints.service"
     inst_simple "$moddir/flint-clock-at-start.service" "$systemdsystemunitdir/flint-clock-at-start.service"
