@@ -117,14 +117,15 @@ Each check is one small file in `checks/`, run in name order:
 | `45-welcome-tour.sh` | the welcome tour comes at login until it is closed once, again after a pulled stick, never on a test image |
 | `46-welcome-cards.sh` | its cards; "Create a recovery key" opens the Password app |
 | `47-backup-powercuts.py` | (15 to 60 minutes, on scratch disks) Back up Flint with the power cut at every point of a first backup and an update: the spare always has the old or the new copy, complete, and the next backup works; a used spare is never overwritten unasked; changed password, recovery key, damaged lock, unreadable files, a stick that lies about its size |
-| `47-backup-window.py` | the words of the Back up Flint window, with made-up answers: left-out folders as they are called in Home, Cancel in the password window goes back with nothing said, a stick to be rescued isn't called too small |
+| `47-backup-window.py` | the words of the Back up Flint window, with made-up answers: left-out folders as they are called in Home, Cancel in the password window goes back with nothing said, a stick to be rescued isn't called too small, "Looking for USB sticks…" until Flint has looked, a stick that is open in Files can be chosen, a rescue without room offers to open the files, the progress page says not to shut down |
+| `47-backup-rules.py` | what Back up Flint decides, without a stick: only files that aren't here yet are rescued, a shutdown during a backup is noted, an old spare keeps its snapshots until this stick is nearly full, "too full" and "too small" are judged fairly, the PC's own disks are never read, a start doesn't push everything out to the stick |
 | `47-hostile-stick.py` | (some minutes, on scratch disks) a stick that someone prepared, with planted programs, commands in its settings and links into the running system: nothing on it runs or reaches this system when it is checked, repaired or its files are copied; a stick that isn't family can't be repaired; one that is, is repaired with this stick's own programs. Security review, findings 1 and 2 |
 | `48-backup-real-stick.py` | only with a big extra USB disk (`truncate -s 40G spare.img`, `--disk spare.img:usb`): only that stick is offered, made-up answers are refused, and the running system is backed up to it twice |
 | `49-spare-starts.host.py` | (uefi-sb and bios, about an hour, starts its own VMs, 40 GB in `out/vm`) the spare is pulled out during a backup and the PC stays on; the finished spare starts with the password; from it, the main stick is repaired twice and its files are saved |
 | `50-usb-stick.sh` | the system runs from a removable USB drive |
 | `51-unplugd-quiet.sh` | `flint-unplugd` keeps running and stays quiet through a partition re-read, replayed events, a USB reset of the stick and a clock change |
-| `52-unplugd-sleep.last.host.py` | another USB stick is ignored; sleep and wake is harmless; after waking without the stick, or with another one in its place, the VM powers off within 8 s (restarts it twice) |
-| `53-unplugd-dead-stick.last.host.py` | a stick the kernel gave up on: power-off after about 10 s (restarts the VM) |
+| `52-unplugd-sleep.last.host.py` | another USB stick is ignored; sleep and wake is harmless; after waking without the stick, or with another one in its place, the VM powers off within 30 s (restarts it twice) |
+| `53-unplugd-dead-stick.last.host.py` | a stick the kernel gave up on: power-off after about 15 s (restarts the VM) |
 | `54-unplugd-not-usb.host.py` | started from a virtio disk instead of USB, `flint-unplugd` has nothing to watch and ends without an error (its own short VM, `uefi` only) |
 | `55-update-preflight.sh` | before an update is installed: a low battery or a full start-up area postpones it, with a notice, and it is offered again; on the charger an undo copy is made first |
 | `55-update-chosen.sh` | waiting updates are installed only if the person chose "Install Updates and Restart": not after a pulled stick, not after a restart for something else; the start-up screen says "Please don't unplug" whatever PackageKit writes |
@@ -152,12 +153,12 @@ Each check is one small file in `checks/`, run in name order:
 | `89-accessibility.sh` | Orca is off, starts and stops through its shortcut and has a voice; Flint High Contrast is at least 7:1 and switches back; the sign-in screen follows the language's dates and direction |
 | `90-listening-sockets.py` | nothing listens on the network except what `allowed-listeners.txt` allows |
 | `91-firewall.sh` | firewalld runs, zone `public` is active and lets in only `dhcpv6-client` and `mdns` |
-| `93-unplugd-armed.sh` | `flint-unplugd` is active, found the stick under `/` (`--check`), is not in test mode and is locked into RAM |
+| `93-unplugd-armed.sh` | `flint-unplugd` is active, found the stick under `/` (`--check`), is not in test mode, is locked into RAM, and can wipe the stick's key and clear memory |
 | `94-system-policy.sh` | the setuid/setgid programs and the enabled system units are exactly `setuid-allowed.txt` and `enabled-units.txt`; no file outside `/home` owned by a user; no shim fallback (`fbx64.efi`) on the EFI partition; GRUB's debconf answers match `config/debconf.preseed` |
 | `92-privacy-settings.sh` | no LLMNR/mDNS answering, per-network MAC in use, no hostname in DHCP, NTP on, journal capped, no core dumps, DrKonqi uploads masked, OpenVPN idle service off, hostname/mailname `flint`, Brave's DNS policy readable |
 | `95-network-traffic.host.sh` | report only: DNS names and addresses the VM contacted (from the pcap) |
 | `97-apps-start.sh` | Brave Origin, Signal, Element, Proton Mail and Proton Pass each start in the session and show a window |
-| `99-pull-stick.last.host.py` | **destructive, runs last:** pulling the stick out (QMP `device_del`) powers the VM off within 5 s |
+| `99-pull-stick.last.host.py` | **destructive, runs last:** after the stick is pulled out, the screen shows Flint's text, the VM is off within 30 s, and planted marks and the stick's key are gone from its memory (needs free space in `out/vm` for a copy of the VM's memory). Look at `pull-screen.png` |
 
 ### Adding a check
 

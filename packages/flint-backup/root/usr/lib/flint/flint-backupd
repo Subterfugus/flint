@@ -218,6 +218,13 @@ class Service(dbus.service.Object):
         job = self.job
         if self.running():
             log("backupd: stopping")
+            if self.about["kind"] == "backup":
+                # Nobody cancelled it, and the window may have been closed for an hour:
+                # "Your last backup didn't finish" at the next sign-in (notice B-1).
+                # Written first: there may not be much time. (If it does get to its
+                # end in these seconds, it takes this back itself.)
+                with contextlib.suppress(OSError, fl.LuksError):
+                    fb.write_status(last_failure=fb.now_text())
             while self.running():
                 job.cancel()            # (refused for the few seconds that must not be cut)
                 self.thread.join(1)
@@ -327,7 +334,9 @@ class Service(dbus.service.Object):
                 "usable": why is None, "kind": "other", "fits": disk.size >= needed, "spare": "", "last_ok": "",
                 "proven": "", "too_small": "", "read_only": bool(why) and why[0] == "read-only",
                 "readable": not why or why[0] == "read-only"}
-        if why and why[0] not in ("in-use", "read-only"):
+        # Open in Files: Flint closes it there when it's chosen (Inspect).
+        item["closable"] = bool(why) and why[0] == "mounted"
+        if why and why[0] not in ("in-use", "mounted", "read-only"):
             return item
         if disk.layout:
             ident = fb.locked_part(disk)
@@ -337,7 +346,7 @@ class Service(dbus.service.Object):
                 item.update(kind="spare", spare=ident, last_ok=pair.last_ok, proven=pair["proven"] or "")
         # Only for the lists of sticks to back up to: another Flint stick that needs
         # help may be of any size.
-        if not item["fits"] and item["kind"] != "spare" and not why:
+        if not item["fits"] and item["kind"] != "spare" and (not why or item["closable"]):
             item["too_small"] = (f"Too small. Your Flint needs at least {fs.nice_size(needed)}; this stick holds "
                                  f"{fs.nice_size(disk.size)}.")
         return item
@@ -388,6 +397,7 @@ class Service(dbus.service.Object):
             self.need_files_closed()
             fb.ready_to_back_up()
             job.stage("inspect")
+            fs.close_in_files(ident)
             disk = fs.by_seq(ident)
             if password is not None and not fb.check_password(password):
                 raise fs.Problem("wrong-password", "That's not your Flint password. Try again.")
@@ -457,6 +467,7 @@ class Service(dbus.service.Object):
             fs.clean_up_leftovers()
             # Checking, opening and copying files only read: a write-protected
             # stick is fine for those. Repairs write.
+            fs.close_in_files(ident)
             disk = fs.by_seq(ident, write=kind in ("repair", "lock"))
             try:
                 return what(job, disk, password)

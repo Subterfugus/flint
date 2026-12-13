@@ -279,25 +279,30 @@ def writes(b, stick):
 class StickList(QListWidget):
     """The sticks that are plugged in. Keeps what is chosen while it changes."""
 
-    def __init__(self, kinds=None, words=None, empty="No other USB stick is plugged in.", pick=None):
+    def __init__(self, kinds=None, words=None, empty="No other USB stick is plugged in.\n(Is one plugged in that you "
+                 "ejected? Unplug it and plug it in again.)", pick=None):
         super().__init__()
         self.kinds, self.words, self.empty, self.shown = kinds, words or self.describe, empty, None
-        # Which can be chosen: by default those that can be written to.
-        self.pick = pick or (lambda s: bool(s["usable"] and (self.kinds or s["fits"] or s["kind"] == "spare")))
+        # Which can be chosen: by default those that can be written to (one that is
+        # open in Files, too: Flint closes it there).
+        self.pick = pick or (lambda s: bool((s["usable"] or s.get("closable")) and (self.kinds or s["fits"] or s["kind"] == "spare")))
         self.setAccessibleName("USB sticks")
         self.setWordWrap(True)
         self.setSpacing(2)
 
     @staticmethod
     def describe(s):
-        if s["note"] or s.get("too_small"):
-            return s["note"] or s["too_small"]
+        if s.get("too_small"):
+            return s["too_small"]
+        if s["note"] and not s.get("closable"):
+            return s["note"]
+        also = " It's open in Files: Flint closes it there first." if s.get("closable") else ""
         if s["kind"] == "spare":
             tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
-                     else "Not yet tried: start your PC from it once.")
-            return f"Your spare stick. Last backup {ago(s['last_ok'])}. {tried}"
+                     else "Not yet tried: see \"My spare\" below.")
+            return f"Your spare stick. Last backup {ago(s['last_ok'])}. {tried}{also}"
         return {"flint": "It has a Flint system on it.", "lock": "A Flint stick whose lock is damaged."
-                }.get(s["kind"], "It can become your spare stick. Everything on it will be erased.")
+                }.get(s["kind"], "It can become your spare stick. Everything on it will be erased.") + also
 
     def stick_at(self, i):
         """The stick in this row, if it can be chosen."""
@@ -309,10 +314,11 @@ class StickList(QListWidget):
     def chosen(self):
         return self.stick_at(self.currentRow())
 
-    def fill(self, sticks):
+    def fill(self, sticks, looked=True):
+        """looked: False until the service has looked at what is plugged in once."""
         if self.kinds:
             sticks = [s for s in sticks if s["kind"] in self.kinds]
-        now = [(s["id"], s["title"], self.words(s), self.pick(s), s["kind"]) for s in sticks]
+        now = [looked] + [(s["id"], s["title"], self.words(s), self.pick(s), s["kind"]) for s in sticks]
         if now == self.shown:
             return
         chosen, self.shown = self.chosen(), now
@@ -326,7 +332,7 @@ class StickList(QListWidget):
             if chosen and chosen["id"] == s["id"]:
                 self.setCurrentItem(item)
         if not sticks:
-            item = QListWidgetItem(self.empty)
+            item = QListWidgetItem(self.empty if looked else "Looking for USB sticks…")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.addItem(item)
         if not self.chosen():           # your own spare is the likely choice
@@ -352,7 +358,7 @@ class HomePage(Page):
                      button("My spare…", window.show_spares), right=False))
 
     def update_state(self, state):
-        self.sticks.fill(state["sticks"])
+        self.sticks.fill(state["sticks"], state.get("looked", True))
         status, here = state["status"], state["here"]
         words = "You haven't made a backup yet. If this stick is lost or stops working, everything on it is gone."
         if status.get("last_success"):
@@ -380,7 +386,7 @@ class HomePage(Page):
             self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile.")
         else:
             self.hint.setText("The first backup copies everything. On an ordinary USB stick that can take an hour or "
-                              "more, but you can keep working meanwhile. Later backups are much quicker. " + APART)
+                              "more. You can keep working meanwhile, but programs may open more slowly. Later backups are much quicker. " + APART)
 
     def go(self):
         s = self.sticks.chosen()
@@ -441,7 +447,9 @@ STAGES = {
     "inspect": "Looking at the stick…",
     "probe": "Checking the stick… Making sure it's genuine and really has the space it says.",
     "format": "Preparing the stick…",
-    "waiting": "Waiting for updates to finish…",
+    "waiting": "Waiting for an installation to finish…",
+    "waiting-apps": "Waiting until your apps are installed… On a slow stick that can take a while.",
+    "tidying": "Waiting until deleted copies have made room… That can take some minutes.",
     "snapshot": "Preparing the copy…",
     "estimate": "Finding out what changed since the last backup…",
     "copy": "Copying your Flint…",
@@ -461,7 +469,7 @@ STAGES = {
 
 class ProgressPage(Page):
     HEADS = {"backup": "Backing up Flint", "check": "Checking the stick", "repair": "Repairing the stick",
-             "lock": "Repairing the lock", "copy": "Copying your files"}
+             "lock": "Repairing the lock", "copy": "Copying your files", "open": "Opening the stick"}
 
     def __init__(self, window, kind):
         super().__init__(window)
@@ -472,8 +480,10 @@ class ProgressPage(Page):
         if kind == "backup":
             self.add(text("Keep both sticks plugged in. If something interrupts the backup, your previous backup stays "
                           "as it was."),
-                     text("You can keep working, and close this window: you'll get a notice when it's done. Flint won't "
-                          "go to sleep on its own until then."))
+                     text("You can keep working (programs may open more slowly), and close this window: you'll get a "
+                          "notice when it's done. Don't shut down or restart until then."),
+                     text("Flint won't go to sleep or lock the screen on its own until then. Press Windows+L before you "
+                          "walk away."))
         elif kind != "check":
             self.add(text("Keep both sticks plugged in."))
         self.box.addStretch(1)
@@ -516,26 +526,28 @@ class RescuePage(Page):
         # repairs need to write to it (review finding 10).
         self.sticks = StickList(
             kinds=("flint", "spare", "lock"), empty="No other Flint stick is plugged in.",
-            pick=lambda s: s.get("readable", s["usable"]),
+            pick=lambda s: bool(s.get("readable", s["usable"]) or s.get("closable")),
             words=lambda s: (READ_ONLY_STICK if s.get("read_only") else s["note"]) or {
                 "spare": "Your spare stick.", "lock": "A Flint stick whose lock is damaged."}.get(s["kind"], "A Flint stick."))
         self.go_button = button("Check it", self.go, default=True)
         self.save_button = button("Copy its files to this stick…", self.save)
+        self.open_button = button("Open its files…", self.open)
         self.sticks.itemSelectionChanged.connect(self.choose)
         self.add(text("Check or repair another Flint stick", big=True),
                  text("Does your main stick not start any more? Start your PC from your spare, plug the main stick in, and "
                       "Flint can check it, repair what it starts with, or save your files from it."),
-                 self.sticks, row(button("Back", window.home), self.save_button, self.go_button))
+                 self.sticks, row(button("Back", window.home), self.open_button, self.save_button, self.go_button))
         self.choose()
 
     def update_state(self, state):
-        self.sticks.fill(state["sticks"])
+        self.sticks.fill(state["sticks"], state.get("looked", True))
         self.choose()
 
     def choose(self):
         s = self.sticks.chosen()
         self.go_button.setEnabled(bool(s))
-        self.save_button.setEnabled(bool(s) and s["kind"] != "lock")
+        for b in (self.save_button, self.open_button):
+            b.setEnabled(bool(s) and s["kind"] != "lock")
 
     def go(self):
         if self.sticks.chosen():
@@ -544,6 +556,10 @@ class RescuePage(Page):
     def save(self):
         if self.sticks.chosen():
             self.main.rescue("CopyFiles", self.sticks.chosen())
+
+    def open(self):
+        if self.sticks.chosen():
+            self.main.rescue("OpenFiles", self.sticks.chosen())
 
 
 class ErasePage(Page):
@@ -557,11 +573,20 @@ class ErasePage(Page):
                  row(button("Back", window.home), button("Continue", self.go, default=True)))
 
     def update_state(self, state):
-        self.sticks.fill(state["sticks"])
+        self.sticks.fill(state["sticks"], state.get("looked", True))
 
     def go(self):
         if self.sticks.chosen():
             self.main.inspect(self.sticks.chosen(), erase=True)
+
+
+TRY_IT = ("Start your PC from it once, so you know it works when you need it: shut down, unplug this stick, plug in the "
+          "spare and switch on. Your password is the same. If Windows starts instead, the PC has to be told to start "
+          "from a USB stick: Help says how, under \"When a computer won't start Flint\".")
+
+
+def open_help():
+    run_quietly("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
 
 
 class SparesPage(Page):
@@ -575,7 +600,7 @@ class SparesPage(Page):
             self.add(text("This stick doesn't have a spare yet."))
         for s in spares:
             tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
-                     else "Not yet tried: start your PC from it once, so you know it works when you need it.")
+                     else "Not yet tried. " + TRY_IT)
             self.add(text(s["name"]), text(f"Last backup {ago(s['last_ok'])} ({day(s['last_ok'])}). {tried}"),
                      row(button("I don't have this spare any more…", lambda s=s: self.forget(s)), right=False), line())
         self.add(text("Is your spare damaged, or too full? Plug it in and erase it: you get a new, complete copy."),
@@ -726,7 +751,7 @@ class Window(QStackedWidget):
     def follow(self, number, kind):
         self.kind = kind
         self.waiting = (number, {"backup": self.backup_done, "copy": self.copied, "repair": self.repaired,
-                                 "lock": self.lock_repaired}.get(kind, self.checked),
+                                 "lock": self.lock_repaired, "open": self.files_open}.get(kind, self.checked),
                         self.backup_failed if kind == "backup" else self.job_failed)
         self.show_page(ProgressPage(self, kind))
 
@@ -824,17 +849,18 @@ class Window(QStackedWidget):
             button("Open its files", lambda: self.open_files(self.stick))))
 
     def open_files(self, stick):
-        def opened(result):
-            run_quietly("xdg-open", result["folder"])
-            self.show_page(MessagePage(
-                self, "The spare stick's files are open in Files",
-                "You can look at them and copy what you need to this stick. Nothing can be changed or deleted there.\n\n"
-                "When you are done, close those windows and come back here.", button("I'm done", done, default=True)))
+        self.start_job("OpenFiles", stick["id"], dbus.ByteArray(b""), then=self.files_open,
+                       page=WaitPage(self, "Opening the stick…"))
 
+    def files_open(self, result):
         def done():
             self.ask("CloseFiles", then=lambda _: self.home())
-        self.start_job("OpenFiles", stick["id"], dbus.ByteArray(b""), then=opened,
-                       page=WaitPage(self, "Opening the stick…"))
+        run_quietly("xdg-open", result["folder"])
+        self.show_page(MessagePage(
+            self, "That stick's files are open in Files",
+            "You can look at them and copy what you need to this stick, or to another drive. Nothing can be changed or "
+            "deleted there.\n\nWhen you are done, close those windows and come back here.",
+            button("I'm done", done, default=True)))
 
     def backup_done(self, result):
         # What it covers is what was saved when the copy began, not when it ended
@@ -855,12 +881,14 @@ class Window(QStackedWidget):
             more.append("These folders in Home were left out: a program keeps each of them in a special way (a "
                         "separate part of the drive) that a backup can't copy. To have what's in them on your spare, "
                         "copy it into an ordinary folder.\n" + "\n".join(shown))
+        extra = []
         if result["first"]:
-            more.append("Start your PC from it once, so you know it works when you need it. Your password is the same.")
+            more.append(TRY_IT)
+            extra.append(button("Open Help", open_help))
         if result["slow"]:
             more.append(f"This stick is slow ({result['slow']:g} MB/s). A faster USB 3 stick would make backups much "
                         "quicker.")
-        self.show_page(MessagePage(self, "Backup finished", words, button("Back", self.home),
+        self.show_page(MessagePage(self, "Backup finished", words, *extra, button("Back", self.home),
                                    button("Close", self.close, default=True), more=more))
         self.tell("Backup finished", "It's safe to unplug your spare stick." if result["switched_off"] else
                   "Your spare stick is up to date.")
@@ -888,7 +916,7 @@ class Window(QStackedWidget):
     def rescue(self, method, stick, password=b""):
         then, kind = {"CheckStick": (self.checked, "check"), "RepairStick": (self.repaired, "repair"),
                       "RepairLock": (self.lock_repaired, "lock"), "RepairLockOlder": (self.lock_repaired, "lock"),
-                      "CopyFiles": (self.copied, "copy")}[method]
+                      "CopyFiles": (self.copied, "copy"), "OpenFiles": (self.files_open, "open")}[method]
 
         def failed(code, words):
             if code in ("need-password", "wrong-password"):
@@ -900,6 +928,11 @@ class Window(QStackedWidget):
             elif code == "older-password":
                 found = re.search(r"after (\d{1,2} \w+ \d{4})", words)
                 self.show_older(words, found.group(1) if found else "")
+            elif code == "no-room" and method == "CopyFiles":
+                self.show_page(MessagePage(
+                    self, "There isn't enough room", words, button("OK", self.home),
+                    button("Open its files", lambda: self.rescue("OpenFiles", stick, password), default=True)))
+                self.tell("There isn't enough room", words)
             else:
                 self.job_failed(code, words)
         self.stick, self.password, self.kind = stick, password, kind
@@ -992,8 +1025,13 @@ class Window(QStackedWidget):
         self.show_page(MessagePage(self, head, words, *buttons))
 
     def copied(self, result):
-        words = f"{result['copied']} files ({size(result['bytes'])}) were copied to \"Rescued files\" in your Home folder."
+        words = (f"{result['copied']} files ({size(result['bytes'])}) were copied to \"Rescued files\" in your Home "
+                 "folder." if result["copied"] else "Nothing was copied." if result["skipped"] else
+                 "There was nothing to copy: no file on that stick is missing here.")
         more = []
+        if result.get("had"):
+            more.append(f"{result['had']} files on that stick are already in your Home folder here, unchanged since your "
+                        "last backup. They were not copied again.")
         if result["skipped"]:
             report = os.path.basename(result.get("report") or "")[:-4] or "files that could not be read"
             more.append(f"{result['skipped']} could not be read. Their names are in \"{report}\", next to that "

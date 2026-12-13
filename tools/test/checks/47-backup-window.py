@@ -6,7 +6,10 @@ and without the service: the real window, off screen, with made-up answers.
   - folders that a backup left out are named as the person sees them in Home
   - Cancel in the password window leads back to the page they were on, with
     nothing said; any other refusal is shown
-  - a stick to be rescued isn't called too small (a stick to back up to is)"""
+  - a stick to be rescued isn't called too small (a stick to back up to is)
+  - nothing is called missing before Flint has looked; a stick that is open in
+    Files can be chosen; a rescue that has no room offers to open the files
+  - the progress page warns about shutting down and about the unlocked screen"""
 import importlib.machinery
 import importlib.util
 import os
@@ -77,6 +80,39 @@ if window.currentWidget().sticks.item(0).text() != f"{Disk.title}\nA Flint stick
 window.home()
 if "Too small" not in window.currentWidget().sticks.item(0).text():
     note(f"the same stick to back up to: {window.currentWidget().sticks.item(0).text()!r}")
+
+window.state = dict(STATE, sticks=[], looked=False)
+window.home()
+if "Looking" not in window.currentWidget().sticks.item(0).text():
+    note(f"before Flint has looked: {window.currentWidget().sticks.item(0).text()!r}")
+window.state = dict(STATE, sticks=[])
+window.home()
+if "No other USB stick" not in window.currentWidget().sticks.item(0).text():
+    note(f"without a stick: {window.currentWidget().sticks.item(0).text()!r}")
+Disk.layout, Disk.size = False, 64 * 10**9
+window.state = dict(STATE, sticks=[service.Service.describe(Disk, ("mounted", "Open in Files."), 20 * 10**9)])
+window.home()
+window.currentWidget().sticks.setCurrentRow(0)
+if not window.currentWidget().go_button.isEnabled() or "Files" not in window.currentWidget().sticks.item(0).text():
+    note(f"a stick that is open in Files: {window.currentWidget().sticks.item(0).text()!r}")
+Disk.layout = True
+window.state = dict(STATE, sticks=[service.Service.describe(Disk, ("mounted", "Open in Files."), 20 * 10**9)])
+window.show_rescue()
+window.currentWidget().sticks.setCurrentRow(0)
+if not window.currentWidget().go_button.isEnabled():
+    note("a Flint stick that is open in Files can't be checked")
+window.answer = ("no-room", "60 GB of files are only on that stick.")
+window.rescue("CopyFiles", STICK)
+if "Open its files" not in [b.text() for b in window.currentWidget().findChildren(ui.QPushButton)]:
+    note("a rescue without room leads nowhere")
+window.answer = None
+window.show_page(ui.ProgressPage(window, "backup"))
+for words in ("Don't shut down", "Windows+L"):
+    if words not in window.words():
+        note(f"the progress page doesn't say: {words}")
+for stage in ("waiting-apps", "tidying"):
+    if stage not in ui.STAGES:
+        note(f"the window has no words for {stage}")
 
 if problems:
     print(f"the backup window: {problems[0]}"[:300])

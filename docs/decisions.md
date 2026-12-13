@@ -1136,6 +1136,24 @@ number.
       On a real flash drive: W5.2.
   - **You'll notice:** Back up Flint as in BK §9.
 
+- **F14. Q:** What did the first trial on a real PC change? (2026-12-12)
+  - **Decided:**
+    - A spare that wasn't seen for 90 days keeps its place in the queue: its next
+      backup still copies only what changed. What is kept for that is let go only
+      when the main stick is nearly full. (Owner's decision D10)
+    - "Copy its files" saves only files that aren't on this stick already.
+    - A stick that is open in Files can be chosen; Flint closes it there.
+    - A second stick of the same size is always big enough if the copy fits.
+    - The backup waits for an installation as long as it takes, and gives way to
+      whatever else needs the stick.
+    - Shutting down during a backup is reported at the next sign-in. The shutdown
+      isn't blocked.
+    - A single read error doesn't make a stick a fake: it's tried three times.
+  - **Why:** two slow, half-full 115 GB sticks. The old rules were right for fast
+    disks and led to "too full", "too small" or an erased spare there.
+  - **You'll notice:** texts that say what Flint waits for, and "Don't shut down
+    or restart until then." (BK §5.1, §9, §10)
+
 ## G. Clock, sleep and stick health
 
 - **G1. Q:** How does Flint treat the PC's hardware clock?
@@ -2006,7 +2024,7 @@ What the builders did:
 ## Count
 
 - **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 on 2026-12-12.
-- **Decided:** 149 entries (L8 and N3 record owner answers), plus the 35
+- **Decided:** 151 entries (L8 and N3 record owner answers), plus the 35
   gap-analysis verdicts in section R, as follows.
 
 | Group | Topic | Count |
@@ -2015,8 +2033,8 @@ What the builders did:
 | B | First setup | 15 |
 | C | Password and unlocking | 14 |
 | D | Start-up and the start-up menu | 11 |
-| E | Updates and recovery | 11 |
-| F | Back up Flint | 13 |
+| E | Updates and recovery | 12 |
+| F | Back up Flint | 14 |
 | G | Clock, sleep and stick health | 11 |
 | H | Protecting the host PC | 7 |
 | I | Network and privacy | 9 |

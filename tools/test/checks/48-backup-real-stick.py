@@ -117,7 +117,8 @@ def choosing(spare, kinds):
     for name, kind in kinds.items():
         if kind != "usb":
             expect("gone", f"this PC's own disk ({kind})", "Inspect", numbers[name], b"", True)
-    # In use: a file system on it is mounted.
+    # In use: a file system on it is mounted. (The window can close it, with
+    # udisks; that is switched off here, so this is the case where closing fails.)
     sh("mkfs.vfat", "-I", "-F", "32", f"/dev/{spare.name}")
     os.makedirs("/run/flint-check-48", exist_ok=True)
     sh("mount", f"/dev/{spare.name}", "/run/flint-check-48")

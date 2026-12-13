@@ -228,10 +228,17 @@ accepts a device path from the app.
    swap, `holders/` empty for the disk and every partition (no dm, LUKS mapping
    or md), and an `O_EXCL` open of the whole disk succeeds (the kernel returns
    `EBUSY` while any part is mounted or claimed). A USB drive that is open in
-   Files is listed **greyed out**: "Open in Files. Click its eject button first."
-   This makes erasing a stick that holds your photos a two-step, deliberate act.
+   Files can be chosen ("It's open in Files: Flint closes it there first."):
+   Flint unmounts it through udisks, which refuses while a program still uses a
+   file on it ("A program still uses a file on that stick. …"). (Until
+   2026-12-12 it was greyed out and you were told to click its eject button.
+   Many sticks switch off when ejected and then are not in the list at all.)
+   Nothing is erased by that: the erase confirmation comes after it. A stick
+   whose locked part is open stays greyed out.
 5. **Writable** (`/sys/block/X/ro` is 0) and **big enough**: at least
-   `used bytes on the main stick × 1.25 + partitions 1–3 + 2 GiB`. Smaller sticks
+   what a first copy holds × 1.1 + 5 GiB, but never more than about the size of
+   the main stick itself, as long as the copy fits (× 1.03 + partitions 1–3 +
+   1.5 GiB): a second stick of the same kind always does. Smaller sticks
    are listed greyed out: "Too small. Your Flint needs at least 24 GB; this stick
    holds 16 GB."
 
@@ -275,9 +282,9 @@ systemd 257).
 - **The running stick**: excluded by `major:minor` and `diskseq` of the actual
   root, `/boot` and ESP devices (rule 3), and it is always mounted, so it fails
   rule 4 as well. Two independent checks.
-- **A USB drive with your photos**: if it's open in Files it can't be chosen
-  (rule 4). If it isn't, it can be chosen only through the erase confirmation,
-  which names it and lists what is on it (§9.3); the default button is Cancel.
+- **A USB drive with your photos**: it can be chosen only through the erase
+  confirmation, which names it and lists what is on it (§9.3); the default
+  button is Cancel. While a program uses a file on it, it can't (rule 4).
 - **A stick swapped after choosing**: the `by-diskseq` path vanishes; the
   identity check fails; nothing is written.
 - **A confused or malicious app**: the app can only pass back an opaque target
@@ -413,7 +420,14 @@ Preconditions (otherwise the run doesn't start, and the app says why):
   "Do not activate the device, just verify passphrase").
 - Sleep and idle are inhibited for the run (`systemd-inhibit --what=sleep:idle
   --mode=block`). A shutdown is not blocked: SIGTERM cancels the run cleanly
-  (§8.8).
+  (§8.8). The service first notes the run as failed, so the next sign-in says
+  "Your last backup didn't finish" (B-1), then has 40 seconds to tidy up.
+  Because the screen doesn't lock itself either, the progress page says to
+  press Windows+L before walking away.
+- The run takes second place on the stick: I/O class "idle", and what waits to
+  be written to the spare may use 40 % of the room for that at most
+  (`/sys/fs/btrfs/<id>/bdi/max_ratio`), so programs that save something don't
+  queue behind it.
 
 ### 8.2 Phase F: format (classes C and D only)
 
@@ -785,7 +799,8 @@ All texts are drafts in plain words; the app's translation files hold them.
 >
 > - **SanDisk Ultra 64 GB**: your backup stick. Last backup 3 days ago.
 > - **Kingston 32 GB**: has files on it ("PHOTOS").
-> - ~~Lexar 128 GB~~: open in Files. Click its eject button first.
+> - **Lexar 128 GB**: can become your spare. It's open in Files: Flint closes it
+>   there first.
 > - ~~Generic 16 GB~~: too small. Your Flint needs at least 24 GB.
 >
 > [ **Back up** ]
@@ -858,14 +873,19 @@ starting the backup stick once to test it; then you simply choose
 |---|---|
 | Probe | "Checking the stick… Making sure it's genuine and really has the space it says." |
 | Format | "Preparing the stick…" |
-| Waiting | "Waiting for updates to finish…" |
+| Waiting | "Waiting for an installation to finish…", or while Flint installs the makers' apps: "Waiting until your apps are installed… On a slow stick that can take a while." No time limit; Cancel works. |
+| Making room | "Waiting until deleted copies have made room… That can take some minutes." (btrfs frees deleted copies in the background; "too full" is only said after that.) |
 | Copy | "Copying your Flint… 2.1 GB of about 8.4 GB. About 4 minutes left. You can keep working." |
 | Verify | "Checking the copy…" |
 | Boot | "Making the backup stick start on its own…" |
 | Commit | "Finishing…" (Cancel is disabled for these 1–2 seconds) |
 
 Shown throughout: "Keep both sticks plugged in. If something interrupts the
-backup, your previous backup stays as it was." and a **Cancel** button.
+backup, your previous backup stays as it was.", "You can keep working (programs
+may open more slowly), and close this window: you'll get a notice when it's done.
+Don't shut down or restart until then.", "Flint won't go to sleep or lock the
+screen on its own until then. Press Windows+L before you walk away.", and a
+**Cancel** button.
 
 | Result | Text |
 |---|---|
@@ -875,7 +895,13 @@ backup, your previous backup stays as it was." and a **Cancel** button.
 | Errors on the backup stick | "The backup stick made errors while we checked the copy. It may be worn out or faulty. Please use a different stick." |
 | Read error on the main stick | "Some of your files on this Flint stick couldn't be read. This stick may be wearing out. Your previous backup was not changed. Start from your backup stick to check it, and get a new stick soon." |
 | Backup stick too full | "Your backup stick is too full to make a new backup while keeping the old one. Use a bigger stick." |
-| Busy | "Finish installing your updates first, then try again." |
+| Busy | "Flint is still preparing its start-up files. Try again in a few minutes." |
+
+**Copy its files** (from the rescue page) counts and copies only what isn't in
+this Home yet, unchanged, at the same place: started from a spare, nearly
+everything on the main stick is. The result says how many files were here
+already. If even the rest doesn't fit, the page says how much it is and offers
+**Open its files**, to take the most important ones to another drive.
 
 ### 9.6 Notifications (from the user's session)
 
@@ -928,7 +954,10 @@ The sketches below show the intent; where they differ from §4.3, §4.3 is right
   if the main stick has less than 10 % or 3 GiB free, the helper deletes backup
   parents, starting with the backup stick that was updated longest ago, until it
   is above the threshold. The only cost is that the next backup to that stick is
-  a full copy. A backup stick not updated for 90 days also loses its parents.
+  a full copy; on a spare without room for a second full copy that means erasing
+  it first. Therefore parents are **not** dropped just because a spare wasn't
+  seen for a while (a rule of 90 days did that until 2026-12-12), and the helper
+  waits until the freed space counts before it goes on to the next spare.
 - **A stick that becomes a main stick** deletes its own `.flint-backup/`
   received parents the first time it makes a backup of its own (they only
   served incrementals from the old main stick).
