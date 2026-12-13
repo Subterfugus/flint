@@ -72,6 +72,14 @@ STATE_DIR = "/run/flint/brave-profile"
 
 KiB, MiB, GiB = 1 << 10, 1 << 20, 1 << 30
 EVERY = int(os.environ.get("FLINT_BRAVE_EVERY", "300"))    # seconds between two saves while Brave runs
+RETRY = int(os.environ.get("FLINT_BRAVE_RETRY", "60"))     # after a save failed: the next try, Brave running or not
+# The notices (audit C3). Urgent stays on screen until closed.
+FAILED = ("Your browser's latest history isn't saved",
+          "Flint couldn't save Brave's history, open tabs and bookmarks of the last few minutes "
+          "to the stick. It tries again every minute. Until it works, don't unplug the stick "
+          "or switch off the computer.")
+SAVED_AGAIN = ("Your browser is saved again",
+               "Brave's history, open tabs and bookmarks are on the stick again.")
 TICK = 15                       # how often to look whether Brave runs
 # A PC sold with 6 GB or more. (The smoke test's VMs have less and set this.)
 MIN_MEMORY = int(os.environ.get("FLINT_BRAVE_MIN_MEMORY", 5 * GiB))
@@ -432,6 +440,7 @@ class Keeper:
         self.parent = self.disk = self.memory = None
         self.limit = 0
         self.too_slow = 0                       # times in a row that the copy of a moment took too long
+        self.failing = False                    # the last save failed (then: again every RETRY seconds)
         self.info = {}
 
     # --- Brave's processes -----------------------------------------------------
@@ -704,9 +713,15 @@ class Keeper:
         except OSError as e:
             log(f"couldn't save Brave's profile: {e}")
             self.info["error"] = str(e)
+            if not self.failing and not last:
+                tell_person(self.user, *FAILED, urgent=True)
+            self.failing = True
             return False
         finally:
             os.close(stage)
+        if self.failing and not last:
+            tell_person(self.user, *SAVED_AGAIN)
+        self.failing = False
         self.too_slow = 0
         self.info.pop("error", None)
         self.info.update(saved=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -754,7 +769,8 @@ class Keeper:
                     continue
                 elif running and retry and not self.why:
                     self.why = "Brave was already running"
-            elif (ran and not running) or (running and time.monotonic() - saved_at >= EVERY):
+            elif (ran and not running) or (running and time.monotonic() - saved_at >= EVERY) \
+                    or (self.failing and time.monotonic() - saved_at >= RETRY):
                 good = self.save()
                 saved_at = time.monotonic()
                 if good and not self.brave() and self.nearly_full():
@@ -798,6 +814,24 @@ def memory_facts():
             if key in ("MemTotal", "MemAvailable"):
                 facts[key] = int(value.split()[0]) * 1024
     return facts
+
+
+def tell_person(user, headline, words, urgent=False):
+    """A notice on the person's desktop (audit C3: failed saves were only in
+    the log). Never fails: a notice that can't be shown is no reason to stop."""
+    bus = f"/run/user/{user.pw_uid}/bus"
+    if not os.path.exists(bus):
+        return
+    try:
+        subprocess.run(
+            ["setpriv", f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--init-groups", "--",
+             "notify-send", "--app-name=Flint", "--icon=flint",
+             "--urgency=" + ("critical" if urgent else "normal"), headline, words],
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": user.pw_dir,
+                 "XDG_RUNTIME_DIR": os.path.dirname(bus), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus}"},
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"no notice: {type(e).__name__}: {e}")
 
 
 def tell_shutdown():
