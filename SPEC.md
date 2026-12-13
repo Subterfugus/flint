@@ -83,7 +83,8 @@ privacy setting ever gets in the way of normal use, it gets dialled back.
 **Limits (said plainly, here and in the Help page)**
 
 - **Pulling the stick out while Flint runs** loses up to about 30 seconds of
-  saved work plus anything not yet saved, on a stick that writes in order.
+  saved work plus anything not yet saved, on a stick that writes in order. In
+  Brave it can be the last 5 minutes of history, open tabs and bookmarks.
   Flint makes no stronger promise: a cheap stick may not really finish writing
   when asked, and a pull can damage its filesystem. When its stick disappears,
   Flint clears the PC's memory and switches off within seconds, but that
@@ -724,13 +725,16 @@ first login.
   - A root job, `/usr/lib/flint/first-apps` (at each start, every 30 minutes,
     and when the network comes up), installs them the way updates are
     installed (apt's lock, the "dpkg-running" note, no undo copy, like an App
-    Store install), each app downloaded on its own; then it never runs again.
+    Store install); then it never runs again.
+  - Brave comes first, alone and at once. The others follow one at a time,
+    each downloaded and installed before the next, and only once setup's own
+    work on the stick is finished.
   - It waits for: setup to be finished (setup has no network), a working
     connection (not a sign-in page), a connection that isn't metered (unless
-    the user pressed "Install now" in the notice), no update armed for the
-    restart, no backup running, enough room.
-  - Notices: "Installing your apps (Brave, Signal, Element, Proton)…", then
-    "Your apps are ready". Until then each app's Start-menu entry and pin is a
+    the user pressed "Install now" in the notice), no update about to be
+    installed, no backup running, enough room.
+  - Notices: "Installing your apps (Brave, Signal, Element, Proton)…", "Your
+    web browser is ready", then "Your apps are ready". Until then each app's Start-menu entry and pin is a
     stand-in of the same name (`/usr/share/flint/xdg-waiting`, last in the
     desktop's search path) that says "Connect to the internet to install it"
     or how far the install is.
@@ -757,8 +761,8 @@ first login.
     - it claims nothing outside `proton-*`.
   - Accepted packages go into `/var/lib/flint/proton-apps`, a local apt
     repository that may supply only `proton-mail` and `proton-pass`.
-  - It doesn't download on metered connections, and deletes the file once
-    installed.
+  - It doesn't download on metered connections, deletes the file once
+    installed, and leaves out an app the person has removed.
   - Trust still rests on proton.me's HTTPS, because Proton signs nothing.
 - **App sandboxes.** Proton's, Signal's, Element's and Brave Origin's
   `chrome-sandbox` is not setuid while the kernel allows user namespaces, and
@@ -784,6 +788,12 @@ first login.
     reports off.
   - `flint-secure-dns.json` sets encrypted DNS (see Privacy).
   - Brave's cache lives in RAM (`DiskCacheDir`).
+  - On PCs with 5 GiB of memory or more, its profile does too, while a person is
+    signed in: `flint-brave-profile@UID.service` saves it to the stick every 5
+    minutes while Brave runs, when Brave is closed, at sign-out and at shutdown.
+    The folder on the stick is always the whole profile of the last save (G7).
+  - Flint sets nothing about the graphics card: with the backports Mesa, Brave
+    should use newer NVIDIA cards by itself (J1; not yet seen on a real PC).
   - `/etc/skel/.config/BraveSoftware/Brave-Origin/` holds `First Run` and a
     one-line `Local State` that accepts the "free on Linux" screen, so the first
     window is the new-tab page.
@@ -941,6 +951,8 @@ smoke-tested). Decisions G1–G11.
   - Up to about 30 s of saved data (`commit=10` plus at most 64 MiB of unsaved
     data in memory, sized for a cheap flash drive), on
     a stick that writes in order. No stronger promise is made.
+  - Up to about 5 minutes of Brave's history, tabs and bookmarks, where its
+    profile is in memory (G7).
   - btrfs usually survives. Cheap sticks that reorder writes can lose the
     filesystem.
   - After an unclean shutdown, a note is shown the first three times.
@@ -963,7 +975,8 @@ smoke-tested). Decisions G1–G11.
   straight from the program concerned (a read-only Windows disk, the password
   after a change, a stick whose last part can't be used); they are in the same table.
 - **Fewer writes.**
-  - Brave's cache is in RAM.
+  - Brave's cache is in RAM, and its profile too on PCs with 5 GiB or more
+    (a pulled stick then loses up to about 5 minutes of history and tabs).
   - File search indexes names only.
   - Downloaded packages are deleted after install.
   - zram is sized to the PC's memory, up to 8 GB.
@@ -1613,7 +1626,7 @@ switch to the new copy with power cuts, R13.)
 - Two points at the end of `decisions.md`: how many notices per sign-in (5), and the
   day Debian ships a 2023-only shim (8).
 - How long an update takes on a cheap stick, and
-  whether Brave's profile writes make a cheap stick feel slow (decisions, "SSD
+  how long one save of Brave's profile takes there (decisions, "SSD
   speed" section).
 - Plymouth's plain text prompt in some BIOS starts (seen once in UEFI too): two untested ideas,
   `ShowDelay=` or a Plymouth patch (D9). The kill of a frozen `plymouthd`

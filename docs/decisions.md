@@ -118,28 +118,38 @@ build-and-test run has happened):
   (B4), so the earliest is the first desktop start that is online; the job
   never runs while setup is unfinished.
 - **What waits.** A sign-in page not yet answered, a metered connection
-  (unless "Install now" was pressed), an update armed for the next restart
-  (installing would drop it), a backup running, too little room while a new
-  stick is still growing to its full size: the job waits, and goes on when
-  it can.
-- **How.** Each app is downloaded on its own, so one maker's server being
-  down doesn't stop the others (the missing one is tried again quietly every
-  30 minutes). Then they are installed the way updates are: apt's lock,
-  the "dpkg-running" note, so a pulled stick or a power cut is finished by
-  `flint-update-repair` at the next start, then the next round goes on.
-  Nothing is ever removed.
+  (unless "Install now" was pressed), an update about to be installed (armed
+  less than 15 minutes ago), a backup running, too little room: the job
+  waits, and goes on when it can. A network that only blocks the connection
+  test is tried anyway.
+- **Order** (changed 2026-12-12 after the first real-PC trial, its decision
+  D6: the browser took very long, because six apps were fetched before the
+  first was installed, next to setup's own work). Brave comes first, alone and
+  at once: only its maker's list is read, and it is installed as soon as it is
+  downloaded. The others follow one at a time, and only once setup's own work
+  on the stick is finished.
+- **How.** Each app is downloaded and installed on its own, so one maker's
+  server being down doesn't stop the others (the missing one is tried again
+  quietly every 30 minutes). Downloads go to the job's own folder without
+  apt's lock, so the App Store works meanwhile; the installing itself goes the
+  way updates do: apt's lock, the "dpkg-running" note, so a pulled stick or a
+  power cut is finished by `flint-update-repair` at the next start, then the
+  next round goes on. Shutting down in the middle of an installation waits for
+  it and says so on the screen. Nothing is ever removed.
 - **Undo.** Installing the apps makes no undo copy, like installing from the
   App Store (UP §3.7), so "Undo the last update" never takes them away; a
   later update's undo copy already holds them. An Undo back to a copy made
   before they arrived also brings back the job's own notes, and the job
   installs them again the next time the stick is online.
 - **What the user sees.** A notice "Installing your apps (Brave, Signal,
-  Element, Proton)…" when it starts, "Your apps are ready" when they are.
+  Element, Proton)…" when it starts, "Your web browser is ready" when Brave
+  is there, "Your apps are ready" when all are.
   Before that, their Start-menu entries and taskbar pins are stand-ins with
   the same names: clicked, a small window says "Connect to the internet to
   install it", or "Still installing…" with how far it got, or (on a phone's
   hotspot) offers "Install now". An app the user removes later is never put
-  back.
+  back, and (since 2026-12-12) a removed Proton app isn't downloaded any more
+  either.
 - **Without Brave.** Help, links in notices, the Wi-Fi sign-in page and the
   network's own sign-in notice open the default browser; until Brave arrives,
   Brave's stand-in hands the address to a plain page window (`flint-web`,
@@ -1231,6 +1241,9 @@ number.
       warnings.
     - A plain note after an unclean shutdown is shown the first three times.
       (CK decision 8, H-08)
+  - **Changed 2026-12-12** (G7): in Brave, up to about 5 minutes of history,
+    open tabs, bookmarks and saved passwords can be lost, on PCs where its
+    profile is in memory. Files it downloaded are ordinary saved files.
   - **Reverses old SPEC** ("at most ~10 s lost").
 - **G5. Q:** How is a dying stick noticed?
   - **Decided:**
@@ -1287,6 +1300,17 @@ number.
 - **G7. Q:** How is wear on the stick reduced?
   - **Decided:**
     - Brave's cache lives in memory.
+    - **Added 2026-12-12 (first real-PC trial, its decision D3):** so does
+      Brave's profile (history, tabs, cookies, bookmarks) while a person is
+      signed in, on PCs with 5 GiB of memory or more. It is saved to the stick
+      every 5 minutes while Brave runs, when Brave is closed, at sign-out and
+      at shutdown; only what changed is written, and a save is complete or
+      doesn't count. The folder on the stick is always the whole profile of
+      the last save, so backups and other computers find an ordinary one. A
+      profile bigger than an eighth of the PC's memory stays on the stick.
+      **Why:** Brave waits for many small writes a minute, which a USB stick
+      does slowest of all; its windows stood still whenever anything else was
+      writing. **The price:** G4. (`flint-brave-profile@.service`)
     - File search indexes file names only.
     - The system log is capped at 50 MB / 2 weeks, as already built.
     - Downloaded update packages are deleted after install.
@@ -1544,6 +1568,14 @@ number.
   - **Reverses old SPEC** ("Brave, privacy-tuned via policy").
   - **Changed 2026-12-12** (O8): Brave, like the other makers' apps, is not in
     the image; each stick installs it from Brave the first time it is online.
+  - **Added 2026-12-12 (first real-PC trial):** Flint doesn't force Brave onto
+    the graphics card. Brave refuses Debian 13's older nouveau OpenGL driver
+    because it crashes browsers, and draws with the processor instead. The
+    newer Mesa from trixie-backports uses another driver (Zink on NVK) for
+    NVIDIA cards from the GTX 16 and RTX 20 series on, which isn't on Brave's
+    list, so there it should use the card by itself; **not yet seen on a real
+    PC**. Older NVIDIA cards keep drawing with the processor. `README.brave`
+    says how to look.
 - **J2. Q:** How do Proton Mail and Proton Pass update?
   - **Decided:** through the normal Update button, as already built:
     - A root timer reads Proton's release list.
@@ -2122,7 +2154,7 @@ What the builders did:
 |---|---|---|---|
 | 1 | Updates at restart take 5–15 minutes (E1) | **Built:** during the start-up update only, and only when an undo copy exists, dpkg skips flushing each file (`force-unsafe-io`); one full flush follows. After a cut every package of that update is checked and damaged ones are reinstalled. The time on a cheap stick is **not measured** | UP §3.8, E11 |
 | 2 | 256 MB of saved data may wait in memory (G4) | **Settled:** `vm.dirty_bytes` = 64 MiB (about 4–13 s on a cheap stick), so the "about 30 seconds" statement holds. W1.2's smoke test ran with it | CK §3.2, G10 |
-| 3 | Brave's profile databases flush constantly (G7) | **Nothing built.** Only Brave's cache is in memory | below |
+| 3 | Brave's profile databases flush constantly (G7) | **Built 2026-12-12:** the profile is in memory while a person is signed in, on PCs with 5 GiB or more, and saved every 5 minutes. Not yet run with the real Brave | G7 |
 | 4 | 4 KiB encryption sectors (M1 deviation; R2) | **Unchanged:** `build.sh` and Back up Flint still use `--sector-size 4096` | below |
 | 5 | The background cleaner competes with the desktop (B8, HO §4.8) | **Settled 2026-12-12** by the first real-PC trial: it did, for hours. The cleaner is gone, and setup gives Flint the whole stick | HO §4.8, B8 |
 
@@ -2131,9 +2163,9 @@ What the builders did:
 - **Update time (1).** Measure a large update (kernel, LibreOffice, Plasma) on
   `flash-cheap` and on a real cheap stick; if it is far over 15 minutes, say so on
   the "Installing updates" screen.
-- **Browser profile writes (3).** Measure the desktop on `flash-cheap` with a
-  latency probe like W0.3's, then decide whether to keep Brave's profile in memory
-  with a periodic copy to the stick (less wear and lag, more lost on a pull).
+- **Browser profile writes (3).** Settled by the first real-PC trial (G7). Still to
+  measure on a real stick: how long one save takes, and the desktop on a PC with under
+  5 GiB, where the profile stays on the stick.
 - **512-byte or 4 KiB sectors (4).** Most flash drives report 512-byte sectors, and
   a torn write then loses a whole 4 KiB sector. btrfs's copy-on-write protects file
   data, but not files written in place (the system log) or the superblock area.
