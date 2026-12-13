@@ -234,8 +234,8 @@ FLINT_EOF""", timeout=timeout + 10)
 
 def wait_desktop():
     """The checks after this one expect the desktop and flint-unplugd."""
-    guest("""for i in {1..150}; do
+    guest(f"""for i in {{1..{150 * SLOW}}}; do
     systemctl is-active --quiet flint-unplugd && systemctl is-active --quiet graphical.target && exit 0
     sleep 1
 done
-echo 'the system did not finish starting'; exit 1""", timeout=180)
+echo 'the system did not finish starting'; exit 1""", timeout=180 * SLOW)

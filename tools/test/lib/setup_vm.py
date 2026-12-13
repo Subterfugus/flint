@@ -67,10 +67,11 @@ def pid():
         return 0
 
 
-def start(image, keep=False, other=None):
-    """`other`: a second stick (its changes last until the VM ends)."""
+def start(image, keep=False, other=None, options=()):
+    """`other`: a second stick (its changes last until the VM ends).
+    `options`: more of run-vm.sh's, such as ["--screens", "2"]."""
     command = [os.path.join(FLINT_DIR, "tools", "run-vm.sh"), MODE, "--headless", "--image", image,
-               "--memory", MEMORY]
+               "--memory", MEMORY, *options]
     if keep:
         command.append("--keep")
     if other:
@@ -144,11 +145,11 @@ def factory_image(size):
                     "-F", "qcow2" if IMAGE.endswith(".qcow2") else "raw", base, f"{size}G"], check=True)
     made.append(base)
     start(base)
-    vmctl.agent_wait(MODE, 300)
+    vmctl.agent_wait(MODE, 300 * vm.SLOW)
     vm.wait_desktop()
-    guest(TO_FACTORY, timeout=300)
+    guest(TO_FACTORY, timeout=300 * vm.SLOW)
     guest("systemd-run --quiet --on-active=1 systemctl poweroff")
-    wait_off(180)
+    wait_off(180 * vm.SLOW)
     return keep_disk("factory")
 
 
@@ -218,6 +219,7 @@ times = {}          # stage -> [first seen, last seen]
 
 def wait_for(wanted, seconds, what):
     """Until wanted(properties) is true. Returns the properties."""
+    seconds *= vm.SLOW
     end = time.monotonic() + seconds
     newest = None
     while time.monotonic() < end:
@@ -258,6 +260,7 @@ def check_password(password):
 
 def wait_gone(boot, seconds, what):
     """Until the system of this start has ended. Its last words go to the log."""
+    seconds *= vm.SLOW
     end = time.monotonic() + seconds
     missing = 0
     while time.monotonic() < end:
@@ -290,12 +293,12 @@ def type_password(name, boot, keys):
         return
     vm.screenshot(f"{name}-prompt")
     vm.keys(keys)
-    if vm.wait_up(boot, 120):
+    if vm.wait_up(boot, 120 * vm.SLOW):
         return
     vm.screenshot(f"{name}-no-reaction")
     print(f"{name}: typing it a second time", flush=True)
     vm.keys(keys)
-    if not vm.wait_up(boot, 150):
+    if not vm.wait_up(boot, 150 * vm.SLOW):
         vm.screenshot(f"{name}-stopped")
         raise VMError(f"{name}: the right password doesn't start Flint")
 
@@ -357,21 +360,12 @@ loginctl list-sessions --no-legend | grep -qw {user} || bad "{user} isn't signed
 [ "$(cat /var/lib/flint/user)" = {user} ] || bad "the account isn't on record"
 id -nG {user} | grep -qw sudo || bad "{user} has no admin rights"
 [ "$(readlink -f /etc/localtime)" = /usr/share/zoneinfo/{zone} ] || bad "the time zone is $(readlink /etc/localtime)"
-# The rest of the stick is read (a stick full of zeros: seconds per GiB) and added.
-# Of a very big one, the first 48 GiB are enough here.
+# The whole stick is usable from the first desktop, without reading or wiping the
+# rest of it first (decision D1): nothing to wait for.
 used() {{ btrfs filesystem show --raw / | awk '$1 == "devid" {{print $4}}'; }}
-enough={min(size - 4, 48) * GiB}
-for i in $(seq 900); do
-    grep -qx unread /var/lib/flint/tail-state || break
-    [ {size} -gt 64 ] && [ "$(used)" -gt "$enough" ] && break
-    systemctl is-failed --quiet flint-grow.service && break
-    sleep 1
-done
-[ "$(cat /var/lib/flint/tail-state)" = clean ] || [ {size} -gt 64 ] \\
-    || {{ bad "the rest of the stick counts as $(cat /var/lib/flint/tail-state)"; journalctl -b -u flint-grow --no-pager | tail -n 20; }}
-grep -qx clean /var/lib/flint/tail-state && systemctl is-enabled --quiet flint-grow.service \\
-    && bad "the cleaner is still switched on"
-[ "$(used)" -gt "$enough" ] || bad "the file system has only $(used) bytes"
+[ "$(cat /var/lib/flint/tail-state)" = clean ] || bad "the rest of the stick counts as $(cat /var/lib/flint/tail-state)"
+systemctl is-enabled --quiet flint-grow.service && bad "flint-grow is switched on though the whole stick is in use"
+[ "$(used)" -gt "{(size - 4) * GiB}" ] || bad "the file system has only $(used) bytes of a {size} GiB stick"
 disk=$(/usr/lib/flint/own-disk)
 sgdisk --verify "$disk" | grep -q 'No problems found' || bad "the partition table has problems"
 btrfs scrub start -B / | grep -iE '^Error summary: *no errors found' || bad "the file check found errors"
