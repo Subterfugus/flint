@@ -11,6 +11,14 @@
 #  works on a stick from before this program existed. By hand, as root:
 #      update-from-file FOLDER [--check]          FOLDER = the unpacked file
 #
+#  Where it is from (docs/design/flint-apt-repo.md 10.5). On a stick that has Flint's
+#  key (flint-archive-keyring), THIS copy, the one installed on the stick, checks the
+#  file's signature (FILE.sig next to it) before anything in the file runs:
+#      update-from-file FILE.run [--check] [--without-signature]
+#  The file's own first lines hand over to it by themselves; a file from anyone but
+#  Flint's maker should be started this way, which no file can get around. A file
+#  without a signature is refused there, unless the person adds --without-signature.
+#
 #  What happens, in this order. Until step 5 nothing on the stick has changed.
 #    1. Is the file whole, is this a Flint it fits, is the stick in good order?
 #    2. Flint's packages go into a small package source on the stick
@@ -36,16 +44,64 @@ BOOT_BEFORE=/var/lib/flint/updates/boot-before      # the start-up files from be
 COPY_NOTE=/var/lib/flint/updates/from-file-copy     # the undo copy, until it's all in
 KEPT_LOG=/var/lib/flint/updates/from-file-failed.log    # (LOG itself goes away with Undo)
 
-DIR="" CHECK=no
+KEYRING=/usr/share/keyrings/flint-archive-keyring.pgp
+
+DIR="" CHECK=no UNSIGNED=no
 for arg in "$@"; do
     case $arg in
         --check) CHECK=yes ;;
-        -*) echo "usage: update-from-file FOLDER [--check]" >&2; exit 2 ;;
+        --without-signature) UNSIGNED=yes ;;
+        --can-check-files) exit 0 ;;           # (asked by the file's first lines)
+        -*) echo "usage: update-from-file FOLDER|FILE.run [--check] [--without-signature]" >&2; exit 2 ;;
         *) DIR=$arg ;;
     esac
 done
 
 tell() { printf '%s\n' "$*"; printf '## %s\n' "$*" >&2; }
+
+# ---- 0. A whole file: is it Flint's? -------------------------------------------------------
+# THE PLACE FOR THE SIGNATURE CHECK. It is here, in the copy installed on the stick, and
+# not further down: further down runs the copy that came in the file, which can't vouch
+# for itself. The file is copied where only root can change it, checked there, and that
+# copy is what runs.
+verify() {      # verify SIGNATURE FILE
+    if command -v gpgv >/dev/null; then gpgv --keyring "$KEYRING" "$1" "$2"
+    else sqv --keyring "$KEYRING" "$1" "$2"; fi
+}
+if [ -n "$DIR" ] && [ -f "$DIR" ]; then
+    [ "$(id -u)" = 0 ] || { echo "Start this with sudo, like this:  sudo $0 $DIR"; exit 1; }
+    file=$DIR
+    held=$(mktemp -d /var/tmp/flint-update-file.XXXXXX) || exit 1
+    trap 'rm -rf "${held:?}"' EXIT
+    cp -- "$file" "$held/update.run" 2>/dev/null \
+        || { echo "Your Flint stick is too full for this update. Nothing was changed."; exit 1; }
+    how=no-key
+    if [ ! -s "$KEYRING" ]; then
+        # Sticks from before Flint's key: the SHA-256 that came with the file vouches for it.
+        how=no-key
+    elif [ -s "$file.sig" ] && cp -- "$file.sig" "$held/update.run.sig" \
+        && verify "$held/update.run.sig" "$held/update.run" >/dev/null 2>&1; then
+        echo "This file is signed by Flint."
+        how=signed
+    elif [ -e "$file.sig" ]; then
+        echo "This file is NOT from Flint: its signature doesn't match Flint's key. It was not started. Nothing was changed."
+        exit 1
+    elif [ "$UNSIGNED" = yes ]; then
+        echo "This file has no signature. You said to start it all the same."
+        how=unsigned
+    else
+        echo "This file has no signature from Flint (a file named $(basename -- "$file").sig, next to it), so"
+        echo "it was not started. Nothing was changed."
+        echo "Only if you made it yourself, or know for sure where it is from, start it like this:"
+        echo "    sudo $0 $file --without-signature"
+        exit 1
+    fi
+    args=()
+    [ "$CHECK" = no ] || args+=(--check)
+    [ "$UNSIGNED" = no ] || args+=(--without-signature)
+    FLINT_UPDATE_CHECKED=$how bash "$held/update.run" ${args[@]+"${args[@]}"}
+    exit $?
+fi
 
 STAGE="" REPO_SWAPPED=no
 put_back() {
@@ -71,18 +127,19 @@ stop() {
 DIR=$(cd "${DIR:-/nowhere}" 2>/dev/null && pwd) || { echo "usage: update-from-file FOLDER [--check]" >&2; exit 2; }
 touch "$LOG" && chmod 0640 "$LOG"
 exec 2>>"$LOG"
-echo "==== $(date -u +%Y-%m-%dT%H:%M:%SZ) update-from-file $*" >&2
+echo "==== $(date -u +%Y-%m-%dT%H:%M:%SZ) update-from-file $* ($(sed -n 's/^name=//p' "$DIR/manifest" 2>/dev/null | head -n 1), commit $(sed -n 's/^commit=//p' "$DIR/manifest" 2>/dev/null | head -n 1))" >&2
 trap put_back EXIT
 
 # ---- 1. The file, the stick -------------------------------------------------------------
 (cd "$DIR" && sha256sum --quiet -c SHA256SUMS >&2) \
     || stop "This file is damaged, or it wasn't copied completely. Copy it to the laptop again."
-# THE PLACE FOR THE SIGNATURE CHECK. Off: Flint has no signing key yet (making it is the
-# owner's, docs/design/flint-apt-repo.md §1). Until then the SHA-256 that came with the
-# file is the only proof of where it is from. With a key:
-#     gpgv --keyring /usr/share/keyrings/flint-archive-keyring.pgp \
-#         "$DIR/SHA256SUMS.sig" "$DIR/SHA256SUMS" || stop "This file isn't from Flint."
-# and "Trusted: yes" in flint-local.sources becomes "Signed-By:" that key.
+# Nothing in it that SHA256SUMS doesn't name.
+[ "$(cut -c67- "$DIR/SHA256SUMS" | sed 's|^\./||' | sort)" = "$(cd "$DIR" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort)" ] \
+    || stop "This file is damaged, or it wasn't copied completely. Copy it to the laptop again."
+# Where the file is from was checked, on a stick with Flint's key, by the stick's own
+# copy of this program before the file ran (0. above, THE PLACE FOR THE SIGNATURE CHECK).
+# The package source on the stick keeps "Trusted: yes": it is a folder only root can
+# change, filled from this file once it was checked.
 
 value() { sed -n "s/^$1=//p" "$DIR/manifest" | head -n 1; }
 [ "$(value format)" = 1 ] || stop "This file is for a different version of Flint."
@@ -284,10 +341,13 @@ fi
 remove=$(printf '%s\n' "$plan" | awk '$1 == "Remv" || $1 == "Purg" {print $2}' | paste -sd' ')
 [ -z "$remove" ] || stop "This update would have to remove programs from your stick, so it wasn't installed: $remove"
 coming=$(printf '%s\n' "$plan" | awk '$1 == "Inst" {print $2}')
-# Only from this file or from Debian's own addresses, whatever a source calls itself.
+# Only from this file, from Debian's own addresses or from Flint's signed source (its
+# address as flint-archive-keyring has it), whatever a source calls itself.
+online=$(sed -n 's/^URIs:[[:space:]]*//p' /etc/apt/sources.list.d/flint.sources 2>/dev/null |
+    awk '$1 ~ /^https:\/\/[A-Za-z0-9.\/_-]+$/ { u = $1; sub(/\/*$/, "/", u); gsub(/\./, "\\.", u); printf "|%s", u }')
 if [ ${#packages[@]} -gt 0 ]; then
     strange=$(apt_get --print-uris install "${packages[@]}" 2>/dev/null | sed -n "s/^'\([^']*\)' .*/\1/p" |
-        grep -vE '^(copy:/var/lib/flint/repo/|https://(deb|security)\.debian\.org/)' | paste -sd' ')
+        grep -vE "^(copy:/var/lib/flint/repo/|https://(deb|security)\\.debian\\.org/$online)" | paste -sd' ')
     [ -z "$strange" ] || { echo "from elsewhere: $strange" >&2
         stop "Some programs for this update would come from somewhere else than Debian, so it wasn't installed. The details are in $LOG."; }
 fi

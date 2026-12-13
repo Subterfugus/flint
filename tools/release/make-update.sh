@@ -6,6 +6,8 @@
 #  Usage (in WSL, from the Flint folder, after the new image was built):
 #    sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img
 #         -> out/flint-update-DATE.run  and  out/flint-update-DATE.run.sha256
+#            (DATE is like 20261214-0930, so a second file on the same day has a name
+#            of its own; an existing file is never overwritten)
 #
 #    --new IMAGE      the new image: what it has and the old one lacked is added on the
 #                     stick, from Debian. Its Flint packages must be those in --debs.
@@ -13,9 +15,17 @@
 #                     are the names in config/packages/*.list that the old image lacks
 #    --debs DIR       Flint's packages (default out/debs). Other packages Flint builds
 #                     itself (a patched plymouth) go in the same folder, or:
-#    --extra-deb FILE one more package from a file; can be given several times
-#    --date DATE      for the name of the file (default: today)
+#    --extra-deb FILE one more package from a file; can be given several times. Only
+#                     names on THE LIST: the first "Package:" line of
+#                     packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
+#    --date DATE      for the name of the file (default: today and the time, YYYYMMDD-HHMM)
 #    --out DIR        where it goes (default out/)
+#    --sign FPR       also write FILE.sig, a signature with Flint's key (the same key
+#                     as the online source; gpg runs as the user who called sudo). A
+#                     stick that has the key checks it, and refuses a file without one.
+#    --passphrase-file FILE   with --sign: the key's passphrase, without a window
+#    --pubkey FILE    with --sign: check the signature with this public key (default
+#                     tools/repo/keys/flint-archive-keyring.pgp); for tests
 #    --allow-dirty    for tests: packages built from uncommitted changes
 #
 #    sudo tools/release/make-update.sh --facts IMAGE
@@ -24,7 +34,8 @@
 #         every image that is given to someone, and commit the result. The oldest one
 #         there is the oldest stick the update accepts.
 #
-#  On the stick:   sudo bash flint-update-DATE.run
+#  On the stick:   sudo bash flint-update-DATE.run   (with flint-update-DATE.run.sig next
+#  to it, on a stick that has Flint's key; the stick's own update-from-file checks it)
 #  The program that does the work there is packages/flint-updates/.../update-from-file;
 #  the file brings its own copy.
 #
@@ -39,11 +50,16 @@ FLINT=$(cd "$HERE/../.." && pwd -P)
 IMAGES=$HERE/images
 die() { echo "make-update: STOPPED: $*" >&2; exit 1; }
 say() { echo "make-update: $*"; }
-usage() { sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '3,/^# =====/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
 
-NEW="" LISTS=no DEBS=$FLINT/out/debs OUT=$FLINT/out DATE=$(date +%Y%m%d) DIRTY=no FACTS="" EXTRA=()
+NEW="" LISTS=no DEBS=$FLINT/out/debs OUT=$FLINT/out DATE=$(date +%Y%m%d-%H%M) DIRTY=no FACTS="" EXTRA=()
+SIGN="" PASSFILE="" PUBKEY=$FLINT/tools/repo/keys/flint-archive-keyring.pgp
+PREF=$FLINT/packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
 while [ $# -gt 0 ]; do
     case $1 in
+        --sign) SIGN=${2:?}; shift ;;
+        --passphrase-file) PASSFILE=$(realpath -e -- "${2:?}") || exit 2; shift ;;
+        --pubkey) PUBKEY=$(realpath -e -- "${2:?}") || exit 2; shift ;;
         --new) NEW=${2:?}; shift ;;
         --from-lists) LISTS=yes ;;
         --debs) DEBS=${2:?}; shift ;;
@@ -65,6 +81,30 @@ fi
 for tool in dpkg-deb dpkg-query apt-ftparchive sha256sum tar gzip; do
     command -v "$tool" >/dev/null || die "missing tool: $tool (sudo apt install dpkg apt-utils)"
 done
+if [ -n "$SIGN" ]; then
+    command -v gpgv >/dev/null || die "missing tool: gpgv"
+    [ -s "$PUBKEY" ] || die "$PUBKEY is missing"
+fi
+# gpg as the person who called sudo, with their keys (or GNUPGHOME, if it was given).
+signer_gpg() {
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && [ -z "${GNUPGHOME:-}" ]; then
+        sudo -u "$SUDO_USER" -H gpg "$@"
+    else
+        gpg "$@"
+    fi
+}
+# THE LIST: what Flint may supply (flint-* and the names on the first "Package:" line).
+[ -f "$PREF" ] || die "$PREF is missing"
+SUPPLIED=$(awk '/^Package:/ { sub(/^Package:[ \t]*/, ""); print; exit }' "$PREF")
+on_list() {
+    local n
+    for n in $SUPPLIED; do
+        # shellcheck disable=SC2053
+        [[ $1 == $n ]] && return 0
+    done
+    return 1
+}
+set -f; on_list flint-x || die "$PREF doesn't let Flint supply flint-*: is it damaged?"; set +f
 
 WORK=$(mktemp -d /tmp/flint-make-update.XXXXXX)
 LOOP="" MAPPER=flint-build-update-$$ OPEN=0
@@ -156,6 +196,7 @@ for deb in "$DEBS"/*.deb ${EXTRA[@]+"${EXTRA[@]}"}; do
         [ "$DIRTY" = yes ] || die "$(basename "$deb") was built from uncommitted changes (--allow-dirty for a test)" ;;
     esac
     ! grep -q "^$name " "$P/flint-packages" || die "$name is there twice"
+    set -f; on_list "$name" || die "$(basename "$deb"): Flint may not supply $name (it isn't on the list in ${PREF#"$FLINT"/})"; set +f
     old=$(old_version "$name")
     # (A package that isn't Flint's own replaces one that sticks have; it never adds one.)
     case $name in
@@ -197,9 +238,10 @@ Components: main
 Trusted: yes
 END
 names=$(cut -d' ' -f1 "$P/flint-packages" | { grep -v '^flint-' || :; } | paste -sd' ')
+# The same rule as for the online source (flint-archive.pref): one list.
 cat > "$P/flint-local.pref" <<END
 # What Flint's own source may supply: these and nothing else (/usr/lib/flint/update-from-file).
-Package: flint-*${names:+ $names}
+Package: $SUPPLIED
 Pin: release o=Flint
 Pin-Priority: 500
 
@@ -268,8 +310,11 @@ fi
 awk '{ path = substr($0, 67) } NR == FNR { want[path] = 1; next } path in want' \
     "$P/etc-new" "$WORK/old-etc" > "$P/etc-known"
 
+run=$OUT/flint-update-$DATE.run
+[ ! -e "$run" ] || die "$run is there already: every update file gets a name of its own (--date)"
 cat > "$P/manifest" <<END
 format=1
+name=flint-update-$DATE
 date=$DATE
 commit=$commit
 oldest=$oldest
@@ -282,7 +327,6 @@ mv "$WORK/sums" "$P/SHA256SUMS"
 # ---- One file --------------------------------------------------------------------------------------------
 tar -C "$P" --owner=0 --group=0 --numeric-owner --sort=name -cf "$WORK/payload.tar" .
 sum=$(sha256sum "$WORK/payload.tar" | cut -d' ' -f1)
-run=$OUT/flint-update-$DATE.run
 sed -e "s/@SUM@/$sum/" -e "s/@DATE@/$DATE/" "$HERE/update-header.sh" > "$WORK/run"
 [ "$(tail -n 1 "$WORK/run")" = "#--- the packages follow ---" ] || die "update-header.sh must end with that line"
 cat "$WORK/payload.tar" >> "$WORK/run"
@@ -290,6 +334,17 @@ mv "$WORK/run" "$run"
 (cd "$OUT" && sha256sum "flint-update-$DATE.run" > "flint-update-$DATE.run.sha256")
 chmod 0644 "$run" "$run.sha256"
 give_back "$run" "$run.sha256"
+if [ -n "$SIGN" ]; then
+    # Through standard input and output: the user who signs needn't read $WORK.
+    gpg_opts=(--batch --yes --local-user "$SIGN" --digest-algo SHA512 --detach-sign --output -)
+    [ -z "$PASSFILE" ] || gpg_opts+=(--pinentry-mode loopback --passphrase-file "$PASSFILE")
+    signer_gpg "${gpg_opts[@]}" < "$run" > "$WORK/sig" || die "gpg couldn't sign (wrong key or passphrase?); $run is there, without a signature"
+    gpgv --keyring "$PUBKEY" "$WORK/sig" "$run" >/dev/null 2>&1 \
+        || die "the signature doesn't verify with $PUBKEY: wrong key? $run is there, without a signature"
+    install -m 0644 "$WORK/sig" "$run.sig"
+    give_back "$run.sig"
+    say "signed: $run.sig (checked with $(basename "$PUBKEY")); give it with the file"
+fi
 say "commit $commit; for sticks from $oldest on"
 say "Flint's packages: $(grep -c '^flint-' "$P/flint-packages"); to add from Debian, if missing: $(grep -c . "$P/debian-packages" || :)"
 [ -z "$names" ] || say "also in the file: $names"

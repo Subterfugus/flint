@@ -3,8 +3,9 @@
 #  tools/test/update-from-file.sh: tries an update file (tools/release/make-update.sh)
 #  on a throw-away copy of an image, without a virtual PC. About 5 minutes.
 #
-#    sudo tools/test/update-from-file.sh OLD-IMAGE UPDATE.run
+#    sudo tools/test/update-from-file.sh OLD-IMAGE UPDATE.run [SECOND.run]
 #       OLD-IMAGE    the image the stick in use was made from; it is only read
+#       SECOND.run   a later update file, tried on the stick that had UPDATE.run (8)
 #
 #  The copy is a file in /var/tmp. It is made to look like a stick after first setup
 #  and some use: an app of the person's own, a saved Wi-Fi network, a source added by
@@ -18,6 +19,11 @@
 #    6  cut off in the middle, and near the end: the repair of the next start, then the file again
 #    7  a fault in the middle: Undo is set, and brings back the same packages, sources
 #       and start-up files
+#    8  (with SECOND.run) the second file: its own name in the log, its own undo copy,
+#       flint-archive-keyring comes in without a question about a file under /etc; then,
+#       with a throw-away key in place of Flint's on the stick: a file without a
+#       signature, with a wrong one, or changed after signing is refused, a signed one
+#       and one started with --without-signature are taken
 #  Not checked here: starting. (update-repair and after-undo are run by hand, as their
 #  services would run them; the swap of an Undo runs from this PC.)
 #
@@ -26,8 +32,9 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 KEY=$HERE/../../config/factory.key
-[ "$(id -u)" = 0 ] && [ $# = 2 ] || { sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-IMAGE=$(realpath -e -- "$1") RUNFILE=$(realpath -e -- "$2")
+[ "$(id -u)" = 0 ] && { [ $# = 2 ] || [ $# = 3 ]; } || { sed -n '3,/^# =====/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
+IMAGE=$(realpath -e -- "$1") RUNFILE=$(realpath -e -- "$2") SECOND=""
+[ $# = 2 ] || SECOND=$(realpath -e -- "$3")
 export LC_ALL=C.UTF-8
 
 W=$(mktemp -d /var/tmp/flint-update-test.XXXXXX)
@@ -184,6 +191,61 @@ if says unfinished; then bad "no notes of an unfinished update"; else ok "no not
 check "the second time: nothing to do" says "There is nothing to do."
 if says "written: "; then bad "... and nothing written"; grep '^written' "$W/in/said"; else ok "... and nothing written"; fi
 [ "$failed" = 0 ] || cat "$W/in/said"
+
+# ---- 8 -----------------------------------------------------------------------------------------------------
+if [ -n "$SECOND" ]; then
+echo "a second file, on the stick that had the first"
+cp "$SECOND" "$W/in/second.run"
+# A throw-away key, in place of Flint's on the stick (only for 8b).
+export GNUPGHOME=$W/gnupg; mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key "test key A" ed25519 sign never 2>/dev/null
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key "test key B" ed25519 sign never 2>/dev/null
+gpg --batch --export "test key A" > "$W/in/test-key.pgp"
+gpg --batch --yes --local-user "test key A" --detach-sign -o "$W/in/signed.run.sig" "$W/in/second.run"
+cp "$W/in/second.run" "$W/in/signed.run"
+cp "$W/in/second.run" "$W/in/wrong.run"
+gpg --batch --yes --local-user "test key B" --detach-sign -o "$W/in/wrong.run.sig" "$W/in/second.run"
+cp "$W/in/second.run" "$W/in/changed.run"; echo >> "$W/in/changed.run"; cp "$W/in/signed.run.sig" "$W/in/changed.run.sig"
+gpgconf --kill all 2>/dev/null || :
+inside "$W/stick.img" <<EOF
+$COMMON
+first=\$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)
+dpkg-query -W -f '\${Package} \${Version}\n' | sort > versions.before
+bash second.run; echo "second-file=\$?"
+dpkg-query -W -f '\${Package} \${Version}\n' | sort > versions.after
+echo "names-in-log=\$(grep -o '(flint-update-[0-9-]*, commit' \$LOG | sort -u | wc -l)"
+[ "\$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)" != "\$first" ] && echo new-undo-copy
+dpkg-query -W -f '\${db:Status-Abbrev}' flint-archive-keyring | grep -q '^ii' && echo has-keyring
+[ -s /etc/apt/sources.list.d/flint.sources ] && [ -s /etc/apt/preferences.d/flint-archive.pref ] && echo keyring-files
+find /etc \( -name '*.dpkg-dist' -o -name '*.dpkg-new' -o -name '*.dpkg-old' -o -name '*.ucf-dist' \) | sed 's/^/stray: /'
+grep -i "configuration file\|conffile" \$LOG | sed 's/^/question: /'
+echo "audit2=[\$(dpkg --audit)]"
+# 8b. The stick has a key now: a throw-away one in place of Flint's.
+cp /usr/share/keyrings/flint-archive-keyring.pgp /root/real-key.pgp
+cp test-key.pgp /usr/share/keyrings/flint-archive-keyring.pgp
+bash second.run; echo "unsigned=\$?"
+bash wrong.run; echo "wrong=\$?"
+bash changed.run; echo "changed=\$?"
+bash signed.run; echo "signed=\$?"
+bash second.run --without-signature; echo "said-so=\$?"
+cp /root/real-key.pgp /usr/share/keyrings/flint-archive-keyring.pgp
+EOF
+check "the second file installs" says "second-file=0"
+check "... under its own name in the log" says "names-in-log=2"
+check "... with an undo copy of its own" says new-undo-copy
+check "flint-archive-keyring is in" says has-keyring
+check "... with its source and its rule" says keyring-files
+if says "stray: " || says "question: "; then bad "no question about files under /etc"; grep '^stray\|^question' "$W/in/said"; else ok "no question about files under /etc"; fi
+check "no package is half installed" says "audit2=[]"
+check "a file without a signature: refused" says "unsigned=1"
+check "... and the person is told how to start it all the same" says "--without-signature"
+check "a signature of another key: refused" says "wrong=1"
+check "a file changed after signing: refused" says "changed=1"
+check "a signed file is taken" says "signed=0"
+check "... and said to be from Flint" says "This file is signed by Flint."
+check "--without-signature: taken" says "said-so=0"
+[ "$failed" = 0 ] || cat "$W/in/said"
+fi
 
 # ---- 6 -----------------------------------------------------------------------------------------------------
 # Twice: when the first of Flint's packages is set up, and when the last package is in (then

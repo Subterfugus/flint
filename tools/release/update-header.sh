@@ -6,11 +6,21 @@
 #
 # (tools/release/make-update.sh made this: the few lines here, then the packages. They
 # check the packages, unpack them and start the program among them that does the work.)
+# On a stick with Flint's key, the stick's own /usr/lib/flint/update-from-file first
+# checks this file's signature (flint-update-@DATE@.run.sig, next to it).
 set -u
 umask 022
-case ${1:-} in ''|--check) ;; *) echo "usage: sudo bash $0 [--check]"; exit 2 ;; esac
+args=()
+for a in "$@"; do
+    case $a in --check|--without-signature) args+=("$a") ;; *) echo "usage: sudo bash $0 [--check]"; exit 2 ;; esac
+done
 [ "$(id -u)" = 0 ] || { echo "This needs your password. Start it like this:  sudo bash $0"; exit 1; }
 [ -r /etc/flint/build-info ] || { echo "This isn't a Flint stick, so the update isn't for it. Nothing was changed."; exit 1; }
+# Not checked yet, and the stick can check: let it.
+if [ -z "${FLINT_UPDATE_CHECKED:-}" ] && [ -s /usr/share/keyrings/flint-archive-keyring.pgp ] \
+    && /usr/lib/flint/update-from-file --can-check-files 2>/dev/null; then
+    exec /usr/lib/flint/update-from-file "$0" ${args[@]+"${args[@]}"}
+fi
 line=$(grep -anm 1 '^#--- the packages follow ---$' "$0" | cut -d: -f1)
 dir=$(mktemp -d /var/tmp/flint-update.XXXXXX) || exit 1
 tail -n +$((line + 1)) -- "$0" > "$dir/payload.tar"
@@ -27,7 +37,7 @@ fi
 rm -f "$dir/payload.tar"
 
 if [ ! -d /run/systemd/system ]; then
-    bash "$dir/update/update-from-file" "$dir/update" "$@"
+    bash "$dir/update/update-from-file" "$dir/update" ${args[@]+"${args[@]}"}
     status=$?
     rm -rf "${dir:?}"
     exit "$status"
@@ -40,8 +50,8 @@ systemd-run --quiet --collect --wait --unit=flint-update-from-file --service-typ
     --property="StandardOutput=append:$dir/says" --property=StandardError=journal --property=TimeoutStopSec=infinity --property=KillMode=mixed \
     --setenv=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     systemd-inhibit --what=shutdown:sleep:idle:handle-lid-switch --mode=block --who=Flint --why="Flint is being updated" \
-    bash -c 'bash "$1/update/update-from-file" "$1/update" ${2:+"$2"}; s=$?; rm -rf "${1:?}/update"; exit "$s"' \
-    flint-update "$dir" "${1:-}" 2>/dev/null &
+    bash -c 'd=$1; shift; bash "$d/update/update-from-file" "$d/update" "$@"; s=$?; rm -rf "${d:?}/update"; exit "$s"' \
+    flint-update "$dir" ${args[@]+"${args[@]}"} 2>/dev/null &
 job=$!
 tail -n +1 -f --pid="$job" "$dir/says"
 wait "$job"
