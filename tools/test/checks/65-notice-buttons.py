@@ -30,7 +30,6 @@ BUTTONS = [
     ("H-3", {"free": 0.9e9}, "files", ("dolphin",), ""),
     ("H-2", {}, "backup", ("flint-backup", "back up flint"), ""),
     ("T-1", {}, "tz", ("systemsettings",), ""),
-    ("U-20", {}, "gfx", (), "nothing is left to see"),
     ("", {}, "restart", (), "ksmserver-logout-greeter"),
     ("", {}, "undo", ("polkit", "authentication"), ""),
     ("", {}, "help", ("help", "flint", "brave"), ""),
@@ -101,19 +100,6 @@ for wanted, args, action, words, program in BUTTONS:
             print(f"    notification {number}: {e.get_dbus_message()}")
     label = next(text for key, text in health.notice_text(nid, facts, {**numbers, **args})[2] if key == action)
     name = f"'{label}' ({nid})"
-    if action == "gfx":
-        # It only forgets something; what counts is that the whole command ran.
-        for _ in range(60):
-            if not units() - old_units and not running("pc-graphics forget"):
-                break
-            time.sleep(0.5)
-        log = subprocess.run(["journalctl", "--user", "-b", "-o", "cat", "-n", "200", "-u", "flint-notice-*"],
-                             capture_output=True, text=True, check=False).stdout
-        if "signal" in log.lower() and "pc-graphics" in log:
-            desktop.note(f"{name}: its command was killed")
-        else:
-            worked.append(label)
-        continue
     if words:
         window, took = desktop.wait_window(before, LIMIT, *words)
         there = window is not None

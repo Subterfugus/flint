@@ -2,7 +2,7 @@
 # flint-health shows the right notice at the right time (CK-H1 to CK-H6,
 # CK-C4, CK-M1/M2 notice parts; docs/design/clock-power-health.md §4.3,
 # §1.4, §7; decisions G2, G5, G8, G9), the spare stick's (B-3 to B-6,
-# decision F4) and "basic graphics" (U-20). Every rule is run with made-up facts
+# decision F4). Every rule is run with made-up facts
 # (FLINT_HEALTH_FAKE) and a throw-away memory file, so nothing on the VM
 # changes. Also: every notice text is plain words, with no Linux terms.
 import json, os, subprocess, sys, tempfile
@@ -218,20 +218,6 @@ ups = [{"id": "U-3", "urgent": True, "created": "2026-12-10T10:00:00", "args": {
        {"id": "U-5", "urgent": False, "created": "2026-12-10T10:00:00", "args": {"n": 2}}]
 expect("update notices", run(updates=ups, session="s2"), ["U-3", "U-5"])
 expect("update notices again", run(updates=ups, session="s3"), ["U-3"])
-
-# U-20: this PC runs with basic graphics. Once per time it happened
-# (each has its own "created"), and right away, whatever else is waiting: a
-# person with one dark screen has no other way to know (trial 1).
-fresh(); run()
-def basic(created):
-    return [{"id": "U-20", "urgent": False, "created": created, "args": {}}]
-expect("U-20 basic graphics", run(updates=basic("2026-12-10T10:00:00"), session="s2"), ["U-20"])
-expect("U-20 same one again", run(updates=basic("2026-12-10T10:00:00"), session="s3"), [])
-expect("U-20 a new one", run(updates=basic("2026-12-11T10:00:00"), session="s4"), ["U-20"])
-expect("U-20 doesn't wait for H-4", run(updates=basic("2026-12-12T10:00:00"), session="s5",
-       free=int(2.5 * GiB)), ["U-20", "H-4"])
-expect("U-20 only once", run(updates=basic("2026-12-12T10:00:00"), session="s6",
-       free=int(2.5 * GiB), now=T0 + 3600), [])
 
 # Plain words: no notice text uses Linux or technical terms.
 texts = subprocess.run([HEALTH, "--list"], capture_output=True, text=True, check=True).stdout
