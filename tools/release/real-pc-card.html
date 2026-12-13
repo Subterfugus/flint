@@ -1,0 +1,163 @@
+<!doctype html>
+<!--
+  The card for trying Flint on a real PC. Virtual PCs are fast, have one screen
+  and no graphics card, so they can't answer these questions; the first real-PC
+  trial (2026-12-12) showed how much that hides.
+  tools/export-image.sh puts it beside the image when it copies that to Windows.
+  The times are those of tools/test/lib/limits.py (data-limit="name:value");
+  tools/release/test-tools.sh checks that the two agree.
+  Plain HTML, nothing loaded from the internet. Looks like flint-card.html.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flint: 15 minutes on a real PC</title>
+<style>
+  :root { --ink: #1b1b1b; --soft: #555; --line: #c9c9c9; --mark: #b3261e; --tint: #f3f3f3; }
+  * { box-sizing: border-box; }
+  html { background: #e9e9e9; }
+  body { margin: 0; color: var(--ink); background: #e9e9e9;
+         font: 10.5pt/1.38 "Segoe UI", system-ui, -apple-system, "Noto Sans", Arial, sans-serif; }
+  .sheet { background: #fff; width: 210mm; max-width: 100%; min-height: 287mm; margin: 12px auto;
+           padding: 12mm 13mm; box-shadow: 0 1px 4px rgba(0, 0, 0, .2); }
+  h1 { font-size: 17pt; margin: 0 0 1mm; }
+  h1 small { font-size: 10.5pt; font-weight: normal; color: var(--soft); }
+  h2 { font-size: 12pt; margin: 5mm 0 1.5mm; padding-bottom: 1mm; border-bottom: 1.5px solid var(--ink); }
+  h3 { font-size: 10.5pt; margin: 3mm 0 .5mm; }
+  p, ul, ol { margin: 0 0 1.5mm; }
+  ul, ol { padding-left: 5mm; }
+  li { margin-bottom: .6mm; }
+  table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; }
+  th, td { text-align: left; padding: .8mm 2mm; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--tint); }
+  .box { border: 1.5px solid var(--ink); padding: 2.5mm 3.5mm; margin: 2mm 0; }
+  .warn { border-color: var(--mark); }
+  .warn strong:first-child { color: var(--mark); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7mm; }
+  .note { color: var(--soft); font-size: 9pt; }
+  .fill { display: inline-block; min-width: 55mm; border-bottom: 1px solid var(--ink); }
+  .key { font: 10.5pt/1.5 Consolas, "Courier New", monospace; }
+  .q { width: 100%; }
+  .q td:first-child { width: auto; }
+  .q th:nth-child(2), .q td:nth-child(2) { width: 30mm; }
+  .q th:nth-child(3), .q td:nth-child(3) { width: 34mm; white-space: nowrap; }
+  .time { display: inline-block; min-width: 22mm; border-bottom: 1px solid var(--ink); }
+  .lines { border-bottom: 1px solid var(--line); height: 7mm; }
+  .ticks { list-style: none; padding-left: 0; }
+  .print { display: block; margin: 12px auto 0; font: inherit; font-size: 11pt; padding: 8px 18px; cursor: pointer; }
+  @media (max-width: 720px) { .cols { grid-template-columns: 1fr; } .sheet { padding: 16px; min-height: 0; } }
+  @page { size: A4; margin: 0; }
+  @media print {
+    html, body { background: #fff; }
+    .sheet { margin: 0; box-shadow: none; width: auto; min-height: 0; page-break-after: always; break-after: page; }
+    .sheet:last-of-type { page-break-after: auto; break-after: auto; }
+    .print { display: none; }
+  }
+</style>
+</head>
+<body>
+<button class="print" type="button" onclick="window.print()">Print this card</button>
+
+<!-- ======================= Page 1: ready, and the clock ======================= -->
+<section class="sheet">
+  <h1>Flint on a real PC <small>&nbsp;about half an hour, after the first setup</small></h1>
+  <p>Print this, or open it on your phone: the PC itself will be busy. You can't break
+  anything by trying. <strong>Short of time?</strong> This page takes about
+  15 minutes. But always do the last step on page 2: without it nobody can find out what went wrong.</p>
+  <p>PC: <span class="fill"></span> &nbsp; Flint image: <span class="fill"></span></p>
+
+  <h2>Before you start</h2>
+  <ul class="ticks">
+    <li>&#9744; Everything on the stick will be erased. Nothing you need is on it.</li>
+    <li>&#9744; If Windows' disk lock (BitLocker) is on, have its recovery key on your phone:
+        <strong>aka.ms/myrecoverykey</strong>.</li>
+    <li>&#9744; The stick is plugged <strong>straight into the PC</strong>, not into a hub.
+        All monitors are connected and switched on.</li>
+    <li>&#9744; Your phone is ready as a stopwatch and camera.</li>
+  </ul>
+  <div class="box">
+    <strong>If Windows starts instead of Flint</strong> (it can happen at every restart): nothing is
+    lost. In Windows choose Restart, and as soon as the screen goes dark, tap
+    <strong>F12</strong> (Acer, Dell, Lenovo; <strong>Esc</strong>, <strong>F9</strong>,
+    <strong>F11</strong> or <strong>F8</strong> on others) until a menu appears. Choose the stick.
+  </div>
+
+  <h2>First setup</h2>
+  <p>Answer the questions, then leave it alone. From your password to the first desktop should take at
+  most <span data-limit="setup_total_min:45">45 minutes</span>; it took <span class="time"></span> minutes.
+  Did the screen always say what it was doing? &#9744; yes &nbsp;&#9744; no</p>
+
+  <h2>With the clock</h2>
+  <p>Do these in order, <strong>right after a start</strong>, not after Flint has been on for a while.
+  It should take no longer than the middle column says.</p>
+  <table class="q">
+    <tr><th>What</th><th>At most</th><th>It took</th></tr>
+    <tr><td><strong>1. From Flint's first picture</strong> (its menu or logo) <strong>to the password box.</strong></td><td><span data-limit="start_to_prompt_s:60">1 minute</span></td><td><span class="time"></span> s</td></tr>
+    <tr><td><strong>2. Enter after the password, until the taskbar is there</strong> and the Start menu opens when you click it.</td><td><span data-limit="password_to_desktop_s:120">2 minutes</span></td><td><span class="time"></span> s</td></tr>
+    <tr><td><strong>3. How much room is there?</strong> Open <em>Files</em>; at the bottom it says how much is free. On a 115 GB stick: about 90 GB or more.</td><td>right away</td><td><span class="time"></span> GB</td></tr>
+    <tr><td><strong>4. Click Brave</strong> in the taskbar, until its window is there. (Right after the first start Flint is still fetching Brave and says so; then do this when it has arrived.) Close it and do it once more.</td><td><span data-limit="brave_window_s:15">15 seconds</span></td><td><span class="time"></span> s<br><span class="time"></span> s</td></tr>
+    <tr><td><strong>5. Does every click show at once that it was noticed?</strong> Something must move, such as a turning circle, before the window comes.</td><td><span data-limit="sign_of_life_s:2">2 seconds</span></td><td>&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>6. Click the App Store</strong>, until its window is there.</td><td><span data-limit="app_store_window_s:20">20 seconds</span></td><td><span class="time"></span> s</td></tr>
+    <tr><td><strong>7. Open a news site</strong> in Brave and scroll to the end. Smooth enough to read?</td><td><span data-limit="page_drawn_s:10">10 seconds</span></td><td><span class="time"></span> s<br>&#9744; yes &nbsp;&#9744; no</td></tr>
+  </table>
+
+  <h2>The password screen, at five starts</h2>
+  <p>Flint starts several times while you go through these two pages. <strong>Take a photo of the password
+  screen each time</strong>, until you have five. It should always be Flint's drawn screen with a box, never
+  plain white letters on black. Drawn: <span class="time"></span> of 5. For one of them, leave all monitors off
+  until the password screen should be there. Drawn? &#9744; yes &nbsp;&#9744; no</p>
+</section>
+
+<!-- ======================= Page 2: click, sleep, pull, report ======================= -->
+<section class="sheet">
+  <h1>Flint on a real PC <small>&nbsp;Click everything once</small></h1>
+  <p>"No" means: nothing happened, it took very long, or it did something else than it said.
+  For each "no" write one line below, or take a photo.</p>
+  <table>
+    <tr><th>Try this</th><th>Worked?</th></tr>
+    <tr><td><strong>Screens:</strong> a picture on every monitor, sharp, at its full size, and a taskbar on each</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td>Right-click the desktop, open the screen settings and make <em>another</em> monitor the main one. Easy to find? Did it stay after a restart?</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>Welcome:</strong> go through the welcome window and press every button in it</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>Notices:</strong> press the button on every notice that pops up. Does each do what it says?</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>Start menu:</strong> open five apps you have never opened</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>Settings:</strong> open every page on the left once</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>App Store:</strong> search for <em>Steam</em>, <em>Discord</em>, <em>Spotify</em>, <em>VLC</em> and one app of your own choice. All found?</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td>Install a small one. Is it in the Start menu afterwards, and does it open?</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td>Download an app's installer for Linux (a ".deb" file) from its maker's website and double-click it</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>Wi-Fi, sound, video:</strong> play a video for a minute at full screen. Smooth, with sound?</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+    <tr><td><strong>Keyboard:</strong> volume keys, number pad</td><td style="white-space:nowrap">&#9744; yes &nbsp;&#9744; no</td></tr>
+  </table>
+
+  <h2>Sleep</h2>
+  <p>Save everything, then Start menu &rarr; Sleep. Wait half a minute, press a key. Did the picture come
+  back on all monitors? &#9744; yes &nbsp;&#9744; no &nbsp; Wi-Fi too? &#9744; yes &nbsp;&#9744; no<br>
+  If the screen stays black for two minutes, hold the power button until the PC is off, and write that down.</p>
+
+  <h2>Pull out the stick</h2>
+  <p>Leave a text open that you have saved. <strong>Film the screen with your phone, and pull.</strong>
+  Within a few seconds the desktop should go, then lines of text should say: the stick was removed,
+  closing all programs, forgetting the stick's key, clearing memory, switching off.
+  Lines seen? &#9744; yes &nbsp;&#9744; no &nbsp; PC off by itself? &#9744; yes &nbsp;&#9744; no <br>
+  Plug the stick in and start again. Saved text still there? &#9744; yes &nbsp;&#9744; no</p>
+
+  <h2>Anything odd, in your own words</h2>
+  <div class="lines"></div><div class="lines"></div>
+
+  <div class="box">
+    <h3 style="margin-top:0">Last step: the hardware report, where Windows can read it</h3>
+    <ol>
+      <li>In Flint's Start menu, type <strong>hardware report</strong> and open
+          <strong>Save a hardware report</strong>.</li>
+      <li>When it is saved, choose <strong>to also save a copy Windows can read</strong>. That copy is
+          not locked with your password. It holds facts about the PC and Flint's messages, not your files.</li>
+      <li>Shut Flint down from its Start menu. Start Windows, then plug the stick in.</li>
+      <li>Windows shows a small drive with a folder for the reports. Copy the newest file to
+          your desktop. If Windows offers to <strong>format</strong> a disk, choose
+          <strong>Cancel</strong>: that is Flint's locked part.</li>
+    </ol>
+    <p style="margin:0">Hand over the report, your photos and film, and these two pages.</p>
+  </div>
+</section>
+</body>
+</html>

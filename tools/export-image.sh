@@ -102,6 +102,8 @@ to_windows() {
     for f in "$stem.manifest" "$stem.manifest.sig" "$stem.bom.tsv" "$CHECKER" flint-card.html; do
         cp -f -- "$dir/$f" "$TARGET/"
     done
+    # For whoever tries this image on a PC: what to do, with a clock, in 15 minutes.
+    cp -f -- "$FLINT_DIR/tools/release/real-pc-card.html" "$TARGET/"
 
     # Keep the one just copied, however old it is, and the newest of the others.
     # Only files with exactly a release's names are touched. An image whose list or

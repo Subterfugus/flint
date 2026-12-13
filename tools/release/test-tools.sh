@@ -216,6 +216,11 @@ there "an incomplete one doesn't push out a good one" "$THIS" 20990101-000000 20
 rm -f -- "${PLACE:?}"/flint-2099*
 [ -z "$WIN" ] || expect "Windows: the copied release" 0 "Good: signed" windows
 
+[ -s "$PLACE/real-pc-card.html" ] && ok "the card for real PCs is beside the image" || bad "the card for real PCs is beside the image"
+
+# --- What was decided, and the card's times ---------------------------------------------------
+expect "decisions gate and real-PC card" 0 "as they should be" python3 "$HERE/test-gate.py"
+
 # --- As big as a real one -------------------------------------------------------------------------
 if [ "$BIG" = 1 ]; then
     FLINT_PART_SIZE=1900M PART_SIZE=1900M make_image 20300102-040506 4600000000
