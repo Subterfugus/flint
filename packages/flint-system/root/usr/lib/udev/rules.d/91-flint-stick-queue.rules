@@ -2,11 +2,10 @@
 # the desktop stood still while anything else wrote to the stick).
 #
 #   scheduler bfq   made for slow drives with one person in front of them: what
-#                   the desktop reads goes before big writes, and jobs of the
-#                   "idle" class (IOSchedulingClass=idle: the start-up files, the
-#                   monthly check, backups) really wait. systemd itself picks bfq
-#                   for USB sticks and SD cards; Debian leaves that rule out, so
-#                   the stick had mq-deadline.
+#                   the desktop reads goes before big writes, and reads of the
+#                   "idle" class (the monthly check, backups) wait their turn.
+#                   Writes pass through the encryption, which may drop the class.
+#                   Without this rule the kernel picks its default, mq-deadline.
 #   rotational 0    a stick has no moving parts, but most say nothing about it and
 #                   Linux then takes them for a hard disk and pauses after reads,
 #                   waiting for a neighbouring one.
