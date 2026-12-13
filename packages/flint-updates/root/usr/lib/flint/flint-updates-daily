@@ -11,7 +11,8 @@
 #     which Flathub apps were given up by their makers
 #   - posts notices for flint-health in /var/lib/flint/updates/notices and
 #     takes them away when their cause is gone:
-#       U-10  updates have been waiting for a week
+#       U-10  updates have been waiting for a week (downloaded and prepared,
+#             or Debian security updates available and not installed)
 #       U-11  an app's signing key has run out, or will within 30 days
 #       U-12  an app's source hasn't worked for 30 days
 #       U-12b an app's maker published nothing for 120 days, or gave it up
@@ -220,16 +221,36 @@ def check_restart(newest, full):
         clear("U-14")
 
 
-def check_waiting():
-    """Updates that were downloaded but never installed."""
+def security_waiting(memory):
+    """How long Debian's security updates have been AVAILABLE and not installed
+    (audit B1: a reminder that only counts downloaded updates never reaches
+    someone who doesn't click Update All). apt's lists are fetched daily
+    (70flint-periodic); its simulation names the source of each update."""
+    code, out = run("apt-get", "-s", "-q", "-o", "Debug::NoLocking=1", "dist-upgrade", timeout=600)
+    if code != 0:
+        return 0                # lists being written, or broken: ask again next time
+    names = sorted(set(re.findall(r"^Inst (\S+) .*\(\S+ [^)]*[Ss]ecurity", out, re.M)))
+    old = memory.get("security_seen") if isinstance(memory.get("security_seen"), dict) else {}
+    seen = {n: old.get(n, NOW) for n in names}
+    memory["security_seen"] = seen
+    return max(0, NOW - min(seen.values())) if seen else 0
+
+
+def check_waiting(memory):
+    """Updates that were downloaded but never installed; or security updates
+    that have been there for a week, downloaded or not."""
     age = 0
     for path in ("/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update"):
         try:
             age = max(age, NOW - os.stat(path).st_mtime)
         except OSError:
             pass
+    security = security_waiting(memory)
     if age >= 7 * DAY:
         notice("U-10", {"n": int(age // DAY)}, 3)
+    elif security >= 7 * DAY:
+        # Nothing prepared: the person has to start from the App Store.
+        notice("U-10", {"n": int(security // DAY), "security": 1}, 3)
     else:
         clear("U-10")
 
@@ -539,9 +560,10 @@ def main():
             after_full_start(newest)
             full = run(f"{LIB}/undo-copies", "daily", timeout=3600)[0] == 4
             check_restart(newest, full)
-            check_waiting()
+            check_waiting(memory)
             check_half_installed()
             check_support_end()
+            write_json(MEMORY, memory)
 
         # Once a day, or sooner if the PC was offline then. (A clock that was
         # wrong may have left a date in the future.)

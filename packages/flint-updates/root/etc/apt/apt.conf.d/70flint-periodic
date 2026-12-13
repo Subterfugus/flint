@@ -1,0 +1,13 @@
+// Flint (package flint-updates): Debian's updates download by themselves
+// (audit of 2026-12-13, B1). apt's own daily timer (apt-daily.timer, on in
+// Debian) then fetches the lists and the packages; nothing is INSTALLED here.
+// Installing stays Flint's way (App Store > Update All, then "Install Updates
+// and Restart"), which keeps an undo copy. What was downloaded makes that step
+// quick, and flint-updates-daily reminds when security updates have been
+// available for 7 days (notice U-10).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Download-Upgradeable-Packages "1";
+// Old downloads that no source offers any more go once a week (the stick is small).
+APT::Periodic::AutocleanInterval "7";
+// Never install by itself: unattended-upgrades isn't part of Flint.
+APT::Periodic::Unattended-Upgrade "0";
