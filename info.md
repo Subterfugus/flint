@@ -89,7 +89,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-13 08:45 ET)
 
-**IN PROGRESS SINCE 2026-12-13 12:05: FLINT'S ONLINE UPDATE SOURCE.**
+**FLINT'S ONLINE UPDATE SOURCE IS LIVE (2026-12-13 15:21). THE OWNER'S STICK LEARNS IT FROM UPDATE FILE 2.**
 The owner applied the first update file on the laptop (fetched 11:54 over the
 home network; the owner at about 12:15: "Yeah, update worked." So the
 update file has now run on one real PC; no scan of the laptop after it yet) and then asked why Flint's own
@@ -168,11 +168,41 @@ do it then. agents please." Brief: `out/briefs/online-source.md`.
     at image 055213; check 96 as a script.
   - Kept for the follow-up: `~/os/stick-after-file1.qcow2` in WSL (the stick
     at "231725 + first file"), `~/os/from-kept.sh` puts an overlay on it.
-- **Next:** the coordinator pushes `main`, asks the owner for the passphrase,
-  runs builder P's publishing steps, pushes `out/flint-apt`, checks the live
-  source with `tools/repo/check-repo.sh`; then the agent's second job (the
-  real file 2 against the real source, and the taskbar icon); then file 2 to
-  the owner.
+- **PUBLISHED 2026-12-13 15:21. THE SOURCE IS LIVE.** `main` pushed at
+  14:50. The owner gave the passphrase a second time (card); the coordinator
+  signed the 15 packages of the agent's tested build (`out/debs` at
+  `e6844fc`, byte for byte those inside update file 2; the WSL clone was put
+  at that commit for it, since `build-repo.sh` wants the packages' commit
+  checked out, and a rebuild at a later commit differs in one changelog
+  line). Pushed `out/flint-apt` (`f07824d`, "Publish 2026-12-13"). GitHub
+  took 8 minutes to serve it. Checked live: `tools/repo/check-repo.sh` OK (15
+  packages), `gpgv` with the committed key: good signature, a served package
+  has the SHA-256 of the tested one. Tag `published` on `e6844fc`, pushed.
+  The passphrase file was removed and gpg's memory of it cleared both times.
+- **How to publish next time** (short; the long form is in
+  `docs/design/flint-apt-repo.md`): release build from `main`; test; push
+  `main`; `git -C out/flint-apt pull --ff-only`; in WSL at the built commit:
+  `tools/repo/build-repo.sh --dry-run --debs out/debs --repo
+  /mnt/c/Users/Owner/flint/out/flint-apt`; card for the passphrase; the same
+  line with `--key 4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81 --passphrase-file
+  FILE` (a private file in `/dev/shm`, removed afterwards); commit and push
+  `out/flint-apt` from Windows; wait up to 10 minutes; `check-repo.sh`.
+- **Checked against the real source (15:22 to 15:45, no fault found):** the
+  real file 2 on the kept virtual stick: 8 packages, desktop in 11 s; from
+  the first minute `apt-get update` and the App Store's refresh succeed, no
+  set-aside file, no notice; apt wants to change no `flint-*` package (the
+  seven that kept the stick's own version are left alone); the App Store
+  lists the source among Debian's and shows no error. A new stick from image
+  `20261213-140546`: the same. **How a person is told:** Discover's notifier
+  checks 20 s after sign-in and shows "Updates available" with a "View
+  Updates" button plus the taskbar icon, at most once a day (its default;
+  the pop-up was seen twice in the virtual PC); Flint's own notice comes
+  after updates have waited 7 days. NOT yet seen: a newer Flint package
+  arriving from the REAL source (only from the test source); the first real
+  fix published will be that test.
+- **File 2 goes to the owner next** (offered over the home network, as the
+  first was). `main` has two commits that are not on GitHub (the agent's log
+  and these notes); they wait for the owner's word.
 - The owner's go-ahead covers this publishing: the key, the hosting, pushing
   `main` for it and publishing the signed packages. Not an image release.
 
