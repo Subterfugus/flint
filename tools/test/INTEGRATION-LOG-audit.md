@@ -14,9 +14,6 @@ and About already has a line of its own about Flint's parts.
 `tools/release/update-header.sh` (644) is only read by make-update.sh: right as it is.
 Not added: the plymouth lines (only if the fix ships, step 1b).
 
-## Now / Next
-Step 0's static sweep, then the first dev build.
-
 Static sweep 03:44: no syntax fault, no lost exec bit, shellcheck only its usual remarks. Passed without a
 VM: `b2-backports-pin.sh`, `installer-sources-allow.sh` (29 of 29), `hw-report-clean.py`
 (64 cases), `wrong-password.sh`. All 14 packages build.
@@ -48,3 +45,23 @@ update-repair, oomd, printing, privacy settings, vendor pins, listening sockets.
 **Run 2** (D1, plymouth, dev image with a password, from 04:29, budget 20 min). Question: does plymouthd crash
 on starts with the password as it is, and not with the patched packages; is the box drawn 5 of 5; wrong then
 right; plain text without a screen? Stop: any "no" = it doesn't ship.
+Result (until 04:50): **one serious fault found and fixed; D1 ships.**
+- **After one wrong password the box never came back, and the right password did nothing.** This is the
+  owner's "when a wrong password is typed, the user is screwed", and their stick (231725) has the same
+  script. Cause: Plymouth's `--command` first hands over every password typed earlier in this start, without
+  a box; so each new try got the same wrong one, for ever. `15fe6d1` (tries=0) could not help, and the test's
+  stand-in for Plymouth didn't do it. Fixed in `flint-boot-ask.sh` (`7424810`), the stand-in too.
+  Proof with the real Plymouth: 6 starts, wrong then right in 3 of them: box back each time, all came up.
+- plymouthd crashed in 2 of 6 starts with Debian's packages and in 0 of 5 with `+0flint1`; box drawn 5 of 5,
+  wrong then right 3 of 3; plain graphics (`--gpu plain`) 2 of 2. So build.sh takes `out/plymouth/*.deb`
+  (checked against SHA256SUMS), and notice U-22 says when Debian has a newer one (`904824f`).
+
+**Build 2** (release, `FLINT_DEV=0`, from 04:52, budget 12 min). Question: does the release image build from the
+commit the update file will have? Stop: it ends.
+
+## Now / Next
+Build 2, then `make-update.sh --new` with it (and the four plymouth .debs as `--extra-deb`),
+`tools/test/update-from-file.sh`, then the update test in a VM set up from 231725; then the walk of the
+release image (`release-check.py`); then hand over to `out/final/`.
+Helpers in WSL: `~/d1.py` (password starts), `~/rcx.py` (drives a release image's screens), `~/serve` (port 80:
+the test agent's installer for a release VM, and a made-up app source).
