@@ -57,8 +57,13 @@ server=$!
 sleep 1
 
 old_tool="$work/installer-sources.old"
+# "Before": installer-sources as it was before the fix (d1358e9^), or OLD=path.
 if [ -n "${OLD:-}" ]; then cp "$OLD" "$old_tool"
-else git -C "$here" show HEAD:packages/flint-desktop/root/usr/lib/flint/installer-sources > "$old_tool"; fi
+else git -C "$here" show d1358e9^:packages/flint-desktop/root/usr/lib/flint/installer-sources > "$old_tool" 2> /dev/null; fi
+if [ ! -s "$old_tool" ]; then
+    echo "can't read the old installer-sources (git doesn't work here?): give it as OLD=path" >&2
+    exit 2
+fi
 new_tool="$here/packages/flint-desktop/root/usr/lib/flint/installer-sources"
 
 # run CASE TOOL -> prints the candidate of sudo and of fake-app
