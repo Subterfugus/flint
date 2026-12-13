@@ -223,12 +223,15 @@ def sign_in(what):
     entered = time.monotonic()
     gone = look()
     # The box goes, the start-up picture stays for a while, then the desktop comes:
-    # bright or colourful, and it fills the screen down to the taskbar.
+    # bright or colourful, and it fills the screen down to the taskbar. Start-up
+    # messages can fill it too, when Plymouth crashes at its end: text on pure
+    # black, which no desktop of Flint's is.
     while time.monotonic() - entered < 900:
         now = look()
         if now and differs(gone, now, 700) and not vm.prompt_shown():
             bottom = now[-64:]
-            if max(bottom) - min(bottom) > 25 and still(4, 60):
+            black = sum(value < 8 for value in now) > len(now) // 2
+            if not black and max(bottom) - min(bottom) > 25 and still(4, 60):
                 took = time.monotonic() - entered - 4
                 picture(f"{what}-desktop")
                 timed(f"{what}: password to desktop", "password_to_desktop_s", took)
