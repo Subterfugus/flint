@@ -1180,7 +1180,7 @@ grep -q "root=UUID=$ROOT_UUID" "$CFG" || die "grub.cfg doesn't boot root=UUID=$R
 grep -q "rd.luks.uuid=$LUKS_UUID" "$CFG" || die "grub.cfg is missing rd.luks.uuid"
 # flint-hostguard's kernel options (never resume a host's hibernated system,
 # never write crash logs into the PC's firmware).
-for opt in noresume nohibernate efi_pstore.pstore_disable=1 erst_disable; do
+for opt in noresume nohibernate efi_pstore.pstore_disable=1 erst_disable panic=10; do
     grep -qw -- "$opt" "$CFG" || die "grub.cfg is missing the kernel option $opt (flint-hostguard)"
 done
 # The factory key may only be used by first setup's entry (all entries in a dev
