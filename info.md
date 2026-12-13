@@ -201,8 +201,7 @@ do it then. agents please." Brief: `out/briefs/online-source.md`.
   arriving from the REAL source (only from the test source); the first real
   fix published will be that test.
 - **File 2 goes to the owner next** (offered over the home network, as the
-  first was). `main` has two commits that are not on GitHub (the agent's log
-  and these notes); they wait for the owner's word.
+  first was). Everything is pushed.
 - The owner's go-ahead covers this publishing: the key, the hosting, pushing
   `main` for it and publishing the signed packages. Not an image release.
 
@@ -244,10 +243,13 @@ the owner knows and chose that.
   design.
 - Published: `main` and the four `image-*` tags. NOT published: the `t3/*`
   branches and `m2-integration` (all of `m2-integration` is in `main`).
-- **This was one go-ahead for one push.** Later pushes still need the owner's
-  word each time, as before. Nothing is announced, no image is uploaded, and
-  there is no release: those wait for the update to run on the laptop and for
-  a signing key (the README says "no release key yet, and no release").
+- **Pushing needs no asking any more** (the owner, 2026-12-13 about 16:05:
+  "literally push anything you want bruh."). Push `main`, tags and the
+  `flint-apt` hosting repository when the work is ready. Before every push:
+  the commits carry the no-reply address, and nothing private is in them.
+  Still the owner's: an image release or an announcement, anything that costs
+  money, and the signing key's passphrase (asked with the private card each
+  time).
 
 **THE TRIAL-2 IMAGE IS ON THE STICK (2026-12-13 00:04, read back and matching). Trial 2 is the owner's next step.**
 
