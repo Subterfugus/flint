@@ -184,7 +184,30 @@ entries of `themes/flint`, `two-step.so`, `flint-boot-ask` (0755), `systemd-repl
 
 **Run 11** (walk of build 6, 6 GB, slow stick, from 23:24 until about 00:15): questions:
 the box at setup's check, three ordinary starts and one on 6.12; the time to the first
-desktop; Brave; the pull. So far: setup's password check at 23:28: **the box is drawn.**
+desktop; Brave; the pull. Result (until 23:47), all on the release image:
+- **The password box is there 6 times out of 6:** setup's check, after setup, three
+  ordinary starts (7.3.4), one on 6.12.121 (`boot-once flint-previous`). After 6.12 the
+  next start went back to 7.3.4 by itself; on 6.12 the notice "Flint started with its
+  previous version this time" comes.
+- Power-on to the end of setup 11.4 min. The walk pressed the buttons at once; a
+  person needs longer. First start: password to desktop at most 39 s. Later starts:
+  box 19 to 33 s after "restart", desktop 11 to 16 s after the password.
+- Welcome comes in the colours chosen in setup. Brave was ready about 10 s after the
+  first desktop and opened a web page; "Your apps are ready" at the second start.
+- The pull, with Brave open: text from 0.6 s, off a little after 4 s.
+- **New, not fixed:** in the first start after setup the screen showed start-up messages
+  ("OK Started ...") for at least 4 s between the password and the desktop. Cause, from the
+  journal: `plymouthd` crashed when its picture moved over to the real system
+  (SIGSEGV); a failed unit makes systemd print its list. Known crash
+  (`tools/exp/session-flake/RESULTS.md`: 14 of 90 starts); that it shows text was not.
+  Here 1 of 5 full starts. The desktop comes anyway. Idea, not tried:
+  `systemd.show_status=false` on the kernel's line.
+- `release-check.py` took that text for a desktop and said "8 s, PASS": the check was
+  wrong, that row doesn't count. Fixed: a mostly pure black screen is no desktop (tried
+  on this run's pictures, not in a new run).
+- The clock is 5 hours ahead for the first seconds: the virtual PC's clock runs in UTC,
+  Flint expects a Windows PC's local time. Right once online.
+Pictures: `out/screenshots/trial-1-build/build6-walk/` in the owner's folder.
 
 **Open, not built tonight:** nothing on a running stick would notice that the start-up
 picture has gone missing from an initramfs. `flint-boot-verify` only compares files with
@@ -192,7 +215,11 @@ what was recorded. A kernel update rebuilds through dracut from the same
 `plymouthd.conf`; a theme update goes through `update-boot-splash`, which now stops with
 an error if the theme isn't found.
 
+## Handed over (23:48)
+`C:\Users\Owner\flint\out\final\flint-20261212-231725.img` (9161408512 bytes) with
+`.img.sha256`; the copy was read back and its sum is the one above. No stick written.
+Left over in WSL, the removal was refused and not forced: release images 221238 and
+224957 in `~/flint-final/out`, test disks in `~/flint-final/out/vm`. 40 GB free.
+
 ## Now / Next
-Now: run 11. Next: copy build 6 to `C:\Users\Owner\flint\out\final\` with `.sha256`;
-report. If the walk fails for a new reason: hand over the better of builds 5 and 6,
-faults named first. No seventh build.
+Done: everything this brief asks. Next (coordinator): the owner's stick and the real PC.
