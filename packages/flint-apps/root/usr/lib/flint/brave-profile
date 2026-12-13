@@ -78,6 +78,7 @@ KEEP_FREE = 3 * GiB // 2        # memory left for everything else after loading
 PIECE = 64 * KiB
 PACE = 8 * MiB                  # at most this much waits to be written at any time
 FREEZE_LIMIT = 3.0              # seconds Brave may be stopped at most
+FREEZE_TRIES = 2                # if that was too short this often in a row: save without stopping Brave
 
 # Made again by Brave, or meaningless after it ends: never copied.
 TOP_SKIP = {"SingletonLock", "SingletonCookie", "SingletonSocket", "Crashpad", "BrowserMetrics",
@@ -424,6 +425,7 @@ class Keeper:
         self.where, self.why = "stick", ""
         self.parent = self.disk = self.memory = None
         self.limit = 0
+        self.too_slow = 0                       # times in a row that the copy of a moment took too long
         self.info = {}
 
     # --- Brave's processes -----------------------------------------------------
@@ -509,7 +511,8 @@ class Keeper:
             while True:
                 ready, _, _ = select.select([ours], [], [], 0.2)
                 now = time.monotonic()
-                if frozen is not None and now - frozen_at > FREEZE_LIMIT:
+                if frozen and now - frozen_at > FREEZE_LIMIT:
+                    self.too_slow += 1
                     raise OSError("copying took too long with Brave stopped; trying again later")
                 if stoppable and signal.SIGTERM in signal.sigpending():
                     raise Stopped()
@@ -527,10 +530,10 @@ class Keeper:
                     word = json.loads(line)
                     if word == "freeze":
                         frozen_at = time.monotonic()
-                        frozen = self.freeze()
+                        frozen = self.freeze() if self.too_slow < FREEZE_TRIES else []
                     elif word == "thaw":
+                        self.info["brave_stopped_ms"] = round((time.monotonic() - frozen_at) * 1000) if frozen else 0
                         self.thaw(frozen)
-                        self.info["brave_stopped_ms"] = round((time.monotonic() - frozen_at) * 1000)
                         frozen = None
                     else:
                         answer = word
@@ -699,6 +702,7 @@ class Keeper:
             return False
         finally:
             os.close(stage)
+        self.too_slow = 0
         self.info.pop("error", None)
         self.info.update(saved=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         if done["files"]:
@@ -726,7 +730,7 @@ class Keeper:
     def run(self):
         self.begin()
         retry = self.where == "stick"           # try to load (again)
-        ran, saved_at = False, time.monotonic()
+        ran, saved_at = self.where == "memory", time.monotonic()
         while True:
             running = bool(self.brave())
             if self.where == "stick":
@@ -766,7 +770,7 @@ class Keeper:
         """Sign-out or shut-down; the person's programs have ended by now."""
         if self.where != "memory":
             return 0
-        good = self.save(last=True) or self.save(last=True)
+        good = any(self.save(last=True) for _ in range(FREEZE_TRIES + 1))
         if self.brave():
             # Only this service was stopped, Brave goes on in its memory copy.
             log("Brave is still running: its copy in memory stays in place")
