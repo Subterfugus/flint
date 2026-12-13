@@ -37,7 +37,7 @@ session() {
     esac
 }
 
-runs() { pgrep -u "$1" -x "$2" > /dev/null; }       # NAME PROGRAM
+runs() { pgrep -u "$1" -x "$2" > /dev/null 2>&1; }  # NAME PROGRAM
 
 # Does NAME's window manager draw, or does it hang in a graphics driver? It's asked
 # a harmless question that only a working one can answer.
