@@ -119,9 +119,17 @@ def prompt_shown():
         at = (y * width + width // 2) * 3
         return all(abs(a - b) <= 10 for a, b in zip(data[at:at + 3], colour))
 
-    rows = range(height // 2, height * 3 // 4)
-    edges = [y for y in rows if like(y, (0x8A, 0x7F, 0x77))]
-    return bool(edges) and edges[-1] - edges[0] >= 20 and like(edges[-1] - 10, (0x2E, 0x2A, 0x27))
+    # An edge, at least 20 rows of inside, an edge. (The sentence under the box
+    # can have the edge's colour somewhere too: only a whole box counts.)
+    inside = None
+    for y in range(height // 2, height * 3 // 4):
+        if like(y, (0x8A, 0x7F, 0x77)):
+            if inside is not None and inside >= 20:
+                return True
+            inside = 0
+        elif inside is not None:
+            inside = inside + 1 if like(y, (0x2E, 0x2A, 0x27)) else None
+    return False
 
 
 def wait_prompt(old_boot, seconds=120):
