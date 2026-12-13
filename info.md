@@ -111,7 +111,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   The owner also said "it's not booting on my laptop" about this OLD image
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
-- **FIX NOTHING FOR NOW (owner, 2026-12-13 about 01:45):** "Please don't go
+- **FIX NOTHING FOR NOW (owner, 2026-12-13 about 01:30):** "Please don't go
   ahead and fix anything." The owner runs Flint on a laptop (Lenovo Yoga 9
   2-in-1 14ILL10, Intel graphics on the `xe` driver, Secure Boot off) with
   T3 Code installed IN Flint, and wants the agent there to do a full audit
