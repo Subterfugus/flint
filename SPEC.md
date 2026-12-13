@@ -433,8 +433,8 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    - a one-screen privacy summary.
 
    Larger text, high contrast and the screen reader, if chosen during setup,
-   carry over to the new account. (The on-screen keyboard can't: the desktop has
-   none in this version.)
+   carry over to the new account. (Setup's on-screen keyboard doesn't: the
+   desktop has its own, see "Accessibility".)
 5. **Finishing.** After a click on **Restart into my desktop**, and only now,
    setup writes the account, settings, autologin
    and a new machine ID. It deletes the factory key, the setup user and their
@@ -794,7 +794,8 @@ first login.
     `esmtp-run`; cups-browsed
   - popularity-contest, gnome-keyring's PAM module
   - LVM, RAID, bcache, ZFS and firmware tools
-  - developer, partition and disk tools
+  - compilers, partition and disk tools. The basic command-line tools (curl,
+    git, htop, jq, pip...) are in: `config/packages/60-tools.list`.
 - **Brave Origin.**
   - Origin is built without Rewards, Wallet, VPN, Leo, News, Tor windows, P3A,
     the usage ping and Web Discovery.
@@ -1233,9 +1234,15 @@ Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L9 and O6.
   - Setup's Accessibility button offers larger text, Flint High Contrast and
     the screen reader. Setup has an on-screen keyboard (Qt Virtual Keyboard)
     for its own fields.
+- **On-screen keyboard.** Maliit (`config/packages/40-desktop.list`), set as
+  KWin's keyboard in `/etc/xdg/kwinrc`. It appears when a text field is touched,
+  on the desktop and on the lock screen, or from the taskbar's keyboard icon.
+  It never appears while a PC is used with its keyboard.
 - **v1 limits.**
   - No speech at the start-up password prompt.
-  - No on-screen keyboard on the desktop.
+  - No on-screen keyboard at the start-up password prompt. On the sign-in
+    screen (seen only after signing out, since setup turns on automatic
+    sign-in) there is one only once its theme has a keyboard button.
 
 ## Hardware
 
