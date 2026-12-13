@@ -67,6 +67,8 @@ from flint_sticks import GiB, KiB, MiB, Cancelled, Problem, Stick, Subvolume, ni
 # many backups before it, while there is room: a file that was deleted here by
 # mistake isn't gone from both sticks with one click (audit G7).
 KEEP_EARLIER = 3
+# More files than this that can't be read, and it isn't a matter of single files.
+MOST_UNREADABLE = 1000
 PAIRING_SLOT = 31
 PASSWORD_SLOTS, RECOVERY_SLOTS = (0, 1), (30, 29)
 ANY = tuple(range(256))
@@ -565,6 +567,12 @@ def ids_of(disk, luks, filesystem):
     return found
 
 
+def shown(name):
+    """A file's name that can be written to the log and to the window, whatever
+    bytes are in it."""
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
 def swap_ids(text, old, new):
     """The text with every ID of one stick replaced by the other's, in one pass."""
     table = {old[name].lower(): new[name] for name in old}
@@ -794,7 +802,10 @@ class Backup:
     covers: when the copy began (just before the snapshots). The spare has what
     was saved up to then; nothing saved later. That time, not the end of the
     run, is what the window shows and what is recorded (review finding 14).
-    left_out: folders in Home the copy doesn't have (nested_subvolumes)."""
+    left_out: folders in Home the copy doesn't have (nested_subvolumes).
+    unreadable: files this stick couldn't read any more (audit G4): {"gone": not on
+    the spare, "older": the spare keeps the version it had}; names in Home as in
+    /home, Flint's own with a leading "/"."""
 
     def __init__(self, job, disk, plan, password=None):
         self.job, self.disk, self.plan, self.password = job, disk, plan, password
@@ -807,6 +818,8 @@ class Backup:
         self.seconds = 0.0
         self.cutoff = ""
         self.left_out = []
+        self.bad = {"root": [], "home": []}     # files that can't be read here
+        self.unreadable = {"gone": [], "older": []}
 
     # Small names for the folders on the spare
 
@@ -886,7 +899,7 @@ class Backup:
         self.become_a_main_stick()
         speed = self.sent / self.seconds if self.seconds > 5 else 0
         return {"first": first, "bytes": self.sent, "switched_off": off, "name": self.pair.name, "covers": self.cutoff,
-                "left_out": self.left_out,
+                "left_out": self.left_out, "unreadable": self.unreadable,
                 "slow": round(speed / 1e6, 1) if self.sent > 200e6 and 0 < speed < 5e6 else 0}
 
     def explain(self, error):
@@ -1174,20 +1187,12 @@ class Backup:
         parents = {kind: self.parent(kind) for kind in ("root", "home")}
         job.stage("estimate")
         expected, raw = self.estimate(parents)
-        self.room_for(expected, full=not any(parents.values()))
+        full = not any(parents.values())
+        self.room_for(expected, full)
         job.stage("copy", total=expected or 0)
         begin = time.monotonic()
         for kind in ("root", "home"):
-            # "btrfs receive" calls a copy complete while the contents of its files
-            # may still be on their way to the stick. Without this note, a stick
-            # pulled out at that moment would keep a copy with empty files that
-            # looks complete, and the next backups would build on it (recover).
-            with job.step():
-                fl.write_json(self.arriving, {"name": f"{kind}-{n}"})
-            self.send(kind, parents[kind])
-            point(f"received-{kind}")
-            fs.sync_fs(job, self.top)
-            fl.remove_file(self.arriving)
+            self.copy(kind, parents[kind], expected, full)
         self.seconds = time.monotonic() - begin
         if raw and raw > 50 * MiB:
             pair.save(ratio=round(min(1.1, max(0.05, self.sent / raw)), 3))
@@ -1200,6 +1205,126 @@ class Backup:
             job.stage("finish")
             self.commit()
             self.tidy()
+
+    def copy(self, kind, parent, expected, full):
+        """Send one of the two snapshots. One unreadable file must not be the end of
+        it: a failing stick is just when a backup is needed most. So the files that
+        can't be read are found and left out, and it is sent once more."""
+        job, n, before = self.job, self.number, self.sent
+        for attempt in (1, 2, 3):
+            # "btrfs receive" calls a copy complete while the contents of its files
+            # may still be on their way to the stick. Without this note, a stick
+            # pulled out at that moment would keep a copy with empty files that
+            # looks complete, and the next backups would build on it (recover).
+            with job.step():
+                fl.write_json(self.arriving, {"name": f"{kind}-{n}"})
+            try:
+                self.send(kind, parent)
+                break
+            except Problem as e:
+                if e.code != "main-errors" or attempt == 3:
+                    raise
+            self.leave_out(kind, parent)
+            # What has arrived isn't complete, and its room is needed.
+            fs.delete_subvolume(job, f"{self.received}/{kind}-{n}")
+            fs.sync_fs(job, self.top)
+            self.sent = before
+            self.room_for(expected and max(0, expected - before), full)
+            job.stage("copy", total=expected or 0)
+        point(f"received-{kind}")
+        fs.sync_fs(job, self.top)
+        fl.remove_file(self.arriving)
+
+    def leave_out(self, kind, parent):
+        """Make the snapshot anew without the files that can't be read."""
+        job, snap = self.job, f"{self.pair.snaps}/{kind}-{self.number}"
+        bad = self.find_unreadable(snap, parent)
+        log(f"backup: {len(bad)} files of {kind} can't be read")
+        if not bad:
+            return                      # (a slip of the stick or the port: try again)
+        if len(bad) > MOST_UNREADABLE:
+            raise Problem("main-errors", MAIN_ERRORS)
+        work = snap + ".without"
+        fs.delete_subvolume(job, work)
+        fs.snapshot(job, snap, work)
+        try:
+            with job.step():
+                for name in bad:
+                    log(f"backup: left out, it can't be read: {shown(name)}")
+                    os.unlink(os.path.join(work, name))
+            fs.delete_subvolume(job, snap)
+            fs.snapshot(job, work, snap, readonly=True)
+        except OSError as e:
+            raise Problem("main-errors", MAIN_ERRORS) from e
+        finally:
+            fs.delete_subvolume(job, work)
+        fs.sync_fs(job, Places.store)
+        self.bad[kind] += bad
+        point("left-out")
+
+    def find_unreadable(self, snap, parent):
+        """Read every file that has to be sent, and note those that can't be:
+        [names in the snapshot]. Not those the spare has already."""
+        job, bad, seen, done = self.job, [], {}, 0
+        job.stage("unreadable", total=space_to_copy() if not parent else 0)
+
+        def lost(error):                # a folder: nothing in it can be copied or left out
+            raise Problem("main-errors", MAIN_ERRORS) from error
+        for folder, _, names in os.walk(snap, onerror=lost):
+            for name in names:
+                path = os.path.join(folder, name)
+                rel = os.path.relpath(path, snap)
+                try:
+                    st = os.lstat(path)
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    if parent:
+                        with contextlib.suppress(OSError):
+                            old = os.lstat(os.path.join(parent, rel))
+                            if (old.st_ino, old.st_ctime_ns, old.st_size) == (st.st_ino, st.st_ctime_ns, st.st_size):
+                                continue
+                    if st.st_ino not in seen:
+                        seen[st.st_ino] = True
+                        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC)
+                        try:
+                            while data := os.read(fd, MiB):
+                                done += len(data)
+                                job.check()
+                                job.progress(done)
+                            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                        except OSError:
+                            seen[st.st_ino] = False
+                            raise
+                        finally:
+                            os.close(fd)
+                    elif not seen[st.st_ino]:
+                        bad.append(rel)         # another name of the same file
+                except OSError as e:
+                    job.check()
+                    if e.errno != errno.EIO:
+                        log(f"backup: {shown(rel)}: {e.strerror}")
+                    bad.append(rel)
+                    if len(bad) > MOST_UNREADABLE:
+                        return bad
+        return bad
+
+    def older_versions(self):
+        """Of a file that can't be read here any more, the spare keeps the version it
+        has. (Taken from its present copy into the new one; nothing is sent.)"""
+        for kind, live, lead in (("home", "@home", ""), ("root", "@", "/")):
+            for name in self.bad[kind]:
+                old, folder = inside(f"{self.top}/{live}", name), inside(f"{self.top}/{live}.new",
+                                                                        os.path.dirname(name) or ".")
+                if not os.path.dirname(name):
+                    folder = f"{self.top}/{live}.new"
+                kept = False
+                with contextlib.suppress(OSError, fl.LuksError):
+                    if old and folder and stat.S_ISREG(os.lstat(old).st_mode):
+                        with self.job.step():
+                            fl.run(["cp", "--reflink=auto", "--preserve=all", "--no-dereference", "--", old,
+                                    os.path.join(folder, os.path.basename(name))], timeout=1800)
+                        kept = True
+                self.unreadable["older" if kept else "gone"].append(lead + shown(name))
 
     def parent(self, kind):
         """The newest snapshot that both sticks have: only what changed since then
@@ -1458,6 +1583,7 @@ class Backup:
         fs.snapshot(job, f"{self.received}/home-{n}", f"{self.top}/@home.new")
         fs.snapshot(job, f"{self.received}/root-{n}", f"{self.top}/@.new")
         new = f"{self.top}/@.new"
+        self.older_versions()
         mine, disk = fs.own(), self.disk
         own_fs = fl.run(["findmnt", "-n", "-o", "UUID", "--target", Places.root], timeout=60).stdout.strip()
         old_ids = ids_of(mine, fl.luks_uuid(fl.device()), own_fs)
@@ -1891,8 +2017,9 @@ class Backup:
 TOO_FULL = "Your spare stick is too full to make a new backup while keeping the old one. Use a bigger stick."
 SPARE_ERRORS = ("The spare stick made errors while Flint was writing or checking the copy. It may be worn out or "
                 "faulty. Please use a different stick.")
-MAIN_ERRORS = ("Some of your files on this Flint stick couldn't be read. This stick may be wearing out. Start from your "
-               "spare stick to check it, and get a new stick soon.")
+MAIN_ERRORS = ("Parts of the Flint stick you are using can't be read any more: it is failing. Copy your most important "
+               "files to another drive now. If you have a spare stick with an older backup, start your PC from that one, "
+               "plug this stick in there, and choose \"Check or repair another Flint stick\".")
 
 
 # --- Looking after the main stick (daily, and before each run) ----------------------------------------------

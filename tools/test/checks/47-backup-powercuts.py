@@ -782,6 +782,83 @@ def earlier_states():
     settled()
 
 
+def unreadable_files():
+    """Audit G4: files on the main stick that can't be read any more don't stop a
+    backup. Everything else is copied, they are named, and where the spare has an
+    older version of one, it keeps that."""
+    names = ("ann/Documents/broken now.bin", "ann/Documents/broken later.bin")
+    marks = {n: os.urandom(4096) for n in (*names, "usr/share/x/broken system file")}
+
+    def make(name, below):
+        write(f"{below}/{name}", marks[name] + os.urandom(3 * MiB))
+
+    def break_it(name):
+        sh("sync")
+        sh("btrfs", "filesystem", "sync", ROOT)
+        with open(f"/dev/mapper/{Main.mapping}", "r+b") as f:
+            start, found = 0, 0
+            while piece := f.read(16 * MiB):
+                at = piece.find(marks[name])
+                if at >= 0:
+                    f.seek(start + at)
+                    f.write(os.urandom(64 << 10))
+                    found += 1
+                    f.seek(start + len(piece))
+                start += len(piece)
+            os.fsync(f.fileno())
+        write("/proc/sys/vm/drop_caches", "3")
+        if not found:
+            raise RuntimeError(f"the check couldn't find {name} on the main stick")
+    make(names[1], HOME)
+    back_up(plan="update")                      # the spare has this one while it's fine
+    was = manifest(HOME)[names[1]]
+    make(names[0], HOME)
+    make("usr/share/x/broken system file", ROOT)
+    os.link(f"{HOME}/{names[0]}", f"{HOME}/ann/second name.bin")
+    with open(f"{HOME}/{names[1]}", "ab") as f:
+        f.write(b"changed since the last backup")
+    for n in marks:
+        break_it(n)
+    for plan in ("update", "update", "format"):
+        result = back_up(plan="update") if plan == "update" else None
+        if plan == "format":
+            with Plugged() as disk:
+                result = fb.Backup(fs.Job(), disk, "format", PASSWORD).run()
+        bad = result["unreadable"]
+        older = [names[1]] if plan == "update" else []
+        gone = sorted([names[0], "ann/second name.bin", "/usr/share/x/broken system file"] + (
+            [] if older else [names[1]]))
+        if sorted(bad["gone"]) != gone or bad["older"] != older:
+            note(f"files that can't be read, {plan}: {bad}; expected {gone} and {older}")
+        found = look()
+        left = {n: v for n, v in manifest_readable(HOME).items()}
+        want = dict(left, **({names[1]: was} if older else {}))
+        if not found or found[1] != want:
+            note(f"files that can't be read, {plan}: the rest of Home isn't on the spare: "
+                 f"{set(found[1].items()) ^ set(want.items()) if found else None}")
+        settled()
+    for n in (*names, "ann/second name.bin"):
+        os.unlink(f"{HOME}/{n}")
+    os.unlink(f"{ROOT}/usr/share/x/broken system file")
+    if any(back_up(plan="update")["unreadable"].values()):
+        note("a file that is gone still counts as unreadable")
+    settled()
+
+
+def manifest_readable(folder):
+    found = {}
+    for at, _, files in os.walk(folder):
+        for n in files:
+            path = os.path.join(at, n)
+            try:
+                st = os.lstat(path)
+                what = os.readlink(path) if os.path.islink(path) else hashlib.sha256(content(path)).hexdigest()
+            except OSError:
+                continue
+            found[os.path.relpath(path, folder)] = (what, st.st_mode, st.st_uid)
+    return found
+
+
 def nearly_full():
     """Audit G2: with a main stick that is more than nine tenths full, even nearly
     out of space, updating the only spare still sends only what changed."""
@@ -1273,7 +1350,8 @@ try:
             f.truncate(3 * GiB)
         back_up(plan="format")
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home,
-                 what_is_on_it, earlier_states, nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
+                 what_is_on_it, earlier_states, unreadable_files,
+                 nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
                  repair_last_look):
         if ONLY and step.__name__ not in ONLY:
             continue

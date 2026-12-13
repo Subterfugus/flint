@@ -64,6 +64,15 @@ shown = [line for line in window.words().splitlines() if line.startswith("•")]
 if shown != ["• Projects", "• ann/Projects"]:
     note(f"the folders left out are shown as {shown}")
 
+# Audit G4: files this stick couldn't read are named, and it isn't a plain success.
+window.backup_done({"left_out": [], "covers": "", "switched_off": True, "first": False, "slow": 0,
+                    "unreadable": {"gone": ["robin/Thesis.odt", "/usr/lib/x.so"], "older": ["robin/Photo.jpg"]}})
+for words in ("without some files", "• Thesis.odt", "• Photo.jpg", "• /usr/lib/x.so", "may not start"):
+    if words not in window.words():
+        note(f"a backup without some files doesn't say: {words}")
+if "everything that was saved" in window.words():
+    note("a backup without some files says \"everything\"")
+
 # Audit G8: what Flint can't read is never called empty.
 for things, want, never in (
         ([["", ui.UNKNOWN, 8e9]], "can't read what is on this stick", "contains"),
@@ -162,7 +171,7 @@ window.show_page(ui.ProgressPage(window, "backup"))
 for words in ("Don't shut down", "Windows+L"):
     if words not in window.words():
         note(f"the progress page doesn't say: {words}")
-for stage in ("waiting-apps", "tidying"):
+for stage in ("waiting-apps", "tidying", "unreadable"):
     if stage not in ui.STAGES:
         note(f"the window has no words for {stage}")
 

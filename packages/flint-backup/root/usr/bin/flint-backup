@@ -472,6 +472,8 @@ STAGES = {
     "snapshot": "Preparing the copy…",
     "estimate": "Finding out what changed since the last backup…",
     "copy": "Copying your Flint…",
+    "unreadable": "Some files on this stick can't be read. Finding out which, so that everything else can be copied… "
+                  "This can take a while.",
     "verify": "Checking the copy… Everything on the spare is read back once.",
     "boot": "Making the spare stick start on its own…",
     "finish": "Finishing… Please don't unplug anything now.",
@@ -939,6 +941,15 @@ class Window(QStackedWidget):
             more.append("These folders in Home were left out: a program keeps each of them in a special way (a "
                         "separate part of the drive) that a backup can't copy. To have what's in them on your spare, "
                         "copy it into an ordinary folder.\n" + "\n".join(shown))
+        bad = result.get("unreadable") or {}
+        gone, older = bad.get("gone") or [], bad.get("older") or []
+        head = "Backup finished"
+        if gone or older:
+            head = "Backup finished, without some files"
+            words = ("Some files on the stick you are using couldn't be read any more. Everything else that was saved up "
+                     f"to {covered(result.get('covers'))} is on your spare stick now. This stick is failing: start your "
+                     "PC from the spare soon, and use that one from now on.")
+            more += self.unreadable_files(gone, older)
         extra = []
         if result["first"]:
             more.append(TRY_IT)
@@ -946,10 +957,32 @@ class Window(QStackedWidget):
         if result["slow"]:
             more.append(f"This stick is slow ({result['slow']:g} MB/s). A faster USB 3 stick would make backups much "
                         "quicker.")
-        self.show_page(MessagePage(self, "Backup finished", words, *extra, button("Back", self.home),
+        self.show_page(MessagePage(self, head, words, *extra, button("Back", self.home),
                                    button("Close", self.close, default=True), more=more))
-        self.tell("Backup finished", "It's safe to unplug your spare stick." if result["switched_off"] else
+        self.tell(head, "Open Back up Flint to see which files this stick couldn't read." if gone or older else
+                  "It's safe to unplug your spare stick." if result["switched_off"] else
                   "Your spare stick is up to date.")
+
+    @staticmethod
+    def unreadable_files(gone, older):
+        """What a failing stick couldn't give any more (audit G4), in words."""
+        def listed(names):
+            return "\n".join([f"• {n}" for n in names[:15]] + (
+                [f"• and {len(names) - 15} more"] if len(names) > 15 else []))
+        mine = [in_home(n) for n in gone if not n.startswith("/")]
+        flints = [n for n in gone if n.startswith("/")]
+        kept = [in_home(n) for n in older if not n.startswith("/")]
+        more = []
+        if mine:
+            more.append("These files are NOT on your spare. If you have them anywhere else (another PC, an e-mail), keep "
+                        "that copy:\n" + listed(mine))
+        if kept:
+            more.append("Of these, your spare keeps the version from an earlier backup:\n" + listed(kept))
+        if flints:
+            more.append(f"{len(flints)} of the files that couldn't be read are parts of Flint or your apps, not yours. "
+                        "The spare may not start, or an app on it may not work. Your own files are on it in any case. "
+                        "Try it soon: start your PC from it once.\n" + listed(flints))
+        return more
 
     def backup_failed(self, code, words):
         if code in ("need-password", "wrong-password") and self.stick:
