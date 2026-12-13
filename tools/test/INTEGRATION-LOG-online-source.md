@@ -316,3 +316,147 @@ Every time. 1. PowerShell (at the owner's word):
 
     curl -fsS https://subterfugus.github.io/flint-apt/dists/trixie/InRelease -o /tmp/InRelease
     gpgv --keyring ~/flint-final/tools/repo/keys/flint-archive-keyring.pgp /tmp/InRelease
+
+---
+
+## Build and test agent: virtual PCs (13:09 to 15:00 by `date`)
+
+Commit built and handed over: **`e6844fc`** (branch `main`). Three release builds
+(1: `1b04d63`, passed; 2: `4df3db0`, failed in the build, see below; 3: `e6844fc`,
+passed, 7 min 16 s). No dev build. Never pushed; the real key was not used.
+
+### Before any build (no VM)
+
+- `tools/test/online-source.sh` on image 055213: all passed.
+- `tools/repo/test-build-repo.sh`: all passed (EXIT 0).
+- `tools/test/update-from-file.sh` image 231725 + the morning's file + file 2 from
+  `1b04d63`: all 58 checks passed. NOT rerun for the final file 2 (from `e6844fc`;
+  it differs only in flint-archive-keyring's version and build.sh), and NOT run for
+  image 055213 + file 2.
+
+### Faults found and what was done
+
+1. **The window before `flint-updates-daily` first runs is real, and "set aside" is
+   not quiet for the App Store.** On the VM (231725 + first file + file 2, real
+   address, no index yet): right after the restart `apt-get update` exits 100 ("does
+   not have a Release file") and PackageKit's refresh (`pkcon refresh`, what the App
+   Store does) exits 7. After `flint-updates-daily` has set the source aside,
+   `apt-get update` and `apt-daily.service` succeed, but **PackageKit's refresh still
+   exits 7** ("InRelease is not (yet) available (Unable to connect to 127.0.0.1:9)").
+   PackageKit also keeps the apt settings it started with, so a set-aside file
+   written later doesn't reach the running daemon.
+   - Tried: the keyring's postinst writes the set-aside file at its first install
+     (`d65e706`). Reverted (`b833abb`): it doesn't make the App Store quiet, and
+     written at every first install it would bring that error for the first 10
+     minutes even when the source is published. README corrected (`4df3db0`).
+   - What the App Store showed on screen: the Updates page with its count and an
+     orange "!" badge, the same with and without Flint's source (it marks the
+     security updates). A refresh error message was NOT seen on screen
+     (`Ctrl+R` started no visible refresh); only `pkcon`'s exit status shows it.
+   - **So: publish before file 2 or the new image reaches anyone.** Then nothing
+     fails. While the source has no index (now), the App Store's refresh fails on
+     every stick that has the keyring.
+2. **The image build stopped** (build 2, exit 100) at its `apt-get update` for the
+   App Store's lists: the image now has `flint.sources`, and the real address has no
+   index. Build 1 had passed only because of the postinst above. Fixed in `e6844fc`:
+   that update fetches `flint.sources` on its own and only notes a failure
+   ("NOTE: Flint's own update source has no signed index yet"). Once published, the
+   image also ships Flint's lists.
+3. `online-source.sh` built its test keyring without the package's own scripts
+   (`1b04d63`, kept).
+4. Seen, not caused by this round: the start right after the first file had
+   `plymouth-start.service` failed (`degraded`) twice on the kept stick; the start
+   after file 2 was `running`. On the stick before file 2, a colour scheme written
+   with `kwriteconfig6` while signed in did not survive a session start (the test's
+   way of changing it, not the update: the cursor size, single click, Wi-Fi network,
+   files, bookmark, apps, sources and the /etc/hosts line all stayed).
+   Build 1 deleted image 231725 from WSL (`KEEP_IMAGES=3`); copied back from
+   `out/final` (SHA-256 matched); builds 2 and 3 ran with `KEEP_IMAGES=9`.
+
+### Question 1: update file 2 on a stick like the owner's: YES (with fault 1)
+
+VM `uefi-sb`, 64 GB, fast stick, image 231725 set up through its real screens (5
+min), lived in (files, cursor size, single click, a saved Wi-Fi network, curl and
+cowsay, an app from a source added by hand, a Brave bookmark, a line in /etc/hosts,
+the makers' apps), the morning's file (116 packages, nothing removed), restart (a
+wrong password: the box comes back; desktop in 11 s). That disk is kept, read-only:
+`~/os/stick-after-file1.qcow2` + `-vars.fd` in WSL (`~/os/from-kept.sh` puts a thin
+overlay on it, for the next job).
+- File 2 (`flint-update-20261213-1413.run`), typed in Konsole with sudo: 8 packages,
+  nothing removed, 76 s. No `.dpkg-*` file under /etc, `dpkg --audit` empty.
+- Restart: a wrong then the right password, desktop in 11 s, `running`, no failed unit.
+  Everything of the person's is there (facts diff: only `flint.sources` added).
+- `flint-archive-keyring`, `flint.sources` and `flint-archive.pref` in place.
+  `apt-cache policy`: plymouth `+0flint1` installed and held at 990 (Debian's
+  24.004.60-5 at 500 is not the candidate: coordinator's note 5 holds); libc6 has no
+  Flint line; flint-theme/flint-welcome: the stick's version stays.
+- Versions, before file 2 -> after: flint-apps g9e83219 -> gebb1217, flint-boot
+  091132 -> 180825, flint-desktop 092112 -> 171826, flint-hardware g558095d ->
+  gf1d71e6, flint-system 094912 -> 171826, flint-unlock g7424810 -> ge40d6ed,
+  flint-updates 103949 -> 174805, flint-archive-keyring new (185848.g4df3db0).
+  Unchanged (the stick keeps its own, same files): backup, firstboot, hostguard,
+  privacy, theme, unplugd, welcome. Nothing went down, nothing held back, no notice.
+- Quiet: NO in the first minutes (fault 1); `apt-get update` exits 0 after the first
+  `flint-updates-daily` run; PackageKit's refresh never exits 0 until the source is
+  published. No notice at any time. About lists "Flint's own parts: not checked yet".
+- File 2 again: "This stick already has this update. There is nothing to do."
+- Undo from the Start menu: the same packages as before file 2, a file written after
+  the update kept, `running`. File 2 again after that: installed, restarted, fine.
+- The unowned file `60flint-own-source-away`: nothing complained about it (file 2's
+  second run, apt, dpkg, health notices).
+
+### Question 2: a Flint fix arrives by itself: YES (taskbar icon not seen)
+
+Same stick (with file 2), key file and address swapped for a throw-away key and a
+repository on the VM (127.0.0.1:8765; the host's 10.0.2.2 already carried the person's
+added source, whose rule would have hit it). `flint-welcome` `+fix1` (a real package,
+version raised, one file added). A Debian update: cowsay lowered by hand, so Debian's
+own is waiting.
+- `flint-updates-daily` then `apt-daily.service` (as their timers start them): the
+  fix at 500 is the candidate, downloaded by itself; the Debian one too. `pkcon
+  get-updates` lists both. The App Store's Updates page: "System upgrade, 8 packages"
+  (`out/screenshots/online-source/54-q2-told-appstore.png`). The taskbar's update
+  icon was NOT seen within 60 s (`53-q2-told-tray.png`).
+- Prepared as the App Store does (`pkcon update --only-download`, `offline-trigger`)
+  and restarted: installed at the restart, undo copy made, `/system-update` gone,
+  `running`. Undo from the Start menu: the old version back.
+- Bad cases (the source had worked before): 404, an empty page, a wrong signature.
+  Before `flint-updates-daily` notices: `apt-get update` exits 100 (404, empty) or 0
+  with a warning (wrong signature, old lists kept); PackageKit 7 in all three. After
+  it: set aside, `apt-daily.service` succeeds, the Debian update is downloaded, the
+  Flint fix is not, no notice; PackageKit still 7. Right again: let back at once.
+- On the release image (question 3): the same good case, found and downloaded by
+  itself.
+- NOT done: a signed update file in a VM, a power cut during file 2 in a VM (the
+  stand-alone test covers both); a VM at image 055213.
+
+### Question 3: the release image from the same commit walks: YES
+
+`flint-20261213-140546.img`, fast stick, 64 GB: setup through its screens (6 min from
+the password), a wrong password (box back) then the right one, desktop in 21 s, the
+makers' apps arrived, `running`, no failed unit, curl, wget, git and the other tools
+there (not vim, not whois), plymouth `+0flint1`. At its first online start, before
+publishing: `apt-get update` exits 100 and PackageKit 7 until `flint-updates-daily`
+runs (fault 1). A stick with the key and the unsigned file 2: "This file has no
+signature from Flint (a file named flint-update-20261213-1413.run.sig, next to it),
+so it was not started. Nothing was changed." and how to start it with
+`--without-signature`.
+Then the online fix once (as in question 2): installed at the restart with an undo
+copy, desktop in 24 s, `running`. Restart: a wrong password (box back), the right
+one, desktop in 11 s, `running`. Switched off in 9 s.
+
+### Handed over
+
+- `out/final/flint-update-20261213-1413.run` (3,075,501 bytes), SHA-256
+  `cab2e18d42fff4d07fd607e15cca1cbae8e6dc31e7b52911e1ea673d93d89629`, unsigned.
+- `out/final/flint-20261213-140546.img` (9,161,408,512 bytes), SHA-256
+  `acee5e6fb35f753b97f82452aa6d5441fe7c04f21fff353a6a2583b105da1f84`.
+  Both `.sha256` files beside them; both checked on the Windows copies.
+- `tools/release/images/20261213-140546.facts.gz` committed (`--facts`).
+- WSL clone `~/flint-final` on `main` at `e6844fc`, clean, with `out/debs` and
+  `out/debs/flint-build-info.txt` from build 3, untouched since.
+- `tools/repo/build-repo.sh --dry-run` on them: one refusal, the expected one
+  ("commit e6844fc isn't on the main branch of GitHub yet"); 15 packages "new",
+  7 notes "same commit, new number, those sticks keep theirs"; unsigned tree in
+  `out/repo-dry-run/`.
+- Screenshots: `out/screenshots/online-source/` (not in git).
