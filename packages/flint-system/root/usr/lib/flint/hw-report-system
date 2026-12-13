@@ -170,6 +170,13 @@ def unplugging():
         + "\n" + run("/usr/sbin/flint-unplugd", "--check")
 
 
+def apps():
+    """How the saves of Brave's profile go (times and sizes, nothing from the
+    profile), and how far the first-online job is."""
+    files = sorted(glob.glob("/run/flint/brave-profile/*.json")) + ["/run/flint/first-apps/status.json"]
+    return "\n".join(f"{path}: {read(path)}" for path in files)
+
+
 SECTIONS = (
     ("The stick", stick),
     ("The stick's speed now", speed),
@@ -178,6 +185,7 @@ SECTIONS = (
     ("Basic graphics kept for a PC", lambda: "\n".join(sorted(os.listdir("/boot/grub/flint-graphics")))
      if os.path.isdir("/boot/grub/flint-graphics") else "(nothing)"),
     ("Pulling the stick out", unplugging),
+    ("Brave's profile in memory, and the apps that arrive online", apps),
     ("Slowest parts of the start-up", lambda: "\n".join(run("systemd-analyze", "blame", "--no-pager").splitlines()[:30])),
     ("Flint's own jobs since start-up", lambda: log("-b", "0", "-u", "flint-*", lines=400)),
     ("Warnings since start-up", lambda: log("-b", "0", "-p", "warning", lines=600)),
