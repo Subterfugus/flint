@@ -121,12 +121,13 @@ partition_1() {
 #                             them (update-grub)
 #   .flint-staging-N, .new... files of a change that is going on
 #   lost+found                put there by a repair of the file system
-#   on the EFI partition      what Windows and macOS leave on every drive
+#   on the EFI partition      what Windows and macOS leave on every drive, and the
+#                             hardware report, if a copy for Windows was saved there
 exceptions() {
     grep -v -E -e '^boot/(efi|lost\+found)/' -e '^boot/grub/(grubenv$|flint-graphics/)' -e '^boot/\.flint-staging-' \
         -e '\.(flint-new|flint-switch|new|dpkg-new|dpkg-tmp)$' \
         -e '^esp/(System Volume Information|\$RECYCLE\.BIN|\.(fseventsd|Spotlight-V100|Trashes|TemporaryItems))/' \
-        -e '^esp/(.*/)?(\._[^/]*|\.DS_Store)$' || true
+        -e '^esp/(.*/)?(\._[^/]*|\.DS_Store)$' -e '^esp/Flint hardware report\.txt$' || true
 }
 # Everything that isn't a folder. (A line break in a name becomes "?": such a name
 # is on no list.)
