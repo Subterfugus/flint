@@ -22,7 +22,8 @@ first=$(grep -m 1 '^menuentry ' $cfg)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/var/handover" "$tmp/etc"
 menu() { FLINT_VAR=$tmp/var FLINT_ETC=$tmp/etc grub-mkconfig 2> /dev/null; }
-ids() { sed -n 's/^menuentry .*--id \(flint-[a-z]*\) .*/\1/p' | xargs; }
+# (flint-previous, the second kernel, is always there now; 37-fallback-entries looks at it.)
+ids() { sed -n 's/^menuentry .*--id \(flint-[a-z]*\) .*/\1/p' | grep -vx flint-previous | xargs; }
 # The lines of one menu entry: entry MENU PATTERN-IN-ITS-FIRST-LINE
 entry() { awk -v p="$2" '/^menuentry / {on = index($0, p) > 0} on {print} /^}/ {on = 0}' <<< "$1"; }
 options_of() { sed -n 's/^\tlinux\t[^ ]* //p' <<< "$1"; }
