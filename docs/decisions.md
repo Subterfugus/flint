@@ -2419,3 +2419,40 @@ a suggested rewording:
   App Store and "Install Updates and Restart", which keep an undo copy. U-10
   also comes when a Debian security update has been available for 7 days,
   prepared or not.
+
+## Audit fixes, section 6: what is installed (2026-12-13)
+
+- **Basic tools.** A new list, `config/packages/60-tools.list`, with the 21
+  tools decided in the brief. Compilers (build-essential) stay out; python3-pip
+  brings the Python headers but no compiler.
+- **E2, on-screen keyboard: maliit-keyboard.** It is the only one in Debian 13
+  that works as KWin's keyboard on Wayland. It needs the `fonts-noto` bundle,
+  which `flint.pref` blocked. The bundle is 31 kB and depends only on
+  fonts-noto-core; the 620 MB came from its recommendations. So `flint.pref`
+  now blocks fonts-noto-extra, -ui-extra, -cjk-extra and -unhinted instead of
+  the bundle. KWin shows the keyboard only when a text field is touched. The
+  switch is a `[Wayland] InputMethod` line in flint-desktop's kwinrc (section
+  5). The sign-in screen runs on X11, so it needs Qt's own keyboard behind a
+  button in the theme. That is left to section 4, and its three pieces must
+  ship together (`out/briefs/section6-signin-keyboard.md`). The start-up
+  password has no on-screen keyboard: open.
+- **F4: the sensor hub's driver stays out of the initramfs.** The other way,
+  putting every maker's ISH firmware into it, costs about 10 MB at every start,
+  and the list would have to follow each new laptop. The password prompt needs
+  no sensors. The setting lives in a new package, `flint-hardware`
+  (`/usr/lib/dracut/dracut.conf.d/30-flint-sensor-hub.conf`), which also
+  depends on firmware-intel-misc, so that both reach a stick already in use.
+- **F8: alsa-lib comes from trixie-backports with alsa-ucm-conf.** The newer
+  profiles depend on libasound2t64 >= 1.2.15. Like the kernel, these are then
+  outside Debian's security support; they are small and change rarely.
+- **Camera: Kamoso.** It is KDE's own camera app and the only small one in
+  Debian 13. It still uses Qt 5 (12 MB with what it needs). It reads USB
+  webcams. IPU6/IPU7 cameras work through PipeWire's libcamera (F5), which
+  Kamoso does not use. Brave can use them once its PipeWire camera switch is
+  on (section 2's Brave setup).
+- **F3 stays open.** trixie-backports has no newer firmware-sof-signed than
+  Debian 13's 2025.01, which has no sof-ptl or sof-wcl files. Panther Lake and
+  Wildcat Lake laptops get no built-in sound until Debian ships a newer one.
+- **Image size.** Everything added is about 345 MB installed (82 MB to
+  download on a stick in use). Image 231725's system takes 6.1 GB of an 8.5 GB
+  build space. `IMAGE_SIZE` stays as it is.
