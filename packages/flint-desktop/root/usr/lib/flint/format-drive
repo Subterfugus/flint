@@ -4,8 +4,9 @@
 #  Windows' "Format..." (decision K5; from the flint-desktop package).
 #
 #  Started from:
-#    - Files: right-click a drive's folder > "Format drive..."
-#      (/usr/share/kio/servicemenus/flint-format-drive.desktop; gets a path)
+#    - the Start menu: "Format drive" (/usr/share/applications/flint-format-drive.desktop;
+#      no path: it offers the drives that are plugged in). Not in Files' right-
+#      click menu any more: KDE can only put it on every folder (audit E14).
 #    - the tray's Disks & Devices pop-up when a drive is plugged in
 #      (/usr/share/solid/actions/flint-format-drive.desktop; gets /dev/sdX1)
 #
@@ -437,7 +438,7 @@ def main(argv):
         if not info["ok"]:
             if info["why"] == "Flint runs from this drive":
                 tell(f"“{place}” is on Flint's own stick, which can't be formatted.\n\n"
-                     "To format a USB drive or SD card, open it in Files, then right-click inside it.")
+                     "To format a USB drive or SD card, choose Format drive in the Start menu.")
             else:
                 tell(f"This drive can't be formatted: {info['why']}.\n\nOnly USB drives and SD cards can be formatted.")
             return 1

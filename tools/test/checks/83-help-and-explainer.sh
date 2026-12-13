@@ -156,7 +156,8 @@ done < <(grep -oE 'echo "(store|have) [^ ]+' /usr/lib/flint/windows-program | cu
 [ -z "$(/usr/lib/flint/windows-program --known MyTool-1.2.exe)" ] || problems+=("the explainer claims to know MyTool-1.2.exe")
 
 # ---- Format drive... ------------------------------------------------------------
-[ -f /usr/share/kio/servicemenus/flint-format-drive.desktop ] || problems+=("Files has no Format drive... entry")
+# (Not in Files' right-click menu any more: it showed on every folder, audit E14.)
+[ ! -f /usr/share/kio/servicemenus/flint-format-drive.desktop ] || problems+=("Files offers Format drive... on every folder")
 [ -f /usr/share/solid/actions/flint-format-drive.desktop ] || problems+=("the tray has no Format drive... entry")
 [ -f /usr/share/applications/flint-format-drive.desktop ] || problems+=("the Start menu has no Format drive entry")
 list=$(/usr/lib/flint/format-drive --list 2>&1); echo "$list"
