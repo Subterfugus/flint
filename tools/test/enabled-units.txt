@@ -29,10 +29,11 @@ ModemManager.service
 firewalld.service
 systemd-resolved.service
 systemd-timesyncd.service
-# Local-network printer discovery (avahi does not announce, see 92-privacy-settings).
+# Local-network printer discovery (avahi asks and never answers, see 92-privacy-settings).
 avahi-daemon.service
 avahi-daemon.socket
-# Printing (started on demand).
+# Printing (started on demand: cups.service only by a plugged-in printer's printer.target,
+# see 92-printing).
 cups.service
 cups.socket
 cups.path

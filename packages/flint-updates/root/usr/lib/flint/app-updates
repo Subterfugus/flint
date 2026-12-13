@@ -15,17 +15,24 @@
 #  the new ones come again by themselves.
 #
 #  It does nothing at all while
-#    - an update is downloaded, armed, postponed or being repaired: a change of
-#      packages would make PackageKit drop it (and it has these apps in it);
+#    - an update is chosen ("Install Updates and Restart"), armed, postponed,
+#      being installed or repaired;
 #    - a backup runs, the connection is metered or missing, or less than 3 GB
 #      is free;
 #    - the apps haven't all arrived for the first time (first-apps).
+#  An update that is only downloaded and prepared (the App Store's "Update All")
+#  doesn't stop it any more (audit B6: someone who keeps choosing the plain
+#  Restart got no Brave fixes at all). After an app is installed, its packages
+#  are taken out of the prepared list (PackageKit's and Flint's copy), so that
+#  the restart doesn't try to put the older versions back.
 #  It leaves to the App Store, and so to the restart:
 #    - an app that is open (except Brave, which is made for being replaced
 #      while it runs: it goes on with the old version until it's restarted);
 #      tried again an hour later;
 #    - an update that needs more than the app's own packages;
-#    - Proton VPN: its update restarts its service, and the connection with it.
+#    - Proton VPN while it is open or connected: its update restarts its
+#      service, and the connection with it. (Until 2026-12-13 it was never
+#      updated here; audit, promise 5.)
 #
 #  How to install one app so that a pulled stick, a power cut or a shutdown in
 #  the middle does no harm is first-apps' work, and used from there.
@@ -52,9 +59,11 @@ LAST = f"{UPD}/app-updates"                 # when every maker was last asked, a
 ONCE_A_DAY = 20 * 3600
 ROOM = 3 << 30
 # The same names as in updates-lib.sh.
-UPDATE_GOING_ON = ("/system-update", "/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update",
-                   f"{UPD}/rearm", f"{UPD}/dpkg-running", f"{UPD}/fast", f"{UPD}/repair-online",
-                   f"{UPD}/undone")
+UPDATE_GOING_ON = ("/system-update", f"{UPD}/rearm", f"{UPD}/dpkg-running", f"{UPD}/fast",
+                   f"{UPD}/repair-online", f"{UPD}/undone")
+# A list of updates the App Store downloaded, waiting for "Install Updates and
+# Restart"; and Flint's copy of it (updates-lib.sh: PREPARED, COPY).
+PREPARED_LISTS = ("/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update")
 # An app's main package, where it comes from (a word in its .sources file), and
 # whether it may be replaced while it's open.
 MAKERS = {
@@ -63,7 +72,12 @@ MAKERS = {
     "element-desktop": ("packages.element.io", False),
     "proton-mail": ("/var/lib/flint/proton-apps", False),
     "proton-pass": ("/var/lib/flint/proton-apps", False),
+    "proton-vpn-gnome-desktop": ("repo.protonvpn.com", False),
 }
+# Most of Proton VPN is in its maker's libraries, not in the package the app list
+# names: those come along (flint-vendors.pref lets Proton's source supply exactly
+# these names, and nothing else).
+OWN = {"proton-vpn-gnome-desktop": ("proton-vpn-", "python3-proton-", "protonvpn-stable-release")}
 
 
 def log(text):
@@ -121,15 +135,83 @@ def planned(text):
 
 
 def is_open(packages, env):
-    """Is a program from these packages running?"""
+    """Is a program from these packages running, for a person? (Also one that is a
+    script: then the program is python3, and the file is the first argument.)"""
     files = set(subprocess.run(["dpkg", "-L", *packages], capture_output=True, text=True, env=env).stdout.splitlines())
-    for link in glob.glob("/proc/[0-9]*/exe"):
+    for proc in glob.glob("/proc/[0-9]*"):
         try:
-            if os.readlink(link).removesuffix(" (deleted)") in files:
+            if os.stat(proc).st_uid < 1000:
+                continue                # a system service, not an app someone has open
+            if os.readlink(f"{proc}/exe").removesuffix(" (deleted)") in files:
+                return True
+            with open(f"{proc}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")[:2]
+            if any(a.decode(errors="replace") in files for a in args if a.startswith(b"/")):
                 return True
         except OSError:
             continue
     return False
+
+
+def vpn_connected(env):
+    """Is a Proton VPN connection up (or can't that be told)?"""
+    p = subprocess.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+                       capture_output=True, text=True, env=env)
+    if p.returncode != 0:
+        return True
+    return any(line.rsplit(":", 1)[-1] in ("wireguard", "vpn") and "proton" in line.lower()
+               for line in p.stdout.splitlines())
+
+
+def own_packages(fa, app):
+    """The app's packages, and for Proton VPN its maker's installed libraries."""
+    names = list(app.packages)
+    for main, prefixes in OWN.items():
+        if main in app.packages:
+            names += sorted(n for n in fa.installed_packages() if n.startswith(prefixes) and n not in names)
+    return names
+
+
+def trim_prepared(env):
+    """Take the packages that are now installed at the prepared version or newer
+    out of the prepared lists; a list left empty goes."""
+    for path in PREPARED_LISTS:
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        out, changed, empty = [], False, False
+        for line in lines:
+            if line.startswith("prepared_ids="):
+                kept = []
+                for pid in filter(None, line[len("prepared_ids="):].split(",")):
+                    name, version, arch = (pid.split(";") + ["", "", ""])[:3]
+                    q = name + (f":{arch}" if arch not in ("", "all") else "")
+                    have = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Version}", q],
+                                          capture_output=True, text=True, env=env).stdout
+                    if have[1:2] == "i" and subprocess.run(
+                            ["dpkg", "--compare-versions", have.split("|", 1)[1], "ge", version], env=env).returncode == 0:
+                        changed = True
+                        continue
+                    kept.append(pid)
+                empty = not kept
+                line = "prepared_ids=" + ",".join(kept)
+            out.append(line)
+        if empty and changed:
+            log(f"the prepared list {path} held only what is now installed: removed")
+            os.remove(path)
+        elif changed:
+            log(f"the prepared list {path} no longer names what was just installed")
+            write, st = "\n".join(out) + "\n", os.stat(path)
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                f.write(write)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(path + ".new", 0o644)
+            os.replace(path + ".new", path)
+            # (Keeps its date: U-10 counts the days it has been waiting.)
+            os.utime(path, (st.st_atime, st.st_mtime))
 
 
 def update(fa, apt, app, test):
@@ -140,6 +222,10 @@ def update(fa, apt, app, test):
     if not source:
         log(f"{app.name}: no source names {word}")
         return True
+    if main in OWN and vpn_connected(fa.ENV):
+        log(f"{app.name}: connected; its update would cut the connection: trying again later")
+        return False
+    app = fa.App(app.name, app.desktop, own_packages(fa, app))
     if not apt.update(only=(source,)):
         log(f"{app.name}: its maker's server didn't answer")
         return False
@@ -159,11 +245,12 @@ def update(fa, apt, app, test):
         return False
     # (The download may have taken an hour.)
     reason = why_not(fa, test)
-    if reason or (not while_open and is_open(app.packages, fa.ENV)):
-        log(f"{app.name}: not now: {reason or 'it was opened meanwhile'}")
+    if reason or (not while_open and is_open(app.packages, fa.ENV)) or (main in OWN and vpn_connected(fa.ENV)):
+        log(f"{app.name}: not now: {reason or 'it was opened or connected meanwhile'}")
         return False
     log(f"{app.name}: installing {' '.join(new)}")
     fa.install(apt, app, NoStatus(), None)
+    trim_prepared(fa.ENV)
     return True
 
 

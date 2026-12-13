@@ -105,6 +105,29 @@ for kind, want in (("backup", 1), ("check", 0), ("", 0)):
     if len([w for w in written if w.get("last_failure")]) != want:
         note(f"shutting down during {kind or 'nothing'}: noted {written}")
 
+# --- A path that is missing for a moment is not a damaged spare ------------------------------------------
+links, looks, probe, sleep = tempfile.mkdtemp(prefix="flint-links-"), [], fs.low_probe, time.sleep
+try:
+    spare = types.SimpleNamespace(layout=True, parts={4: types.SimpleNamespace(name="sdz4")}, part=lambda n: f"{links}/p{n}")
+
+    def slow(dev):
+        """udev makes the path a moment after the first look."""
+        looks.append(os.path.islink(dev))
+        if looks[-1]:
+            return locked
+        os.symlink("/dev/sdz4", dev)
+        return {}
+    fs.low_probe, time.sleep = slow, lambda seconds: None
+    locked = {"TYPE": "crypto_LUKS", "UUID": "ABC"}
+    if fb.locked_part(spare) != "abc" or looks != [False, True]:
+        note(f"a spare whose path udev is renewing looks damaged: {looks}")
+    locked = {}
+    if fb.locked_part(spare) != "" or len(looks) != 3:
+        note(f"a spare that is really damaged is looked at {len(looks) - 2} times, or not noticed")
+finally:
+    fs.low_probe, time.sleep = probe, sleep
+    shutil.rmtree(links)
+
 # --- The snapshots for the next backup ----------------------------------------------------------------
 deleted, waited = [], []
 store = tempfile.mkdtemp(prefix="flint-store-")
@@ -112,17 +135,20 @@ try:
     fb.Places.store = store
     os.makedirs(f"{store}/snap/a/root-1")
     fb.Pair.all = classmethod(lambda cls: [types.SimpleNamespace(
-        last_ok="2020-01-01T00:00:00Z", name="Old spare", snaps=f"{store}/snap/a")])
+        id="a", last_ok="2020-01-01T00:00:00Z", name="Old spare", snaps=f"{store}/snap/a")])
     fs.delete_subvolume = lambda job, path: deleted.append(path)
     fs.sync_fs = lambda job, path: None
     fs.wait_for_space = lambda job, path, seconds=0: waited.append(path)
     real = os.statvfs
-    for free, want in ((50, 0), (2, 1)):
+    # (Audit G2: nine tenths full is no reason, or every backup of a well-filled
+    # stick is a complete copy. And never the spare's that is being updated.)
+    for free, keep, want in ((50, "", 0), (9, "", 0), (4, "", 0), (2, "a", 0), (2, "", 1)):
         deleted.clear()
         os.statvfs = lambda path, free=free: types.SimpleNamespace(f_bavail=free * GiB, f_frsize=1, f_blocks=100 * GiB)
-        fb.release_space(fs.Job())
+        fb.release_space(fs.Job(), keep=keep)
         if len(deleted) != want:
-            note(f"with {free} of 100 GB free, a spare not seen for years loses {len(deleted)} snapshots")
+            note(f"with {free} of 100 GB free, a spare not seen for years loses {len(deleted)} snapshots"
+                 + (" although it is being updated" if keep else ""))
     if len(waited) != 1:
         note("the next spare's snapshots would go too, before the freed space counts")
 

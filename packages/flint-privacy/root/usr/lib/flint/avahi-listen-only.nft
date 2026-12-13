@@ -1,0 +1,25 @@
+# Flint (flint-privacy): Avahi may ask the network ("who is a printer?"), but
+# nothing it says about this PC gets out. Loaded by avahi-daemon.service
+# (50-flint-listen-only.conf) before Avahi starts, next to firewalld's own table.
+#
+# Why not Avahi's own "disable-publishing=yes": USB printers made in the last
+# dozen years reach the print dialog as a service that ipp-usb announces through
+# Avahi on this PC's inner network device (lo). That has to keep working.
+#
+# In an mDNS message, behind 8 bytes of UDP header:
+#   bit 80        1 = an answer or an announcement, 0 = a question
+#   bits 128-143  how many "I'm about to use this name" records a question has
+# Only Avahi's own messages are looked at: Brave's casting and calls aren't
+# touched.
+# Check: "nft list table inet flint_mdns"; on another computer
+# "avahi-resolve -n flint.local" finds nothing.
+table inet flint_mdns
+delete table inet flint_mdns
+table inet flint_mdns {
+    chain output {
+        type filter hook output priority 0; policy accept;
+        oifname "lo" accept
+        meta skuid "avahi" udp sport 5353 @th,80,1 1 counter drop
+        meta skuid "avahi" udp sport 5353 @th,128,16 != 0 counter drop
+    }
+}

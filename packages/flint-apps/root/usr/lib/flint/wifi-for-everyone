@@ -1,0 +1,191 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint wifi-for-everyone: moves the passwords of Wi-Fi networks saved before
+#  2026-12-13 from the KDE Wallet to NetworkManager, once.
+#
+#  Why: until then, Settings saved each Wi-Fi network "for this user only",
+#  with its password only in the wallet. The wallet opens only after the
+#  desktop has started, so at every start NetworkManager tried the network
+#  without a password, failed, logged the network's name and connected half a
+#  minute late (audit D3, B14). New networks are now saved for the whole
+#  computer (/etc/xdg/plasma-nm); this does the same for the old ones. The
+#  password then lies in NetworkManager's file in /etc/NetworkManager, which
+#  only the system can read, on the encrypted stick: as safe as the wallet.
+#
+#  How: it asks NetworkManager for each network's password the way Settings
+#  does (NetworkManager asks Plasma's Wi-Fi helper, which reads the wallet),
+#  then saves the network again for the whole computer with the password in
+#  it. Nothing is deleted, from the wallet or elsewhere: if anything fails,
+#  the network stays exactly as it was, and this tries again at the next
+#  sign-in (up to 5 times; then it stops asking). Networks set to "ask for
+#  this password every time" are left alone. It runs only while the wallet is
+#  open, so it never makes the wallet ask for a password.
+#
+#  Started by flint-wifi-for-everyone.service after kded6. Writes
+#  ~/.local/state/flint/wifi-for-everyone-done when finished. The log never
+#  names a network (50-flint-privacy.conf): only counts and short IDs.
+# =============================================================================
+import os
+import sys
+import time
+
+import dbus
+
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                     "flint")
+DONE = os.path.join(STATE, "wifi-for-everyone-done")
+TRIES = os.path.join(STATE, "wifi-for-everyone-tries")
+MAX_TRIES = 5
+WAIT = 300  # seconds to wait for the wallet and Plasma's Wi-Fi helper
+
+NM = "org.freedesktop.NetworkManager"
+SETTINGS_PATH = "/org/freedesktop/NetworkManager/Settings"
+CONN_IFACE = NM + ".Settings.Connection"
+# Settings of a Wi-Fi network that can hold passwords.
+SECRET_SETTINGS = ("802-11-wireless-security", "802-1x")
+AGENT_OWNED, NOT_SAVED = 0x1, 0x2
+
+
+def log(msg):
+    print(f"wifi-for-everyone: {msg}", flush=True)
+
+
+def mark(path, text=""):
+    os.makedirs(STATE, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def wallet_open(bus):
+    try:
+        kw = bus.get_object("org.kde.kwalletd6", "/modules/kwalletd6", introspect=False)
+        return bool(dbus.Interface(kw, "org.kde.KWallet").isOpen("kdewallet"))
+    except dbus.DBusException:
+        return False
+
+
+def me():
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def needs_converting(settings, user):
+    """The Wi-Fi network is saved for this user only, or keeps a password
+    the start-up can't reach. Returns (secret settings to fetch, reason)."""
+    if settings.get("connection", {}).get("type") != "802-11-wireless":
+        return None
+    perms = [str(p) for p in settings["connection"].get("permissions", [])]
+    mine_only = bool(perms) and all(p.split(":")[:2] == ["user", user] for p in perms)
+    if perms and not mine_only:
+        return None  # shared with other named people: not ours to change
+    fetch = []
+    for name in SECRET_SETTINGS:
+        for key, value in settings.get(name, {}).items():
+            if key.endswith("-flags") and int(value) & AGENT_OWNED:
+                if int(value) & NOT_SAVED:
+                    return None  # "ask every time": leave it as the person chose
+                fetch.append(name)
+                break
+    if not perms and not fetch:
+        return None  # already saved for the whole computer
+    return fetch
+
+
+def secret_names(flags_key, setting):
+    if flags_key == "wep-key-flags":
+        return [f"wep-key{i}" for i in range(4)]
+    return [flags_key[: -len("-flags")]]
+
+
+def convert(conn, user):
+    """True: converted or nothing to do. False: try again later."""
+    settings = conn.GetSettings()
+    fetch = needs_converting(settings, user)
+    if fetch is None:
+        return True
+    uuid = str(settings["connection"].get("uuid", "?"))[:8]
+    new = dbus.Dictionary({k: dbus.Dictionary(v, signature="sv") for k, v in settings.items()},
+                          signature="sa{sv}")
+    # Every password the network has is fetched and saved along, also those
+    # NetworkManager already keeps: saving replaces the whole network.
+    for name in [n for n in SECRET_SETTINGS if n in settings]:
+        try:
+            secrets = conn.GetSecrets(name)
+        except dbus.DBusException as e:
+            log(f"{uuid}: no password from the wallet yet ({e.get_dbus_name()})")
+            return False
+        part = new[name]
+        part.update(secrets.get(name, {}))
+        for key in [k for k in part if k.endswith("-flags")]:
+            flags = int(part[key])
+            if not flags & AGENT_OWNED:
+                continue
+            if not any(n in part for n in secret_names(key, name)):
+                log(f"{uuid}: the wallet holds no password for it yet")
+                return False
+            part[key] = dbus.UInt32(flags & ~AGENT_OWNED)
+    new["connection"]["permissions"] = dbus.Array([], signature="s")
+    # Old address formats that NetworkManager refuses alongside the new ones.
+    for ip in ("ipv4", "ipv6"):
+        for old, current in (("addresses", "address-data"), ("routes", "route-data")):
+            if ip in new and current in new[ip]:
+                new[ip].pop(old, None)
+    try:
+        conn.Update(new)
+    except dbus.DBusException as e:
+        log(f"{uuid}: not converted ({e.get_dbus_name()}); left as it was")
+        return False
+    log(f"{uuid}: now saved for the whole computer")
+    return True
+
+
+def main():
+    if os.path.exists(DONE):
+        return 0
+    try:
+        tries = int(open(TRIES).read().strip() or 0)
+    except (OSError, ValueError):
+        tries = 0
+    mark(TRIES, f"{tries + 1}\n")
+
+    bus = dbus.SessionBus()
+    system = dbus.SystemBus()
+    user = me()
+    deadline = time.monotonic() + WAIT
+    while not wallet_open(bus):
+        if time.monotonic() > deadline:
+            log("the wallet isn't open; trying again at the next sign-in")
+            return 0
+        time.sleep(5)
+
+    settings = dbus.Interface(system.get_object(NM, SETTINGS_PATH), NM + ".Settings")
+    while True:
+        pending = 0
+        for path in settings.ListConnections():
+            try:
+                conn = dbus.Interface(system.get_object(NM, path), CONN_IFACE)
+                if not convert(conn, user):
+                    pending += 1
+            except dbus.DBusException as e:
+                log(f"one network skipped ({e.get_dbus_name()})")
+                pending += 1
+        # Plasma's Wi-Fi helper may still be starting: give it a few minutes.
+        if not pending or time.monotonic() > deadline:
+            break
+        time.sleep(15)
+
+    if not pending:
+        mark(DONE, "Saved Wi-Fi networks were converted for the whole computer.\n")
+        log("done")
+    elif tries + 1 >= MAX_TRIES:
+        mark(DONE, f"{pending} network(s) left as they were after {MAX_TRIES} tries.\n")
+        log(f"{pending} network(s) left as they were; not trying again")
+    else:
+        log(f"{pending} network(s) left as they were; trying again at the next sign-in")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,42 @@
+# The basic command-line tools anyone who opens a terminal expects (the owner,
+# 2026-12-13: "a lot of super basic linux stuff doesn't come preinstalled").
+# Some came along with other packages already; they are named here so that they
+# stay when the package that brought them goes. Compilers (build-essential) are
+# left out on purpose: they are large and can be installed when wanted.
+# Added size, apt's simulation against image 20261212-231725: 33 packages,
+# about 101 MB installed (python3-pip brings the Python headers with it).
+
+# --- Downloading and version control ---------------------------------------
+curl
+wget
+git
+openssh-client
+
+# --- Manuals and typing help ------------------------------------------------
+man-db
+manpages
+bash-completion
+
+# --- Looking at the system and its hardware --------------------------------
+htop
+pciutils
+usbutils
+# rfkill also lets hw-report (flint-system) say which radios are switched off
+# (audit C5).
+rfkill
+lsof
+psmisc
+
+# --- Files ------------------------------------------------------------------
+file
+tree
+jq
+zstd
+
+# --- Network ----------------------------------------------------------------
+bind9-dnsutils
+traceroute
+
+# --- Python: own environments and pip ---------------------------------------
+python3-venv
+python3-pip

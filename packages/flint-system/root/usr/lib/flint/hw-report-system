@@ -8,11 +8,16 @@
 #                             start-up partition (FAT), where Windows can read it
 #                             (flint-hw-report-copy.service). That partition is
 #                             not encrypted; hw-report asks first.
+#   hw-report-system save-copy   starts that service: what hw-report runs through
+#                             pkexec, so that no program can put a file on the
+#                             unencrypted part without the person's password
+#                             (org.flint.hw-report.policy)
 #
 # The kernel's messages (graphics card, stick, sleep), Flint's own jobs, and how
 # fast the stick is right now. The speed test is small on purpose: about 100 MB
 # read and 34 MB written, and no part of it runs longer than 8 seconds.
-# hw-report removes names, addresses, IDs and serial numbers afterwards.
+# Names, addresses, IDs and serial numbers are taken out here, before any of the
+# person's programs can read it (hw_report_clean.py).
 import contextlib
 import glob
 import mmap
@@ -24,6 +29,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+sys.dont_write_bytecode = True  # nothing new beside the package's own files
+import hw_report_clean  # noqa: E402
 
 KiB, MiB = 1 << 10, 1 << 20
 FOLDER = "/run/flint-hw-report"
@@ -201,6 +209,7 @@ def collect():
     path = FOLDER + "/system.txt"
     with contextlib.suppress(FileNotFoundError):
         os.unlink(path)
+    names = hw_report_clean.network_names(), hw_report_clean.device_names(), os.uname().nodename
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         # (From the start: if the time runs out, the person gets what is there.)
         os.fchown(f.fileno(), who.pw_uid, who.pw_gid)
@@ -208,7 +217,7 @@ def collect():
             f.write(f"\n===== {title} =====\n")
             f.flush()
             try:
-                f.write(part() + "\n")
+                f.write(hw_report_clean.clean(part() + "\n", who, *names))
             except Exception as e:          # whatever it is, the other parts still count
                 f.write(f"(failed: {type(e).__name__}: {e})\n")
 
@@ -225,6 +234,8 @@ def copy():
         if not stat.S_ISREG(facts.st_mode) or facts.st_uid != who.pw_uid or not 0 < facts.st_size <= BIGGEST:
             sys.exit("hw-report-system: that isn't a hardware report")
         text = f.read(BIGGEST)
+    if not text.startswith(b"Flint hardware report, "):
+        sys.exit("hw-report-system: that isn't a hardware report")
     # Our own stick's partition, on a mount of its own: /boot/efi could be
     # another stick's.
     device = os.path.realpath(own_disk("--part", "2"))
@@ -234,6 +245,9 @@ def copy():
     os.makedirs(where, mode=0o700, exist_ok=True)
     subprocess.run(["mount", "-t", "vfat", "-o", "rw,noatime,umask=0077,flush", device, where], check=True, timeout=60)
     try:
+        # (While /boot/efi is open, read-only since 2026-12-13, this mount comes out
+        # read-only as well: mount only warns about it.)
+        subprocess.run(["mount", "-o", "remount,rw,noatime,umask=0077,flush", where], check=True, timeout=60)
         # (".flint-new": the check of the start-up files knows such names.)
         new = f"{where}/{COPY_NAME}.flint-new"
         with open(new, "wb") as f:
@@ -251,5 +265,7 @@ if __name__ == "__main__":
         collect()
     elif sys.argv[1:] == ["copy"]:
         copy()
+    elif sys.argv[1:] == ["save-copy"]:
+        os.execv("/usr/bin/systemctl", ["systemctl", "start", "flint-hw-report-copy.service"])
     else:
-        sys.exit("usage: hw-report-system [copy]")
+        sys.exit("usage: hw-report-system [copy|save-copy]")

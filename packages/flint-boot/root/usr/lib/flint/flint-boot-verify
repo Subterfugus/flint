@@ -88,7 +88,9 @@ take_away() {
     local name path kept=yes
     install -d -m 0700 $STRANGERS
     mkdir -p $ESP
-    mount -t vfat -o rw,noatime,umask=0077 "$ESP_DEV" $ESP || say "the EFI partition doesn't open for writing"
+    # (While /boot/efi is open, read-only, the first mount comes out read-only too.)
+    mount -t vfat -o rw,noatime,umask=0077 "$ESP_DEV" $ESP && mount -o remount,rw,noatime,umask=0077 $ESP \
+        || say "the EFI partition doesn't open for writing"
     while IFS= read -r name; do
         case "$name" in
             boot/?*) path=/boot/${name#boot/} ;;

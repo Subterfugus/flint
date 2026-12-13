@@ -9,7 +9,7 @@ Architecture: all
 Section: net
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: network-manager, network-manager-config-connectivity-debian, systemd-resolved, firewalld, systemd-timesyncd
+Depends: network-manager, network-manager-config-connectivity-debian, systemd-resolved, firewalld, systemd-timesyncd, nftables, python3, passwd
 Description: Flint's invisible network and privacy defaults
  Settings that make the stick hard to recognise or track on the networks it
  joins, without getting in the way of hotel and café Wi-Fi, printing or
@@ -18,10 +18,16 @@ Description: Flint's invisible network and privacy defaults
   * a different hardware (MAC) address and DHCP identity on every network
     (and the same one each time on that network), random addresses while
     scanning for Wi-Fi, temporary IPv6 addresses, no computer name sent
-  * no name announcements on the network (LLMNR and mDNS replies off)
+  * no name announcements on the network (LLMNR and mDNS replies off; finding
+    printers asks, and never answers)
   * a firewall that refuses incoming connections but lets printer and
     Chromecast discovery replies in
   * hotel and café sign-in pages pop up by themselves (connectivity check)
   * Brave looks up web addresses encrypted, through Quad9
+  * printing runs only while it is used, and changing printers asks for the
+    password; the account is in no group it doesn't need
+  * kernel settings that keep programs out of each other's memory
+  * the App Store sends no number that names this stick (its reviews are off),
+    and Proton VPN's reports start out as off
   * no crash reports, crash dumps or "help improve KDE" feedback
   * a small, two-week system log with less network history in it

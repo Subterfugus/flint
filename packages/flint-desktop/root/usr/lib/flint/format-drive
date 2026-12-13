@@ -4,8 +4,9 @@
 #  Windows' "Format..." (decision K5; from the flint-desktop package).
 #
 #  Started from:
-#    - Files: right-click a drive's folder > "Format drive..."
-#      (/usr/share/kio/servicemenus/flint-format-drive.desktop; gets a path)
+#    - the Start menu: "Format drive" (/usr/share/applications/flint-format-drive.desktop;
+#      no path: it offers the drives that are plugged in). Not in Files' right-
+#      click menu any more: KDE can only put it on every folder (audit E14).
 #    - the tray's Disks & Devices pop-up when a drive is plugged in
 #      (/usr/share/solid/actions/flint-format-drive.desktop; gets /dev/sdX1)
 #
@@ -139,6 +140,19 @@ def tell(message, error=False):
     kdialog("--error" if error else "--msgbox", message)
 
 
+def guard_class(kname):
+    """flint-hostguard's answer for a whole disk: "flint", "removable", "host",
+    or "" if it can't be asked. It tells an SD card from eMMC soldered onto the
+    board, which udisks calls "sdio" alike (audit C6)."""
+    try:
+        out = subprocess.run(["/usr/lib/flint/hostguard-classify", kname], capture_output=True,
+                             text=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"^FLINT_DISK_CLASS=(\w+)", out, re.M)
+    return m.group(1) if m else ""
+
+
 def own_disks():
     """Kernel names of the disk(s) Flint itself runs from (never offered)."""
     disks = set()
@@ -224,9 +238,13 @@ class UDisks:
             seq = next((m.group(1) for m in links if m), "") or sysfs(kname, "diskseq")
             info["chosen"] = Chosen(kname, seq, str(path), disk, info["size"], str(d["Serial"]),
                                     str(d["WWN"]), info["model"], bus)
-            if kname in own:
+            # A disk udisks calls the system's is offered only if flint-hostguard
+            # says it was plugged in; one hostguard calls the PC's never is.
+            guard = guard_class(kname)
+            if kname in own or guard == "flint":
                 info.update(ok=False, why="Flint runs from this drive")
-            elif bool(b["HintIgnore"]) or bool(b["HintSystem"]) and not removable:
+            elif guard == "host" or bool(b["HintIgnore"]) \
+                    or bool(b["HintSystem"]) and not (removable and guard == "removable"):
                 info.update(ok=False, why="it is one of the computer's own disks")
             elif not removable:
                 info.update(ok=False, why="it isn't a USB drive or SD card")
@@ -316,13 +334,20 @@ class UDisks:
         self.close_all(info)
         self.still(info)
         info["erased"] = True
-        # A new, empty partition table (the kind every PC, Mac, camera and TV
-        # reads).
-        self.iface(disk, BLOCK).Format("dos", self.opts(), timeout=LONG)
+        # A new, empty partition table: the old kind (MBR, "dos"), which every
+        # PC, Mac, camera and TV reads, up to 2 TiB. It can't reach further, so
+        # a bigger drive (an external hard disk) gets the new kind (GPT), which
+        # every PC and Mac since about 2010 reads (audit C6: such drives got
+        # only 2 TiB).
+        big = int(info.get("size") or 0) > 2 * 1024 ** 4
+        self.iface(disk, BLOCK).Format("gpt" if big else "dos", self.opts(), timeout=LONG)
         # mkfs.fat chooses FAT32 by itself for anything over about 512 MB
         # (every USB drive and SD card sold today); asking for it with udisks'
         # "mkfs-args" option would need a permission flint-hostguard refuses.
-        ptype = "0x07" if fstype == "exfat" else "0x0c"
+        if big:
+            ptype = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"     # GPT's "basic data", for both
+        else:
+            ptype = "0x07" if fstype == "exfat" else "0x0c"
         self.still(info)
         part = self.iface(disk, TABLE).CreatePartitionAndFormat(
             dbus.UInt64(1024 * 1024), dbus.UInt64(0), ptype, "", self.opts(), fstype,
@@ -437,7 +462,7 @@ def main(argv):
         if not info["ok"]:
             if info["why"] == "Flint runs from this drive":
                 tell(f"“{place}” is on Flint's own stick, which can't be formatted.\n\n"
-                     "To format a USB drive or SD card, open it in Files, then right-click inside it.")
+                     "To format a USB drive or SD card, choose Format drive in the Start menu.")
             else:
                 tell(f"This drive can't be formatted: {info['why']}.\n\nOnly USB drives and SD cards can be formatted.")
             return 1
@@ -470,15 +495,25 @@ def ask_and_format(ud, info):
     drive = info["chosen"]
     name, long_name = describe(info)
 
-    ok, fstype = kdialog(
-        "--radiolist",
-        f"Format {long_name}.\n\n"
-        "exFAT works on Windows, Mac and most TVs.\n"
-        "FAT32 is for older devices, such as car radios and cameras.\n"
-        "It can't hold files larger than 4 GB.\n\n"
-        "Choose a format:",
-        "exfat", "exFAT (recommended)", "on",
-        "vfat", "FAT32", "off", drive=drive)
+    if int(info.get("size") or 0) > 2 * 1024 ** 4:
+        # Over 2 TiB: FAT32 can't fill it, and the older devices it is for
+        # can't read a drive this big anyway (audit C6).
+        ok, fstype = kdialog(
+            "--radiolist",
+            f"Format {long_name}.\n\n"
+            "exFAT works on Windows, Mac and most TVs. Drives this big can only use exFAT.\n\n"
+            "Choose a format:",
+            "exfat", "exFAT", "on", drive=drive)
+    else:
+        ok, fstype = kdialog(
+            "--radiolist",
+            f"Format {long_name}.\n\n"
+            "exFAT works on Windows, Mac and most TVs.\n"
+            "FAT32 is for older devices, such as car radios and cameras.\n"
+            "It can't hold files larger than 4 GB.\n\n"
+            "Choose a format:",
+            "exfat", "exFAT (recommended)", "on",
+            "vfat", "FAT32", "off", drive=drive)
     if not ok or fstype not in ("exfat", "vfat"):
         return 0
 

@@ -1,14 +1,24 @@
 #!/bin/sh
-# flint-privacy: runs after install/upgrade. On a running stick, make the
-# changed settings take effect without a restart. During the image build
-# nothing is running (no /run/systemd/system), so this does nothing then.
+# flint-privacy: runs after install/upgrade. First the settings that live in
+# other packages' files, in the image build too. Then, on a running stick, make
+# the changed settings take effect without a restart (during the image build
+# nothing is running: no /run/systemd/system).
 set -e
 
 case "$1" in
     configure)
+        # Printing on demand, the App Store's reviews, the account's groups. What
+        # can't be done now is done by the next update; nothing may stop this one.
+        /usr/lib/flint/privacy-settings || true
+        systemctl --global enable flint-proton-vpn-quiet.service >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
             # The LogLevelMax drop-ins in /etc/systemd/system/*.service.d/.
             systemctl daemon-reload || true
+            # Kernel settings (/usr/lib/sysctl.d/60-flint-hardening.conf).
+            systemctl restart systemd-sysctl.service || true
+            # Finding printers and Chromecasts, with Flint's own settings.
+            # (Printing itself follows at the next start: something may be printing.)
+            systemctl try-restart avahi-daemon.service || true
             # Name lookups, system log, clock: re-read their .conf.d files.
             systemctl try-reload-or-restart systemd-resolved.service || true
             systemctl try-restart systemd-journald.service || true

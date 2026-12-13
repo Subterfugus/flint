@@ -1,0 +1,135 @@
+#!/usr/bin/python3
+# privacy-settings: the parts of flint-privacy that live in files other
+# packages own or that first setup made, and so can't be files of this package.
+# Run by its postinst, in the image build and on sticks in use. Each step looks
+# first, changes only what still needs it, and may run any number of times.
+#
+#   privacy-settings [--root FOLDER]      (--root: for tests)
+import argparse
+import grp
+import os
+import pwd
+import re
+import subprocess
+import sys
+import tempfile
+
+LINKS = "etc/systemd/system/multi-user.target.wants/cups.service"
+MARK = "# Changed by Flint (/usr/lib/flint/privacy-settings):"
+# Two groups the person's account no longer belongs to: lpadmin could change the
+# printing service's settings without a password, netdev could give orders to the
+# Wi-Fi service, which runs as root. Wi-Fi, printing and scanning need neither.
+GROUPS = ("lpadmin", "netdev")
+GROUPS_DONE = "var/lib/flint/privacy/groups-2026-12"
+HOSTS_BEGIN = "# Flint: the App Store's reviews are off."
+
+
+def say(text):
+    print(f"flint-privacy: {text}")
+
+
+def replace(path, text):
+    """Write `text` to the existing file `path` in one step, owner and rights kept."""
+    facts = os.stat(path)
+    fd, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fchmod(f.fileno(), facts.st_mode & 0o7777)
+            os.fchown(f.fileno(), facts.st_uid, facts.st_gid)
+            os.fsync(f.fileno())
+        os.replace(new, path)
+    except BaseException:
+        os.unlink(new)
+        raise
+
+
+def printing_on_demand(root):
+    """cupsd starts when a program prints or a printer is plugged in (cups.socket,
+    printer.target), not with the PC. cups' own updates leave it that way: they
+    switch on only what is still switched on completely."""
+    link = os.path.join(root, LINKS)
+    if os.path.islink(link):
+        os.unlink(link)
+        say("printing starts when it is used")
+
+
+def printing_rules(root):
+    """cupsd.conf: managing printers asks for the person's password, and the
+    service ends again when nothing is left to do. (cupsd stays up while its web
+    page or printer sharing is on; the firewall lets nobody use either.)
+    Debian makes this file once and never replaces it; so does Flint change it
+    once: afterwards it is the person's."""
+    path = os.path.join(root, "etc/cups/cupsd.conf")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+    except FileNotFoundError:
+        return
+    if MARK in old:
+        return
+    new = re.sub(r"(?m)^([ \t]*Require user @SYSTEM)[ \t]*$", r"\1 @sudo", old)
+    new = re.sub(r"(?mi)^(WebInterface|Browsing)[ \t]+(yes|on|true)[ \t]*$", r"\1 No", new)
+    replace(path, MARK + "\n# @sudo may manage printers (cups.socket asks for the password);"
+                         "\n# WebInterface and Browsing are No, so that the service can end.\n" + new)
+    say("managing printers asks for the password")
+
+
+def no_reviews(root):
+    """The App Store (Discover) would send odrs.gnome.org a number that never
+    changes and is the same for every app page the person opens. It has no
+    switch for that. So its questions end inside this PC: pages then have no
+    reviews, and say nothing about it. Only complete lines of ours are touched."""
+    path = os.path.join(root, "etc/hosts")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+    except FileNotFoundError:
+        return
+    if re.search(r"(?m)^[^#\n]*\sodrs\.gnome\.org(\s|$)", old):
+        return
+    if old and not old.endswith("\n"):
+        old += "\n"
+    replace(path, old + f"{HOSTS_BEGIN} They would tell odrs.gnome.org which\n"
+                        "# app pages you open, with a number that is always the same.\n"
+                        "0.0.0.0\todrs.gnome.org\n::\todrs.gnome.org\n")
+    say("the App Store's reviews are off")
+
+
+def fewer_groups(root):
+    """Once: someone who puts the account back stays the one who decides."""
+    done = os.path.join(root, GROUPS_DONE)
+    if os.path.exists(done):
+        return
+    if root == "/":
+        people = {p.pw_name for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000}
+        members = {g: grp.getgrnam(g).gr_mem for g in GROUPS if g in {x.gr_name for x in grp.getgrall()}}
+        for group, names in members.items():
+            for name in people & set(names):
+                subprocess.run(["gpasswd", "--delete", name, group], check=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60)
+                say(f"the account is no longer in the group {group} (from the next sign-in)")
+    os.makedirs(os.path.dirname(done), exist_ok=True)
+    with open(done, "w", encoding="utf-8"):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", default="/")
+    root = parser.parse_args().root
+    failed = False
+    for step in (printing_rules, printing_on_demand, no_reviews, fewer_groups):
+        try:
+            step(root)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            # The other steps still count, and an update must not fail for this;
+            # the next one tries again.
+            print(f"flint-privacy: {step.__name__}: {e}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

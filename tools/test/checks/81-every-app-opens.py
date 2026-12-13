@@ -23,6 +23,8 @@ LIMIT = limits.LIMITS["any_window_s"]
 # else that shows nothing is a fault.
 QUIET = {
     "flint-hw-report.desktop": "saves a report and says so in a notification",
+    "flint-high-contrast.desktop": "changes the colors, and nothing else",
+    "flint-sign-out.desktop": "asks over the whole screen, and the next checks need the desktop",
     "org.kde.kdeconnect.sms.desktop": "needs a paired phone",
 }
 

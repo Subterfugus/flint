@@ -1,0 +1,18 @@
+# Flint (flint-apps): converts Wi-Fi networks saved before 2026-12-13 once, so
+# their password lives with NetworkManager instead of only in the KDE Wallet
+# (/usr/lib/flint/wifi-for-everyone and /etc/xdg/plasma-nm say why). Runs
+# after kded6, whose Wi-Fi helper hands out the passwords from the wallet.
+# Pulled in by plasma-kded6.service.d/51-flint-wifi.conf. When every network
+# is done it leaves a mark and never runs again; if something fails, nothing
+# changes and it tries again at the next sign-in.
+[Unit]
+Description=Flint: keep saved Wi-Fi passwords where the start-up can use them
+ConditionUser=!@system
+ConditionPathExists=!%S/flint/wifi-for-everyone-done
+PartOf=graphical-session.target
+After=plasma-kded6.service flint-kwallet-unlock.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/flint/wifi-for-everyone
+Slice=background.slice

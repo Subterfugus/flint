@@ -22,6 +22,9 @@ unzip
 zip
 # PDF and document viewer.
 okular
+# Okular's readers for e-books (.epub, .mobi, .fb2) and comics (.cbz). Without
+# them an .epub opened as an archive in Ark (audit E10). 1 MB.
+okular-extra-backends
 # Plain text editor (like Notepad).
 kwrite
 # Screenshots (Print Screen key).
@@ -79,6 +82,14 @@ gwenview
 kolourpaint
 elisa
 vlc
+# Camera: KDE's small camera app, for photos and videos from the webcam (audit
+# E14: there was none). 25 packages, about 12 MB.
+kamoso
+# Webcams that are not USB: the Intel IPU6/IPU7 cameras of many laptops since
+# 2021 work only through libcamera. These are its PipeWire part and its image
+# tuning (audit F5). 6 packages, about 4 MB.
+libspa-0.2-libcamera
+libcamera-ipa
 
 # --- Fonts: every script in the world, plus colour emoji ---------------------
 fonts-noto-core
@@ -100,6 +111,15 @@ ipp-usb
 print-manager
 printer-driver-gutenprint
 printer-driver-hpcups
+# USB laser and label printers that have no "driverless" mode (audit F6):
+# Brother lasers (brlaser), Samsung and Xerox lasers (splix), cheap HP, Minolta
+# and Oki lasers (foo2zjs), Epson inkjets (escpr), Brother label printers
+# (ptouch). 17 packages, about 13 MB.
+printer-driver-brlaser
+printer-driver-splix
+printer-driver-foo2zjs
+printer-driver-escpr
+printer-driver-ptouch
 skanlite
 sane-airscan
 

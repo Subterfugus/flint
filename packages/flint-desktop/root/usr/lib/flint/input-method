@@ -144,6 +144,18 @@ write_hotkeys() {
 EOF
 }
 
+# Settings > Input Method: hidden for everyone in /etc/xdg/kdeglobals (it only
+# shows an error while Fcitx isn't running, audit E6), shown again for a person
+# who types with it, in their own kdeglobals. Follows kwinrc every session, so
+# switching off in Settings > Virtual Keyboard hides the page again.
+settings_page() {
+    if grep -q '^InputMethod.*org\.fcitx\.Fcitx5\.desktop' "$CONFIG/kwinrc" 2>/dev/null; then
+        kwriteconfig6 --file kdeglobals --group "KDE Control Module Restrictions" --key kcm_fcitx5 true
+    elif grep -q '^kcm_fcitx5=' "$CONFIG/kdeglobals" 2>/dev/null; then
+        kwriteconfig6 --file kdeglobals --group "KDE Control Module Restrictions" --key kcm_fcitx5 --delete ""
+    fi
+}
+
 use() {
     engine=$1
     [ -e "$FCITX" ] || { echo "input-method: Fcitx 5 is not installed" >&2; return 1; }
@@ -151,6 +163,7 @@ use() {
     write_hotkeys
     layout_switch_keys "Meta+Alt+K"
     kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$FCITX"
+    settings_page
     mkdir -p "$STATE"
     grep -qx "$engine" "$DONE" 2>/dev/null || echo "$engine" >> "$DONE"
     echo "input-method: typing with $engine is on from the next sign-in"
@@ -176,6 +189,7 @@ case "$1" in
         use "$engine"
         ;;
     auto)
+        settings_page
         engine=$(engine_for "$(chosen_language)")
         [ -n "$engine" ] || exit 0
         ! grep -qx "$engine" "$DONE" 2>/dev/null || exit 0
@@ -183,6 +197,7 @@ case "$1" in
         ;;
     off)
         kwriteconfig6 --file kwinrc --group Wayland --key InputMethod --delete ""
+        settings_page
         layout_switch_keys "Meta+Space${TAB}Meta+Alt+K"
         echo "input-method: off from the next sign-in"
         ;;

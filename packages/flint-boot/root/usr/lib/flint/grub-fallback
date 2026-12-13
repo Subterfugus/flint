@@ -1,0 +1,81 @@
+#!/bin/sh
+# grub-fallback FILE: lets GRUB go on to the previous kernel by itself when
+# the chosen one can't even be loaded (package flint-boot; run by Flint's
+# update-grub on the new menu before it is checked and put in place).
+#
+# Why (audit 2026-12-13, D7): a damaged new kernel or initramfs made GRUB stop
+# at its menu, with no countdown, still saying "Starting Flint". GRUB has a
+# setting for this, "fallback", but it takes only the entries' NUMBERS (their
+# place in the menu, counted from 0), not their names: fallback=flint-previous
+# does nothing, fallback=3 worked (tried in a VM).
+#
+# Numbers are only safe if every entry before ours is always there. Debian's
+# "UEFI Firmware Settings" entry (30_uefi-firmware) appears only on some PCs,
+# decided by GRUB at start-up, so its part of the menu is moved to the end.
+# Then the menu is counted, and at its end one line is added:
+#     set fallback="P S"
+# P = "Flint with the previous version of Linux", S = "Flint with basic
+# graphics" (if the previous kernel is the one that fails). GRUB tries each
+# once. If the count can't be sure (an entry that appears only sometimes,
+# before ours), no fallback is set and this says so: the menu itself stays
+# as good as before.
+set -eu
+
+[ $# -eq 1 ] && [ -w "$1" ] || { echo "Usage: grub-fallback FILE" >&2; exit 2; }
+cfg=$1
+tmp=$cfg.fallback
+trap 'rm -f "$tmp"' EXIT
+
+# 1. The firmware-settings part to the end (and the line from an earlier
+#    run of this away, so that a second run changes nothing).
+awk '
+    /^### Flint: fallback \(grub-fallback\) ###$/ { skip = 2 }
+    skip { skip--; next }
+    /^### BEGIN \/etc\/grub.d\/30_uefi-firmware ###$/ { held = 1 }
+    held { block = block $0 "\n"; if (/^### END \/etc\/grub.d\/30_uefi-firmware ###$/) held = 0; next }
+    { print }
+    END { printf "%s", block }' "$cfg" > "$tmp"
+
+# 2. Count the entries at the top of the menu (not those inside "More ways to
+#    start Flint"), and note any that GRUB adds only sometimes (inside "if").
+#    Prints: PREVIOUS SAFE (numbers, or -), or "unsure".
+found=$(awk '
+    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    BEGIN { n = 0; depth = 0; ifs = 0; cond = 0; unsure = 0; prev = "-"; safe = "-" }
+    {
+        line = trim($0)
+        if (line ~ /^#/ || line == "") next
+        if (depth == 0) {
+            # "if ...; then" opens, "fi" closes; both may be on one line.
+            if (line ~ /^(if|while|for)[[:space:]]/) ifs++
+            ends = line
+            ifs -= gsub(/(^|;)[[:space:]]*(fi|done)[[:space:]]*(;|$)/, "", ends)
+            if (ifs < 0) ifs = 0
+        }
+        if (depth == 0 && line ~ /^(menuentry|submenu)[[:space:]]/) {
+            if (ifs > 0) cond = 1      # there on some PCs only
+            else {
+                ours = 0
+                if (line ~ /--id[[:space:]]+flint-previous([[:space:]]|$)/ && prev == "-") { prev = n; ours = 1 }
+                if (line ~ /--id[[:space:]]+flint-safe-graphics([[:space:]]|$)/ && safe == "-") { safe = n; ours = 1 }
+                if (ours && cond) unsure = 1
+                n++
+            }
+        }
+        # Braces open and close entries; GRUB puts them at line ends/starts.
+        opens = gsub(/\{[[:space:]]*$/, "{", line)
+        if (line ~ /^\}/) depth--
+        depth += opens
+    }
+    END { if (unsure) print "unsure"; else print prev, safe }' "$tmp")
+
+case $found in
+    unsure)
+        echo "grub-fallback: an entry before Flint's own appears only on some PCs; no automatic way back set" >&2 ;;
+    "- -") ;;   # neither entry (first setup, or only one kernel and no basic graphics)
+    *)
+        list=$(printf '%s\n' "$found" | tr ' ' '\n' | grep -v '^-$' | tr '\n' ' ')
+        list=${list% }
+        printf '### Flint: fallback (grub-fallback) ###\nset fallback="%s"\n' "$list" >> "$tmp" ;;
+esac
+mv -f "$tmp" "$cfg"

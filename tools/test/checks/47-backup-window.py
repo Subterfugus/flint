@@ -64,6 +64,67 @@ shown = [line for line in window.words().splitlines() if line.startswith("•")]
 if shown != ["• Projects", "• ann/Projects"]:
     note(f"the folders left out are shown as {shown}")
 
+# Audit G4: files this stick couldn't read are named, and it isn't a plain success.
+window.backup_done({"left_out": [], "covers": "", "switched_off": True, "first": False, "slow": 0,
+                    "unreadable": {"gone": ["robin/Thesis.odt", "/usr/lib/x.so"], "older": ["robin/Photo.jpg"]}})
+for words in ("without some files", "• Thesis.odt", "• Photo.jpg", "• /usr/lib/x.so", "may not start"):
+    if words not in window.words():
+        note(f"a backup without some files doesn't say: {words}")
+if "everything that was saved" in window.words():
+    note("a backup without some files says \"everything\"")
+
+# Audit G8: what Flint can't read is never called empty.
+for things, want, never in (
+        ([["", ui.UNKNOWN, 8e9]], "can't read what is on this stick", "contains"),
+        ([["PHOTOS", "FAT", 8e9], ["", ui.UNKNOWN, 8e9]], "can't read everything", "empty"),
+        ([["PHOTOS", "FAT", 8e9]], "PHOTOS", "can't read")):
+    words = window.whats_on_it({"kind": "files", "contents": things, "made": "", "here_made": ""})
+    if want not in words or never in words:
+        note(f"a stick with {things}: {words!r}")
+if ui.UNKNOWN != service.fb.UNKNOWN:
+    note("the window and the service have different words for what can't be read")
+
+# Audit G7: before the spare's files are replaced, Flint asks, and offers to open
+# them first; earlier backups on it can be opened too.
+window.stick, started = STICK, []
+start_job, window.start_job = window.start_job, lambda method, *args, **kw: started.append(method)
+facts = {"plan": "update", "kind": "spare", "password": False, "title": "Test stick", "made": "2026-12-08T13:05:00Z",
+         "token": "t", "contents": [], "used": [], "here_made": ""}
+window.inspected(facts)
+buttons = {b.text(): b for b in window.currentWidget().findChildren(ui.QPushButton)}
+if started or not {"Cancel", "Open its files", "Update my backup"} <= set(buttons):
+    note(f"an update of the spare began without a question: {started}, {list(buttons)}")
+else:
+    buttons["Open its files"].click()
+    if started != ["OpenFiles"]:
+        note(f"\"Open its files\" does {started}")
+    started.clear()
+    window.inspected(facts)
+    {b.text(): b for b in window.currentWidget().findChildren(ui.QPushButton)}["Update my backup"].click()
+    if started != ["Start"]:
+        note(f"\"Update my backup\" does {started}")
+started.clear()
+window.open_spare, window.waiting = True, None
+spare = dict(STICK, kind="spare", readable=True)
+window.got_state(ui.json.dumps(dict(STATE, sticks=[spare])))
+if started != ["OpenFiles"] or window.open_spare:
+    note(f"the notice's \"Open its files\" does {started}")
+window.start_job = start_job
+opened, ui.run_quietly = [], lambda *command: opened.append(command[-1])
+window.files_open({"folder": "/a", "earlier": [{"made": "2026-12-07T13:05:00Z", "folder": "/b"}]})
+for b in window.currentWidget().findChildren(ui.QPushButton):
+    if b.text().startswith("Open the files from"):
+        b.click()
+if opened != ["/a", "/b"]:
+    note(f"the folders of the spare's earlier backups: {opened}")
+for status, want in ((STATE["status"], "don't have a backup"),
+                     ({"spares": [{"uuid": "0", "name": "Blue", "last_ok": "2026-12-08T13:05:00Z"}]}, "Blue")):
+    window.state = dict(STATE, status=status)       # audit G1
+    window.backup_failed("failed", "It failed.")
+    if want not in window.words():
+        note(f"after a failed backup, with {status}: {window.words()!r}")
+window.state, window.waiting = STATE, None
+
 window.show_spares()
 page = window.currentWidget()
 for answer, stays in (("Cancelled", ""), True), (("NotAllowed", "Flint couldn't ask."), False):
@@ -110,7 +171,7 @@ window.show_page(ui.ProgressPage(window, "backup"))
 for words in ("Don't shut down", "Windows+L"):
     if words not in window.words():
         note(f"the progress page doesn't say: {words}")
-for stage in ("waiting-apps", "tidying"):
+for stage in ("waiting-apps", "tidying", "unreadable"):
     if stage not in ui.STAGES:
         note(f"the window has no words for {stage}")
 

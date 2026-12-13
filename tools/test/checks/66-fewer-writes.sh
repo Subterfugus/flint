@@ -9,6 +9,11 @@ as_user() { sudo -u "$FLINT_USER" XDG_RUNTIME_DIR=/run/user/$(id -u "$FLINT_USER
 basic=$(as_user kreadconfig6 --file baloofilerc --group General --key "only basic indexing")
 echo "baloo only basic indexing: $basic"
 [ "$basic" = true ] || fail "file search indexes the contents of files"
+# ...and is on (audit E4), so the Start menu finds files by name.
+enabled=$(as_user kreadconfig6 --file baloofilerc --group "Basic Settings" --key "Indexing-Enabled")
+echo "baloo Indexing-Enabled: $enabled"
+[ "$enabled" != false ] || fail "file search is off"
+as_user balooctl6 status 2>&1 | head -3 || true
 fsn=$(as_user kreadconfig6 --file freespacenotifierrc --group General --key enableNotification)
 echo "freespacenotifier enableNotification: $fsn"
 [ "$fsn" = false ] || fail "Plasma's own low-space warning is on"

@@ -1367,7 +1367,8 @@ number.
       while it runs.
     - Until a time zone is set (development images; setup sets one), notice
       T-1 asks for it at each sign-in, and changing the zone needs no password.
-    - At most one non-urgent notice per sign-in.
+    - At most one non-urgent notice per sign-in. (**Changed 2026-12-13:** one a
+      day; see "Audit fixes, section 1".)
     - Low-space notices wait while setup's background cleaner still runs.
       (**Changed 2026-12-12:** there is no cleaner any more, B8; they never wait.)
   - **Rough edges:** "Choose time zone" opens Settings on the Date & Time page,
@@ -1533,6 +1534,8 @@ number.
 - **I4. Q:** Is the name `flint.local` announced on the network?
   - **Decided:** it is switched off if test PV-4 shows USB printers still work
     without it. Otherwise it stays, as now. Nothing else is announced. (A3 report)
+  - **Settled 2026-12-13 (audit B7):** no longer announced on networks. Inside the
+    PC the name stays, because USB printers are found through it.
 - **I5. Q:** Is the firewall strict enough, and does it break anything?
   - **Decided:** incoming connections are refused except printer and scanner
     discovery and IPv6 setup. Two features are given up: Proton VPN's port
@@ -2305,9 +2308,8 @@ rest, and **5 and 8 are open**. Each item ends with its state.
    person who signs in once a day can wait days for the next one. *Suggest:* show
    the next non-urgent one a few minutes after the previous one was dismissed,
    at most three per sign-in.
-   → **Open.** The code still shows one per sign-in. Deciding needs a choice
-   of how many notices per sign-in are too many, best made after some days of real
-   use (W5.3).
+   → **Decided 2026-12-13:** one a day, however often someone signs in ("Audit
+   fixes, section 1", C7).
 6. **The cleaner's three notices** ("Flint is cleaning your stick", "All space
    is available", "This stick holds less than it says") come straight from
    `flint-firstboot`, not through `flint-health`, against G5's one notifier.
@@ -2404,3 +2406,283 @@ a suggested rewording:
     → **Done** (`b28584f`): the names were checked in Debian's Plasma 6.3.6
     packages, and the texts follow them.
 
+
+## Audit fixes, section 2: updates and sources (2026-12-13)
+
+- **B2, the pin.** Not done by renaming `flint-vendors.pref` (a dozen files
+  name it). Instead `installer-sources --limit`, which apt runs after every
+  install and before every list update, copies each maker's rules into
+  `00flint-installers.pref` and writes every "everything else: never" as
+  `Package: /./`. That file sorts before `flint-backports.pref`, and apt uses
+  the first rule that names a package. `flint-vendors.pref` stays the one place
+  to edit. Proven before and after by `tools/test/b2-backports-pin.sh`.
+- **B1.** apt's own daily timer downloads Debian's updates
+  (`APT::Periodic`, in flint-updates); it never installs. Installing stays the
+  App Store and "Install Updates and Restart", which keep an undo copy. U-10
+  also comes when a Debian security update has been available for 7 days,
+  prepared or not.
+
+## Audit fixes, section 6: what is installed (2026-12-13)
+
+- **Basic tools.** A new list, `config/packages/60-tools.list`, with the 21
+  tools decided in the brief. Compilers (build-essential) stay out; python3-pip
+  brings the Python headers but no compiler.
+- **E2, on-screen keyboard: maliit-keyboard.** It is the only one in Debian 13
+  that works as KWin's keyboard on Wayland. It needs the `fonts-noto` bundle,
+  which `flint.pref` blocked. The bundle is 31 kB and depends only on
+  fonts-noto-core; the 620 MB came from its recommendations. So `flint.pref`
+  now blocks fonts-noto-extra, -ui-extra, -cjk-extra and -unhinted instead of
+  the bundle. KWin shows the keyboard only when a text field is touched. The
+  switch is a `[Wayland] InputMethod` line in flint-desktop's kwinrc (section
+  5). The sign-in screen gets none. It runs on X11, and Qt's own keyboard there
+  would be on for everyone and break accents typed with two keys on a real
+  keyboard (setup's flint-setup-ui says so), so a password with é could stop
+  working. It is seen only after signing out (setup turns on automatic
+  sign-in). The real fix, a sign-in screen on Wayland under KWin, is open, and
+  so is a keyboard at the start-up password.
+- **F4: the sensor hub's driver stays out of the initramfs.** The other way,
+  putting every maker's ISH firmware into it, costs about 10 MB at every start,
+  and the list would have to follow each new laptop. The password prompt needs
+  no sensors. The setting lives in a new package, `flint-hardware`
+  (`/usr/lib/dracut/dracut.conf.d/30-flint-sensor-hub.conf`), which also
+  depends on firmware-intel-misc, so that both reach a stick already in use.
+- **F8: alsa-lib comes from trixie-backports with alsa-ucm-conf.** The newer
+  profiles depend on libasound2t64 >= 1.2.15. Like the kernel, these are then
+  outside Debian's security support; they are small and change rarely.
+- **Camera: Kamoso.** It is KDE's own camera app and the only small one in
+  Debian 13. It still uses Qt 5 (12 MB with what it needs). It reads USB
+  webcams. IPU6/IPU7 cameras work through PipeWire's libcamera (F5), which
+  Kamoso does not use. Brave can use them once its PipeWire camera switch is
+  on (section 2's Brave setup).
+- **F3 stays open.** trixie-backports has no newer firmware-sof-signed than
+  Debian 13's 2025.01, which has no sof-ptl or sof-wcl files. Panther Lake and
+  Wildcat Lake laptops get no built-in sound until Debian ships a newer one.
+- **Image size.** Everything added is about 345 MB installed (82 MB to
+  download on a stick in use). Image 231725's system takes 6.1 GB of an 8.5 GB
+  build space. `IMAGE_SIZE` stays as it is.
+
+## Audit fixes, section 4: start-up and sign-in (2026-12-13)
+
+- **D2: the wallet opens in a systemd user service, not an autostart entry.**
+  `flint-kwallet-unlock.service` (flint-apps) sits where KDE's own
+  `plasma-kwallet-pam.service` does: after KWin, before kded6 and plasmashell,
+  pulled in by drop-ins on those two. kded6 waits until the wallet is open or
+  15 s (Type=notify); the helper then keeps trying for 5 minutes. The old
+  autostart entry stays with `Hidden=true`, so an update switches it off.
+- **D3: new Wi-Fi networks are saved for the whole computer**
+  (`/etc/xdg/plasma-nm`, `SystemConnectionsByDefault=true`). Networks saved
+  before are converted once by `wifi-for-everyone`, a user service after kded6
+  that runs only while the wallet is open: it fetches each password through
+  NetworkManager from Plasma's agent and saves the network again. Nothing is
+  deleted; a failure leaves the network as it was and tries again at the next
+  sign-in, 5 times at most. "Ask every time" networks and networks shared with
+  other named people are left alone. The user is in `sudo`, so Debian's polkit
+  rule lets them save system networks without a password, also without
+  `netdev` (B10).
+- **D7: GRUB's fallback by number, counted by update-grub.** The numbers are
+  written by `grub-fallback` into each new menu; Debian's "UEFI Firmware
+  Settings" entry, which GRUB adds only on some PCs, is moved to the end so the
+  numbers can't shift. If the count can't be sure, no fallback is set.
+- **C7: /boot/efi is mounted read-only** (a drop-in on `boot-efi.mount`), not
+  mounted only while updating: Flint's own tools already mount the partition
+  privately when they write, and logind's look at sign-in is then harmless.
+- **D1: Flint's own plymouth, 24.004.60-5+0flint1**, built by
+  `tools/build-plymouth.sh` with upstream 5c10072, d20b1be and fb802b9 (all
+  apply). The version sorts between Debian's -5 and any next one. It is held by
+  `flint-plymouth.pref` (flint-boot) at 990 for that exact version only, so the
+  pin does nothing on a stick without it. Whether it ships is the build agent's
+  VM test. Still needed if it ships: a notice when Debian has a newer plymouth
+  (section 2), and the plymouth .debs in the image build and the update file.
+- **A1: told, not changed.** SPEC and Help now say that Debian's shim may write
+  SbatLevel, and with Secure Boot off very likely sets it back at every start.
+  Flint doesn't ship a shim of its own (the owner: Flint never writes the PC's
+  firmware itself; a patched shim can't be signed anyway).
+- **D8 not done.** A drop-in can't remove `After=network.target` from
+  `systemd-user-sessions.service`; it would need a full copy of Debian's unit
+  on the sign-in path, which then stops following Debian. Not worth 2.5 s.
+- **C4.** A source added by hand stays limited to nothing until its owner
+  names its app. U-20 (from flint-updates-daily, every 4 hours) names what
+  apt's lists say that source offers and has "Allow only this app" (up to
+  three buttons), which runs `installer-sources --allow` through pkexec
+  (polkit action `org.flint.installer-sources`, password each time). The
+  notice goes once the source is allowed or removed. flint-updates-daily now
+  watches `*.list` files too.
+- **B6.** app-updates no longer waits while an update is only prepared; it
+  still waits while one is chosen, armed, being installed or repaired. After
+  installing, it takes what is now installed out of PackageKit's prepared list
+  and Flint's copy, keeping the file's date (U-10 counts from it).
+- **Proton VPN in the background.** It was left out on purpose (its update
+  restarts its service and the connection), and its code is in Proton's
+  `python3-proton-*` libraries, which app-updates refused as "more than the
+  app's own packages". Now it is updated while no Proton VPN connection is up
+  and the app isn't open (scripts run by python3 count, system services
+  don't), with Proton's own libraries.
+- **B15.** The install window passes the SHA-256 of the file it checked to
+  install-deb, which refuses a copy that differs. The password window still
+  says "this app": polkit can't show the name without a password window of
+  Flint's own; the install window shows it right behind.
+- **AppImages (C7).** Which app an AppImage is comes from the name of its own
+  `.desktop` file (read after the person chose Install, as before) and is
+  noted as `X-Flint-App-Id`; another app with a similar file name gets its
+  own place (`tool-2`) instead of replacing the first.
+- **B11.** Weekly: when trixie-security has a newer linux-image-amd64 than
+  14 days ago and trixie-backports has none since, notice U-21. Nothing on a
+  stick that runs Debian's own kernel.
+- **F5 (for section 6).** Only new accounts get Brave's PipeWire camera
+  switch (`Local State`). An existing profile is left alone: it may be held
+  in memory by brave-profile and saved back at sign-out, and a safe merge
+  needs to hook into that, which was not done.
+
+## Audit fixes, section 5: the desktop (2026-12-13)
+
+- **E1: Flint's own "Remove this app".** Apps the App Store can't remove get
+  it in their Start-menu right-click menu: every package with a Start-menu
+  entry that no Debian source offers in any version (the six makers' apps,
+  apps from downloaded .deb files), never `flint-*`. `/usr/lib/flint/remove-app`
+  decides (`--list`), asks once, takes the password (`org.flint.remove-app`)
+  and runs `apt-get remove` of that one package only: if apt wants to take
+  anything else along, it refuses and says so. "Uninstall or Manage
+  Add-Ons…" is gone from the Start menu for every app: Plasma shows it while
+  some app opens `appstream://` links, so rename-apps drops that claim from
+  Discover's URL handler. Debian's and Flathub's apps are removed in App Store
+  > Installed (Help says both ways). A website's `appstream://` link no longer
+  opens the App Store; nothing in Flint uses one.
+- **E5: the button is removed, not made to work.** Making it work would open
+  the Global Theme page, which offers KDE's stock looks that undo Flint's.
+  Removing it without patching Plasma: the landing page shows it while KDE
+  finds `kcm_lookandfeel.desktop`; flint-desktop diverts that file out of
+  `/usr/share/applications` (dpkg keeps the diversion across Plasma updates).
+  Right-click entries of other apps that open hidden pages (Settings' "Global
+  Theme", "Users") are dropped by rename-apps.
+- **E6.** `kcm_fcitx5=false` for everyone; `input-method` writes
+  `kcm_fcitx5=true` into the person's own kdeglobals while Fcitx is on for
+  them, checked at every sign-in.
+- **E8: partly.** Discover's Settings page is compiled into Discover and has
+  no setting that hides it. A polkit rule refuses PackageKit's
+  `system-sources-configure` instead, so its ticks for Debian's sources do
+  nothing. Flathub's bin still asks for the password (Flatpak's own rule);
+  Snap was already blocked in flint.pref.
+- **E9.** Discover's `kns-backend.so` is diverted to
+  `/usr/lib/flint/discover-off/`; no route into the App Store loads it.
+- **E14.** "Format drive…" left Files' right-click menu: KIO 6.13 has no key
+  that shows an entry only on a drive's folder (no `X-KDE-ShowIfDBusCall`),
+  and on every folder it was noise. The tray pop-up and Start > Format drive
+  (which lists the drives) stay. "Try normal graphics again" is hidden at
+  sign-in by a marked copy in the person's own Start-menu folder unless the
+  PC is on basic graphics. About shows "Flint version: YYYY.MM.DD.HHMM", the
+  newest installed flint-* package's date (UTC), so update files move it.
+- **F1.** `BatteryCriticalAction=8` (shut down) at Plasma's 5 %, after its
+  10 % warning and its 60-second notice with Cancel. Flint can't hibernate.
+- **F2.** `systemd-backlight@` is skipped (drop-in condition) unless the
+  start-up line has `flint.backlight=restore`.
+- **F10.** `[Libinput][Defaults][Touchpad] NaturalScroll=true` in
+  `/etc/xdg/kcminputrc`: touchpads only, and a person's own setting wins.
+- **C3.** brave-profile tells the person with an urgent notice when a save
+  fails, retries every minute (Brave running or not) and says when it works
+  again; not at sign-out (no desktop left to show it).
+- **C6.** format-drive asks flint-hostguard's classifier: "host" is never
+  offered, and a disk udisks marks as the system's only when the classifier
+  says "removable". Over 2 TiB: GPT, exFAT only.
+- **E2 (with section 6).** `/etc/xdg/kwinrc` sets Maliit as KWin's input
+  method with `VirtualKeyboardEnabled=true`; setup's session sets it empty
+  (setup has its own touch keyboard). People with Fcitx keep Fcitx.
+
+## Audit fixes, section 1: backup, health, password (2026-12-13)
+
+- **G1: only a finished backup counts.** A spare's record says "erasing" from
+  before its first block is overwritten, and the date of the last backup is read
+  from the spares that are ready, never from a separate note of "last success".
+- **G2: the backups' own space is given up below 3 GiB free**, no longer below
+  10 % (on a 256 GB stick that was 25 GB, and made nearly every backup a full
+  one). Never that of the spare that is about to be updated.
+- **G3: a warning belongs to one stick.** `health.json` travels to the spare with
+  Home, so it names its file system, and another stick starts with a clean
+  slate. On the same stick a complete check without errors ends "Your stick is
+  failing". New read errors bring the next check forward to within a day.
+- **G4: files that can't be read are left out and named, without asking.** A
+  failing stick may not last until someone answers, and a backup of everything
+  else is right in every case. More than 1,000 of them, or a folder that can't be
+  listed: no backup, and the message that the stick is failing.
+- **G5, G6: the lock screen never takes the recovery key or the old password.**
+  The texts say what it wants instead. After a start with the recovery key
+  Flint doesn't lock or sleep by itself until a new password is chosen. The price:
+  a PC left alone in that state stays open, which is why the question is on the
+  screen. Windows+L, the lid and waking up still lock.
+- **G7: the spare keeps Home as it was at up to 3 earlier backups**, while there
+  is room; they go before anything else does. A routine update still asks for no
+  password (backup.md, decision 2), but says first that deletions are copied too,
+  and offers the spare's files.
+- **G8: "empty" is only said of a stick that is blank.** Anything else that
+  Flint can't read is named as such before it is erased.
+- **G9: setup stops repeating "Try again".** After the second try that fails it
+  says to write the stick again, then to use another one.
+- **G10: `passwd` in a terminal is still undone at the next start, but not
+  silently.** Undo keeps `/etc/flint/boot-keyboard` but not what is made from
+  it (`/etc/default/grub.d/30-flint-keyboard.cfg`): open, belongs to
+  flint-updates (`flint-undo-swap`).
+- **C7: one non-urgent notice a day**, not one per sign-in. H-8 (no proper
+  shutdown) doesn't wait in that queue. "Slow USB port" asks the stick itself
+  whether it can do USB 3 (its BOS descriptor) instead of trusting its name for
+  the speed it has now. H-5 says how much is missing to 4 GiB free.
+
+## Audit fixes, section 5, continued (2026-12-13)
+
+- **E7: Help buttons point to Flint's Help.** Settings' Help buttons and KDE
+  apps' Help menus start `khelpcenter` by name (KCMUtils looks it up in PATH),
+  so flint-desktop's preinst diverts KDE's to `/usr/bin/khelpcenter.kde` and
+  ships a stand-in that opens Flint's Help page, whatever manual was asked
+  for. Removing the buttons would need a patched Plasma.
+- **E12: partly.** Kickoff's Places > Computer list (`systemApplications`
+  default, in pin-apps' copy) drops Info Center. About's "More System
+  Information" button and KRunner in Places are left: not found where they
+  could be changed without patching.
+- **E14: Sign out.** A Start-menu entry "Sign out" (search finds it under
+  sign out, log out, log off) opens Plasma's own sign-out question.
+- **E11, E13: mostly not done.** Window titles (Dolphin, Discover...) and KDE's
+  own wording come from the apps and their translations; changing them means
+  patching each app. Only Flint's own "colours" became "colors".
+
+## Audit fixes, section 7: an update for a stick already in use (2026-12-13)
+
+- **C1: until Flint has a signed source, its fixes come as one file**
+  (`flint-update-DATE.run`, started with `sudo bash`; flint-apt-repo.md §10). It puts a
+  small package source on the stick that looks like the future one, so later only the
+  address and the signature change.
+- **It installs while Flint runs, not at the next start.** PackageKit's installer at
+  start-up only takes updates of what is there, and this also adds programs. Services are
+  told nothing meanwhile, and the new parts start with the restart.
+- **If it can't finish, Undo is set for the next start**, so the stick goes back to how
+  it was without a question. It never removes a package: if apt wants to, it stops.
+- **A settings file that is still as in the image is replaced**, also where dpkg would
+  keep it; one the person changed or deleted stays that way.
+- **No signature check yet** (no key). The file is for the owner's own sticks only.
+
+## Audit fixes, section 3: privacy and hardening (2026-12-13)
+
+- **B3: the person leaves the printer group (lpadmin).** The print service
+  starts when something prints and ends by itself; it listens inside the PC only.
+  Printing and stopping one's own job need no password; adding or changing a
+  printer may ask for it. On a stick in use, the change counts from the next start.
+- **B4: no reviews in the App Store, stars included.** Discover 6.3.6 has no setting for
+  them, so `/etc/hosts` points KDE's review server (odrs.gnome.org) to nowhere.
+  Discover isn't rebuilt. Its "Write a Review" button stays and does nothing useful.
+- **B5, B13: one file of kernel settings** (`60-flint-hardening.conf`):
+  ptrace_scope=1, no kexec, kernel addresses hidden, hardened BPF, no line disciplines
+  loaded by programs, no ICMP redirects. User namespaces stay: the sandboxes of Brave
+  and Flatpak need them. Flint's password window also can't be looked into.
+- **B7: the announcements are stopped by a small firewall table, not by Avahi's
+  `disable-publishing`.** That switch would also stop USB printers (ipp-usb
+  announces them to this PC only). The table lets Avahi ask, but not tell.
+- **B8: Proton VPN's crash reports and statistics start off.** Set at each sign-in, and
+  only where the app has no answer yet, so a person who turns them on keeps them.
+  Signing out in the app deletes its settings: off again from the next sign-in to Flint.
+- **B9, C5: the hardware report is cleaned in the system's part**, and copying it to the
+  unencrypted part of the stick needs the password. Making the report does not.
+- **B10: the person also leaves netdev.** Connecting to Wi-Fi goes by the person being at
+  the PC, not by that group. plugdev stays (cameras), and so does bluetooth.
+- **C2: the out-of-memory watch is set on the session's top slice itself.** Plasma has
+  the person's systemd reload at each sign-in, which then reported "no watch" for
+  it. A setting of the same value in the person's systemd keeps both in step.
+- **D5: after a kernel crash the PC restarts by itself after 10 seconds** (`panic=10`).
+- **D6: the log is written out every minute** instead of every five. Warnings that matter
+  most (critical ones) were always written at once.

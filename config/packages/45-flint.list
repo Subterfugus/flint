@@ -164,3 +164,8 @@ xdg-utils
 # already in the image for Plasma; these are only its Python bindings.
 python3-pyside6.qtwebenginewidgets
 python3-pyside6.qtwebenginecore
+
+# flint-hardware (packages/flint-hardware): the sensor hub's firmware, and
+# dracut, which reads its setting (firmware-intel-misc is in 30-firmware.list).
+firmware-intel-misc
+dracut

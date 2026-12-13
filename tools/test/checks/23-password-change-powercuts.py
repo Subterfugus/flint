@@ -282,6 +282,15 @@ try:
                 problems.append(f"refused with {e.code}, not {code}")
         settled(f"refused: {code}", OLD)
 
+    # --- passwd in a terminal: put back, and said so once (audit G10) -------------------------------
+    fresh()
+    World.account = b"changed with passwd"
+    for flagged in (True, False):
+        start(OLD)
+        settled("after passwd in a terminal", OLD)
+        if fl.has_flag("password-matched") != flagged:
+            problems.append(f"password-matched must be {flagged} after passwd in a terminal")
+
     # --- A wrong list of keyslots: hands off (PW-S3) ---------------------------------------------
     pending()
     ks = fl.read_keyslots()

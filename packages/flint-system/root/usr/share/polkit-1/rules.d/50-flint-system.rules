@@ -5,8 +5,9 @@
 //    Setting the time itself still asks.
 //  - Give back the 1 GiB emergency space when the stick is almost full
 //    (flint-health starts flint-space-reserve-release.service).
-//  - Save a hardware report, with the kernel's messages in it, and copy it to
-//    the start-up partition (/usr/lib/flint/hw-report).
+//  - Save a hardware report, with the kernel's messages in it, names and
+//    serial numbers taken out (/usr/lib/flint/hw-report). Copying it to the
+//    start-up partition, which isn't encrypted, asks for the password.
 //  These services take nothing from whoever starts them. Nothing else.
 polkit.addRule(function(action, subject) {
     if (!subject.local || !subject.active) {
@@ -16,8 +17,7 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
     if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        ["flint-space-reserve-release.service", "flint-hw-report.service",
-         "flint-hw-report-copy.service"].indexOf(action.lookup("unit")) >= 0 &&
+        ["flint-space-reserve-release.service", "flint-hw-report.service"].indexOf(action.lookup("unit")) >= 0 &&
         action.lookup("verb") == "start") {
         return polkit.Result.YES;
     }

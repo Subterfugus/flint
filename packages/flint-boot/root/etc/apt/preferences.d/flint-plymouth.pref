@@ -1,0 +1,15 @@
+# Flint (flint-boot): keeps Flint's own build of the start-up screen program
+# (plymouth 24.004.60-5+0flint1, made by tools/build-plymouth.sh) once it is
+# installed. It has three fixes from plymouth's makers that Debian's lacks:
+# without them, the start-up screen crashes when the PC's graphics driver
+# arrives after the password, and shows a screen of numbers for a moment
+# (audit 2026-12-13, D1).
+#
+# Priority 990: higher than any Debian version (500), so a Debian update
+# without the fixes doesn't replace it silently; lower than 1000, so apt never
+# goes back to it from something newer. Only this exact version is named: on
+# a stick without it, this file does nothing and Debian's plymouth updates as
+# usual. When Debian's plymouth carries the fixes, this file goes.
+Package: plymouth libplymouth5 plymouth-label plymouth-themes
+Pin: version 24.004.60-5+0flint1
+Pin-Priority: 990

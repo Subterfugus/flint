@@ -42,38 +42,14 @@ firewall-offline-cmd --check-config
 [ "$(firewall-offline-cmd --get-default-zone)" = public ] \
     || { echo "ERROR: firewalld's default zone isn't 'public'" >&2; exit 1; }
 
-# --- Avahi: find printers and Chromecasts, announce as little as possible -----------
-# Avahi is what finds network printers, scanners and Chromecasts. It stays,
-# because driverless USB printers depend on it too (ipp-usb). These settings
-# stop it announcing anything about the computer beyond what printing needs.
-# /etc/avahi/avahi-daemon.conf has no drop-in folder, so the settings are
-# written into it here.
-#   publish-hinfo=no        don't announce the kind of computer and OS
-#   publish-workstation=no  don't announce "a workstation is here"
-#   publish-domain=no       don't announce the local domain name
-# NOT set: publish-addresses=no, which would stop Avahi announcing the name
-# "flint.local" and its addresses. Avahi's documentation says services need
-# those records, and USB printers reach the print dialog as a service that
-# ipp-usb registers with Avahi on the computer itself (the "lo" interface).
-# Switching it off risks "my USB printer doesn't show up". It is the owner's
-# call, after testing with a USB printer (see TESTS.md).
-# Check on a stick: "avahi-browse -art" on another computer shows nothing
-# from this one except, at most, the name "flint" and its addresses.
-AVAHI=/etc/avahi/avahi-daemon.conf
-set_avahi() {
-    local key=$1 value=$2
-    if grep -qE "^#?$key=" "$AVAHI"; then
-        sed -i -E "s/^#?$key=.*/$key=$value/" "$AVAHI"
-    else
-        sed -i "/^\[publish\]/a $key=$value" "$AVAHI"
-    fi
-    grep -qx "$key=$value" "$AVAHI" || { echo "ERROR: couldn't set $key in $AVAHI" >&2; exit 1; }
-}
-if installed avahi-daemon; then
-    set_avahi publish-hinfo no
-    set_avahi publish-workstation no
-    set_avahi publish-domain no
-fi
+# --- Avahi and printing --------------------------------------------------------------
+# Their settings are in packages/flint-privacy, so that updates reach sticks in
+# use: avahi-daemon.service.d/50-flint-listen-only.conf (finds printers, says
+# nothing on the network), cups.socket.d/50-flint.conf and
+# /usr/lib/flint/privacy-settings (printing starts when it is used). That program
+# ran when flint-privacy was installed; once more here, because 10-system.sh has
+# written /etc/hosts since.
+/usr/lib/flint/privacy-settings
 
 # --- Services Flint doesn't need --------------------------------------------------
 # OpenVPN's own background service (pulled in by Proton VPN's OpenVPN support).
@@ -98,9 +74,9 @@ systemctl mask grub-common.service
 #                  work (they appear under Wi-Fi & Networking). It doesn't
 #                  listen on any network.
 #   avahi-daemon   printer/scanner/Chromecast discovery (see above).
-#   cups           printing. It listens only on the computer itself
-#                  (localhost:631), and with no outside listener it shares
-#                  and announces nothing.
+#   cups           printing, started when something prints. It listens only on
+#                  the computer itself (localhost:631), and shares and
+#                  announces nothing.
 
 # --- No crash reports leave the stick -----------------------------------------------
 # DrKonqi (the "app has crashed" window) has an uploader that sends queued

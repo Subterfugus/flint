@@ -85,6 +85,11 @@ s|Flint GNU/Linux|Flint|
 # says where GRUB finds its own files.
 sed -i -E 's/^([[:space:]]*)load_env[[:space:]]*$/\1load_env saved_entry next_entry prev_saved_entry flint_tries flint_id_try/' "$NEW"
 
+# If the chosen kernel can't even be loaded (a damaged file), GRUB goes on to
+# the previous kernel by itself instead of stopping at its menu (audit D7;
+# grub-fallback says how). Without it the menu is still as good as before.
+/usr/lib/flint/grub-fallback "$NEW" || echo "flint-boot: no automatic way back to the previous kernel in this menu" >&2
+
 status=0
 /usr/lib/flint/check-grub-cfg "$NEW" || status=$?
 if [ $status != 0 ]; then

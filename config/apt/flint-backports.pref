@@ -12,6 +12,14 @@
 # apt's 100 ("only if asked for"). Debian 13's own 6.12 kernel stays on the
 # stick as the older version in the start-up menu
 # (hooks/bootstrap/fallback-kernel.sh).
-Package: src:linux src:linux-signed-amd64 src:linux-base src:firmware-nonfree src:mesa
+#
+# alsa-ucm-conf (audit F8): the sound-card profiles that tell PipeWire which
+# outputs a laptop has (speakers, headphones, HDMI). Debian 13's 1.2.14 is
+# older than the kernel from backports, so on 2024-2026 laptops the speakers
+# end up on the headphone path. The newer profiles need the sound library of
+# the same version (alsa-lib: libasound2t64, libasound2-data), so that comes
+# from backports too. apt's simulation against image 20261212-231725: three
+# packages upgraded, nothing else added or removed.
+Package: src:linux src:linux-signed-amd64 src:linux-base src:firmware-nonfree src:mesa src:alsa-ucm-conf src:alsa-lib
 Pin: release n=trixie-backports
 Pin-Priority: 500

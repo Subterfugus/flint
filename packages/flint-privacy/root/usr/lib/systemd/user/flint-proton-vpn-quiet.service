@@ -1,0 +1,13 @@
+# Flint (flint-privacy): Proton VPN starts out sending Proton crash reports and
+# statistics. Flint starts it with both off (audit of 2026-12-13, B8). At every
+# sign-in, because signing out in the app deletes its settings.
+[Unit]
+Description=Flint: Proton VPN's reports are off unless switched on
+ConditionUser=!@system
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/flint/proton-vpn-quiet
+
+[Install]
+WantedBy=default.target

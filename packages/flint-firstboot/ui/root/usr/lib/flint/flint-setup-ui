@@ -201,6 +201,8 @@ class Setup(QObject):
         self.problem = ""                   # a message ID; Texts.qml has the words
         self.asked = ""                     # the method that wasn't answered yet
         self.page = "connecting"
+        self.tried = False              # "Try again" was pressed
+        self.tries_failed = 0           # and how often it didn't help
         self.lost_for = 0
         self.keyboard_list, self.keyboard_list_for = [], None
         self.reader = None
@@ -301,6 +303,9 @@ class Setup(QObject):
         page = flow.page_for(self.p, self.ui)
         if page != self.page:
             self.page = page
+            if page in ("trouble", "finish-failed") and self.tried:
+                self.tried = False
+                self.tries_failed += 1
             if page in ("password", "passphrase", "language", "country"):
                 self.type_first_layout()
             if page not in ("password", "passphrase", "name", "place", "look", "all-set", "finish-failed",
@@ -358,6 +363,8 @@ class Setup(QObject):
             "interrupted": self.value("Interruptions", 0) > 0,
             "secured": phase == "grown",
             "error": self.value("Error"),
+            # Then the way out is another one than trying again (audit G9).
+            "keepsFailing": self.tries_failed >= 2,
             "slowPort": self.value("SlowPort", False),
             "slowStick": self.value("SlowStick", False),
             "startWay": START_WAY,
@@ -633,10 +640,12 @@ class Setup(QObject):
 
     @Slot()
     def finish(self):
+        self.tried = self.page == "finish-failed"
         self.ask("Finish")
 
     @Slot()
     def tryAgain(self):
+        self.tried = True
         self.ask("Retry")
 
     @Slot()

@@ -69,6 +69,9 @@ class Call(QThread):
                 bus.close()
 
 
+UNKNOWN = "something Flint can't read"       # (as flint_backup.contents() says it)
+
+
 # --- Words -------------------------------------------------------------------------------------
 
 def when(value):
@@ -103,6 +106,12 @@ def covered(value, today=None):
         return "the moment it began"
     days = ((today or datetime.date.today()) - t.date()).days
     return f"{t:%H:%M} " + ("today" if days <= 0 else "yesterday" if days == 1 else f"on {day(value)}")
+
+
+def newest(status):
+    """The spare with the newest backup that there still is, or None."""
+    spares = [s for s in status.get("spares") or [] if when(s.get("last_ok"))]
+    return max(spares, key=lambda s: when(s["last_ok"]), default=None)
 
 
 def size(n):
@@ -352,23 +361,26 @@ class HomePage(Page):
         self.sticks.itemDoubleClicked.connect(lambda _: self.go())
         self.hint = text("")
         self.go_button = button("Back up", self.go, default=True)
+        self.files_button = button("Open its files…", self.files)
         self.add(text("Back up Flint", big=True), self.status, self.here, line(),
-                 text("Plug in a USB stick to back up to:"), self.sticks, self.hint, row(self.go_button), line(),
+                 text("Plug in a USB stick to back up to:"), self.sticks, self.hint,
+                 row(self.files_button, self.go_button), line(),
                  row(button("Check or repair another Flint stick…", window.show_rescue),
                      button("My spare…", window.show_spares), right=False))
 
     def update_state(self, state):
         self.sticks.fill(state["sticks"], state.get("looked", True))
         status, here = state["status"], state["here"]
-        words = "You haven't made a backup yet. If this stick is lost or stops working, everything on it is gone."
+        words = "You don't have a backup. If this stick is lost or stops working, everything on it is gone."
         if status.get("last_success"):
             t = when(status["last_success"])
             words = f"Last backup: {ago(status['last_success'])}" + (
                 f" ({day(status['last_success'])}, {t:%H:%M})." if t else ".")
         if status.get("last_failure"):
             words = f"Your last backup didn't finish ({day(status['last_failure'])}). " + (
-                f"Your previous backup from {day(status['last_success'])} is still fine. "
-                if status.get("last_success") else "") + "Plug in the stick and try again."
+                f"Your previous backup from {day(status['last_success'])} is still there. "
+                if status.get("last_success") else "You don't have a backup at the moment. ") + (
+                "Plug in the stick and try again.")
         if status.get("old_password"):
             words += " Your spare still opens with your old password until the next backup."
         self.status.setText(words)
@@ -382,8 +394,10 @@ class HomePage(Page):
     def choose(self):
         s = self.sticks.chosen()
         self.go_button.setEnabled(bool(s))
+        self.files_button.setVisible(bool(s) and s["kind"] == "spare")
         if s and s["kind"] == "spare":
-            self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile.")
+            self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile. Do you "
+                              "need back something that you deleted or changed here? Open its files first.")
         else:
             self.hint.setText("The first backup copies everything. On an ordinary USB stick that can take an hour or "
                               "more. You can keep working meanwhile, but programs may open more slowly. Later backups are much quicker. " + APART)
@@ -392,6 +406,11 @@ class HomePage(Page):
         s = self.sticks.chosen()
         if s:
             self.main.inspect(s)
+
+    def files(self):
+        s = self.sticks.chosen()
+        if s:
+            self.main.rescue("OpenFiles", s)
 
 
 class PasswordPage(Page):
@@ -453,6 +472,8 @@ STAGES = {
     "snapshot": "Preparing the copy…",
     "estimate": "Finding out what changed since the last backup…",
     "copy": "Copying your Flint…",
+    "unreadable": "Some files on this stick can't be read. Finding out which, so that everything else can be copied… "
+                  "This can take a while.",
     "verify": "Checking the copy… Everything on the spare is read back once.",
     "boot": "Making the spare stick start on its own…",
     "finish": "Finishing… Please don't unplug anything now.",
@@ -471,15 +492,17 @@ class ProgressPage(Page):
     HEADS = {"backup": "Backing up Flint", "check": "Checking the stick", "repair": "Repairing the stick",
              "lock": "Repairing the lock", "copy": "Copying your files", "open": "Opening the stick"}
 
-    def __init__(self, window, kind):
+    def __init__(self, window, kind, plan=""):
+        """plan: what the backup does with the stick ("format": it erases it first)."""
         super().__init__(window)
         self.what, self.bar = text(STAGES[""]), QProgressBar()
         self.bar.setRange(0, 0)
         self.bar.setAccessibleName("Progress")
         self.add(text(self.HEADS[kind], big=True), self.what, self.bar)
         if kind == "backup":
-            self.add(text("Keep both sticks plugged in. If something interrupts the backup, your previous backup stays "
-                          "as it was."),
+            self.add(text("Keep both sticks plugged in. " + (
+                         "There is no backup on that stick until this one is finished." if plan in ("format", "resume")
+                         else "If something interrupts the backup, the one that is on the stick now stays as it is.")),
                      text("You can keep working (programs may open more slowly), and close this window: you'll get a "
                           "notice when it's done. Don't shut down or restart until then."),
                      text("Flint won't go to sleep or lock the screen on its own until then. Press Windows+L before you "
@@ -640,6 +663,7 @@ class Window(QStackedWidget):
         self.stick = None               # the stick this is about
         self.kind = ""                  # kind of the job on screen
         self.leave = None
+        self.open_spare = False         # asked for by the notice: "Open its files"
         self.show_page(WaitPage(self, "One moment…"))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -716,11 +740,17 @@ class Window(QStackedWidget):
                 return
         elif first:
             if job and job["running"] and job["kind"] in ProgressPage.HEADS:
-                self.follow(job["number"], job["kind"])     # started from an earlier window
+                # (started from an earlier window)
+                self.follow(job["number"], job["kind"], job.get("plan") or "")
             else:
                 self.home()
             return
         self.currentWidget().update_state(self.state)
+        if self.open_spare and not self.waiting and self.state.get("looked"):
+            self.open_spare = False
+            spare = next((s for s in self.state["sticks"] if s["kind"] == "spare" and s.get("readable")), None)
+            if spare and not self.state.get("files"):
+                self.rescue("OpenFiles", spare)
 
     def start_job(self, method, *args, then, failed=None, page=None):
         failed = failed or self.job_failed
@@ -748,12 +778,12 @@ class Window(QStackedWidget):
             failed(code.lower(), words)
         self.ask(method, *args, then=started, failed=refused)
 
-    def follow(self, number, kind):
+    def follow(self, number, kind, plan=""):
         self.kind = kind
         self.waiting = (number, {"backup": self.backup_done, "copy": self.copied, "repair": self.repaired,
                                  "lock": self.lock_repaired, "open": self.files_open}.get(kind, self.checked),
                         self.backup_failed if kind == "backup" else self.job_failed)
-        self.show_page(ProgressPage(self, kind))
+        self.show_page(ProgressPage(self, kind, plan))
 
     def trouble(self, words):
         QMessageBox.information(self, "Back up Flint", words)
@@ -793,7 +823,7 @@ class Window(QStackedWidget):
             self.kind = "backup"
             password, self.password = self.password, b""
             self.start_job("Start", self.stick["id"], facts["token"], dbus.ByteArray(password), then=self.backup_done,
-                           failed=self.backup_failed, page=ProgressPage(self, "backup"))
+                           failed=self.backup_failed, page=ProgressPage(self, "backup", facts["plan"]))
         if facts["plan"] == "format" and facts["kind"] != "unfinished":
             self.show_page(ConfirmPage(
                 self, "Erase this stick?",
@@ -802,17 +832,39 @@ class Window(QStackedWidget):
                 "I understand that everything on this stick will be erased.", "Erase and back up", go))
         elif facts["plan"] == "replace":
             self.confirm_replace(facts, go)
+        elif facts["plan"] == "update":
+            self.confirm_update(facts, go)
         else:
             go()
+
+    def confirm_update(self, facts, go):
+        """Before the files on the spare are replaced by those here (audit G7)."""
+        self.show_page(MessagePage(
+            self, "Update your backup?",
+            f"{facts['title']} has your files as they were at {covered(facts['made'])}. After this backup it has them as "
+            "they are on this stick now: what you deleted or changed here since then is deleted or changed there too.",
+            button("Cancel", self.home), button("Open its files", lambda: self.rescue("OpenFiles", self.stick)),
+            button("Update my backup", go, default=True),
+            more=["Do you miss a file, or need an older version of one? Open the spare's files first and copy it from "
+                  "there. (While there is room, the spare also keeps your files as they were at the last few backups "
+                  "before this one.)"]))
 
     @staticmethod
     def whats_on_it(facts):
         made, kind = day(facts["made"]) if facts["made"] else "an unknown day", facts["kind"]
         here_made = day(facts["here_made"]) if facts["here_made"] else "an unknown day"
         if kind == "files":
+            known = [c for c in facts["contents"] if c[1] != UNKNOWN]
             things = [(f"<b>\"{html.escape(name)}\"</b> " if name else "") + f"({html.escape(what)}, {size(n)})"
-                      for name, what, n in facts["contents"][:6]]
-            return "It now contains: " + ", ".join(things) + "."
+                      for name, what, n in known[:6]]
+            words = "It now contains: " + ", ".join(things) + "." if things else ""
+            if len(known) < len(facts["contents"]):
+                words += (" <b>Flint can't read everything that is on it. There may be files on it that Flint can't "
+                          "show you.</b>" if known else
+                          "<b>Flint can't read what is on this stick, so it can't tell you. It may hold files</b>, for "
+                          "example locked ones (VeraCrypt), or files from a camera or another device. If you aren't "
+                          "sure, stop here and look at it where it was last used.")
+            return words.strip()
         return {
             "empty": "It doesn't seem to contain any files.",
             "damaged": "It has a Flint system on it that is damaged.",
@@ -856,11 +908,19 @@ class Window(QStackedWidget):
         def done():
             self.ask("CloseFiles", then=lambda _: self.home())
         run_quietly("xdg-open", result["folder"])
-        self.show_page(MessagePage(
+        page = MessagePage(
             self, "That stick's files are open in Files",
             "You can look at them and copy what you need to this stick, or to another drive. Nothing can be changed or "
             "deleted there.\n\nWhen you are done, close those windows and come back here.",
-            button("I'm done", done, default=True)))
+            button("I'm done", done, default=True))
+        if result.get("earlier"):
+            at = page.box.count() - 2       # above the empty space and the button
+            page.box.insertWidget(at, text("It also has your files as they were at earlier backups:"))
+            for n, old in enumerate(result["earlier"]):
+                page.box.insertLayout(at + 1 + n, row(button(
+                    f"Open the files from {covered(old['made'])}",
+                    lambda folder=old["folder"]: run_quietly("xdg-open", folder)), right=False))
+        self.show_page(page)
 
     def backup_done(self, result):
         # What it covers is what was saved when the copy began, not when it ended
@@ -881,6 +941,15 @@ class Window(QStackedWidget):
             more.append("These folders in Home were left out: a program keeps each of them in a special way (a "
                         "separate part of the drive) that a backup can't copy. To have what's in them on your spare, "
                         "copy it into an ordinary folder.\n" + "\n".join(shown))
+        bad = result.get("unreadable") or {}
+        gone, older = bad.get("gone") or [], bad.get("older") or []
+        head = "Backup finished"
+        if gone or older:
+            head = "Backup finished, without some files"
+            words = ("Some files on the stick you are using couldn't be read any more. Everything else that was saved up "
+                     f"to {covered(result.get('covers'))} is on your spare stick now. This stick is failing: start your "
+                     "PC from the spare soon, and use that one from now on.")
+            more += self.unreadable_files(gone, older)
         extra = []
         if result["first"]:
             more.append(TRY_IT)
@@ -888,21 +957,46 @@ class Window(QStackedWidget):
         if result["slow"]:
             more.append(f"This stick is slow ({result['slow']:g} MB/s). A faster USB 3 stick would make backups much "
                         "quicker.")
-        self.show_page(MessagePage(self, "Backup finished", words, *extra, button("Back", self.home),
+        self.show_page(MessagePage(self, head, words, *extra, button("Back", self.home),
                                    button("Close", self.close, default=True), more=more))
-        self.tell("Backup finished", "It's safe to unplug your spare stick." if result["switched_off"] else
+        self.tell(head, "Open Back up Flint to see which files this stick couldn't read." if gone or older else
+                  "It's safe to unplug your spare stick." if result["switched_off"] else
                   "Your spare stick is up to date.")
+
+    @staticmethod
+    def unreadable_files(gone, older):
+        """What a failing stick couldn't give any more (audit G4), in words."""
+        def listed(names):
+            return "\n".join([f"• {n}" for n in names[:15]] + (
+                [f"• and {len(names) - 15} more"] if len(names) > 15 else []))
+        mine = [in_home(n) for n in gone if not n.startswith("/")]
+        flints = [n for n in gone if n.startswith("/")]
+        kept = [in_home(n) for n in older if not n.startswith("/")]
+        more = []
+        if mine:
+            more.append("These files are NOT on your spare. If you have them anywhere else (another PC, an e-mail), keep "
+                        "that copy:\n" + listed(mine))
+        if kept:
+            more.append("Of these, your spare keeps the version from an earlier backup:\n" + listed(kept))
+        if flints:
+            more.append(f"{len(flints)} of the files that couldn't be read are parts of Flint or your apps, not yours. "
+                        "The spare may not start, or an app on it may not work. Your own files are on it in any case. "
+                        "Try it soon: start your PC from it once.\n" + listed(flints))
+        return more
 
     def backup_failed(self, code, words):
         if code in ("need-password", "wrong-password") and self.stick:
             self.ask_password(words if code == "wrong-password" else "")
             return
-        before = (self.state or {}).get("status", {}).get("last_success")
+        # (Only of spares that still have a whole copy: one that was erased for this
+        # backup isn't among them.)
+        before = newest((self.state or {}).get("status", {}))
         more = []
         if code not in ("fake", "too-small", "changed", "busy", "setup", "keys", "password-pending", "own-stick",
                         "not-allowed", "in-use", "read-only"):
-            more.append(f"Your previous backup from {day(before)} is still there." if before else
-                        "The stick doesn't have a working backup yet.")
+            more.append(f"Your backup from {day(before['last_ok'])} on your spare stick {before['name']} is still "
+                        "there." if before else
+                        "You don't have a backup at the moment. Keep this stick safe, and start the backup again.")
         head = "The backup was stopped" if code == "cancelled" else "This backup didn't finish"
         buttons = [button("OK", self.home, default=True)]
         if code in ("too-full-erase", "damaged"):
@@ -1089,7 +1183,7 @@ class Window(QStackedWidget):
 
 # --- One window at a time -------------------------------------------------------------------------------------
 
-def only_one():
+def only_one(open_spare=False):
     """The socket that says "here I am", or None after calling the window that's
     there already."""
     name = f"\0flint-backup-{os.getuid()}"
@@ -1100,7 +1194,7 @@ def only_one():
     except OSError:
         pass
     try:
-        here.sendto(b"show", name)
+        here.sendto(b"open" if open_spare else b"show", name)
     except OSError:
         pass
     here.close()
@@ -1108,7 +1202,8 @@ def only_one():
 
 
 def main():
-    here = only_one()
+    open_spare = "--open-spare" in sys.argv[1:]     # (the notice's "Open its files")
+    here = only_one(open_spare)
     if here is None:
         return 0
     signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -1117,10 +1212,12 @@ def main():
     app.setDesktopFileName("flint-backup")
     app.setQuitOnLastWindowClosed(False)
     window = Window()
+    window.open_spare = open_spare
 
     def called():
         try:
-            here.recv(16)
+            if here.recv(16) == b"open":
+                window.open_spare = True
         except OSError:
             return
         window.come_back()

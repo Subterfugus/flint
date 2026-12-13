@@ -6,6 +6,8 @@
 With the real program on a made-up new version: Proton Pass from the smoke
 test's source, the same files with a higher version number. It must
   - leave everything alone while updates wait for the restart;
+  - go on while an update is only prepared ("Update All" without the restart;
+    audit B6), and take what it installed out of the prepared list;
   - then install it, with no undo copy, no note of a cut-off installation left
     behind, and nothing left in the download folder;
   - not ask again the same day.
@@ -69,10 +71,10 @@ fa = au.load_first_apps()
 listed = {p for a in fa.read_list() for p in a.packages}
 if not set(au.MAKERS) <= listed:
     note(f"not in the list of the makers' apps: {set(au.MAKERS) - listed}")
-if any(p.startswith("proton-vpn") for p in au.MAKERS):
+if any(p.startswith("proton-vpn") for p in au.MAKERS) and not hasattr(au, "vpn_connected"):
     note("Proton VPN would be updated while it is connected")
-if not au.is_open(["systemd"], fa.ENV):
-    note("a program that is running counts as closed")
+if not au.is_open(["plasma-workspace"], fa.ENV):
+    note("a program that is running (the desktop) counts as closed")
 
 # --- A new version ----------------------------------------------------------------------------
 subprocess.run(["modprobe", "-q", "qemu_fw_cfg"], capture_output=True)
@@ -91,6 +93,7 @@ if [p for p in au.UPDATE_GOING_ON if os.path.lexists(p)]:
 sh("systemctl", "stop", "flint-app-updates.timer", "flint-app-updates.service")
 old, waiting = version(), f"{UPD}/rearm"
 had_note = os.path.exists(au.LAST)
+prepared = None
 try:
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
@@ -125,7 +128,18 @@ try:
     if version() != old or "not now" not in said:
         note("it installed something while updates wait for the restart")
 
+    # B6: a prepared update (Flint's copy of the list) doesn't stop it, and loses PKG.
+    prepared = None if os.path.exists(au.PREPARED_LISTS[1]) else au.PREPARED_LISTS[1]
+    if prepared:
+        with open(prepared, "w", encoding="utf-8") as f:
+            f.write(f"[update]\nprepared_ids={PKG};{new};amd64;test,zz-flint-check;1;amd64;test\n")
     run("--now", "--source", f"{WORK}/test.sources")
+    if prepared:
+        with open(prepared, encoding="utf-8") as f:
+            ids = f.read()
+        if f"{PKG};" in ids or "zz-flint-check;1" not in ids:
+            note(f"the prepared list wasn't trimmed to what is still missing: {ids.strip()}")
+        os.unlink(prepared)
     if version() != new:
         note(f"{PKG} is still {version()}, not {new}")
     if set(glob.glob("/.snapshots/updates/*")) != copies:
@@ -139,6 +153,8 @@ try:
     elif run("--source", f"{WORK}/test.sources"):
         note("it did something again on the same day")
 finally:
+    if prepared and os.path.exists(prepared):
+        os.unlink(prepared)
     if os.path.lexists(waiting):
         os.unlink(waiting)
     if version() != old:

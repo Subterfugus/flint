@@ -15,8 +15,13 @@
 #   - time zone (T-1, T-2), little memory (L-1), slow USB port (S-1, S-2)
 # Every text the user can see is in NOTICES below.
 #
-# Rules: at most ONE non-urgent notice per sign-in, the most important first
-# (B-3 and B-5, about the spare stick, are about this moment and come anyway).
+# What it knows about the stick itself (its errors) belongs to one stick: Home is
+# copied to the spare, and a healthy spare must not be called failing. So the ID
+# of the stick's file system is kept with it ("stick"; see other_stick()).
+#
+# Rules: at most ONE non-urgent notice a day, the most important first. (Not per
+# sign-in: who only closes the lid signs in once in weeks.)
+# (H-8, B-3 and B-5 are about this moment and come anyway).
 # (U-20, basic graphics, is not here any more: /usr/lib/flint/graphics-notice.)
 # Urgent ones may appear at any time and come back at each sign-in until the
 # cause is gone. Each notice has its own repeat rule (see decide()).
@@ -40,6 +45,7 @@ import glob
 import hashlib
 import json
 import locale
+import math
 import os
 import secrets
 import shutil
@@ -57,6 +63,7 @@ LIB = os.environ.get("FLINT_HEALTH_LIB", "/var/lib/flint")
 FAKE = os.environ.get("FLINT_HEALTH_FAKE", "")
 BACKUP_TOOL = "/usr/bin/flint-backup"
 RESERVE = "/.snapshots/flint-space-reserve"
+RESERVE_FROM = 4 * GiB      # free: it comes back above this (stick-check, reserve())
 
 
 # --------------------------------------------------------------------------
@@ -128,9 +135,9 @@ def notice_text(nid, f, args):
                 "Delete files you don't need, or move them to another drive.",
                 [("files", "Open Files"), ("snooze1", "Remind me later")]),
         "H-5": ("Flint has used its emergency space so you can keep working",
-                "Free up at least 3 GB, and Flint will set it aside again.",
+                f"Free up about {a.get('gb', 4)} GB, and Flint will set it aside again.",
                 [("files", "Open Files")]),
-        "H-6": (("You haven't backed up Flint yet" if tool else
+        "H-6": (("You don't have a backup of Flint" if tool else
                  "Keep a copy of your important files"),
                 "If this stick is lost or breaks, everything on it is gone. " +
                 ("Back up to a second USB stick?" if tool else
@@ -171,7 +178,7 @@ def notice_text(nid, f, args):
                 "Flint will be slower here than usual.", [("ok", "OK")]),
         "B-1": ("Your last backup didn't finish",
                 (f"Your spare stick still has the backup from {a['date']}. "
-                 if a.get("date") else "") +
+                 if a.get("date") else "You don't have a backup at the moment. ") +
                 "Try again with Back up Flint.", [backup_btn]),
         "B-2": ("Your spare stick hasn't been tried yet",
                 "Start your PC from it once, so you know it works when you "
@@ -188,8 +195,11 @@ def notice_text(nid, f, args):
                 "give it your new one.",
                 [("backup", "Open Back up Flint"), ("snooze7", "Remind me in a week")]),
         "B-5": ("Your spare stick is plugged in",
-                "Update your backup now? You can keep working while it copies.",
-                [("backup", "Open Back up Flint"), ("ok", "Not now")]),
+                "It has your files" + (f" from {a['date']}" if a.get("date") else "") +
+                ". Do you need back something you deleted or changed since then? "
+                "Open its files first. A new backup replaces them.",
+                [("openspare", "Open its files"), ("backup", "Update my backup"),
+                 ("ok", "Not now")]),
         "B-6": ("Your spare stick has errors",
                 f"{a.get('name') or 'It'} made mistakes the last time Flint "
                 "checked it. It may be worn out. Please back up to a different "
@@ -220,7 +230,9 @@ def notice_text(nid, f, args):
         "U-6": ("Updates weren't installed because Flint's start-up area is full",
                 "This is a fault in Flint, not something you did. Flint keeps "
                 "working, but it can't install updates until Flint itself is "
-                "fixed.", [("ok", "OK")]),
+                "fixed. Flint's own parts don't update from the internet yet: "
+                "the fix will come as an update file from wherever you got "
+                "Flint.", [("ok", "OK")]),
         "U-7": ("Updates weren't installed because Flint couldn't be sure which "
                 "stick it was running from",
                 "Unplug other USB sticks and drives, then restart Flint to "
@@ -233,11 +245,16 @@ def notice_text(nid, f, args):
                 "installed since then are gone. The App Store will offer the "
                 "newer updates again. If they caused the problem, wait a few "
                 "days before installing them.", [("ok", "OK")]),
-        "U-10": (f"Updates have been waiting for {a.get('n', 7)} days",
-                 "To install them, choose Restart in the Start menu, then "
-                 "\"Install Updates and Restart\". A large update can take 5 to "
-                 "20 minutes.",
-                 [("ok", "OK"), ("snooze1", "Remind me tomorrow")]),
+        "U-10": ((f"Security updates have been waiting for {a.get('n', 7)} days",
+                  "Open the App Store and click Update All. Then choose Restart "
+                  "in the Start menu, and \"Install Updates and Restart\". A large "
+                  "update can take 5 to 20 minutes.")
+                 if a.get("security") else
+                 (f"Updates have been waiting for {a.get('n', 7)} days",
+                  "To install them, choose Restart in the Start menu, then "
+                  "\"Install Updates and Restart\". A large update can take 5 to "
+                  "20 minutes."))
+                + ([("ok", "OK"), ("snooze1", "Remind me tomorrow")],),
         "U-11": ((f"{a.get('app', 'An app')} will stop getting updates on "
                   f"{a['date']}") if a.get("date") else
                  f"{a.get('app', 'An app')} can't get updates any more",
@@ -245,8 +262,9 @@ def notice_text(nid, f, args):
                   if a.get("date") else
                   "The maker's signature that keeps its updates safe has expired. ") +
                  f"{a.get('app', 'The app')} still works, but without security "
-                 "fixes. Install Flint's updates in the App Store. If this "
-                 "message comes back, you need a newer Flint stick.",
+                 "fixes. Flint's own parts don't update from the internet yet: "
+                 "a fix comes as an update file from wherever you got Flint. If "
+                 "none comes, you need a newer Flint stick.",
                  [("ok", "OK")]),
         "U-12": (f"{a.get('app', 'An app')} hasn't received updates for "
                  f"{a.get('n', 30)} days",
@@ -289,17 +307,47 @@ def notice_text(nid, f, args):
                  "Nothing is broken, and Flint works as before. They will be "
                  "tried again the next time you choose \"Install Updates and "
                  "Restart\".", [("ok", "OK")]),
+        # A source added by hand supplies nothing until its owner says which app
+        # is its own (written by flint-updates-daily; audit C4).
+        "U-20": (f"Flint is holding back the apps from {a.get('host', 'a source you added')}",
+                 "This source of updates was added by hand, so Flint doesn't know "
+                 "which app it is for and lets it install nothing. " +
+                 (f"If you added it for {a['apps'][0]}, choose \"Allow only this "
+                  f"app\". Flint then lets it install and update {a['apps'][0]}, "
+                  "and nothing else."
+                  if len(a.get("apps") or []) == 1 else
+                  f"It offers {', '.join(a.get('apps') or [])}"
+                  + (f" and {a['more']} more" if a.get("more") else "") +
+                  ". Choose the app you added it for: Flint then lets it install "
+                  "and update that app, and nothing else."),
+                 ([("allow0", "Allow only this app")] if len(a.get("apps") or []) == 1 else
+                  [(f"allow{i}", f"Allow only {n}") for i, n in enumerate((a.get("apps") or [])[:3])])
+                 + [("ok", "Not now")]),
+        # The kernel from backports hasn't caught up with Debian's security fix
+        # (written by flint-updates-daily; audit B11).
+        "U-21": ("Flint's core may be missing a security fix",
+                 f"A security problem was fixed {a.get('n', 14)} days ago in the older "
+                 "version of the core that Flint is built on. Flint uses a newer one, so that "
+                 "it works on new PCs, and that one may not have been fixed yet. The App Store "
+                 "offers the fix as soon as there is one. "
+                 "Until then, be careful with files and links from people you don't know.",
+                 [("ok", "OK")]),
+        # Flint keeps its own plymouth (written by flint-updates-daily; audit D1).
+        "U-22": ("A newer start-up screen from Debian is waiting",
+                 "Flint keeps its own for now, because Debian's still briefly shows a "
+                 "screen of numbers at start-up. The next version of Flint decides "
+                 "between them. You don't have to do anything.", [("ok", "OK")]),
     }
     return T[nid]
 
 
 URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
           "U-17"}
-# Non-urgent notices, most important first (one per sign-in).
-# (B-3 and B-5 are not in this list: they say what is going on right now,
+# Non-urgent notices, most important first (one a day).
+# (H-8 isn't picked from this list, and B-3 and B-5 are not in it: they say what is going on right now,
 # so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-21", "U-22", "U-12",
          "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
@@ -341,6 +389,24 @@ def parse_time(value):
         return None
 
 
+def usb3_stick(dev):
+    """Is this USB stick faster than USB 2, in the right port? In a slow port the
+    stick itself calls itself USB 2.1, whatever it is; what else it can do is in
+    its list of abilities (the "BOS": 0x10, then 0x03 or 0x0a = SuperSpeed)."""
+    try:
+        with open(dev + "/bos_descriptors", "rb") as fh:
+            data = fh.read()
+    except OSError:
+        data = b""
+    at = data[0] if data else 0         # (first its header, then one after the other)
+    while 0 < at and at + 2 < len(data) and data[at] >= 3:
+        if data[at + 1] == 0x10 and data[at + 2] in (0x03, 0x0a):
+            return True
+        at += data[at]
+    version = float(read(dev + "/version", "0") or 0)
+    return version >= (3.0 if data else 2.1)
+
+
 def root_disk():
     """The /sys/block entry of the disk under / (through LUKS), or None."""
     try:
@@ -379,13 +445,18 @@ def usb_device_of(disk):
     return None
 
 
-def btrfs_errors():
-    """Summed btrfs error counters of the root file system, or None."""
+def stick_id():
+    """The ID of the file system Flint runs from: each stick has its own ("" =
+    unknown)."""
     try:
-        fsid = subprocess.run(["findmnt", "-no", "UUID", "/"], capture_output=True,
+        return subprocess.run(["findmnt", "-no", "UUID", "/"], capture_output=True,
                               text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return None
+        return ""
+
+
+def btrfs_errors(fsid):
+    """Summed btrfs error counters of the root file system, or None."""
     total = {}
     for f in glob.glob(f"/sys/fs/btrfs/{fsid}/devinfo/*/error_stats"):
         for line in (read(f, "") or "").splitlines():
@@ -431,13 +502,16 @@ def gather():
     f["session"] = session_key()
     st = os.statvfs("/")
     f["free"] = st.f_bavail * st.f_frsize
-    f["errors"] = btrfs_errors()
+    f["stick"] = stick_id()
+    f["errors"] = btrfs_errors(f["stick"])
     f["scrub"] = read_json(f"{LIB}/health/scrub.json", {}) or {}
     f["reserve_released"] = parse_time(read(f"{LIB}/health/reserve-released"))
     f["reserve_exists"] = os.path.exists(RESERVE)
     bs = read_json(f"{LIB}/backup-status.json", {}) or {}
-    f["backup_last_success"] = parse_time(bs.get("last_success")) or parse_time(
-        read(f"{LIB}/backup/last-success"))
+    # Only backups that there still are: a spare that was erased or forgotten is not
+    # in this list any more, whatever "last_success" says.
+    f["backup_last_success"] = max(
+        (t for t in (parse_time(x.get("last_ok")) for x in bs.get("spares") or []) if t), default=None)
     f["backup_last_failure"] = parse_time(bs.get("last_failure"))
     f["spare_untried"] = bool(bs.get("spare_untried"))
     f["spare_old_password"] = bs.get("old_password") or ""   # the spare's name
@@ -462,7 +536,7 @@ def gather():
     f["mem_total"] = mem
     dev = usb_device_of(root_disk())
     f["stick_speed"] = int(read(dev + "/speed", "0") or 0) if dev else None
-    f["stick_version"] = float(read(dev + "/version", "0") or 0) if dev else None
+    f["stick_usb3"] = usb3_stick(dev) if dev else None
     f["host_usb3"] = any(int(read(p, "0") or 0) >= 5000
                          for p in glob.glob("/sys/bus/usb/devices/usb*/speed"))
     f["zone"] = zone_now()
@@ -523,6 +597,24 @@ def save_state(s, before):
 # Rules
 # --------------------------------------------------------------------------
 
+def other_stick(f, s):
+    """Forget what is only true for another stick: Flint was started from a spare
+    (or a spare became the main stick), and this file came along with Home.
+
+    Files from before 2026-12-13 have no ID. If Flint runs from a spare now, what
+    they say is most likely about the main stick; otherwise about this one."""
+    here = f.get("stick")
+    if not here or s.get("stick") == here:
+        return
+    if "stick" in s or f.get("this_is_spare"):
+        for key in ("baseline", "h1_since", "h1_last", "h2_since", "h2_sessions", "scrub_seen", "h3_free", "spare_seen"):
+            s.pop(key, None)
+        for i in ("H-1", "H-1b", "H-2", "H-3", "H-4", "H-5", "H-9"):
+            s["shown"].pop(i, None)
+            s["snooze"].pop(i, None)
+    s["stick"] = here
+
+
 def decide(f, s):
     """Return [(id, args)] to show now, and update the state as if shown."""
     now = f["now"]
@@ -532,6 +624,7 @@ def decide(f, s):
     snooze = s["snooze"]        # id -> until (epoch)
     kind = f.get("pc") or pc_kind(s["salt"], f["mem_total"])
 
+    other_stick(f, s)
     if today not in s["days"]:
         s["days"] = (s["days"] + [today])[-10:]
 
@@ -562,8 +655,17 @@ def decide(f, s):
     if rose(("read_errs", "corruption_errs")) or (
             new_scrub and int(scrub.get("uncorrectable", 0) or 0) > 0):
         s.setdefault("h1_since", now)
+        s["h1_last"] = now
         s["baseline"] = dict(base, **{k: err.get(k, 0) for k in
                                       ("read_errs", "corruption_errs")}) if err else base
+    elif (new_scrub and "h1_since" in s
+          and (parse_time(scrub.get("started")) or scrub_t) > s.get("h1_last", s["h1_since"])):
+        # The whole stick was read once more since the last error, and everything on
+        # it can be read: it was a slip (the port, a hub), or the file is gone.
+        for key in ("h1_since", "h1_last"):
+            s.pop(key, None)
+        for i in ("H-1", "H-1b"):
+            shown.pop(i, None)
     if rose(("write_errs", "flush_errs")):
         sessions = s.setdefault("h2_sessions", [])
         if sess not in sessions:
@@ -580,7 +682,7 @@ def decide(f, s):
 
     last_ok = f.get("backup_last_success")
     if "h1_since" in s:
-        if last_ok and last_ok > s["h1_since"]:
+        if last_ok and last_ok > s["h1_since"] and not f.get("spare_errors"):
             i, args = "H-1b", {"date": nice_date(last_ok)}
         else:
             i, args = "H-1", {}
@@ -600,7 +702,8 @@ def decide(f, s):
         release_reserve()
     if f.get("reserve_released") and f["reserve_released"] > shown.get(
             "H-5", {}).get("t", 0):
-        urgent.append(("H-5", {}))
+        # (stick-check sets it aside again above RESERVE_FROM.)
+        urgent.append(("H-5", {"gb": max(1, math.ceil((RESERVE_FROM - free) / 1e9))}))
     if free < 1 * GiB:
         last_free = s.get("h3_free")
         if not shown_this_session("H-3") or (last_free and free <= last_free / 2):
@@ -639,12 +742,13 @@ def decide(f, s):
     elif s.get("spare_seen") != plugged.get("uuid"):
         s["spare_seen"] = plugged.get("uuid")
         if not f.get("backup_running") and now - (plugged.get("last_ok") or 0) >= DAY / 2:
-            current.append(("B-5", {}))
+            at = plugged.get("last_ok")
+            current.append(("B-5", {"date": nice_date(at) if at else ""}))
 
     # ---- Not shut down properly (H-8): first three times ever ----
     unclean = f.get("unclean")
     if unclean and unclean > s.get("h8_last", 0) and s.get("h8_count", 0) < 3:
-        normal["H-8"] = {}
+        current.append(("H-8", {}))
 
     # ---- USB connection keeps dropping (H-9): two days within a week ----
     recent = [d for d in f.get("usb_reset_days", [])
@@ -655,7 +759,7 @@ def decide(f, s):
     # ---- Time zone (T-1 not chosen yet; T-2 travel hint) ----
     zone = f.get("zone", "Etc/UTC")
     if zone in ("Etc/UTC", "UTC", "Etc/Universal", "Universal", "Zulu", "Etc/Zulu"):
-        if not shown_this_session("T-1"):
+        if not shown_this_session("T-1") or since("T-1") >= DAY:
             normal["T-1"] = {}
     elif f.get("ntp_synced") and f.get("rtc_offset") is not None:
         off = f["rtc_offset"]
@@ -683,7 +787,7 @@ def decide(f, s):
         if not f.get("host_usb3"):
             if kind not in s["told"].get("S-2", []):
                 normal["S-2"] = {"kind": kind}
-        elif (f.get("stick_version") or 0) >= 3.0 and kind not in s["told"].get("S-1", []):
+        elif f.get("stick_usb3") and kind not in s["told"].get("S-1", []):
             normal["S-1"] = {"kind": kind}
 
     # ---- Updates (U-1 ... U-19), written by root ----
@@ -700,13 +804,14 @@ def decide(f, s):
         elif key not in shown and not snoozed(i):
             normal.setdefault(i, dict(n.get("args") or {}, _key=key))
 
-    # ---- At most one non-urgent notice per sign-in ----
+    # ---- At most one non-urgent notice a day ----
     picked = []
-    if s.get("normal_sess") != sess:
+    s.pop("normal_sess", None)          # (it was one per sign-in until 2026-12-13)
+    if s.get("normal_day") != today:
         for i in ORDER:
             if i in normal:
                 picked = [(i, normal[i])]
-                s["normal_sess"] = sess
+                s["normal_day"] = today
                 break
 
     out = urgent + current + picked
@@ -731,13 +836,15 @@ def list_all():
                 "H-4": {"free": 2.8e9}, "H-7": {"days": 15},
                 "T-2": {"pc": 3600, "flint": "New York (UTC−05:00)"},
                 "L-1": {"gb": 4}, "B-1": {"date": "3 December 2026"},
-                "B-3": {"date": "3 December 2026"}, "B-4": {"name": "SanDisk Ultra"},
+                "B-3": {"date": "3 December 2026"}, "B-5": {"date": "3 December 2026"}, "B-4": {"name": "SanDisk Ultra"},
                 "B-6": {"name": "SanDisk Ultra"},
                 "U-3": {"date": "3 December 2026"}, "U-5": {"n": 2},
                 "U-9": {"date": "3 December 2026"}, "U-10": {"n": 9},
                 "U-11": {"app": "Signal"}, "U-12": {"app": "Signal", "n": 31},
                 "U-12b": {"app": "Signal"},
-                "U-13": {"date": "30 June 2030"}}
+                "U-13": {"date": "30 June 2030"},
+                "U-20": {"host": "downloads.claude.ai", "apps": ["claude-desktop"]},
+                "U-21": {"n": 16}}
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
@@ -812,18 +919,47 @@ def spawn(*cmd):
     return False
 
 
+def allow_app(args, i):
+    """U-20's "Allow only this app": installer-sources --allow, as root, after the
+    password (org.flint.installer-sources). Says what came of it."""
+    host, apps = str(args.get("host", "")), args.get("apps") or []
+    if i >= len(apps):
+        return
+    app = str(apps[i])
+    p = subprocess.run(["pkexec", "/usr/lib/flint/installer-sources", "--allow", host, app],
+                       capture_output=True, text=True, errors="replace")
+    if p.returncode in (126, 127):          # the password window was closed
+        return
+    if p.returncode == 0:
+        title = f"{host} may now install and update {app}"
+        body = (f"Everything else from there stays held back. Install {app} the way its "
+                "maker says, or update it in the App Store.")
+    else:
+        title = f"Flint didn't allow {app}"
+        reason = (p.stderr.strip().splitlines() or [""])[-1].removeprefix("installer-sources: ")
+        body = reason[:1].upper() + reason[1:] + "." if reason else "Something went wrong."
+    subprocess.run(["notify-send", "--app-name=Flint", "--icon=flint", title, body],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def act(chosen, p):
     nid, args = p["id"], p.get("args") or {}
     if chosen == "files":
         spawn("kde-open", os.path.expanduser("~")) or spawn("xdg-open", os.path.expanduser("~"))
     elif chosen == "backup":
         spawn(BACKUP_TOOL)
+    elif chosen == "openspare":
+        spawn(BACKUP_TOOL, "--open-spare")
     elif chosen == "tz":
         spawn("systemsettings", "kcm_clock")
     elif chosen == "help":
         spawn("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
     elif chosen == "undo":
-        spawn("pkexec", "/usr/lib/flint/undo-request")
+        # Waited for, not spawned: pkexec does nothing for a program that has ended.
+        subprocess.run(["pkexec", "/usr/lib/flint/undo-request"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif chosen in ("allow0", "allow1", "allow2") and nid == "U-20":
+        allow_app(args, int(chosen[-1]))
     elif chosen == "restart":
         spawn("dbus-send", "--session", "--type=method_call",
               "--dest=org.kde.LogoutPrompt", "/LogoutPrompt",

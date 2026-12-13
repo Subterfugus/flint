@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # =============================================================================
 #  /usr/lib/flint/rename-apps: makes the Start menu speak plainly (from the
-#  flint-desktop package). Five jobs, all done the same way:
+#  flint-desktop package). Seven jobs, all done the same way:
 #
 #  1. Plain names (decision J5). Apps get the names a Windows user looks for:
 #         Discover -> App Store, Dolphin -> Files, Gwenview -> Photos, ...
@@ -25,13 +25,24 @@
 #
 #  4. Settings pages that Flint hides ([KDE Control Module Restrictions] in
 #     /etc/xdg/kdeglobals) lose their launcher as well (Hidden=true). Other
-#     pages link to them by that launcher: Settings' first page showed a
-#     "Global Theme" button that did nothing when clicked, because the page
-#     behind it is hidden. Without the launcher, KDE leaves such a button out.
+#     pages link to them by that launcher. (That alone didn't take the dead
+#     "Global Theme" button off Settings' first page, audit E5: the original
+#     launcher still answered. flint-desktop's postinst moves that one away,
+#     and KDE then leaves the button out.) Right-click menus of other apps
+#     (Settings' own: "Global Theme", "Users") lose their entries for such
+#     pages too.
 #
 #  5. Device actions: the tray's pop-up for a plugged-in drive offers
 #     "Download Photos with Gwenview"; the table's [solid:...] blocks rename
 #     such actions ("Import photos"), into /usr/share/flint/xdg/solid/actions.
+#
+#  6. "Remove this app" (audit E1): apps the App Store can't remove (Brave,
+#     Signal, Element, Proton's apps, apps from downloaded .deb files) get it
+#     in their right-click menu. /usr/lib/flint/remove-app --list says which.
+#
+#  7. Links an app no longer opens (NO_MIME): without an app for appstream://
+#     links, the Start menu leaves out "Uninstall or Manage Add-Ons…", which
+#     led to an error page for the apps of job 6 (audit E1, E9).
 #
 #  How: the apps' own .desktop files in /usr/share/applications are never
 #  touched. A changed copy of each goes into /usr/share/flint/xdg/applications,
@@ -42,11 +53,13 @@
 #  (packages/flint-desktop/triggers), so the copies follow app updates, apps
 #  installed later are handled too, and an app that is removed loses its copy.
 #  Apps that aren't installed are skipped. Runs as root in the image build's
-#  chroot as well: it only reads and writes files.
+#  chroot as well: it only reads and writes files (and asks dpkg and apt's
+#  cached lists, offline, for job 6).
 # =============================================================================
 import glob
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -68,6 +81,23 @@ FLAGS = {
     "org.kde.discover.desktop": "--backends packagekit-backend,flatpak-backend",
     # The same program, for the file a website's "Get it on Flathub" button gives.
     "org.kde.discover-flatpak.desktop": "--backends packagekit-backend,flatpak-backend",
+}
+
+# Job 6: apps the App Store can't remove (their makers' own sources, downloaded
+# .deb files) get "Remove this app"; /usr/lib/flint/remove-app decides which.
+REMOVE_APP = "/usr/lib/flint/remove-app"
+REMOVE_ACTION = "flint-remove"
+
+# Job 7: desktop file -> kinds of links it no longer opens.
+NO_MIME = {
+    # The Start menu's "Uninstall or Manage Add-Ons…" (audit E1, E9) appears
+    # only while some app opens appstream:// links. For apps from their makers'
+    # sources it led to an error page ("could not open appstream://..."), for
+    # Signal to a second Signal from Flathub, and it started the App Store
+    # with KDE Store add-ons. Without it, the menu offers "Remove this app"
+    # (job 6) where it is needed; Debian's and Flathub's apps are removed in
+    # App Store > Installed, as Help says.
+    "org.kde.discover.urlhandler.desktop": {"x-scheme-handler/appstream"},
 }
 
 LOCALIZED = re.compile(r"^([A-Za-z0-9-]+)\[([^\]]+)\]=(.*)$")
@@ -282,6 +312,93 @@ def add_flag(lines, flag):
     return out
 
 
+def page_actions(lines, pages):
+    """Names of [Desktop Action ...] blocks that open a hidden Settings page."""
+    dead, action = set(), None
+    for line in lines:
+        if line.startswith("["):
+            action = line.strip()[len("[Desktop Action "):-1] if line.startswith("[Desktop Action ") else None
+        elif action and line.startswith("Exec="):
+            m = re.match(r"(?:\S*/)?(?:systemsettings|kcmshell6)\s+(\S+)", line[5:])
+            if m and m.group(1) + ".desktop" in pages:
+                dead.add(action)
+    return dead
+
+
+def drop_actions(lines, dead):
+    """Job 4: takes those blocks, and their names in Actions=, out."""
+    out, skip, main = [], False, False
+    for line in lines:
+        if line.startswith("["):
+            main = line.strip() == "[Desktop Entry]"
+            skip = line.startswith("[Desktop Action ") and line.strip()[len("[Desktop Action "):-1] in dead
+        if skip:
+            continue
+        if main and line.startswith("Actions="):
+            keep = [a for a in line[len("Actions="):].strip().split(";") if a and a not in dead]
+            if not keep:
+                continue
+            line = "Actions=" + ";".join(keep) + ";\n"
+        out.append(line)
+    return out
+
+
+def add_remove(lines, app):
+    """Job 6: "Remove this app" in the right-click menu (see /usr/lib/flint/remove-app)."""
+    out, main, had_actions = [], False, False
+
+    def actions_line(value=""):
+        value = value.strip()
+        if value and not value.endswith(";"):
+            value += ";"
+        return f"Actions={value}{REMOVE_ACTION};\n"
+
+    for line in lines:
+        if line.startswith("["):
+            if main and not had_actions:
+                out.append(actions_line())
+            main = line.strip() == "[Desktop Entry]"
+            out.append(line)
+            continue
+        if main and line.startswith("Actions="):
+            had_actions = True
+            line = actions_line(line[len("Actions="):].replace(f"{REMOVE_ACTION};", ""))
+        out.append(line)
+    if main and not had_actions:
+        out.append(actions_line())
+    if out and out[-1].strip():
+        out.append("\n")
+    out += [f"[Desktop Action {REMOVE_ACTION}]\n", "Name=Remove this app\n", "Icon=edit-delete\n",
+            f"Exec=/usr/lib/flint/remove-app {app}\n"]
+    return out
+
+
+def strip_mime(lines, kinds):
+    """Job 7: the app no longer claims these kinds of links (MimeType=)."""
+    out, main = [], False
+    for line in lines:
+        if line.startswith("["):
+            main = line.strip() == "[Desktop Entry]"
+        elif main and line.startswith("MimeType="):
+            keep = [k for k in line[len("MimeType="):].strip().split(";") if k and k not in kinds]
+            if not keep:
+                continue
+            line = "MimeType=" + ";".join(keep) + ";\n"
+        out.append(line)
+    return out
+
+
+def removable_apps():
+    """{APP.desktop: package} that get "Remove this app" (remove-app --list)."""
+    try:
+        out = subprocess.run([REMOVE_APP, "--list"], capture_output=True, text=True, timeout=120,
+                             check=False).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"rename-apps: {REMOVE_APP}: {e}", file=sys.stderr)
+        return {}
+    return dict(line.split(None, 1) for line in out.splitlines() if len(line.split()) == 2)
+
+
 def is_terminal(lines):
     cats = entry_value(lines, "Categories") or ""
     return "TerminalEmulator" in cats.split(";")
@@ -292,11 +409,13 @@ def main():
     hidden = set(read_list(HIDDEN)) if os.path.exists(HIDDEN) else set()
 
     pages = hidden_pages(KDEGLOBALS)
+    removable = removable_apps()
 
     copies = {}
     for path in sorted(glob.glob(os.path.join(SRC, "*.desktop"))):
         app = os.path.basename(path)
-        wanted = app in names or app in hidden or app in FLAGS or app in pages
+        wanted = (app in names or app in hidden or app in FLAGS or app in pages
+                  or app in removable or app in NO_MIME)
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.readlines()
@@ -305,10 +424,13 @@ def main():
                 print(f"rename-apps: can't read {path}: {e}", file=sys.stderr)
             continue
         terminal = is_terminal(lines)
-        if not (wanted or terminal):
+        dead = page_actions(lines, pages)
+        if not (wanted or terminal or dead):
             continue
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
+        if dead:
+            lines = drop_actions(lines, dead)
         if app in names and "Name" in names[app]:
             lines = rename(lines, names[app])
         if app in hidden or terminal:
@@ -317,6 +439,10 @@ def main():
             lines = add_flag(lines, FLAGS[app])
         if app in pages:
             lines = withdraw(lines)
+        if app in removable:
+            lines = add_remove(lines, app)
+        if app in NO_MIME:
+            lines = strip_mime(lines, NO_MIME[app])
         copies[app] = "".join(lines)
 
     sync(DST, copies)

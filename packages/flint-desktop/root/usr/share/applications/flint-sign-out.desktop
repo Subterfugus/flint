@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Start > search "sign out" (audit E14: it found a Morse decoder and a YouTube
+# app). Opens Plasma's own sign-out question, the same as the Start menu's
+# power button > Sign Out. (The same call normal-graphics uses for Restart.)
+Type=Application
+Name=Sign out
+Comment=Close your apps and go back to the sign-in screen
+Icon=system-log-out
+Exec=dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt.promptLogout
+Terminal=false
+Categories=System;
+Keywords=Sign out;Log out;Logout;Log off;Sign off;Switch off;

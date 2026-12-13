@@ -18,8 +18,8 @@ if ! id flint >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash --comment "Flint dev user" flint
 fi
 echo 'flint:flint' | chpasswd
-# sudo = admin rights; the rest are Debian's usual desktop-user groups.
-for g in sudo audio video plugdev netdev users bluetooth lpadmin; do
+# sudo = admin rights; the rest are the groups first setup gives (setup_steps.py).
+for g in sudo audio video plugdev users bluetooth scanner; do
     if getent group "$g" >/dev/null; then usermod -aG "$g" flint; fi
 done
 

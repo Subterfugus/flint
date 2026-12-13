@@ -21,7 +21,8 @@
 #  so saved logins can't be read from such a copy. The key has nothing to do
 #  with the user's password, so changing that never touches the wallet.
 #
-#  Runs from /etc/xdg/autostart/flint-kwallet-unlock.desktop. It never touches
+#  Runs as the systemd user service flint-kwallet-unlock.service, before kded6
+#  and the desktop start (that unit says why). It never touches
 #  a wallet it didn't create (marker files below). If the user later gives the
 #  wallet a password of their own, the key below simply won't open it and
 #  KWallet asks for that password as usual.
@@ -29,13 +30,46 @@
 #  Test images made before this had wallets with an empty password. Those are
 #  opened as they are; nothing converts them.
 # =============================================================================
+import atexit
 import hashlib
 import os
 import pwd
 import secrets
+import socket
 import subprocess
 import sys
 import time
+
+
+def notify(state):
+    """Tells systemd (Type=notify) something; does nothing outside systemd."""
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return
+    if addr.startswith("@"):
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.connect(addr)
+            s.sendall(state.encode())
+    except OSError:
+        pass
+
+
+_ready = False
+
+
+def ready():
+    """kded6 and the desktop wait for this; said once, and on every exit."""
+    global _ready
+    if not _ready:
+        _ready = True
+        notify("READY=1")
+
+
+atexit.register(ready)
+# Exit status 3: nothing a retry could change (the service doesn't restart).
+NO_RETRY = 3
 
 WALLET = "kdewallet"
 # Same parameters as pam_kwallet / kwalletd: PBKDF2-SHA512, 50000 rounds,
@@ -65,9 +99,13 @@ else:
         with open(key_file, "rb") as f:
             password = f.read().strip()
     except OSError as e:
-        sys.exit(f"kwallet-unlock: no wallet key ({e}); not creating a wallet without one")
+        print(f"kwallet-unlock: no wallet key ({e}); not creating a wallet without one",
+              file=sys.stderr)
+        sys.exit(NO_RETRY)
     if len(password) != 64:
-        sys.exit(f"kwallet-unlock: {key_file} is damaged; not creating a wallet with it")
+        print(f"kwallet-unlock: {key_file} is damaged; not creating a wallet with it",
+              file=sys.stderr)
+        sys.exit(NO_RETRY)
 
 os.umask(0o077)  # wallet files are for this user's eyes only
 os.makedirs(wallet_dir, mode=0o700, exist_ok=True)
@@ -126,9 +164,14 @@ except ImportError:
     DBUS_ERRORS = (subprocess.CalledProcessError,)
 
 
-# KWallet may still be starting up when this runs at login, so a failed
-# attempt is simply retried, for up to about 20 seconds.
-for attempt in range(10):
+# KWallet may still be starting up when this runs at sign-in, so a failed
+# attempt is simply tried again. kded6 and the desktop wait for this program
+# (Type=notify) only until the wallet is open or about 15 seconds have passed;
+# after that it goes on trying in the background, for up to 5 minutes, so a
+# slow start still ends with an open wallet. (Before 2026-12-13 it gave up
+# after about 10 seconds: audit D2.)
+start = time.monotonic()
+while True:
     try:
         pam_open()
         time.sleep(1)
@@ -136,4 +179,11 @@ for attempt in range(10):
             sys.exit(0)
     except DBUS_ERRORS:
         time.sleep(1)
+    waited = time.monotonic() - start
+    if waited > 15:
+        ready()
+        notify("STATUS=Still waiting for KWallet")
+    if waited > 300:
+        break
+    time.sleep(1 if waited < 15 else 4)
 sys.exit("kwallet-unlock: KWallet did not open the wallet")

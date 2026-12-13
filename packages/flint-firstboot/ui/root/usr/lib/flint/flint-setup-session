@@ -29,6 +29,12 @@ BorderActivate=9
 ElectricBorders=0
 ElectricBorderMaximize=false
 ElectricBorderTiling=false
+
+# Setup has its own touch keyboard (TouchKeyboard.qml): not the desktop's
+# on-screen keyboard from /etc/xdg/kwinrc as well (audit E2).
+[Wayland]
+InputMethod=
+VirtualKeyboardEnabled=false
 EOF
 
 # With basic graphics there may be no graphics driver, and kwin_wayland can't

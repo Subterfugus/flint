@@ -71,8 +71,13 @@ privacy setting ever gets in the way of normal use, it gets dialled back.
 2. **The PC's own disks and firmware settings are never written.**
    - Its internal drives are hidden, refused and set read-only.
    - Flint writes no firmware boot entries and no firmware variables.
-   - One exception is inherent to Secure Boot: Debian's shim may raise the
-     PC's SBAT revocation level, as every Linux stick does.
+   - One exception, from Debian's shim (the first start-up program; Flint
+     doesn't change it): it may write the PC's SBAT revocation level
+     (`SbatLevel`), a list of start-up programs the PC refuses. With Secure
+     Boot on it may raise it, as every Linux stick does. With Secure Boot off
+     it very likely sets it back to shim's own oldest list at every start,
+     which can undo a newer list that Windows or another Linux stored there
+     (audit 2026-12-13, A1; read in shim's source, not yet measured on a PC).
 3. **Nobody is ever stranded.**
    - A wrong password can always be retried.
    - Every start-up failure leads to a restart or a plain screen with a way
@@ -304,7 +309,7 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
     instead of dropping to a dead screen
   - `systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0`
   - `flint.kbd=<layout>`, the start-up keyboard
-  - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`
+  - from `flint-hostguard`: `noresume nohibernate efi_pstore.pstore_disable=1 erst_disable panic=10`
   - from `flint-unplugd`: `init_on_free=1 watchdog.stop_on_reboot=0`
 
   `rd.lvm=0 rd.md=0` act only in the initramfs. The blocked packages cover the
@@ -433,8 +438,8 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    - a one-screen privacy summary.
 
    Larger text, high contrast and the screen reader, if chosen during setup,
-   carry over to the new account. (The on-screen keyboard can't: the desktop has
-   none in this version.)
+   carry over to the new account. (Setup's on-screen keyboard doesn't: the
+   desktop has its own, see "Accessibility".)
 5. **Finishing.** After a click on **Restart into my desktop**, and only now,
    setup writes the account, settings, autologin
    and a new machine ID. It deletes the factory key, the setup user and their
@@ -794,7 +799,8 @@ first login.
     `esmtp-run`; cups-browsed
   - popularity-contest, gnome-keyring's PAM module
   - LVM, RAID, bcache, ZFS and firmware tools
-  - developer, partition and disk tools
+  - compilers, partition and disk tools. The basic command-line tools (curl,
+    git, htop, jq, pip...) are in: `config/packages/60-tools.list`.
 - **Brave Origin.**
   - Origin is built without Rewards, Wallet, VPN, Leo, News, Tor windows, P3A,
     the usage ping and Web Discovery.
@@ -838,7 +844,7 @@ first login.
   - Proton's app lists Proton's own Tor servers (marked with an onion, paid
     plans only). That is fine: the rule is that Flint never forces traffic
     through Tor, and these are used only if you pick one. Flint leaves the app
-    as Proton ships it (decision I8).
+    as Proton ships it (decision I8), but for its reports, which start switched off.
 - **Proton Mail** sends crash and usage reports to Proton. The app has no
   setting for it; Help says so and names the account-wide "Collect usage
   diagnostics" switch on Proton's website. The address is not blocked
@@ -859,9 +865,11 @@ may cause a "why doesn't this work?" moment.
   - USB phone tethering is left alone.
 - **Hostname:** `flint`.
   - LLMNR and mDNS responding are off.
-  - Avahi only browses, for printers and Chromecasts.
-  - `flint.local` is still announced until test PV-4 shows USB printers work
-    without it.
+  - Avahi only browses, for printers and Chromecasts. `flint.local` and the PC's
+    addresses are no longer announced on networks; inside the PC the name still
+    works, which USB printers need.
+- **Printing.** The print service runs only while something prints, and listens
+  only inside the PC. Printing needs no password; adding or changing a printer does.
 - **Firewall.**
   - firewalld refuses all incoming traffic except mDNS replies (printer,
     scanner and Chromecast discovery) and DHCPv6.
@@ -885,12 +893,20 @@ may cause a "why doesn't this work?" moment.
   - No popularity-contest.
   - KDE User Feedback is off system-wide.
   - Brave Origin has no pings.
+  - Proton VPN's crash reports and statistics start switched off. Its settings can
+    turn them on.
+  - The App Store doesn't ask KDE's review server, so it shows no reviews or stars.
   - Crash dumps are not kept, and DrKonqi can't upload.
 - **System log.**
   - 50 MB and two weeks at most.
   - NetworkManager, wpa_supplicant and Avahi log warnings only, so the list of
     joined networks isn't kept. The kernel still logs the access point's
     address, which helps with Wi-Fi faults.
+  - Written to the stick at least once a minute (before: every five minutes), so that
+    a crash leaves a trace.
+- **Between programs.** A program can't look into another one it didn't start
+  (`ptrace_scope=1`), nor into Flint's password window. Kernel addresses
+  are for the system only. The sandboxes of Brave and the apps stay as they are.
 - **Debian sources** use HTTPS, with components `main non-free-firmware` only.
 - **TRIM through LUKS** reveals which blocks are in use, but not their contents.
   This is accepted.
@@ -907,8 +923,11 @@ H1–H6.
   - Flint's own disk is found from what is mounted at `/`, `/boot` and
     `/boot/efi`; nothing uses labels.
 - **Host disks** are hidden (`UDISKS_IGNORE`). They are refused by polkit even
-  with the password. They are set read-only in the kernel, but only once Flint's
-  own disk has been positively identified.
+  with the password, so they can't be mounted from the desktop. They are set
+  read-only in the kernel, but only once Flint's own disk has been positively
+  identified. Someone with administrator rights in a terminal (sudo) could
+  lift both: this keeps the PC's disks safe from mistakes and from apps, not
+  from the person who owns the stick (audit 2026-12-13, A2).
 - **Never installed:** the RAID, LVM, bcache, ZFS, multipath and SMART tools.
   Assembly rules and timers are masked too, and `systemd.gpt_auto=0` is set.
 - **Firmware variables** are read-only while Flint runs. Crash records never go
@@ -916,7 +935,9 @@ H1–H6.
   - `fwupd`, `efibootmgr`, `systemd-boot`, `refind` and `grub-pc` are blocked.
   - `systemd-hibernate-clear` is masked.
   - `ntfs-3g` loses its setuid bit.
-- **The one exception:** shim's `SbatLevel` update. MokManager (`mmx64.efi`,
+- **The one exception:** shim's `SbatLevel` writes (Promise 2: raised with
+  Secure Boot on; very likely set back to shim's oldest list at every start
+  with Secure Boot off, audit A1). MokManager (`mmx64.efi`,
   shipped with shim) appears after a refused GRUB and would write `MokList`
   variables if the user enrolled anything there; Help tells the user not to
   press keys in it.
@@ -938,8 +959,8 @@ H1–H6.
   fully portable os. nothing should be saved on the host pc anyway." Checked
   against every part (decision H6): internal disks, firmware settings, boot
   entries, the hardware clock and hibernation are all left untouched. The
-  only write is shim's one-time `SbatLevel` update above, which Secure Boot
-  itself makes. A USB drive the user saves files to on purpose is the user's
+  only write is shim's `SbatLevel` above, made by Debian's shim before Flint
+  starts. A USB drive the user saves files to on purpose is the user's
   choice, as on Windows.
 
 ## Sleep, clock and stick health
@@ -976,7 +997,8 @@ smoke-tested). Decisions G1–G11.
   - A 1 GiB space reserve is kept.
   - If the stick's USB connection keeps resetting (more than 5 times in 10
     minutes, on two days within a week), a notice suggests another USB port.
-- **One notifier, `flint-health`.** It shows every recurring Flint notice, for:
+- **One notifier, `flint-health`.** Urgent notices come at once, the others one a
+  day. It shows every recurring Flint notice, for:
   - stick errors, low space and a stale backup;
   - the spare stick (running from it, old password, plugged in, errors);
   - interrupted or postponed updates, expired keys and quiet app makers;
@@ -1112,6 +1134,9 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
     start-up menu then makes the new copy live. Cut off at any moment, the spare
     still starts one whole backup, the last one or the new one, never a mixture.
   - Later runs send only what changed.
+  - While there is room, the spare also keeps Home as it was at up to 3 earlier
+    backups. "Open its files" gets a deleted file back.
+  - Files that the main stick can't give any more are left out and named.
   - The spare's start-up code is written by `install-bootloader --disk`.
 - **What's in it.** Everything saved up to the moment the copy **began**; the result
   names that time. A folder in Home that a program made as a btrfs subvolume of its
@@ -1127,8 +1152,8 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
   spare opens with the old password, and the app says so.
 - **Reminders.**
   - A reminder after 14 days without a backup, then weekly.
-  - Plugging in a known spare asks "Update your backup now?". Nothing starts
-    on its own.
+  - Plugging in a known spare offers its files and "Update my backup". Nothing
+    starts on its own.
   - The guide suggests two spares used in turn.
   - After the first backup to a stick: "Try starting from your spare once."
     Until it has started once, the app shows the spare as not yet proven.
@@ -1233,9 +1258,16 @@ Owner: `docs/research/languages-and-accessibility.md`. Decisions L1–L9 and O6.
   - Setup's Accessibility button offers larger text, Flint High Contrast and
     the screen reader. Setup has an on-screen keyboard (Qt Virtual Keyboard)
     for its own fields.
+- **On-screen keyboard.** Maliit (`config/packages/40-desktop.list`), set as
+  KWin's keyboard in `/etc/xdg/kwinrc`. It appears when a text field is touched,
+  on the desktop and on the lock screen, or from the taskbar's keyboard icon.
+  It never appears while a PC is used with its keyboard.
 - **v1 limits.**
   - No speech at the start-up password prompt.
-  - No on-screen keyboard on the desktop.
+  - No on-screen keyboard at the start-up password prompt, nor on the sign-in
+    screen (seen only after signing out, since setup turns on automatic
+    sign-in). The sign-in screen runs on X11, and Qt's keyboard there would
+    break accents typed with two keys in the password box.
 
 ## Hardware
 
@@ -1263,9 +1295,10 @@ Owner: `docs/research/hardware-compatibility.md`. Decisions M1–M7.
   what worked (task W5.1). Others may work; nothing is promised for them.
 - **Hardware report.** Settings → "Save a hardware report" writes a text file
   to Documents for a helper to read: the PC, the kernel's messages, the stick's
-  speed. Nothing is uploaded. Afterwards you can also save a copy where Windows can
-  read it (the stick's small start-up partition). It asks first and says that this
-  copy isn't encrypted.
+  speed. Serial numbers, addresses and names are taken out. Nothing is uploaded.
+  Afterwards you can also save a copy where Windows can read it (the stick's small
+  start-up partition). It asks first, says that this copy isn't encrypted, and needs
+  the Flint password.
 
 ## Build system
 
@@ -1585,8 +1618,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
       load with scrub after each (CK R-tests), and the fake-capacity check.
 - [ ] Sleep and lid on at least three laptops. Decide per model whether lid
       close stays "sleep".
-- [ ] Real sign-in pages (hotel or café), USB printers with and without
-      `flint.local` (PV-4), Proton VPN with an account, scanning,
+- [ ] Real sign-in pages (hotel or café), USB printers with
+      the print service asleep (PV-4), Proton VPN with an account, scanning,
       Bluetooth calls, phone transfers, Office files, an input method (W5.3).
 - [ ] `docs/hardware-tested.md` published (W5.1).
 
@@ -1656,7 +1689,7 @@ switch to the new copy with power cuts, R13.)
 - Element under XWayland on a high-DPI screen (W1.4).
 - Sleep on real laptops (R2).
 - The backports kernel under Secure Boot (R3).
-- `flint.local` and USB printers (PV-4).
+- USB printers on a real PC, now that `flint.local` is no longer announced (PV-4).
 - Brave's DNS fallback for local names such as `fritz.box` (privacy `TESTS.md`).
 - Real Windows disks with Fast Startup (H5, W5.1).
 - The makers' apps arriving at the first online start on a real stick and a

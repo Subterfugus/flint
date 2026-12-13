@@ -2,6 +2,9 @@
 firmware-linux
 firmware-linux-nonfree
 firmware-misc-nonfree
+# The sensor hub's firmware (screen rotation on Intel Lunar Lake 2-in-1s);
+# firmware-misc-nonfree only suggests it (audit F4; packages/flint-hardware).
+firmware-intel-misc
 firmware-amd-graphics
 firmware-intel-graphics
 firmware-nvidia-graphics

@@ -23,11 +23,15 @@
     <generic-icon name="application-x-executable"/>
     <glob pattern="*.exe" weight="80"/>
     <!-- Windows programs start with "MZ". Without this, the standard type's
-         own "MZ" rule wins when the file's contents are checked. Only for
+         own "MZ" rule wins when the file's contents are checked. Priority 90:
+         the standard rule for modern programs (application/
+         vnd.microsoft.portable-executable: "MZ", then "PE" within the first
+         256 bytes) has 80 as well and won the tie on most .exe files (audit
+         E3: three of five common layouts missed this window). Only for
          files named *.exe: the glob above decides which files are looked at,
          and a file without that name never gets this type from its contents
          alone unless nothing else claims it. -->
-    <magic priority="80">
+    <magic priority="90">
       <match type="string" value="MZ" offset="0"/>
     </magic>
   </mime-type>

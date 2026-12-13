@@ -1,0 +1,11 @@
+# /etc/xdg/kcminputrc: Flint's mouse and touchpad defaults (from the
+# flint-desktop package). Users' own changes go to ~/.config/kcminputrc and win
+# over this file (Settings > Touchpad).
+
+# Touchpads scroll as on Windows 11 (audit F10): two fingers up moves the page
+# up, like pushing paper. Plasma's own default is the opposite. Mice keep their
+# wheel as it is.
+# Key: KWin 6.1+ reads [Libinput][Defaults][Touchpad] for every touchpad that
+# has no settings of its own (src/backends/libinput/connection.cpp).
+[Libinput][Defaults][Touchpad]
+NaturalScroll=true

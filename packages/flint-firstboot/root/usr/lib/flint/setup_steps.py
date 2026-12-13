@@ -962,7 +962,8 @@ def own_partition_ids(state):
 
 RESERVED_NAMES = {"admin", "all", "flint-setup", "lost-found", "nobody", "none", "plugdev", "public",
                   "root", "sddm", "self", "shared"}
-GROUPS = ("sudo", "audio", "video", "plugdev", "netdev", "users", "bluetooth", "lpadmin", "scanner")
+# Not netdev and lpadmin, which open services that run as root (flint-privacy: privacy-settings).
+GROUPS = ("sudo", "audio", "video", "plugdev", "users", "bluetooth", "scanner")
 
 
 def recorded_user():

@@ -17,6 +17,9 @@
 #      10 MB/s (ordinary USB flash drives read 25-90 MB/s, so the desktop
 #      stays responsive) and writes only what it repairs. An interrupted
 #      check is resumed. The result goes to /var/lib/flint/health/scrub.json.
+#      After a read error it doesn't wait a month, but at most a day since the
+#      last check: flint-health says "your stick is failing" until a whole check
+#      finds nothing wrong.
 # Nothing is written unless something changed.
 #
 # --dry-run: print what would be done (tools/test/checks/64-health-services.sh).
@@ -154,12 +157,20 @@ def flint_job_running():
                for line in out.splitlines())
 
 
-def scrub_due(state):
+def read_errors():
+    """How often reading from the stick went wrong (btrfs counts on across starts)."""
+    out = run("btrfs", "device", "stats", "/").stdout
+    return sum(int(n) for n in re.findall(r"\.(?:read_io|corruption)_errs\s+(\d+)", out))
+
+
+def scrub_due(state, errors=0):
     now = time.time()
     first = state.get("first_seen") or now
     last = state.get("finished_epoch") or first
     reasons = []
-    if now - last < SCRUB_EVERY:
+    # (Errors that the last check had already counted are no reason for a new one.)
+    worse = errors > state.get("errors_seen", 0)
+    if now - last < (86400 if worse and state.get("finished_epoch") else 0 if worse else SCRUB_EVERY):
         reasons.append(f"last check {int((now - last) // 86400)} days ago")
     if not on_mains():
         reasons.append("on battery")
@@ -183,7 +194,7 @@ def scrub(dry):
         state["first_seen"] = time.time()
         if not dry:
             write_json(path, state)
-    reasons = scrub_due(state)
+    reasons = scrub_due(state, read_errors())
     if reasons:
         print("monthly check: not now (" + "; ".join(reasons) + ")")
         return
@@ -193,6 +204,13 @@ def scrub(dry):
           + " ".join(scrub_command(resume)))
     if dry:
         return
+    if not resume or not state.get("started"):
+        # (A check that is resumed began earlier: what it read by then was read then.)
+        state["started"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds") if not resume else \
+            state.get("finished") or datetime.datetime.fromtimestamp(state["first_seen"]).astimezone().isoformat(
+                timespec="seconds")
+        write_json(path, state)
+    before = read_errors()
     res = run(*scrub_command(resume), "/")
     counts = {}
     for key, val in re.findall(r"(\w+):\s+(\d+)", res.stdout):
@@ -207,6 +225,9 @@ def scrub(dry):
         "uncorrectable": counts.get("uncorrectable_errors", 0),
         "corrected": counts.get("corrected_errors", 0),
     })
+    # An error that came up during a check that found nothing wrong: look again.
+    # One that the check itself found is known now.
+    state["errors_seen"] = read_errors() if state["uncorrectable"] else before
     write_json(path, state)
     print(f"monthly check finished: {state}")
 

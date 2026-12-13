@@ -75,6 +75,11 @@ kcm_netpref=false
 kcm_webshortcuts=false
 # User Feedback: KDE's usage reports are off and stay off.
 kcm_feedback=false
+# Input Method (Fcitx): for typing Chinese, Japanese, Korean, Vietnamese and the
+# Indic scripts only. For everybody else it opened with "Cannot connect to Fcitx
+# by DBus, is Fcitx running?" (audit E6). /usr/lib/flint/input-method shows it
+# again, in the person's own kdeglobals, while it is switched on for them.
+kcm_fcitx5=false
 # Gamma (monitor calibration) and Kamera (old cameras work without it).
 kcm_kgamma=false
 kcm_kamera=false

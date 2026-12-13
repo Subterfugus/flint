@@ -31,7 +31,9 @@ known() {   # which of these launchers does the running desktop know?
 known kcm_kscreen.desktop | grep -qx kcm_kscreen.desktop || problems+=("the desktop doesn't know the display page (kcm_kscreen.desktop)")
 left=$(known "${hidden[@]}" | tr '\n' ' ')
 echo "launchers of hidden Settings pages the desktop still knows: ${left:-none}"
-[ -z "$left" ] || problems+=("buttons in Settings may lead to hidden pages: $left")
+# (KDE finds them by their first launcher whatever Flint's copy says: audit E5. Only the one
+# that Settings' first page shows a button for has to be gone; it is moved away.)
+[[ " $left" != *" kcm_lookandfeel.desktop "* ]] || problems+=("Settings' first page shows the \"Global Theme\" button, which does nothing")
 
 [ ${#problems[@]} -eq 0 ] || fail "$(IFS=';'; echo "${problems[*]}")"
-pass "starting signs last until the window is there; none of the ${#hidden[@]} hidden Settings pages has a button anywhere"
+pass "starting signs last until the window is there; no \"Global Theme\" button in Settings"

@@ -4,6 +4,8 @@
 # updates-and-recovery.md §3.4 and §5, tests UP-6, UP-12, UP-14, UP-19).
 # smoke-timeout: 600
 . "$FLINT_REPO/tools/test/lib/common.sh"
+start_partition_writable
+trap start_partition_as_usual EXIT
 
 problems=()
 note() { echo "PROBLEM: $*"; problems+=("$*"); }

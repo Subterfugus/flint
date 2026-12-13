@@ -982,6 +982,11 @@ check_overlay_vs_packages
 remove_work_dir "$ROOTFS/tmp/flint-debs"
 mkdir -p "$ROOTFS/tmp/flint-debs"
 cp "$OUT"/debs/flint-*.deb "$ROOTFS/tmp/flint-debs/"
+# Plymouth with three fixes from its makers (tools/build-plymouth.sh says why). It must
+# be these files: the same ones go into the update file (make-update.sh --extra-deb).
+(cd "$OUT/plymouth" && sha256sum --quiet -c SHA256SUMS) \
+    || die "out/plymouth is missing or damaged: run tools/build-plymouth.sh and copy its out/ there"
+cp "$OUT"/plymouth/*.deb "$ROOTFS/tmp/flint-debs/"
 in_chroot "$ROOTFS" sh -c 'apt-get install -y --reinstall --no-remove --no-install-recommends \
     -o Dpkg::Options::=--force-confnew /tmp/flint-debs/*.deb'
 remove_work_dir "$ROOTFS/tmp/flint-debs"
@@ -1180,7 +1185,7 @@ grep -q "root=UUID=$ROOT_UUID" "$CFG" || die "grub.cfg doesn't boot root=UUID=$R
 grep -q "rd.luks.uuid=$LUKS_UUID" "$CFG" || die "grub.cfg is missing rd.luks.uuid"
 # flint-hostguard's kernel options (never resume a host's hibernated system,
 # never write crash logs into the PC's firmware).
-for opt in noresume nohibernate efi_pstore.pstore_disable=1 erst_disable; do
+for opt in noresume nohibernate efi_pstore.pstore_disable=1 erst_disable panic=10; do
     grep -qw -- "$opt" "$CFG" || die "grub.cfg is missing the kernel option $opt (flint-hostguard)"
 done
 # The factory key may only be used by first setup's entry (all entries in a dev

@@ -6,6 +6,31 @@
 # under /usr/share/flint; no network, and no service is started there.
 set -e
 
+# KDE Store add-ons (strangers' widgets, scripts, Files menu entries and themes,
+# installed with one click and no password) can't come in through the App Store
+# by any route (audit E9): its add-on part is moved out of the folder the App
+# Store loads its parts from. Before, only the Start menu's App Store entry left
+# it out (--backends, see rename-apps), and another way in started the store
+# with it. dpkg keeps the file moved when plasma-discover is updated. Runs
+# before rename-apps, so a failure here can't leave the menus half made; it
+# never fails the package.
+#
+# The same for the Global Theme page's launcher (audit E5). The page is hidden
+# (kdeglobals), but Settings' first page found it by this launcher and showed a
+# "Global Theme" button that did nothing. With the launcher gone, Settings
+# leaves the button out. Moved, not patched, so a Plasma update keeps it so.
+KNS=/usr/lib/x86_64-linux-gnu/qt6/plugins/discover/kns-backend.so
+LNF=/usr/share/applications/kcm_lookandfeel.desktop
+case "$1" in
+    configure)
+        mkdir -p /usr/lib/flint/discover-off /usr/lib/flint/hidden-pages
+        dpkg-divert --package flint-desktop --rename \
+            --divert /usr/lib/flint/discover-off/kns-backend.so --add "$KNS" >/dev/null || true
+        dpkg-divert --package flint-desktop --rename \
+            --divert /usr/lib/flint/hidden-pages/kcm_lookandfeel.desktop --add "$LNF" >/dev/null || true
+        ;;
+esac
+
 case "$1" in
     configure|triggered)
         # App Store, Files, Settings, Task Manager (see the script).

@@ -2,7 +2,7 @@
 Type=Application
 Version=1.5
 Name=High Contrast
-Comment=White text on black. Open it again to go back to the normal colours.
+Comment=White text on black. Open it again to go back to the normal colors.
 Exec=flint-look high-contrast toggle
 Icon=preferences-desktop-accessibility
 Terminal=false

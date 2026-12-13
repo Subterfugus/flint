@@ -65,17 +65,21 @@ cp -a "$SRC/." "$TMP/"
 # Sleep, Restart and Shut Down (decision K7): "systemFavorites" lists them and
 # "primaryActions" 2 means "show exactly that list". The taskbar layout sets
 # both for new users as well; these defaults also cover a Start menu added
-# by hand. (Only the favorites line is required; the others are best effort.)
+# by hand. "systemApplications", the Places > Computer list, loses Info
+# Center, which Flint hides (audit E12); it stays Settings and App Store.
+# (Only the favorites line is required; the others are best effort.)
 awk -v list="$LIST" '
     /<entry name="favorites"/       { inside = "fav" }
     /<entry name="systemFavorites"/ { inside = "sys" }
     /<entry name="primaryActions"/  { inside = "pri" }
+    /<entry name="systemApplications"/ { inside = "app" }
     inside == "fav" && /<default>/ {
         sub(/<default>.*<\/default>/, "<default>" list "</default>")
         done = 1
     }
     inside == "sys" && /<default>/ { sub(/<default>.*<\/default>/, "<default>lock-screen,suspend,reboot,shutdown</default>") }
     inside == "pri" && /<default>/ { sub(/<default>.*<\/default>/, "<default>2</default>") }
+    inside == "app" && /<default>/ { sub(/,?org\.kde\.kinfocenter\.desktop/, "") }
     /<\/entry>/ { inside = "" }
     { print }
     END { if (!done) exit 1 }

@@ -258,7 +258,9 @@ class Disk:
                        and os.path.realpath(self.part(n)) == f"/dev/{self.parts[n].name}" for n in numbers)
             if good:
                 return
-            if time.monotonic() > end or not self.same_disk():
+            # (The path to the stick itself may be missing for a moment, too, while udev
+            # renews it: only another number means that it's gone.)
+            if time.monotonic() > end or read_text(self.sys + "/diskseq") != self.seq:
                 raise Problem("gone", "The stick stopped answering while Flint was preparing it. "
                                       "Plug it in again, or try another stick.")
             time.sleep(0.2)

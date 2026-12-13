@@ -12,7 +12,7 @@
 #
 #  It leaves notes for the desktop in /run/flint (they're shown after login by
 #  /usr/lib/flint/password-notice): change-finished, change-unused,
-#  change-undone, recovery-boot, keyslots-mismatch.
+#  change-undone, recovery-boot, keyslots-mismatch, password-matched.
 #
 #  Nothing here may stop the PC from starting: every problem is logged, and the
 #  exit status only says whether something went wrong.

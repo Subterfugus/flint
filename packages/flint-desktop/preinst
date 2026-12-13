@@ -1,0 +1,15 @@
+#!/bin/sh
+# flint-desktop: runs before the package's files are unpacked. Moves KDE's
+# help viewer aside (to khelpcenter.kde), so that Flint's stand-in can take its
+# name (audit E7; see /usr/bin/khelpcenter). dpkg keeps the diversion through
+# updates of khelpcenter.
+set -e
+
+case "$1" in
+    install|upgrade)
+        dpkg-divert --package flint-desktop --add --rename \
+            --divert /usr/bin/khelpcenter.kde /usr/bin/khelpcenter >/dev/null
+        ;;
+esac
+
+exit 0

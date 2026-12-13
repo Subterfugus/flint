@@ -17,6 +17,14 @@
 #              there are now. A new source belongs to the packages just noted. One that
 #              has no address of its own, or uses the address of one of Flint's, can't
 #              be limited: it is switched off (renamed to NAME.disabled).
+#              The same file starts with the rules of Flint's own makers, copied from
+#              flint-vendors.pref (audit B2). apt uses the FIRST rule that names a
+#              package, and flint-backports.pref ("src:linux ... from trixie-backports:
+#              500") sorts before flint-vendors.pref: a maker's source that called itself
+#              "trixie-backports" and marked its packages "Source: linux" could replace
+#              sudo or any other part of the system. "Package: /./" (every package, as
+#              a rule that names packages) in a file that sorts first closes that;
+#              "Package: *" is only a fallback and loses to every rule that names one.
 #    --source-of PACKAGE    the address that updates this package; nothing if none does
 #
 #  A source somebody adds by hand, following its maker's instructions, came with no
@@ -196,10 +204,41 @@ def blocked():
     return names
 
 
+VENDORS = f"{ROOT}/etc/apt/preferences.d/flint-vendors.pref"
+HEAD = ("# Written by /usr/lib/flint/installer-sources, which says why; changes here are lost.\n"
+        "# This file must sort before flint-backports.pref: apt uses the first rule that names\n"
+        "# a package, and \"Package: /./\" names every package (audit B2).\n")
+
+
+def vendor_rules():
+    """Flint's own makers' rules (flint-vendors.pref), their "everything else: never" written
+    as a rule that names every package, so that it wins over flint-backports.pref."""
+    try:
+        with open(VENDORS, encoding="utf-8") as f:
+            text = re.sub(r"(?m)^#.*\n?", "", f.read())
+    except OSError:
+        return ""
+    rules = ""
+    for rec in (r.strip() for r in re.split(r"\n\s*\n", text)):
+        fields = dict(re.findall(r"(?m)^([A-Za-z-]+):[ \t]*(.*?)\s*$", rec))
+        pin, prio = fields.get("Pin", ""), fields.get("Pin-Priority", "")
+        if not rec or not pin or pin.startswith("release *"):
+            continue                # "never install", from any source: stays where it is
+        if fields.get("Package") == "*":
+            if prio.startswith("-"):
+                rules += f"\nPackage: /./\nPin: {pin}\nPin-Priority: {prio}\n"
+            continue
+        rules += f"\n{rec}\n"
+    return f"\n# Flint's own makers (copied from flint-vendors.pref).\n{rules}" if rules else ""
+
+
 def limit():
     notes, hosts = read_notes(), foreign_hosts()
+    makers = vendor_rules()
     if not hosts and not notes["hosts"] and not notes["new"]:
-        if os.path.exists(PREF):
+        if makers:
+            write(PREF, HEAD + makers)
+        elif os.path.exists(PREF):
             os.unlink(PREF)
         return
     taken = {p for h, ps in notes["hosts"].items() if h in hosts for p in ps}
@@ -215,16 +254,18 @@ def limit():
     notes["hosts"] = {h: p for h, p in notes["hosts"].items() if h in hosts}
     notes["new"] = []
     never = blocked()
-    text = ("# Written by /usr/lib/flint/installer-sources, which says why; changes here are lost.\n"
-            "# Sources that came with downloaded installers: each may supply its own app only.\n")
+    text = HEAD + makers
+    if hosts:
+        text += ("\n# Sources that came with downloaded installers, or were added by hand:\n"
+                 "# each may supply its own app only.\n")
     for host in sorted(hosts):
         own = [p for p in notes["hosts"][host] + sorted(notes["allowed"].get(host, []))
                if p not in never]
         own = list(dict.fromkeys(own))
         if own:
             text += f'\nPackage: {" ".join(own)}\nPin: origin "{host}"\nPin-Priority: 500\n'
-        text += f'\nPackage: *\nPin: origin "{host}"\nPin-Priority: -1\n'
-    if hosts:
+        text += f'\nPackage: /./\nPin: origin "{host}"\nPin-Priority: -1\n'
+    if hosts or makers:
         write(PREF, text)
     elif os.path.exists(PREF):
         os.unlink(PREF)

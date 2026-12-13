@@ -11,12 +11,19 @@
 #     which Flathub apps were given up by their makers
 #   - posts notices for flint-health in /var/lib/flint/updates/notices and
 #     takes them away when their cause is gone:
-#       U-10  updates have been waiting for a week
+#       U-10  updates have been waiting for a week (downloaded and prepared,
+#             or Debian security updates available and not installed)
 #       U-11  an app's signing key has run out, or will within 30 days
 #       U-12  an app's source hasn't worked for 30 days
 #       U-12b an app's maker published nothing for 120 days, or gave it up
 #       U-13  support for this version of Flint ends within 90 days
 #       U-14  a new start-up version has been waiting for a restart for a week
+#       U-20  a source added by hand may supply nothing until its owner
+#             allows its app (installer-sources --allow)
+#       U-21  Debian fixed its own kernel 14 days ago and the backports kernel
+#             Flint uses has no newer version since (weekly)
+#       U-22  Debian has a newer start-up screen (plymouth) than Flint's own
+#             build, which flint-plymouth.pref keeps
 #       U-16  the stick is nearly full, and the last undo copy can only go
 #             after a full restart
 #   - writes /var/lib/flint/update-status.json for Settings > About this
@@ -57,6 +64,7 @@ RUN = "/run/flint"
 LIB = "/usr/lib/flint"
 LISTS = "/var/lib/apt/lists"
 PROTON = "/var/lib/flint/proton-apps"
+INSTALLERS = os.environ.get("FLINT_INSTALLERS", "/var/lib/flint/installers.json")
 FLATHUB_KEY = "/var/lib/flatpak/repo/flathub.trustedkeys.gpg"
 DEBIAN_CSV = "/usr/share/distro-info/debian.csv"
 DAY = 86400
@@ -65,8 +73,8 @@ ENV = dict(os.environ, LC_ALL="C", LANGUAGE="C")
 
 # What people call it, by the address of the source.
 NAMES = {
-    "deb.debian.org": "Flint and its built-in apps",
-    "security.debian.org": "Flint and its built-in apps",
+    "deb.debian.org": "The system and its built-in apps",
+    "security.debian.org": "The system and its built-in apps",
     "brave-browser-apt-release.s3.brave.com": "Brave",
     "packages.element.io": "Element",
     "repo.protonvpn.com": "Proton VPN",
@@ -220,16 +228,36 @@ def check_restart(newest, full):
         clear("U-14")
 
 
-def check_waiting():
-    """Updates that were downloaded but never installed."""
+def security_waiting(memory):
+    """How long Debian's security updates have been AVAILABLE and not installed
+    (audit B1: a reminder that only counts downloaded updates never reaches
+    someone who doesn't click Update All). apt's lists are fetched daily
+    (70flint-periodic); its simulation names the source of each update."""
+    code, out = run("apt-get", "-s", "-q", "-o", "Debug::NoLocking=1", "dist-upgrade", timeout=600)
+    if code != 0:
+        return 0                # lists being written, or broken: ask again next time
+    names = sorted(set(re.findall(r"^Inst (\S+) .*\(\S+ [^)]*[Ss]ecurity", out, re.M)))
+    old = memory.get("security_seen") if isinstance(memory.get("security_seen"), dict) else {}
+    seen = {n: old.get(n, NOW) for n in names}
+    memory["security_seen"] = seen
+    return max(0, NOW - min(seen.values())) if seen else 0
+
+
+def check_waiting(memory):
+    """Updates that were downloaded but never installed; or security updates
+    that have been there for a week, downloaded or not."""
     age = 0
     for path in ("/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update"):
         try:
             age = max(age, NOW - os.stat(path).st_mtime)
         except OSError:
             pass
+    security = security_waiting(memory)
     if age >= 7 * DAY:
         notice("U-10", {"n": int(age // DAY)}, 3)
+    elif security >= 7 * DAY:
+        # Nothing prepared: the person has to start from the App Store.
+        notice("U-10", {"n": int(security // DAY), "security": 1}, 3)
     else:
         clear("U-10")
 
@@ -249,6 +277,85 @@ def check_half_installed():
         log("something is only half installed: " + out.strip().splitlines()[0])
         open(f"{UPD}/repair-online", "w").close()
         run("systemctl", "start", "--no-block", "flint-update-repair-online.service")
+
+
+def check_blocked_sources():
+    """U-20: a source added by hand may supply nothing until its owner says which
+    app is its own (installer-sources --allow). Until now only apt's terminal
+    output said so (audit C4). The notice names what the source offers, by apt's
+    lists, and its button allows one of them."""
+    notes = read_json(INSTALLERS)
+    hosts = notes.get("hosts") if isinstance(notes.get("hosts"), dict) else {}
+    allowed = notes.get("allowed") if isinstance(notes.get("allowed"), dict) else {}
+    blocked = {}
+    for host, own in hosts.items():
+        if own or allowed.get(host) or not re.match(r"^[a-z0-9][a-z0-9.-]*$", str(host)):
+            continue
+        offered = set()
+        for path in glob.glob(f"{LISTS}/{glob.escape(host)}_*Packages"):
+            offered |= set(re.findall(r"^Package: *([a-z0-9][a-z0-9+.-]+)$", read(path), re.M))
+        apps = sorted(n for n in offered if not n.startswith("flint-"))
+        if apps:
+            blocked[host] = apps
+    for host, apps in blocked.items():
+        notice("U-20", {"host": host, "apps": apps[:3], "more": max(0, len(apps) - 3)}, 30, host)
+    clear_others("U-20", blocked)
+
+
+def madison(package):
+    """{suite: newest version} that apt's lists offer for a package."""
+    _, out = run("apt-cache", "madison", package)
+    found = {}
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) == 3 and parts[0] == package and len(parts[2].split()) > 1:
+            suite = parts[2].split()[1].split("/")[0]
+            if suite not in found or run("dpkg", "--compare-versions", parts[1], "gt", found[suite])[0] == 0:
+                found[suite] = parts[1]
+    return found
+
+
+def check_backports_kernel(memory):
+    """U-21 (audit B11): Flint's kernel comes from trixie-backports, which Debian's
+    security team doesn't look after. Once a week: when Debian's own kernel got a
+    security update and the backports kernel hasn't had a new version in the 14
+    days since, say so. Each source's version is remembered with the day it was
+    first seen."""
+    k = memory.setdefault("kernel", {})
+    if 0 <= NOW - k.get("checked", 0) < 7 * DAY:
+        return
+    _, have = run("dpkg-query", "-W", "-f", "${Version}", "linux-image-amd64")
+    if "bpo" not in have:
+        clear("U-21")                   # Debian's own kernel: its security team looks after it
+        return
+    offered = madison("linux-image-amd64")
+    bpo = next((v for s, v in offered.items() if s.endswith("-backports")), None)
+    sec = next((v for s, v in offered.items() if s.endswith("-security")), None)
+    if not bpo:
+        return                          # lists not there (yet): next run
+    k["checked"] = NOW
+    for name, version in (("bpo", bpo), ("sec", sec)):
+        if version and version != k.get(name):
+            k[name], k[f"{name}_since"] = version, NOW
+    behind = (sec and k.get("sec_since", 0) > k.get("bpo_since", NOW)
+              and NOW - k["sec_since"] >= 14 * DAY)
+    if behind:
+        notice("U-21", {"n": int((NOW - k["sec_since"]) // DAY)}, 30)
+    else:
+        clear("U-21")
+
+
+def check_start_screen():
+    """U-22: Flint keeps its own build of the start-up screen (plymouth, see
+    /etc/apt/preferences.d/flint-plymouth.pref). Debian's newer one isn't
+    installed by itself then, and that must not go unnoticed."""
+    _, have = run("dpkg-query", "-W", "-f", "${Version}", "plymouth")
+    newer = [v for v in madison("plymouth").values()
+             if "flint" in have and run("dpkg", "--compare-versions", v, "gt", have)[0] == 0]
+    if newer:
+        notice("U-22", {}, 90)
+    else:
+        clear("U-22")
 
 
 def check_support_end():
@@ -275,12 +382,31 @@ def check_support_end():
 # App sources
 # --------------------------------------------------------------------------
 
+def list_entries(text):
+    """(URIs, key files) of a one-line source file (*.list), as makers'
+    instructions write them: "deb [signed-by=/usr/share/keyrings/x.asc] URL suite main"."""
+    uris, keys = [], set()
+    for line in text.splitlines():
+        m = re.match(r"^\s*deb\s+(?:\[([^]]*)\]\s*)?(\S+)", line)
+        if not m:
+            continue
+        uris.append(m.group(2))
+        for opt in (m.group(1) or "").split():
+            name, _, value = opt.partition("=")
+            if name in ("signed-by", "signed-by+") and value.startswith("/"):
+                keys |= set(value.split(","))
+    return uris, keys
+
+
 def read_sources():
-    """[{name, file, keys, paths, uses}], one per .sources file."""
+    """[{name, file, keys, paths, uses}], one per .sources or .list file
+    (a source added by hand often comes as a .list file: audit C4)."""
     found = []
-    for path in sorted(glob.glob(f"{SOURCES}/*.sources")):
+    for path in sorted(glob.glob(f"{SOURCES}/*.sources") + glob.glob(f"{SOURCES}/*.list")):
         uris, keys, prefixes = [], set(), []
-        for part in re.split(r"\n\s*\n", read(path)):
+        if path.endswith(".list"):
+            uris, keys = list_entries(read(path))
+        for part in re.split(r"\n\s*\n", read(path)) if path.endswith(".sources") else []:
             fields, last = {}, None
             for line in part.splitlines():
                 if line.startswith("#") or not line.strip():
@@ -295,13 +421,16 @@ def read_sources():
                 continue
             uris += fields["uris"].split()
             keys |= {k for k in fields.get("signed-by", "").split() if k.startswith("/")}
-        if not uris:
+        # Flint's own parts from an update file (update-from-file): a folder on the
+        # stick. It always answers, also offline, and is never "quiet"; about-updates
+        # says how Flint's own parts are updated.
+        if not uris or all(u.startswith("copy:/var/lib/flint/repo") for u in uris):
             continue
         local = re.sub(r"^file:(//)?", "", uris[0]).rstrip("/") if uris[0].startswith("file:") else None
         host = local or re.sub(r"^[a-z+]+://", "", uris[0]).split("/")[0]
         found.append({
             "file": path, "uris": uris, "keys": sorted(keys), "local": local,
-            "name": NAMES.get(host) or os.path.basename(path)[:-len(".sources")].replace("-", " ").capitalize(),
+            "name": NAMES.get(host) or os.path.basename(path).rsplit(".", 1)[0].replace("-", " ").capitalize(),
             "debian": host.endswith(".debian.org"),
         })
     return found
@@ -453,10 +582,12 @@ def check_sources(memory):
     known = memory.setdefault("sources", {})
     listed, failing, quiet, expiring = [], [], [], []
     for s, worked, date, expired, when in results:
-        m = known.setdefault(s["name"], {"last_ok": NOW, "fail_days": []})
+        # A new source hasn't worked yet: its first check must not show as "ok"
+        # (audit C7). "since" is when Flint first saw it, to count the days.
+        m = known.setdefault(s["name"], {"last_ok": None, "since": NOW, "fail_days": []})
         # (Debian's two sources share a name: one that fails, fails for both.)
         if worked:
-            m["last_ok"] = max(m["last_ok"], when)
+            m["last_ok"] = max(m["last_ok"] or 0, when)
             if s["name"] not in failing:
                 m["fail_days"] = []
         elif today not in m["fail_days"]:
@@ -472,7 +603,7 @@ def check_sources(memory):
         # A check that failed once or twice means nothing (a hotel Wi-Fi, the
         # maker's server being down): it must have failed on 3 days, with the
         # other sources working.
-        elif not worked and len(m["fail_days"]) >= 3 and NOW - m["last_ok"] >= 30 * DAY:
+        elif not worked and len(m["fail_days"]) >= 3 and NOW - (m["last_ok"] or m.get("since") or NOW) >= 30 * DAY:
             failing.append(s["name"])
         if not s["debian"] and worked and m.get("newest") and NOW - m["newest"] > QUIET_DAYS * DAY:
             quiet.append(s["name"])
@@ -498,7 +629,7 @@ def check_sources(memory):
         notice("U-11", dict({"app": name}, **({"date": nice_date(end)} if end else {})), 30, name)
     clear_others("U-11", ends)
     for name in set(failing):
-        notice("U-12", {"app": name, "n": int((NOW - known[name]["last_ok"]) // DAY)}, 14, name)
+        notice("U-12", {"app": name, "n": int((NOW - (known[name]["last_ok"] or known[name].get("since") or NOW)) // DAY)}, 14, name)
     clear_others("U-12", failing)
     for name in quiet:
         notice("U-12b", {"app": name}, 30, name)
@@ -539,9 +670,13 @@ def main():
             after_full_start(newest)
             full = run(f"{LIB}/undo-copies", "daily", timeout=3600)[0] == 4
             check_restart(newest, full)
-            check_waiting()
+            check_waiting(memory)
             check_half_installed()
             check_support_end()
+            check_blocked_sources()
+            check_backports_kernel(memory)
+            check_start_screen()
+            write_json(MEMORY, memory)
 
         # Once a day, or sooner if the PC was offline then. (A clock that was
         # wrong may have left a date in the future.)

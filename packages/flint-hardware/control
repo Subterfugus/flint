@@ -1,0 +1,22 @@
+# flint-hardware: settings that make particular hardware work, where Debian's
+# defaults fall short (audit 2026-12-13, section F).
+# (Lines starting with # are removed at build time. "Version" is the base
+# version; packages/build-debs.sh appends the date and commit.)
+#
+#   firmware-intel-misc   the sensor hub's firmware (screen rotation and the
+#                         tablet switch on Intel Lunar Lake and newer 2-in-1s).
+#                         Only "suggested" by firmware-misc-nonfree, so Debian
+#                         leaves it out (audit F4). Named here as well as in
+#                         config/packages/30-firmware.list, so that a stick
+#                         already in use gets it with this package.
+Package: flint-hardware
+Version: 1.0
+Architecture: all
+Section: admin
+Priority: optional
+Maintainer: Flint <maintainer@flint.invalid>
+Depends: firmware-intel-misc, dracut
+Description: Flint's settings for particular hardware
+ Screen rotation on Intel 2-in-1 laptops: the sensor hub's driver is kept
+ out of the start-up files, so that it starts from the unlocked stick, where
+ its firmware is.

@@ -1,6 +1,7 @@
 # Flint (flint-system): copy the person's saved hardware report to the stick's
 # start-up partition, where Windows can read it. That partition isn't encrypted,
-# so /usr/lib/flint/hw-report asks first; nothing else starts this.
+# so /usr/lib/flint/hw-report asks first, and starting this needs the Flint
+# password (org.flint.hw-report.policy).
 [Unit]
 Description=Flint: copy a hardware report to where Windows can read it
 

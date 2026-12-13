@@ -80,7 +80,7 @@ ls -l "$fh" 2>&1
 # The front page's own apps, and the date Discover goes by.
 front=$(sed -n 's/^FeaturedListingURL=file:\/\///p' /usr/share/discover/featuredurlrc)
 mapfile -t ids < <(grep -o 'appstream://[^"]*' "${front:-/nonexistent}" | cut -d/ -f3)
-lost=$(comm -23 <(printf '%s\n' "${ids[@]}" | sort) \
+lost=$(comm -23 <(printf '%s\n' "${ids[@]}" | sed 's/\.desktop$//' | sort) \
                 <(zcat "$fh" | grep -oP '(?<=<id>)[^<]+' | sed 's/\.desktop$//' | sort -u) | tr '\n' ' ')
 echo "front page: ${#ids[@]} apps, not in Flathub's list: ${lost:-none}"
 [ ${#ids[@]} -gt 10 ] || problems+=("the App Store's front page has ${#ids[@]} apps of Flint's")

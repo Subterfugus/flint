@@ -187,6 +187,7 @@ QtObject {
     readonly property string troubleSecure: qsTr("Flint couldn't finish securing your stick. Nothing is lost. Try again, and if that doesn't help, restart.")
     readonly property string troubleGrow: qsTr("Your stick is secured, but Flint couldn't get the rest of it ready for your files. Nothing is lost. Try again, and if that doesn't help, restart.")
     readonly property string troubleBoot: qsTr("Flint can't use the part of the stick that it starts from. If another Flint stick is plugged in, shut down, take that one out, and start again. Otherwise, restart.")
+    readonly property string troubleAgain: qsTr("It keeps failing? If a restart doesn't help either, write Flint to the stick again on another computer, the same way as the first time, and start over. You lose nothing: there are no files of yours on it yet. If it fails again after that, the stick is probably faulty: use a different one.")
     readonly property string tryAgain: qsTr("Try again")
 
     // ---- A fake stick ----

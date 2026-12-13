@@ -13,10 +13,11 @@
 #        sticks   the sticks that may be shown: id, title, note, usable, kind
 #                 ("spare", "flint", "lock", "other"), fits, spare, last_ok,
 #                 proven, too_small (why it can't be backed up to, or "")
-#        job      null or: number, kind, stage, done, total, eta (seconds or
+#        job      null or: number, kind, plan (of a backup), stage, done, total, eta (seconds or
 #                 null), running, can_cancel, result, error {code, text}
 #        here     null or {"made"}: Flint is running from a spare
-#        status   last_success, last_failure; spares: those this stick knows
+#        status   last_success (of the backups there still are), last_failure;
+#                 spares: those this stick knows
 #        needed   the smallest stick that can be a spare, in bytes
 #        files    where another stick's files are open to look at, or ""
 #    Inspect(s id, ay password, b erase) -> i
@@ -36,7 +37,8 @@
 #        (polkit shows the question). Error Cancelled: they closed it,
 #        or gave up after wrong passwords
 #    CopyFiles(s id, ay password) -> i
-#    OpenFiles(s id, ay password) -> i          result: {"folder"}
+#    OpenFiles(s id, ay password) -> i          result: {"folder", "earlier":
+#        [{"made", "folder"}]}, the files of the backups before that it still has
 #    CloseFiles()
 #    Cancel() -> b        false: it's finishing, which takes only a moment
 #    Dismiss(i number)    the result of that job has been seen
@@ -234,7 +236,7 @@ class Service(dbus.service.Object):
 
     # --- Jobs ------------------------------------------------------------------------------------
 
-    def begin(self, sender, kind, work):
+    def begin(self, sender, kind, work, plan=""):
         """Run `work(job)` in the background. Returns its number."""
         self.last_use = time.monotonic()
         self.allowed(sender)
@@ -242,7 +244,8 @@ class Service(dbus.service.Object):
             raise Refused("Busy", "Flint is still working on something else.")
         self.number += 1
         job = self.job = fs.Job()
-        about = self.about = {"number": self.number, "kind": kind, "result": None, "error": None}
+        about = self.about = {"number": self.number, "kind": kind, "plan": plan, "result": None,
+                              "error": None}
         self.inhibit()
 
         def run():
@@ -422,7 +425,7 @@ class Service(dbus.service.Object):
             self.need_files_closed()
             disk = fs.by_seq(ident)
             return fb.Backup(job, disk, self.open_seal(disk, token), password).run()
-        return self.begin(sender, "backup", work)
+        return self.begin(sender, "backup", work, token.partition(":")[0])
 
     @dbus.service.method(NAME, in_signature="say", out_signature="i", sender_keyword="sender")
     def CheckStick(self, ident, password, sender):
@@ -456,7 +459,7 @@ class Service(dbus.service.Object):
     def OpenFiles(self, ident, password, sender):
         def work(job, disk, key):
             self.files = rescue.OpenFiles(job, disk, key)
-            return {"folder": self.files.folder()}
+            return {"folder": self.files.folder(), "earlier": self.files.earlier()}
         return self.rescue(sender, "open", work, ident, password)
 
     def rescue(self, sender, kind, what, ident, password):

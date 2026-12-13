@@ -2,8 +2,8 @@
 # smoke-timeout: 1200
 """Runs on the BUILD PC while the VM is still running; restarts it twice.
 
- * After 3 wrong passwords, a check start restarts the PC by itself into an
-   ordinary start (tests HO-5's and PW-PR1's timing, decision B5).
+ * After 3 wrong passwords, a check start still asks, and the right one opens the stick
+   (until 2026-12-13 it restarted the PC).
  * How long one unlock with Flint's real argon2id settings takes, and how much
    memory is free at the prompt (test PW-C1; the number goes into the summary.
    The slow-PC and 2 GB figures come from the owner's old PCs, W5.2).
@@ -34,17 +34,14 @@ try:
         vm.keys(vm.us_keys(f"wrong {number}"))
         time.sleep(10)              # an unlock try: 1 to 5 s
         vm.screenshot(f"wrong-try-{number}")
-    start = time.monotonic()
+        if not vm.prompt_shown():
+            note(f"no password box after wrong password {number}")
+    vm.keys(vm.us_keys(PASSWORD))
     if not vm.wait_up(boot, 240):
         vm.screenshot("wrong-tries-stuck")
-        raise VMError("after 3 wrong passwords the PC didn't start again")
-    took = time.monotonic() - start
-    options = guest("cat /proc/cmdline")
-    if "flint.proof=" in options:
-        note("the check start unlocked with a wrong password, or started twice")
-    print(f"up again {took:.0f} s after the third wrong password")
-    if took > 150:
-        note(f"the restart after 3 wrong passwords took {took:.0f} s (it should come within 15 s)")
+        raise VMError("after 3 wrong passwords the right one didn't start Flint")
+    if "flint.proof=" not in guest("cat /proc/cmdline"):
+        note("that was not the check start")
 
     # --- The right one, timed --------------------------------------------------------------
     guest("/usr/lib/flint/boot-once flint-check", timeout=180)
@@ -78,4 +75,4 @@ try:
     vm.wait_desktop()
 except VMError as e:
     note(f"putting things back: {e}")
-vm.finish("after 3 wrong passwords a check start restarts into an ordinary one" + summary)
+vm.finish("after 3 wrong passwords a check start still asks, and the right one opens the stick" + summary)

@@ -1,0 +1,18 @@
+#!/bin/sh
+# about-version: Settings > About this System names Flint's version (audit E14;
+# from the flint-desktop package; listed in /etc/xdg/kcm-about-distrorc).
+#
+# Flint's version is the date of its newest installed part: every flint-*
+# package's version ends in the date and time (UTC) of the last change to it
+# (1.0+20261213.041305.g...; packages/build-debs.sh), so an update file or a
+# future update source moves it forward without the image being made again.
+# The page wants two lines: the name, then the value; none without a value.
+newest=$(dpkg-query -W -f='${db:Status-Status} ${Version}\n' 'flint-*' 2>/dev/null \
+    | sed -n 's/^installed [^+]*+\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)\.\([0-9]\{4\}\).*/\1.\2.\3.\4/p' \
+    | sort | tail -n 1)
+if [ -n "$newest" ]; then
+    echo "Flint version:"
+    echo "$newest"
+else
+    printf '\n\n'
+fi

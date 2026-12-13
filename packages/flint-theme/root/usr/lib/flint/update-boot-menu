@@ -31,10 +31,31 @@ fi
 if [ -d "$DST" ] && diff -r -q "$tmp" "$DST" >/dev/null 2>&1; then
     exit 0
 fi
-rm -rf "$DST"
+# The new copy is made beside the old one and then put in its place, so that
+# a full /boot or a power cut never leaves GRUB without a theme (until
+# 2026-12-13 the old one was deleted first: audit C7). GRUB starts with its
+# plain menu if the theme is missing, but only a complete one is ever there.
 mkdir -p "$(dirname "$DST")"
-cp -a "$tmp" "$DST"
-chmod -R u=rwX,go=rX "$DST"
+rm -rf "$DST.new" "$DST.old"
+if ! cp -a "$tmp" "$DST.new"; then
+    rm -rf "$DST.new"
+    echo "update-boot-menu: could not copy the new boot menu look to /boot (is it full?); the old one stays" >&2
+    exit 0
+fi
+chmod -R u=rwX,go=rX "$DST.new"
+sync -f "$DST.new"
+# In one step where the file system can (mv --exchange), else in two renames.
+if [ -d "$DST" ]; then
+    if mv --exchange "$DST.new" "$DST" 2>/dev/null; then
+        mv "$DST.new" "$DST.old"
+    else
+        mv "$DST" "$DST.old"
+        mv "$DST.new" "$DST"
+    fi
+else
+    mv "$DST.new" "$DST"
+fi
+rm -rf "$DST.old"
 sync -f "$DST"
 # (The list of right start-up files, see there.)
 if [ -x /usr/lib/flint/boot-files ]; then

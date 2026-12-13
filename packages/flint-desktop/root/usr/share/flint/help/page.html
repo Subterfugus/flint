@@ -129,8 +129,11 @@
   the stick's key, clearing the computer's memory. A few seconds later the computer
   switches off, or restarts if it can't. So whoever is at the computer next finds
   nothing of yours. To use Flint again, plug the stick in and start the computer.</p>
-  <p>Flint never changes the computer's own drives, so the computer is exactly as
-  it was when you take the stick away.</p>
+  <p>Flint never changes the computer's own drives, so they are exactly as they
+  were when you take the stick away. One small thing can change in the computer's
+  firmware: the start-up program that Flint shares with other Linux systems keeps
+  a security list there (of start-up programs the computer refuses), and may
+  update it or, when Secure Boot is off, set it back to an older one.</p>
 </section>
 
 <section id="password">
@@ -139,8 +142,9 @@
   <p>The password you type when Flint starts is the same one that unlocks the
   screen and approves installing apps or changing settings.</p>
   <ul>
-    <li>To change it, open <strong>Settings &gt; Password</strong>. It changes it
-    everywhere at once.</li>
+    <li>To change it, open <strong>Settings &gt; Password</strong>. The lock
+    screen wants your new password at once. The start-up screen takes both until you
+    restart.</li>
     <li><strong>Nobody can recover a forgotten password</strong>, not even with the
     stick in hand. If you made a <strong>recovery key</strong> in Password, keep it
     on paper, away from the stick: it is the only other way in.</li>
@@ -189,8 +193,8 @@
   <p>Formatting erases everything on the drive, so copy off anything you want to keep.</p>
   <ol>
     <li>Plug the drive in. In the pop-up at the bottom right, click
-    <strong>Format drive…</strong>. Or open the drive in Files, right-click an empty
-    spot, and choose <strong>Format drive…</strong>.</li>
+    <strong>Format drive…</strong>. Or open the Start menu, type <strong>format</strong>,
+    open <strong>Format drive</strong> and choose the drive.</li>
     <li>Choose <strong>exFAT</strong> (works on Windows, Mac and most TVs) or
     <strong>FAT32</strong> (for older devices such as car radios and cameras; it
     can't hold files over 4 GB).</li>
@@ -224,8 +228,11 @@
     called <strong>AppImage</strong>, then open the downloaded file and choose
     <strong>Install</strong>. Only do this for apps from makers you trust.</li>
     <li>Apps from websites may not update by themselves: look on the website now and
-    then, and install a new version the same way. To remove an AppImage, right-click it
-    in the Start menu and choose <strong>Remove this app</strong>.</li>
+    then, and install a new version the same way.</li>
+    <li>To remove an app from a website, or Brave, Signal, Element or one of Proton's
+    apps, right-click it in the Start menu and choose <strong>Remove this app</strong>.
+    Other apps are removed in the App Store: <strong>Installed</strong>, then
+    <strong>Uninstall</strong> next to the app. Files you made with an app stay.</li>
     <li>Many apps also work in the browser: email, office, video calls, streaming.</li>
   </ul>
 </section>
@@ -234,7 +241,9 @@
   <h2>Updates</h2>
   <ul>
     <li>When the App Store's icon in the taskbar says updates are ready, click it,
-    then <strong>Update All</strong>. That covers Flint and its apps.</li>
+    then <strong>Update All</strong>. That covers the system and its built-in apps.
+    Flint's own parts don't update from the internet yet: fixes to them come as an
+    update file, from wherever you got Flint.</li>
     <li>Brave, Signal, Element, Proton Mail and Proton Pass update by themselves in
     the background, without a restart.</li>
 <!--if:updates-->
@@ -334,7 +343,7 @@
         Press it again to stop.</li>
     <li><strong>Make everything bigger for a moment:</strong> <kbd>Windows</kbd>+<kbd>+</kbd> and
         <kbd>Windows</kbd>+<kbd>-</kbd>.</li>
-    <li><strong>Stronger colours:</strong> open High Contrast from the Start menu. Open it again to go
+    <li><strong>Stronger colors:</strong> open High Contrast from the Start menu. Open it again to go
         back.</li>
     <li><strong>More help:</strong> Settings, then Accessibility.</li>
     <li><strong>Another language:</strong> Settings, then Region &amp; Language. It changes the next time
@@ -365,6 +374,8 @@
     <li><strong>Keep the spare apart from the main stick</strong>, at home or with
     someone you trust, never in the same bag. Then one loss, theft or broken stick
     can't take both.</li>
+    <li>The spare also keeps your files as they were at the last few backups.
+    <strong>Open its files</strong> in Back up Flint gets a deleted file back.</li>
     <li>Every now and then, start a computer from the spare to check that it works.</li>
   </ul>
 <!--endif-->
@@ -413,6 +424,11 @@
     website and switch off <strong>Settings &gt; All settings &gt; Security and
     privacy &gt; Privacy and data collection &gt; Collect usage diagnostics</strong>.
     The app has no switch for its crash reports.</li>
+    <li><strong>Proton VPN</strong>'s crash and usage reports start switched off.</li>
+    <li>The App Store shows no reviews or star ratings: asking for them would send
+    each app you look at to their server.</li>
+    <li>The copy of the hardware report that Windows can read isn't encrypted on the
+    stick, so saving it asks for your password.</li>
   </ul>
 </section>
 

@@ -35,7 +35,8 @@ by_hand() {   # the source as the maker's instructions write it
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://$HOST/claude-desktop/apt/stable stable main" \
         > "$root/etc/apt/sources.list.d/claude-desktop.list"
 }
-ONLY_OFF="Package: \* Pin: origin \"$HOST\" Pin-Priority: -1"
+# "/./": every package, as a rule that names packages (audit B2; installer-sources says why).
+ONLY_OFF="Package: /\\./ Pin: origin \"$HOST\" Pin-Priority: -1"
 APP_ON="Package: $APP Pin: origin \"$HOST\" Pin-Priority: 500  $ONLY_OFF"
 
 # --- 1. Added by hand: nothing, and the way to change that is named -----------------
@@ -99,7 +100,23 @@ by_hand; run --limit 2> /dev/null
 is "an installer's source still gets its own package, a source by hand nothing" \
    '[[ "$(rules)" == *"Package: some-app Pin: origin \"apt.maker.invalid\" Pin-Priority: 500"* ]] && [[ "$(rules)" != *"Package: $APP"* ]]'
 
-# --- 8. What the real apt makes of the rules ---------------------------------------------
+# --- 8. Flint's own makers come first (audit B2) -----------------------------------------
+# apt uses the first rule that names a package, and flint-backports.pref sorts before
+# flint-vendors.pref: the makers' rules are copied into this file, which sorts first.
+fresh f
+cp "$here/config/apt/flint-vendors.pref" "$here/config/apt/flint-backports.pref" "$root/etc/apt/preferences.d/"
+run --limit 2> /dev/null
+is "with no other source, the file holds the makers' rules" \
+   '[[ "$(rules)" == *"Package: signal-desktop Pin: origin \"updates.signal.org\" Pin-Priority: 500  Package: /./ Pin: origin \"updates.signal.org\" Pin-Priority: -1"* ]]'
+is "every maker's \"everything else\" is written as /./, none as *" \
+   '[ "$(rules | grep -o "Package: /\./ Pin: [^P]*Pin-Priority: -1" | wc -l)" -ge 5 ] && [[ "$(rules)" != *"Package: * "* ]]'
+is "the \"never, from any source\" rules stay where they are" '[[ "$(rules)" != *"libpam-gnome-keyring"* ]]'
+is "the file sorts before flint-backports.pref" \
+   '[ "$(ls "$root/etc/apt/preferences.d" | LC_ALL=C sort | head -1)" = 00flint-installers.pref ]'
+by_hand; run --allow $HOST $APP 2> /dev/null
+is "a source by hand comes after the makers, and is limited as before" '[[ "$(rules)" =~ \ $APP_ON\ *$ ]]'
+
+# --- 9. What the real apt makes of the rules ---------------------------------------------
 if [ $with_apt = 1 ]; then
     fresh e; by_hand; run --allow $HOST $APP 2> /dev/null
     a=$t/apt; mkdir -p "$a/etc/sources.list.d" "$a/etc/preferences.d" "$a/etc/trusted.gpg.d" "$a/state/lists/partial" "$a/cache/archives/partial"

@@ -1,0 +1,273 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/remove-app: "Remove this app" for apps that the App Store
+#  can't remove (audit E1; from the flint-desktop package).
+#
+#  The App Store knows only Debian's and Flathub's apps. Brave, Signal,
+#  Element, Proton's apps and apps installed from a downloaded .deb file come
+#  from their makers' own sources, so its "Uninstall" showed an error page (or,
+#  for Signal, offered to install a second Signal from Flathub). These apps get
+#  Flint's own "Remove this app" in the Start menu instead (right-click), as
+#  downloaded AppImages already have (/usr/lib/flint/install-download).
+#
+#    remove-app APP.desktop     the window: one question, the password, done.
+#    remove-app --list          which apps get "Remove this app": lines of
+#                               "APP.desktop PACKAGE". /usr/lib/flint/rename-apps
+#                               adds the entry to their Start-menu copies.
+#    remove-app --root PACKAGE  the part that needs the password (pkexec, see
+#                               org.flint.remove-app.policy): checks again, then
+#                               apt-get remove. Prints one word: ok, or why not.
+#
+#  Which apps: a package that installs a Start-menu entry and that no Debian
+#  source offers in any version (so not LibreOffice, not Files, not anything
+#  Flint is made of; flint-* packages never). If apt knows no Debian source at
+#  all (its lists are missing), nobody gets the entry: it can't tell.
+#  Removing never takes anything else along: if apt wants to remove a second
+#  package with it, the app stays, and the window says so. The app's settings
+#  in the home folder and the files made with it stay.
+# =============================================================================
+import os
+import re
+import subprocess
+import sys
+
+APPS = "/usr/share/applications"
+SELF = "/usr/lib/flint/remove-app"
+ENV = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8",
+           PATH="/usr/sbin:/usr/bin:/sbin:/bin")
+NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*")
+
+# --- Every text -------------------------------------------------------------------------
+TITLE = "Remove an app"
+ASK = "Remove “%s”?"
+MORE = "The app goes away. Files you made with it stay."
+REMOVE, CANCEL, CLOSE = "Remove", "Cancel", "Close"
+WORKING = "Removing “%s”…"
+PASSWORD = "Type your password in the window that opens."
+DONT_UNPLUG = "Please don't unplug the stick now."
+REMOVED = "“%s” is removed."
+ERRORS = {
+    "busy": "Another app is being installed or updated. Try again in a few minutes.",
+    "needs": "Something else on Flint needs this app, so it can't be removed on its own.",
+    "gone": "This app isn't installed any more.",
+    "notyours": "This app is part of Flint or comes with it. You can't remove it here.",
+    "failed": "Flint couldn't remove this app. Restart the computer and try again.",
+}
+
+
+# --- Which apps --------------------------------------------------------------------------
+def debian_sources():
+    """The 'Package files' of apt whose release says o=Debian."""
+    out = subprocess.run(["apt-cache", "policy"], capture_output=True, text=True, env=ENV,
+                         check=False).stdout
+    debian, current = set(), None
+    for line in out.splitlines():
+        m = re.match(r"^\s*-?\d+\s+(\S.*\S)\s*$", line)
+        if m and not line.lstrip().startswith("release"):
+            current = m.group(1)
+        elif current and line.strip().startswith("release ") and \
+                re.search(r"(^|[ ,])o=Debian(,|$)", line.strip()[8:]):
+            debian.add(current)
+    return debian
+
+
+def from_debian(packages, debian):
+    """{package: True if some Debian source offers some version of it}."""
+    out = subprocess.run(["apt-cache", "policy", "--", *packages], capture_output=True, text=True,
+                         env=ENV, check=False).stdout
+    result, package = {}, None
+    for line in out.splitlines():
+        if line and not line.startswith(" ") and line.endswith(":"):
+            package = line[:-1].split(":")[0]
+            result.setdefault(package, False)
+        elif package:
+            m = re.match(r"^\s+-?\d+\s+(\S.*\S)\s*$", line)
+            if m and m.group(1) in debian:
+                result[package] = True
+    return result
+
+
+def owners(paths):
+    """{desktop file name: package} for files dpkg knows."""
+    out = subprocess.run(["dpkg-query", "-S", "--", *paths], capture_output=True, text=True,
+                         check=False).stdout
+    result = {}
+    for line in out.splitlines():
+        pkgs, _, path = line.partition(": ")
+        if "," in pkgs or pkgs.startswith("diversion"):
+            continue
+        result[os.path.basename(path.strip())] = pkgs.split(":")[0].strip()
+    return result
+
+
+def removable():
+    """[(APP.desktop, package)] that get "Remove this app"."""
+    paths = sorted(os.path.join(APPS, n) for n in os.listdir(APPS) if n.endswith(".desktop")) \
+        if os.path.isdir(APPS) else []
+    if not paths:
+        return []
+    debian = debian_sources()
+    if not debian:
+        return []
+    apps = {app: pkg for app, pkg in owners(paths).items() if not pkg.startswith("flint")}
+    known = from_debian(sorted(set(apps.values())), debian) if apps else {}
+    return sorted((app, pkg) for app, pkg in apps.items() if known.get(pkg) is False)
+
+
+# --- The part that needs the password ----------------------------------------------------
+def root(package):
+    if not NAME.fullmatch(package):
+        return "failed"
+    if dict((p, a) for a, p in removable()).get(package) is None:
+        status = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}", package],
+                                capture_output=True, text=True, check=False).stdout
+        return "notyours" if status == "installed" else "gone"
+    sim = subprocess.run(["apt-get", "-s", "-q", "remove", package], capture_output=True, text=True,
+                         env=ENV, check=False)
+    if sim.returncode:
+        return "busy" if "lock" in (sim.stdout + sim.stderr).lower() else "failed"
+    gone = {line.split()[1].split(":")[0] for line in sim.stdout.splitlines() if line.startswith("Remv ")}
+    if gone != {package}:
+        return "needs"
+    run = subprocess.run(["apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=60",
+                          "-o", "Dpkg::Use-Pty=0", "remove", package],
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, env=ENV, check=False)
+    if run.returncode:
+        print(run.stdout[-2000:] + run.stderr[-2000:], file=sys.stderr)
+        return "busy" if "lock" in run.stderr.lower() else "failed"
+    return "ok"
+
+
+# --- The window ---------------------------------------------------------------------------
+def window(app):
+    sys.path.insert(0, "/usr/lib/flint")
+    from PySide6.QtCore import QProcess, Qt
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
+
+    name, package = app, dict(removable()).get(app)
+    try:
+        from gi.repository import Gio
+        info = Gio.DesktopAppInfo.new(app)
+        if info:
+            name = info.get_name()
+    except (ImportError, TypeError, ValueError):
+        pass
+
+    class Window(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.busy = False
+            self.setWindowTitle(TITLE)
+            self.setMinimumWidth(56 * self.fontMetrics().averageCharWidth())
+            picture = QLabel()
+            picture.setPixmap(QIcon.fromTheme("edit-delete").pixmap(48, 48))
+            picture.setAlignment(Qt.AlignmentFlag.AlignTop)
+            self.head, self.text = QLabel(), QLabel()
+            for label in (self.head, self.text):
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True)
+            font = self.head.font()
+            font.setBold(True)
+            font.setPointSizeF(font.pointSizeF() * 1.15)
+            self.head.setFont(font)
+            self.bar = QProgressBar()
+            self.bar.setTextVisible(False)
+            self.bar.setRange(0, 0)
+            self.yes, self.no = QPushButton(), QPushButton()
+            right = QVBoxLayout()
+            right.setSpacing(10)
+            for thing in (self.head, self.text, self.bar):
+                right.addWidget(thing)
+            right.addStretch(1)
+            top = QHBoxLayout()
+            top.setSpacing(16)
+            top.addWidget(picture)
+            top.addLayout(right, 1)
+            bottom = QHBoxLayout()
+            bottom.addStretch(1)
+            for button in (self.yes, self.no):
+                button.setAutoDefault(True)
+                bottom.addWidget(button)
+            whole = QVBoxLayout(self)
+            whole.setContentsMargins(18, 18, 18, 14)
+            whole.setSpacing(16)
+            whole.addLayout(top, 1)
+            whole.addLayout(bottom)
+            self.job = None
+
+        def page(self, head, text="", yes=None, no=None, bar=False):
+            self.head.setText(head)
+            self.text.setText(text)
+            self.text.setVisible(bool(text))
+            self.bar.setVisible(bar)
+            for button, what in ((self.yes, yes), (self.no, no)):
+                try:
+                    button.clicked.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+                button.setVisible(bool(what))
+                if what:
+                    button.setText(what[0])
+                    button.clicked.connect(what[1])
+            (self.no if no else self.yes).setDefault(True)
+            (self.no if no else self.yes).setFocus()
+            self.adjustSize()
+
+        def ask(self):
+            if not package:
+                return self.page(ERRORS["gone" if not os.path.exists(os.path.join(APPS, app)) else "notyours"],
+                                 no=(CLOSE, self.close))
+            self.page(ASK % name, MORE, yes=(REMOVE, self.remove), no=(CANCEL, self.close))
+
+        def remove(self):
+            self.busy = True
+            self.page(WORKING % name, PASSWORD + "\n" + DONT_UNPLUG, bar=True)
+            self.job = QProcess(self)
+            self.job.finished.connect(self.ended)
+            self.job.start("pkexec", [SELF, "--root", package])
+
+        def ended(self, status, *_):
+            self.busy = False
+            said = bytes(self.job.readAllStandardOutput()).decode(errors="replace").strip().split()
+            word = said[-1] if said else ""
+            if word == "ok":
+                self.page(REMOVED % name, no=(CLOSE, self.close))
+            elif status in (126, 127) and not word:    # password window closed: nothing happened
+                self.ask()
+            else:
+                self.page(ERRORS.get(word, ERRORS["failed"]), no=(CLOSE, self.close))
+
+        def closeEvent(self, event):            # noqa: N802
+            if self.busy:
+                event.ignore()                  # (half a removal helps nobody)
+            else:
+                super().closeEvent(event)
+
+    qapp = QApplication(sys.argv[:1])
+    qapp.setApplicationDisplayName(TITLE)
+    qapp.setDesktopFileName("flint-remove-app")
+    main_window = Window()
+    main_window.ask()
+    main_window.show()
+    return qapp.exec()
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--list"]:
+        for app, pkg in removable():
+            print(app, pkg)
+        return 0
+    if len(args) == 2 and args[0] == "--root":
+        if os.geteuid() != 0:
+            sys.exit("remove-app: --root needs root")
+        print(root(args[1]))
+        return 0
+    if len(args) == 1 and args[0].endswith(".desktop") and "/" not in args[0]:
+        return window(args[0])
+    sys.exit("usage: remove-app APP.desktop | --list | --root PACKAGE")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

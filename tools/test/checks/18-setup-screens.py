@@ -245,6 +245,29 @@ def rest():
             pump(0.1)
 
 
+def keeps_failing():
+    """After the second "Try again" that doesn't help, both screens name the way
+    out (audit G9), and not before."""
+    for page, state, press, job in (("trouble", {"Phase": "reencrypting", "Error": "secure"}, setup.tryAgain, "retry"),
+                                    ("finish-failed", {"Phase": "configured"}, setup.finish, "finish")):
+        setup.tried, setup.tries_failed = False, 0
+        phase(**state)
+        expect(page, str(state))
+        for failed in range(3):
+            if setup.state["keepsFailing"] != (failed >= 2):
+                note(f"{page}: keepsFailing is {setup.state['keepsFailing']} after {failed} failed tries")
+            press()
+            change(Job=job)
+            pump(0.3)
+            if setup.page == page:
+                note(f"{page}: still shown while it's tried again")
+            change(Job="")
+            pump(0.3)
+        for size in (2, 0):
+            setup.setTextSize(size)
+            pump(0.1)
+
+
 def accessibility():
     """Choices made in the Accessibility panel reach the engine with the answers,
     also when changed afterwards; an engine that doesn't know them (older than
@@ -290,6 +313,8 @@ try:
     rest()
     step = "accessibility"
     accessibility()
+    step = "it keeps failing"
+    keeps_failing()
     step = "the engine goes away"
     phase(**{"Phase": "grown", "PersonalGiven": True})
     bus_call("ReleaseName", "(s)", (ui.NAME,))

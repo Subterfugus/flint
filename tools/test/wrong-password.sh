@@ -83,6 +83,13 @@ case $cmd in
     --ping) exit 0 ;;
     *) exit 0 ;;
 esac
+# Like the real one: with --command, every password typed earlier in this start is
+# handed over first, and only if the command refuses them all is a box shown.
+if [ -n "$command" ] && [ -s "$Q.typed" ]; then
+    while IFS= read -r old; do
+        if printf '%s' "$old" | $command; then echo "SENT AGAIN, NO BOX: $old" >> "$T"; exit 0; fi
+    done < "$Q.typed"
+fi
 echo "BOX: $prompt" >> "$T"
 # Wait for the person to type (the driver adds a line to $Q.next).
 while :; do
@@ -95,7 +102,9 @@ while :; do
     sleep 0.05
 done
 echo "TYPED: $answer" >> "$T"
-# Plymouth writes the answer without a newline to the command's input.
+printf '%s\n' "$answer" >> "$Q.typed"
+# Without --command the answer goes to the output, without a newline.
+[ -n "$command" ] || { printf '%s' "$answer"; exit 0; }
 printf '%s' "$answer" | $command
 st=$?
 echo "COMMAND EXIT: $st" >> "$T"

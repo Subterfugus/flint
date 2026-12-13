@@ -13,9 +13,9 @@
                    there?" with a multicast message, which the firewall
                    can't match to the question. Without this opening, network
                    printers vanish from the print dialog and Brave can't find
-                   a Chromecast. (Audit 4, M5.) Nothing on Flint publishes
-                   anything over mDNS (see hooks/20-services.sh, Avahi), so
-                   this only lets answers in.
+                   a Chromecast. (Audit 4, M5.) Nothing on Flint answers
+                   over mDNS (/usr/lib/flint/avahi-listen-only.nft), so this
+                   only lets answers in.
     dhcpv6-client  (UDP 546 from the router's link-local address)
                    How IPv6 networks hand out addresses. Without it, some
                    networks' IPv6 doesn't work.

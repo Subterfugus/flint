@@ -31,6 +31,15 @@ grep -q 'save_env flint_tries' $cfg || note "GRUB doesn't count the starts"
 [ "$(grep -n 'save_env flint_tries' $cfg | cut -d: -f1)" -gt "$(grep -n 'set default="${saved_entry}"' $cfg | cut -d: -f1)" ] \
     || note "the counter comes before GRUB's default is set"
 [ "$(grep -c -- '--id flint-safe-graphics {' $cfg)" = 1 ] || note "no entry for basic graphics"
+# A kernel that can't be loaded leads on by itself (audit D7): GRUB's fallback
+# takes the entries' numbers, counted at the top of the menu from 0.
+top=$(awk '/^(menuentry|submenu) / {print n++, $0}' $cfg)
+fb=$(sed -n 's/^set fallback="\([0-9 ]*\)"$/\1/p' $cfg)
+safe_n=$(grep -- '--id flint-safe-graphics ' <<< "$top" | cut -d' ' -f1)
+prev_n=$(grep -- '--id flint-previous ' <<< "$top" | cut -d' ' -f1)
+[ "$fb" = "$(echo $prev_n $safe_n)" ] || note "GRUB's fallback is '$fb', not the previous kernel and basic graphics ($prev_n $safe_n)"
+[ "$(grep -n 'uefi-firmware' $cfg | head -n 1 | cut -d: -f1)" -gt "$(grep -n -- '--id flint-safe-graphics ' $cfg | cut -d: -f1)" ] 2> /dev/null \
+    || ! grep -q uefi-firmware $cfg || note "the firmware-settings entry, which only some PCs have, comes before Flint's own"
 normal=$(entry "$(cat $cfg)" "'gnulinux-simple-")
 options_of "$normal" | grep -qxF '$flint_gfx' || note "the normal entry ignores what is known about the PC's graphics"
 diff <(options_of "$(entry "$(cat $cfg)" '--id flint-safe-graphics ')") \

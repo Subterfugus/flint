@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+# proton-vpn-quiet: "Share anonymous statistics" and "Send crash reports" of
+# Proton VPN start out as off, also before the app is there
+# (flint-proton-vpn-quiet.service).
+#
+# The app keeps what a person has set in settings.json and takes its own
+# default, "on", for what isn't in there (proton/vpn/core/settings/settings.py,
+# 6.3.0). So only missing answers are filled in: a switch the person has used
+# stays as it is, and so does everything else in the file.
+import json
+import os
+import sys
+import tempfile
+
+OFF = ("anonymous_crash_reports", "telemetry")
+
+
+def main():
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    path = os.path.join(config, "Proton", "VPN", "settings.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError) as e:
+        sys.exit(f"proton-vpn-quiet: {path} can't be read, left alone: {e}")
+    if not isinstance(settings, dict):
+        sys.exit(f"proton-vpn-quiet: {path} isn't what was expected, left alone")
+    missing = [name for name in OFF if settings.get(name) is None]
+    if not missing:
+        return
+    settings.update(dict.fromkeys(missing, False))
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, new = tempfile.mkstemp(dir=folder, prefix="settings.json.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=4)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, path)
+    except BaseException:
+        os.unlink(new)
+        raise
+
+
+if __name__ == "__main__":
+    main()

@@ -33,7 +33,8 @@ hide=(kcm_users kcm_sddm kcm_firewall kcm_lookandfeel kcm_desktoptheme kcm_splas
       kcm_qtquicksettings kcm_kwinxwayland kcm_kwin_scripts kcm_kwinrules kcm_kwin_effects
       kcm_kwintabbox kcm_kwinoptions kcm_activities kcm_krunnersettings kcm_plasmasearch
       kcm_smserver kcm_solid_actions kcm_desktoppaths kcm_netpref kcm_webshortcuts
-      kcm_feedback kcm_kgamma kcm_kamera kcm_kwallet5)
+      kcm_feedback kcm_kgamma kcm_kamera kcm_kwallet5
+      kcm_fcitx5)   # (shown again by input-method for people who type with Fcitx, audit E6)
 # Info Center's technical read-outs (they also show up in Start-menu search).
 info=(kcm_audio_information kcm_block_devices kcm_cpu kcm_edid kcm_egl
       kcm_firmware_security kcm_glx kcm_interrupts kcm_kwinsupportinfo kcm_memory

@@ -1,1 +1,1 @@
-{"brave":{"origin":{"free_tier_accepted":true}}}
+{"brave":{"origin":{"free_tier_accepted":true}},"browser":{"enabled_labs_experiments":["enable-webrtc-pipewire-camera@1"]}}

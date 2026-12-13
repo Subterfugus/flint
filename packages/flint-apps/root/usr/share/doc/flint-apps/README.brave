@@ -77,6 +77,11 @@ lands on the new-tab page:
     Origin for free on Linux" on its one-time "Support Brave by purchasing
     Origin" screen. Without it, that screen comes first. Brave has no policy
     for this. Origin fills in the rest of the file itself.
+    It also switches on brave://flags "PipeWire Camera support"
+    (enable-webrtc-pipewire-camera): without it Brave sees only USB webcams,
+    not the cameras of laptops that need libcamera (Intel IPU6/IPU7; audit F5).
+    New accounts only: an account made before 2026-12-13 keeps its own file,
+    where the person can switch it on in brave://flags.
   - an empty "First Run" file, Chromium's own marker that first-run setup is
     done, so there is no "Welcome / set Brave as default browser" page
     (Flint already makes Origin the default).
