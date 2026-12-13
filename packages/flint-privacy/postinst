@@ -10,6 +10,7 @@ case "$1" in
         # Printing on demand, the App Store's reviews, the account's groups. What
         # can't be done now is done by the next update; nothing may stop this one.
         /usr/lib/flint/privacy-settings || true
+        systemctl --global enable flint-proton-vpn-quiet.service >/dev/null 2>&1 || true
         if [ -d /run/systemd/system ]; then
             # The LogLevelMax drop-ins in /etc/systemd/system/*.service.d/.
             systemctl daemon-reload || true
