@@ -89,6 +89,27 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-13 08:45 ET)
 
+**GOING PUBLIC: checked 2026-12-13 11:45, nothing done yet, the owner decides.**
+The owner asked "i think it's about time we publicize this repo, don't you?".
+The GitHub repo is still private; local `main` is 734 commits ahead of it.
+What a check of the tracked files and the whole history found:
+
+- No secret: no private key, token or password. `config/factory.key` is public
+  by design. `out/` (the laptop's scan, the hardware report with the drive's
+  serial number, briefs, images) is ignored and was never committed. No serial
+  number or network address of the laptop is in a tracked file.
+- This file would be public, in all its 26 versions: "About the owner", the
+  stick's serial number, the models of the owner's PCs. No name, no e-mail.
+- 734 commits carry the owner's commit e-mail alias; it would be readable.
+- Changing either of those two means rewriting the history and a forced push;
+  that is cheap only BEFORE the repo is public. Asked the owner; not answered.
+- Recommended to the owner: make the source public (push `main` and the four
+  `image-*` tags only, not the `t3/*` branches), but announce nothing and put
+  no image up until the update has run on the laptop and a signing key exists
+  (the README still says "no release key yet, and no release").
+- Pushing and switching the repo to public stay the owner's unless they say
+  in so many words that the coordinator should do it.
+
 **THE TRIAL-2 IMAGE IS ON THE STICK (2026-12-13 00:04, read back and matching). Trial 2 is the owner's next step.**
 
 - **Image:** `out/final/flint-20261212-231725.img` (uncompressed, 9,161,408,512
