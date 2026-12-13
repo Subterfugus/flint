@@ -125,18 +125,30 @@ class AppImage:
         return os.path.join(MENU, f"flint-app-{self.slug}.desktop")
 
     def install(self):
-        """Copies it, makes it startable, and takes its name and picture for the menu."""
-        folder = os.path.dirname(self.target())
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        if shutil.disk_usage(folder).free < os.path.getsize(self.path) + (1 << 28):
+        """Copies it, makes it startable, and takes its name and picture for the menu.
+        Which app it is comes from its own Start menu entry, read from the copy: an
+        app whose file name only looks like another's ("Tool-1.0" and "Tool_2.0" from
+        two makers) gets a place of its own instead of replacing it (audit C7)."""
+        os.makedirs(APPS, mode=0o700, exist_ok=True)
+        if shutil.disk_usage(APPS).free < os.path.getsize(self.path) + (1 << 28):
             raise Bad("space")
-        new = self.target() + ".new"
-        if subprocess.run(["cp", "--reflink=auto", "--", self.path, new], check=False).returncode:
-            raise Bad("failed")
-        os.chmod(new, 0o700)
-        os.replace(new, self.target())
-        entry, picture = self.inside(folder)
-        self.name = entry.get("Name") or self.name
+        stage = tempfile.mkdtemp(prefix=".new-", dir=APPS)
+        try:
+            new = os.path.join(stage, "app.AppImage")
+            if subprocess.run(["cp", "--reflink=auto", "--", self.path, new], check=False).returncode:
+                raise Bad("failed")
+            os.chmod(new, 0o700)
+            entry, picture, ident = self.inside(new, stage)
+            self.name = entry.get("Name") or self.name
+            self.slug = self.place(ident)
+            folder = os.path.dirname(self.target())
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            os.replace(new, self.target())
+            if picture:
+                os.replace(picture, os.path.join(folder, os.path.basename(picture)))
+                picture = os.path.join(folder, os.path.basename(picture))
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
         start = self.target().replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
         start = start.replace("\\", "\\\\").replace("%", "%%")
         wants = re.search(r"%[uUfF]", entry.get("Exec", ""))
@@ -145,6 +157,8 @@ class AppImage:
                  f"Icon={picture or 'application-x-executable'}", "Terminal=false",
                  f"Categories={entry.get('Categories') or 'Utility;'}"]
         lines += [f"{k}={entry[k]}" for k in ("Comment", "MimeType", "StartupWMClass", "Keywords") if entry.get(k)]
+        if ident:
+            lines.append(f"X-Flint-App-Id={ident}")
         lines += ["Actions=remove;", "", "[Desktop Action remove]", "Name=Remove this app", "Icon=edit-delete",
                   f"Exec=/usr/lib/flint/install-download --remove {self.slug}"]
         os.makedirs(MENU, exist_ok=True)
@@ -154,17 +168,44 @@ class AppImage:
         if shutil.which("update-desktop-database"):
             subprocess.run(["update-desktop-database", "-q", MENU], check=False, stderr=subprocess.DEVNULL)
 
-    def inside(self, folder):
-        """Its own Start menu entry and its picture, if it has them."""
-        entry, picture = {}, ""
+    def place(self, ident):
+        """The name of its folder and Start menu entry: the one this app had before, or
+        the first free one. An entry Flint made before it noted the app's identity
+        counts as the same app if it has the same name."""
+        base = self.slug
+        for n in range(1, 100):
+            slug = base if n == 1 else f"{base}-{n}"
+            launcher = os.path.join(MENU, f"flint-app-{slug}.desktop")
+            if not os.path.exists(launcher) and not os.path.exists(os.path.join(APPS, slug)):
+                return slug
+            old = {}
+            try:
+                with open(launcher, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        key, _, value = line.rstrip("\n").partition("=")
+                        if key in ("Name", "X-Flint-App-Id") and key not in old:
+                            old[key] = value
+            except OSError:
+                pass
+            if old.get("X-Flint-App-Id"):
+                if old["X-Flint-App-Id"] == ident:
+                    return slug
+            elif old.get("Name", "").casefold() == self.name.casefold():
+                return slug
+        return f"{base}-{os.getpid()}"
+
+    def inside(self, path, folder):
+        """Its own Start menu entry, its picture, and which app it is (the name of that
+        entry's file, else its name), if it has them."""
+        entry, picture, ident = {}, "", ""
         with tempfile.TemporaryDirectory(dir=folder) as place:
             for what in ("*.desktop", ".DirIcon", "*.svg", "*.png", "usr/share/icons/hicolor/*/apps/*"):
                 try:
-                    subprocess.run([self.target(), "--appimage-extract", what], cwd=place, check=False,
+                    subprocess.run([path, "--appimage-extract", what], cwd=place, check=False,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, timeout=120)
                 except (OSError, subprocess.TimeoutExpired):
-                    return entry, picture
+                    return entry, picture, ident
             root = os.path.join(place, "squashfs-root")
             for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
                 if name.endswith(".desktop"):
@@ -175,6 +216,7 @@ class AppImage:
                         entry = {k: re.sub(r"[\r\n]+", " ", v) for k, v in reader["Desktop Entry"].items()}
                     except (configparser.Error, KeyError, UnicodeDecodeError, OSError):
                         pass
+                    ident = re.sub(r"[^A-Za-z0-9._-]", "", name)
                     break
             icon = entry.get("Icon", "")
             for name in (f"{icon}.svg", f"{icon}.png", ".DirIcon"):
@@ -185,7 +227,9 @@ class AppImage:
                     picture = os.path.join(folder, "icon" + kind)
                     shutil.copyfile(found, picture)
                     break
-        return entry, picture
+        if not ident and entry.get("Name"):
+            ident = "name:" + re.sub(r"[^a-z0-9]+", "-", entry["Name"].casefold()).strip("-")
+        return entry, picture, ident
 
 
 def look(path):
