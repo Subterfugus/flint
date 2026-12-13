@@ -30,7 +30,9 @@
 #      while it runs: it goes on with the old version until it's restarted);
 #      tried again an hour later;
 #    - an update that needs more than the app's own packages;
-#    - Proton VPN: its update restarts its service, and the connection with it.
+#    - Proton VPN while it is open or connected: its update restarts its
+#      service, and the connection with it. (Until 2026-12-13 it was never
+#      updated here; audit, promise 5.)
 #
 #  How to install one app so that a pulled stick, a power cut or a shutdown in
 #  the middle does no harm is first-apps' work, and used from there.
@@ -70,7 +72,12 @@ MAKERS = {
     "element-desktop": ("packages.element.io", False),
     "proton-mail": ("/var/lib/flint/proton-apps", False),
     "proton-pass": ("/var/lib/flint/proton-apps", False),
+    "proton-vpn-gnome-desktop": ("repo.protonvpn.com", False),
 }
+# Most of Proton VPN is in its maker's libraries, not in the package the app list
+# names: those come along (flint-vendors.pref lets Proton's source supply exactly
+# these names, and nothing else).
+OWN = {"proton-vpn-gnome-desktop": ("proton-vpn-", "python3-proton-", "protonvpn-stable-release")}
 
 
 def log(text):
@@ -128,15 +135,41 @@ def planned(text):
 
 
 def is_open(packages, env):
-    """Is a program from these packages running?"""
+    """Is a program from these packages running, for a person? (Also one that is a
+    script: then the program is python3, and the file is the first argument.)"""
     files = set(subprocess.run(["dpkg", "-L", *packages], capture_output=True, text=True, env=env).stdout.splitlines())
-    for link in glob.glob("/proc/[0-9]*/exe"):
+    for proc in glob.glob("/proc/[0-9]*"):
         try:
-            if os.readlink(link).removesuffix(" (deleted)") in files:
+            if os.stat(proc).st_uid < 1000:
+                continue                # a system service, not an app someone has open
+            if os.readlink(f"{proc}/exe").removesuffix(" (deleted)") in files:
+                return True
+            with open(f"{proc}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")[:2]
+            if any(a.decode(errors="replace") in files for a in args if a.startswith(b"/")):
                 return True
         except OSError:
             continue
     return False
+
+
+def vpn_connected(env):
+    """Is a Proton VPN connection up (or can't that be told)?"""
+    p = subprocess.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+                       capture_output=True, text=True, env=env)
+    if p.returncode != 0:
+        return True
+    return any(line.rsplit(":", 1)[-1] in ("wireguard", "vpn") and "proton" in line.lower()
+               for line in p.stdout.splitlines())
+
+
+def own_packages(fa, app):
+    """The app's packages, and for Proton VPN its maker's installed libraries."""
+    names = list(app.packages)
+    for main, prefixes in OWN.items():
+        if main in app.packages:
+            names += sorted(n for n in fa.installed_packages() if n.startswith(prefixes) and n not in names)
+    return names
 
 
 def trim_prepared(env):
@@ -189,6 +222,10 @@ def update(fa, apt, app, test):
     if not source:
         log(f"{app.name}: no source names {word}")
         return True
+    if main in OWN and vpn_connected(fa.ENV):
+        log(f"{app.name}: connected; its update would cut the connection: trying again later")
+        return False
+    app = fa.App(app.name, app.desktop, own_packages(fa, app))
     if not apt.update(only=(source,)):
         log(f"{app.name}: its maker's server didn't answer")
         return False
@@ -208,8 +245,8 @@ def update(fa, apt, app, test):
         return False
     # (The download may have taken an hour.)
     reason = why_not(fa, test)
-    if reason or (not while_open and is_open(app.packages, fa.ENV)):
-        log(f"{app.name}: not now: {reason or 'it was opened meanwhile'}")
+    if reason or (not while_open and is_open(app.packages, fa.ENV)) or (main in OWN and vpn_connected(fa.ENV)):
+        log(f"{app.name}: not now: {reason or 'it was opened or connected meanwhile'}")
         return False
     log(f"{app.name}: installing {' '.join(new)}")
     fa.install(apt, app, NoStatus(), None)

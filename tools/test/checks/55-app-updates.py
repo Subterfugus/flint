@@ -71,10 +71,10 @@ fa = au.load_first_apps()
 listed = {p for a in fa.read_list() for p in a.packages}
 if not set(au.MAKERS) <= listed:
     note(f"not in the list of the makers' apps: {set(au.MAKERS) - listed}")
-if any(p.startswith("proton-vpn") for p in au.MAKERS):
+if any(p.startswith("proton-vpn") for p in au.MAKERS) and not hasattr(au, "vpn_connected"):
     note("Proton VPN would be updated while it is connected")
-if not au.is_open(["systemd"], fa.ENV):
-    note("a program that is running counts as closed")
+if not au.is_open(["plasma-workspace"], fa.ENV):
+    note("a program that is running (the desktop) counts as closed")
 
 # --- A new version ----------------------------------------------------------------------------
 subprocess.run(["modprobe", "-q", "qemu_fw_cfg"], capture_output=True)
