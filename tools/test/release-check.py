@@ -294,6 +294,7 @@ def setup():
     step("language", "ret")
     step("country", "ret", quiet=10)
     step("keyboard", "ret", quiet=10)
+    step("try-keyboard", "ret", quiet=10)
     press(*vm.us_keys(PASSWORD), "tab", "tab", "tab", *vm.us_keys(PASSWORD))
     time.sleep(2)
     step("password", "ret")
