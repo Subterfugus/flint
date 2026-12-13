@@ -47,6 +47,22 @@ check.run = pretend
 for pretend.answer, mains in ((0, True), (1, False), (127, True)):
     assert check.on_mains() is mains, f"systemd-ac-power {pretend.answer}"
 assert set(asked) == {"systemd-ac-power"}
+# When it's due (audit G3): a month after the last one, but a day after a new read
+# error, so that "your stick is failing" doesn't stay for a slip of the port.
+import time
+now = time.time()
+check.on_mains, check.flint_job_running = lambda: True, lambda: False
+real_read, check.read = check.read, lambda path, default=None: "5000 1" if path == "/proc/uptime" else default
+for days, errors, seen, due in ((2, 0, 0, False), (31, 0, 0, True), (2, 3, 0, True), (2, 3, 3, False), (0.5, 3, 0, False)):
+    state = {"first_seen": now - 90 * 86400, "finished_epoch": now - days * 86400, "errors_seen": seen}
+    assert (not check.scrub_due(state, errors)) is due, f"{days} days, {errors} errors, {seen} known"
+assert not check.scrub_due({"first_seen": now - 3600}, 1), "a new stick with a read error waits for a month"
+check.read = real_read
+pretend.answer = 0
+check.run = lambda *cmd, **kw: check.subprocess.CompletedProcess(cmd, 0, "[/dev/x].write_io_errs    7\n"
+    "[/dev/x].read_io_errs     2\n[/dev/x].flush_io_errs    1\n[/dev/x].corruption_errs  3\n"
+    "[/dev/x].generation_errs  9\n", "")
+assert check.read_errors() == 5, check.read_errors()
 EOF
 type=$(systemctl show -P Type flint-scrub.service)
 [ "$type" = exec ] || fail "flint-scrub.service is Type=$type: shutting down would wait for the monthly check"

@@ -15,6 +15,10 @@
 #   - time zone (T-1, T-2), little memory (L-1), slow USB port (S-1, S-2)
 # Every text the user can see is in NOTICES below.
 #
+# What it knows about the stick itself (its errors) belongs to one stick: Home is
+# copied to the spare, and a healthy spare must not be called failing. So the ID
+# of the stick's file system is kept with it ("stick"; see other_stick()).
+#
 # Rules: at most ONE non-urgent notice per sign-in, the most important first
 # (B-3 and B-5, about the spare stick, are about this moment and come anyway).
 # (U-20, basic graphics, is not here any more: /usr/lib/flint/graphics-notice.)
@@ -406,13 +410,18 @@ def usb_device_of(disk):
     return None
 
 
-def btrfs_errors():
-    """Summed btrfs error counters of the root file system, or None."""
+def stick_id():
+    """The ID of the file system Flint runs from: each stick has its own ("" =
+    unknown)."""
     try:
-        fsid = subprocess.run(["findmnt", "-no", "UUID", "/"], capture_output=True,
+        return subprocess.run(["findmnt", "-no", "UUID", "/"], capture_output=True,
                               text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return None
+        return ""
+
+
+def btrfs_errors(fsid):
+    """Summed btrfs error counters of the root file system, or None."""
     total = {}
     for f in glob.glob(f"/sys/fs/btrfs/{fsid}/devinfo/*/error_stats"):
         for line in (read(f, "") or "").splitlines():
@@ -458,7 +467,8 @@ def gather():
     f["session"] = session_key()
     st = os.statvfs("/")
     f["free"] = st.f_bavail * st.f_frsize
-    f["errors"] = btrfs_errors()
+    f["stick"] = stick_id()
+    f["errors"] = btrfs_errors(f["stick"])
     f["scrub"] = read_json(f"{LIB}/health/scrub.json", {}) or {}
     f["reserve_released"] = parse_time(read(f"{LIB}/health/reserve-released"))
     f["reserve_exists"] = os.path.exists(RESERVE)
@@ -552,6 +562,24 @@ def save_state(s, before):
 # Rules
 # --------------------------------------------------------------------------
 
+def other_stick(f, s):
+    """Forget what is only true for another stick: Flint was started from a spare
+    (or a spare became the main stick), and this file came along with Home.
+
+    Files from before 2026-12-13 have no ID. If Flint runs from a spare now, what
+    they say is most likely about the main stick; otherwise about this one."""
+    here = f.get("stick")
+    if not here or s.get("stick") == here:
+        return
+    if "stick" in s or f.get("this_is_spare"):
+        for key in ("baseline", "h1_since", "h1_last", "h2_since", "h2_sessions", "scrub_seen", "h3_free", "spare_seen"):
+            s.pop(key, None)
+        for i in ("H-1", "H-1b", "H-2", "H-3", "H-4", "H-5", "H-9"):
+            s["shown"].pop(i, None)
+            s["snooze"].pop(i, None)
+    s["stick"] = here
+
+
 def decide(f, s):
     """Return [(id, args)] to show now, and update the state as if shown."""
     now = f["now"]
@@ -561,6 +589,7 @@ def decide(f, s):
     snooze = s["snooze"]        # id -> until (epoch)
     kind = f.get("pc") or pc_kind(s["salt"], f["mem_total"])
 
+    other_stick(f, s)
     if today not in s["days"]:
         s["days"] = (s["days"] + [today])[-10:]
 
@@ -591,8 +620,17 @@ def decide(f, s):
     if rose(("read_errs", "corruption_errs")) or (
             new_scrub and int(scrub.get("uncorrectable", 0) or 0) > 0):
         s.setdefault("h1_since", now)
+        s["h1_last"] = now
         s["baseline"] = dict(base, **{k: err.get(k, 0) for k in
                                       ("read_errs", "corruption_errs")}) if err else base
+    elif (new_scrub and "h1_since" in s
+          and (parse_time(scrub.get("started")) or scrub_t) > s.get("h1_last", s["h1_since"])):
+        # The whole stick was read once more since the last error, and everything on
+        # it can be read: it was a slip (the port, a hub), or the file is gone.
+        for key in ("h1_since", "h1_last"):
+            s.pop(key, None)
+        for i in ("H-1", "H-1b"):
+            shown.pop(i, None)
     if rose(("write_errs", "flush_errs")):
         sessions = s.setdefault("h2_sessions", [])
         if sess not in sessions:

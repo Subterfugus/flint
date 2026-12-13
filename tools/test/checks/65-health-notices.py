@@ -16,7 +16,7 @@ state = os.path.join(tmp, "health.json")
 failures = []
 
 BASE = {
-    "now": T0, "session": "s1", "free": 20 * GiB,
+    "now": T0, "session": "s1", "stick": "", "free": 20 * GiB,
     "errors": {"write_errs": 0, "read_errs": 0, "flush_errs": 0,
                "corruption_errs": 0, "generation_errs": 0},
     "scrub": {}, "reserve_released": None, "reserve_exists": True,
@@ -72,6 +72,39 @@ expect("H-1 same sign-in", run(errors=err), [])
 expect("H-1 next sign-in", run(errors=err, session="s2"), ["H-1"])
 expect("H-1 after a newer backup", run(errors=err, session="s3",
        backup_last_success=T0 + 60), ["H-1b"])
+
+# Audit G3: one read error is not for ever. A whole check that began after it and
+# found nothing wrong ends it; one that began before it, or found something, doesn't.
+fresh(); run()
+expect("H-1 again", run(errors=err, now=T0 + 100), ["H-1"])
+iso = lambda t: __import__("datetime").datetime.fromtimestamp(t).astimezone().isoformat()
+check = lambda began, ended, bad=0: {"started": iso(began), "finished": iso(ended), "uncorrectable": bad, "corrected": 0}
+expect("H-1 a check that began before the error", run(errors=err, session="s2", now=T0 + 9000,
+       scrub=check(T0 + 50, T0 + 8000)), ["H-1"])
+expect("H-1 a check that found something", run(errors=err, session="s3", now=T0 + 20000,
+       scrub=check(T0 + 10000, T0 + 19000, 2)), ["H-1"])
+expect("H-1 a clean check", run(errors=err, session="s4", now=T0 + 40000,
+       scrub=check(T0 + 30000, T0 + 39000)), [])
+expect("H-1 gone for good", run(errors=err, session="s5", now=T0 + 50000,
+       scrub=check(T0 + 30000, T0 + 39000)), [])
+expect("H-1 a new error", run(errors=dict(err, read_errs=3), session="s5", now=T0 + 60000,
+       scrub=check(T0 + 30000, T0 + 39000)), ["H-1"])
+# ... and it doesn't come along to the spare with Home.
+fresh(); run(stick="main")
+expect("H-1 on the main stick", run(stick="main", errors=err), ["H-1"])
+none = BASE["errors"]
+expect("H-1 not on its spare", run(stick="spare", errors=none, session="s2", this_is_spare={"made": T0}), ["B-3"])
+expect("H-1 the spare's own error", run(stick="spare", errors=dict(none, read_errs=1), session="s2",
+       this_is_spare={"made": T0}), ["H-1"])
+# A memory file from before the ID was kept: believed, but not on a spare.
+for spare_now, want in ((None, ["H-1"]), ({"made": T0}, ["B-3"])):
+    fresh(); run(); run(errors=err)
+    with open(state) as fh:
+        old = json.load(fh)
+    if "stick" in old:
+        failures.append("the made-up facts have a stick ID of their own")
+    expect(f"H-1 in an older memory file, spare: {bool(spare_now)}", run(stick="this", errors=err if not spare_now else none,
+           session="s2", this_is_spare=spare_now), want)
 
 # H-2: write errors in two separate sign-ins, not one.
 fresh(); run()
