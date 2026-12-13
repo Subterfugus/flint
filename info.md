@@ -112,7 +112,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
 - **THE OWNER NOW USES THE STICK'S INSTALLATION AND DOES NOT WANT TO REINSTALL
-  (2026-12-13, about 01:00):** "i have my installation right now, and i'd
+  (2026-12-13, about 00:50):** "i have my installation right now, and i'd
   appreciate not having to reinstall everything on my thumb drive". So: do NOT
   rewrite the stick unless the owner asks; fixes for that stick are applied in
   place (commands the owner runs in Flint's terminal, or files on the stick's
