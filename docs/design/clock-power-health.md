@@ -398,6 +398,10 @@ correctly.
 
 ### 4.2 Parts
 
+   (Changed 2026-12-12 after trial 1: `flint-scrub.service` is `Type=exec`, so that
+   shutting down really cancels a running check, and `Conflicts=sleep.target`, so that
+   the PC can sleep. The 10 MB/s limit is given on every resume too. "On mains
+   power" is `systemd-ac-power`'s answer: a wireless mouse's battery doesn't count.)
 1. **`flint-scrub.timer`** (system, root) runs `stick-check` 20 minutes after each
    start and then hourly. Each run counts the stick's USB resets, sets the emergency
    space aside again if there is room, and starts the **monthly check** (a btrfs

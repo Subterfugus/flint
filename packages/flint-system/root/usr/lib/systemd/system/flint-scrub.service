@@ -7,9 +7,17 @@
 Description=Flint: check the stick's health
 ConditionPathIsDirectory=/var/lib
 After=local-fs.target
+# The kernel can't put the PC to sleep while the check runs, and a closed laptop
+# would stay on in its bag. So going to sleep stops this service first; the
+# timer starts it again after waking, and the check is resumed.
+Conflicts=sleep.target
+Before=sleep.target
 
 [Service]
-Type=oneshot
+# Not "oneshot": systemd runs ExecStop= only for a service that has started, and
+# a oneshot service counts as "still starting" for as long as it runs. Without
+# the cancel, shutting down waits 40 s for a check that ignores every signal.
+Type=exec
 ExecStart=/usr/lib/flint/stick-check
 # Shutting down never waits for the monthly check: it is cancelled and
 # resumed next time.

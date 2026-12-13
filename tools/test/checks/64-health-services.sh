@@ -25,6 +25,34 @@ grep -q '^usb resets: port [0-9]' <<< "$out" || fail "stick-check didn't find th
 grep -q '^monthly check: not now (last check 0 days ago' <<< "$out" \
     || fail "stick-check would start the monthly check on a fresh stick"
 
+# The monthly check itself, on a stick where it is due and was cut short before:
+# never faster than 10 MB/s (also when it carries on), a wireless mouse's battery
+# doesn't keep it from running, and shutdown and sleep can stop it.
+python3 - <<'EOF' || fail "the monthly check wouldn't run as it should"
+import importlib.machinery, importlib.util, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("stick_check", "/usr/lib/flint/stick-check")
+check = importlib.util.module_from_spec(importlib.util.spec_from_loader("stick_check", loader))
+loader.exec_module(check)
+for resume in (False, True):
+    command = check.scrub_command(resume)
+    print(*command)
+    assert command[-2:] == ["--limit", "10M"], "no speed limit"
+real = check.run
+asked = []
+def pretend(*cmd, **kw):
+    asked.append(cmd[0])
+    return check.subprocess.CompletedProcess(cmd, pretend.answer, "", "")
+check.run = pretend
+for pretend.answer, mains in ((0, True), (1, False), (127, True)):
+    assert check.on_mains() is mains, f"systemd-ac-power {pretend.answer}"
+assert set(asked) == {"systemd-ac-power"}
+EOF
+type=$(systemctl show -P Type flint-scrub.service)
+[ "$type" = exec ] || fail "flint-scrub.service is Type=$type: shutting down would wait for the monthly check"
+grep -qw sleep.target <<< "$(systemctl show -P Conflicts flint-scrub.service)" \
+    || fail "the PC can't go to sleep while the monthly check runs"
+
 # Emergency space: present when there was room at start-up.
 free_kib=$(df --output=avail -k / | tail -n1 | tr -d ' ')
 if [ -e /.snapshots/flint-space-reserve ]; then
