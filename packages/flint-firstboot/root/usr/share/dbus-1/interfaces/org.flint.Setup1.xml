@@ -203,10 +203,12 @@
     <!-- How often securing was interrupted and taken up again. More than 0:
          "Carrying on securing your stick". -->
     <property name="Interruptions" type="u" access="read"/>
-    <!-- "" (not looked yet), "blank" (a new stick), "dirty" (used before: the
-         rest is cleaned in the background later), "clean", "counterfeit" (it
-         holds less than it says; Flint keeps its present size), "fixed" (not
-         a USB stick or SD card; Flint keeps its present size). -->
+    <!-- "" (not looked yet), "growing" (the stick is genuine, as far as a look
+         can tell; being made bigger now), "clean" (Flint uses the whole stick),
+         "partial" (part of it can't be read or written; Flint uses the rest
+         and looks again after setup), "counterfeit" (it holds less than it
+         says; Flint keeps its present size), "fixed" (not a USB stick or SD
+         card; Flint keeps its present size). -->
     <property name="TailState" type="s" access="read"/>
     <!-- The size the stick says it has, in bytes (screen 9). -->
     <property name="DiskSize" type="t" access="read"/>

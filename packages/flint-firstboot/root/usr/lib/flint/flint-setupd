@@ -218,9 +218,9 @@ class Engine:
     def do_finish(self):
         if self.state.phase == "grown":
             steps.make_account(self.state, self.answers, bytes(self.password), self.progress)
-        steps.finish(self.state, self.progress)
-        if self.password:
+        if self.password:                   # nothing after this needs it
             wipe(self.password)
+        steps.finish(self.state, self.progress)
         return "restart"
 
     def power(self, what):

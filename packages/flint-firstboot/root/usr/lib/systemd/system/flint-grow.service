@@ -1,16 +1,22 @@
-# Reads the rest of the stick after first setup, cleans what isn't empty and adds
-# it, in the background (/usr/lib/flint/stick-grow). Switched on by
-# handover-finish; switches itself off when it's done. Minutes to hours; every
-# start carries on.
+# Lets the file system use the rest of the stick when first setup couldn't give
+# it all (/usr/lib/flint/stick-grow): a sampled look at the rest (under a minute),
+# then btrfs takes what is sound (seconds). It never reads or writes the whole
+# stick (decision D1). Switched on by handover-finish only for such a stick;
+# switches itself off when it's done or has looked three times.
 [Unit]
-Description=Flint: get the rest of the stick ready and use it
+Description=Flint: let the file system use the rest of the stick
 ConditionPathExists=!/var/lib/flint/handover/active
+After=flint-handover-finish.service
 
 [Service]
 Type=exec
 ExecStart=/usr/lib/flint/stick-grow
 Nice=19
 IOSchedulingClass=idle
+# A failure (a stick that stumbled, a notice that hung) is tried again later in
+# the same session, not only at the next start.
+Restart=on-failure
+RestartSec=5min
 # Nothing needs to be finished at shutdown.
 TimeoutStopSec=5
 

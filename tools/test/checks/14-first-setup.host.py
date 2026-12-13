@@ -345,7 +345,7 @@ def finish():
             problem = ask("Finish")
             if problem:
                 raise VMError(f"Finish after a cut: {problem}")
-    return sv.wait_gone(boot, 300, "finishing")
+    return sv.wait_gone(boot, 900, "finishing (with the start-up files made again)")
 
 
 try:

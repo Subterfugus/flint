@@ -4,24 +4,35 @@
 #  (docs/design/first-boot-handover.md §4.5, G2 and G7; tested on fake sticks
 #  in tools/exp/handover, item 6)
 #
-#    capacity-probe stride DISK
+#    capacity-probe stride DISK [FROM]
 #        Only reads. DISK holds a Flint (partition 4 = the encrypted system).
 #        A counterfeit stick often "wraps around": what lies behind its real end
 #        is the beginning again. So this remembers every 512-byte block of
 #        three 16 MiB areas (the start of the disk, the encryption header, the
-#        first encrypted data), then reads 4 KiB every 16 MiB behind partition 4
-#        and looks for a block it knows. Because the step is as long as the
-#        areas, no size of the wrap can slip through.
-#    capacity-probe sentinel MAPPER USED
+#        first encrypted data), then reads 4 KiB every 16 MiB from FROM (a byte
+#        offset on DISK; by default the end of partition 4) to the end, and looks
+#        for a block it knows. Because the step is as long as the areas, no size
+#        of the wrap can slip through. About 7,000 small reads on a 115 GB
+#        stick: seconds, well under a minute.
+#    capacity-probe sentinel MAPPER USED [END]
 #        WRITES a random 4 KiB block at every whole GiB of the unlocked device
-#        MAPPER behind its first USED bytes (all that btrfs uses), then reads
-#        them back. Finds sticks that quietly forget what is written there. Only
-#        after "stride" was fine.
+#        MAPPER from its first USED bytes (all that btrfs uses) to END (by
+#        default its end), then reads them back. Finds sticks that quietly forget
+#        what is written there. Only after "stride" was fine.
 #
-#  Prints one line: verdict=ok or verdict=counterfeit, then details. "stride"
-#  adds tail=dirty (there are old contents behind partition 4) or tail=blank
-#  (none in the places it read, which is 4 KiB in every 16 MiB: stick-grow has to
-#  read the rest before it counts as empty). Exit status: 0 ok, 1 counterfeit, 2 trouble.
+#  Prints one line, then details:
+#    verdict=ok           all places answered as they should.
+#    verdict=counterfeit  proof: data that repeats, or comes back wrong twice.
+#    verdict=unsure       a place can't be read or written, even after three
+#                         tries, or forgot its block once but not the second
+#                         time; at= is the first such place (stride: on DISK,
+#                         sentinel: on MAPPER). That is no proof: a worn spot, a
+#                         loose plug or a fake stick that refuses what lies behind
+#                         its real end all look like this. The caller uses the
+#                         stick up to there only, and may look again later.
+#  "stride" adds tail=dirty (old contents behind FROM) or tail=blank (none in the
+#  places it read); that is only for the log. Exit status: 0 ok, 1 counterfeit,
+#  3 unsure, 2 trouble.
 # =============================================================================
 import hashlib
 import mmap
@@ -29,20 +40,43 @@ import os
 import stat
 import subprocess
 import sys
+import time
 
 MiB, GiB = 1 << 20, 1 << 30
 BLOCK, STEP, SECTOR = 4096, 16 * MiB, 512
 # Reading past the page cache (O_DIRECT) needs a buffer at a page boundary.
 BUFFER = mmap.mmap(-1, STEP)
+# One error is no verdict: a USB stick can stumble once (the kernel has retried
+# by then too). Three tries, a second apart.
+TRIES, PAUSE = 3, 1.0
 
 
 def read(fd, offset, size=BLOCK):
-    """The bytes there, or None: a place that can't be read doesn't hold data."""
-    try:
-        got = os.preadv(fd, [memoryview(BUFFER)[:size]], offset)
-    except OSError:
-        return None
-    return bytes(BUFFER[:got]) if got == size else None
+    """The bytes there, or None: the place can't be read, after three tries."""
+    for attempt in range(TRIES):
+        if attempt:
+            time.sleep(PAUSE)
+        try:
+            got = os.preadv(fd, [memoryview(BUFFER)[:size]], offset)
+        except OSError:
+            continue
+        if got == size:
+            return bytes(BUFFER[:got])
+    return None
+
+
+def write(fd, offset, data):
+    """True if the place took the block, after at most three tries."""
+    for attempt in range(TRIES):
+        if attempt:
+            time.sleep(PAUSE)
+        BUFFER[:len(data)] = data
+        try:
+            if os.pwritev(fd, [memoryview(BUFFER)[:len(data)]], offset) == len(data):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def empty(block):
@@ -69,7 +103,7 @@ def layout(disk):
     raise ValueError(f"{disk} has no partition 4")
 
 
-def stride(disk):
+def stride(disk, begin=None):
     start, end, size = layout(disk)
     fd = os.open(disk, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
     known = {}
@@ -83,12 +117,13 @@ def stride(disk):
             if not empty(block):
                 known.setdefault(digest(block), area + i)
     blank, reads = True, 0
-    offset = (end + BLOCK - 1) // BLOCK * BLOCK
+    # (Never inside the areas it remembers: they would "repeat" themselves.)
+    offset = (max(end if begin is None else begin, start + 2 * STEP) + BLOCK - 1) // BLOCK * BLOCK
     while offset + BLOCK <= size:
         data = read(fd, offset)
         reads += 1
         if data is None:
-            return f"verdict=counterfeit why=unreadable at={offset} reads={reads}"
+            return f"verdict=unsure why=unreadable at={offset} reads={reads}"
         for i in range(0, BLOCK, SECTOR):
             block = data[i:i + SECTOR]
             if empty(block):
@@ -101,35 +136,57 @@ def stride(disk):
     return f"verdict=ok tail={'blank' if blank else 'dirty'} reads={reads}"
 
 
-def sentinel(mapper, used):
+def sentinel(mapper, used, stop=None):
     size = int(subprocess.run(["blockdev", "--getsize64", mapper], check=True,
                               capture_output=True, text=True).stdout)
+    if stop is not None:
+        size = min(size, stop)
     if used <= 0:
         raise ValueError("USED must be more than 0")
+    places = range((used + GiB - 1) // GiB * GiB, size - BLOCK + 1, GiB)
     fd = os.open(mapper, os.O_RDWR | os.O_DIRECT | os.O_CLOEXEC)
-    written = {}
-    try:
-        for offset in range((used + GiB - 1) // GiB * GiB, size - BLOCK + 1, GiB):
+    stumbled = None
+    # A block that comes back wrong is proof of a fake only if it happens again.
+    # All of them are written again then, not only the wrong ones: some fakes
+    # keep the newest few blocks, and would pass a smaller second round.
+    for last in (False, True):
+        written = {}
+        for offset in places:
             written[offset] = os.urandom(BLOCK)
-            BUFFER[:BLOCK] = written[offset]
-            if os.pwritev(fd, [memoryview(BUFFER)[:BLOCK]], offset) != BLOCK:
-                return f"verdict=counterfeit why=unwritable at={offset}"
+            if not write(fd, offset, written[offset]):
+                return f"verdict=unsure why=unwritable at={offset} written={len(written) - 1}"
+        # One flush for all of them: on a cheap stick each flush can take a large
+        # part of a second. What didn't arrive shows when it is read back.
+        try:
             os.fdatasync(fd)
-    except OSError:
-        return f"verdict=counterfeit why=unwritable at={offset}"
-    wrong = [o for o, data in written.items() if read(fd, o) != data]
-    if wrong:
-        return f"verdict=counterfeit why=forgets count={len(wrong)} first={wrong[0]} written={len(written)}"
+        except OSError:
+            pass
+        unreadable, wrong = [], []
+        for offset, data in written.items():
+            back = read(fd, offset)
+            if back is None:
+                unreadable.append(offset)
+            elif back != data:
+                wrong.append(offset)
+        if not wrong:
+            break
+        if last:
+            return f"verdict=counterfeit why=forgets count={len(wrong)} first={wrong[0]} written={len(written)}"
+        stumbled = wrong[0]
+    bad = unreadable + ([] if stumbled is None else [stumbled])
+    if bad:
+        return f"verdict=unsure why=stumbled at={min(bad)} written={len(written)}"
     return f"verdict=ok written={len(written)}"
 
 
 def main(argv):
-    if len(argv) == 2 and argv[0] == "stride":
-        check = lambda: stride(argv[1])
-    elif len(argv) == 3 and argv[0] == "sentinel" and argv[2].isdigit():
-        check = lambda: sentinel(argv[1], int(argv[2]))
+    numbers = all(a.isdigit() for a in argv[2:])
+    if argv[:1] == ["stride"] and len(argv) in (2, 3) and numbers:
+        check = lambda: stride(argv[1], *map(int, argv[2:]))
+    elif argv[:1] == ["sentinel"] and len(argv) in (3, 4) and numbers:
+        check = lambda: sentinel(argv[1], *map(int, argv[2:]))
     else:
-        print("usage: capacity-probe stride DISK | sentinel MAPPER USED", file=sys.stderr)
+        print("usage: capacity-probe stride DISK [FROM] | sentinel MAPPER USED [END]", file=sys.stderr)
         return 2
     try:
         if not stat.S_ISBLK(os.stat(argv[1]).st_mode):
@@ -139,7 +196,7 @@ def main(argv):
         print(f"capacity-probe: {e}", file=sys.stderr)
         return 2
     print(answer)
-    return 0 if answer.startswith("verdict=ok") else 1
+    return {"ok": 0, "counterfeit": 1, "unsure": 3}[answer.split()[0].partition("=")[2]]
 
 
 if __name__ == "__main__":
