@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 23:55: the trial-2 image is built and walked through in a virtual PC (`out/final/flint-20261212-231725.img`); it is on the stick since 00:04 on 2026-12-13, trial 2 not yet run; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-13 08:45: an inside audit of Flint on the owner's laptop was fixed overnight (102 + about 40 commits); an UPDATE FILE for the owner's existing stick and a new release image are in `out/final/`, tested in virtual PCs, not yet applied by the owner; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,7 +87,7 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 23:55 ET)
+### WHERE THINGS STAND (2026-12-13 08:45 ET)
 
 **THE TRIAL-2 IMAGE IS ON THE STICK (2026-12-13 00:04, read back and matching). Trial 2 is the owner's next step.**
 
@@ -111,6 +111,62 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   The owner also said "it's not booting on my laptop" about this OLD image
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
+**THE AUDIT ROUND IS DONE (2026-12-13 08:40). NEXT STEP IS THE OWNER'S: apply
+the update file on the laptop.**
+
+- **Hand-over, both from commit `60a3866` (tag `image-20261213-055213`), in
+  `out/final/`, checksums checked on the Windows copies:**
+  - `flint-update-20261213.run` (4.1 MB, sha256 `1a04b6d5…018b574`): the update
+    for a stick already in use. On the stick, with internet:
+    `sudo bash Downloads/flint-update-20261213.run` (add `--check` to only see
+    what it would do), then restart. Log on the stick:
+    `/var/log/flint-update-from-file.log`. It needs to get from this PC to the
+    laptop: a USB drive, or the owner's yes to a short download on the home
+    network (not started; hosting needs their yes).
+  - `flint-20261213-055213.img` (sha256 `0a7ed66e…b461ffb`): the release image
+    for new sticks. Do NOT write it to the owner's stick (memory
+    `flint-stick-in-use`).
+- **Evidence for the update** (build agent's report
+  `out/wave-reports/flint-audit-round-build-test-the-update-on-a-lived-in-stick-hand-over.md`,
+  log `tools/test/INTEGRATION-LOG-audit.md`): a stick set up from image 231725
+  in a VM took exactly this file: 116 packages in 3 min 47 s on a slow virtual
+  stick, none removed; restart with three wrong passwords then the right one,
+  desktop in 13 s, no failed service; Undo from the start-up menu brought the
+  old packages back and kept a file written after the update; a power cut
+  while a start-up file was written still started and a second run finished
+  it; scripted test 40 of 40. An EARLIER version of the file was the one
+  tested on the lived-in stick (Wi-Fi, colours, bookmark, added programs,
+  edited system file survived; second run did nothing; power cut during
+  package install repaired at next start); the final file's second run and
+  package-install cut were only tested by the script.
+- **Found by the build agent:** on image 231725 ONE wrong start-up password
+  left the PC stuck until switched off (Plymouth hands over every password
+  typed earlier in the start; fixed in `flint-boot-ask.sh` `7424810`; the
+  earlier stand-alone check's stand-in for Plymouth did not do this). The
+  patched plymouth ships (crash in 2 of 6 starts before, 0 of 5 after).
+  No builder's fix was taken out. 4 of 5 builds used.
+- **Not in these files:** the "Undo the last update" button inside the notice
+  "Flint couldn't finish an update" does nothing (fixed in `f1ad89f`, after the
+  build; Undo in the Start menu works).
+- **Remaining faults:** switching off failed in 2 of 4 tries of the spare-stick
+  check on the dev image (cause not found; restarts and switch-offs in the
+  release and update tests worked); Shut Down while the App Store installs
+  can probably leave a black screen with the PC on; a power cut while a
+  maker's app installs is not repaired at start (the app job finishes it);
+  searching "about this" offers the hardware report first.
+- **Not seen:** check 48; G6 (no auto-lock after the recovery key); app
+  updates (check needs more room than the dev image has); the pull on the
+  final images (passed on an earlier one). **Only a real PC can show:**
+  rotation, the on-screen keyboard under a finger, Wi-Fi at sign-in and its
+  conversion, touchpad, battery, brightness, printers.
+- **Git:** `m2-integration` at `73fdc5f`, merged into `main`. Nothing pushed.
+  WSL keeps images 231725, 002036, 055213 and DEV-065329 (50 GB free there,
+  51 GB on C:).
+- **After the owner applies it:** ask for a fresh scan from the laptop's agent
+  (rotation, Wi-Fi at sign-in, the start-up screen, the on-screen keyboard,
+  failed units). Then: the owner's signing keys and a place to host make the
+  real update source (W4.3, C1); until then every fix travels as such a file.
+
 - **THE NIGHT'S FIX ROUND (owner at 02:38, going to bed): "You may run agents
   as needed. I want this to be updated and ready when I wake up. you can fix
   and implement as you wish."** This replaces "fix nothing" below.
@@ -1660,3 +1716,15 @@ git clone <repo-url> flint && cd flint
   does not see it. The owner was impatient with the length of the evening
   and with the rebuilds; the coordinator's three-hour estimate was an hour
   short.
+- **2026-12-13, after midnight to morning.** Wrong-password fix (no VMs, by
+  order). The owner added Anthropic's apt source by hand; `installer-sources
+  --allow` built. The owner now uses the stick on a Lenovo Yoga 9 and does not
+  want to reinstall. An agent inside Flint on that laptop scanned it and then
+  audited the whole system (`out/trial-2/`). The owner's biggest complaint:
+  basic tools such as curl are missing. At 02:38 the owner went to bed with
+  "fix and implement as you wish". Seven code-only builders (02:43 to 03:40),
+  then one build-and-test agent (03:43 to 08:38): update file for the existing
+  stick and a release image, both tested in VMs. Lessons: agents judge time by
+  feel (one stopped after 7 minutes "out of time"; tell them to use `date`);
+  `git commit -- path` drops exec bits in the Windows worktree; a stand-in for
+  Plymouth hid a real wrong-password fault that only the real Plymouth showed.
