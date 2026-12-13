@@ -64,6 +64,9 @@ FAKE = os.environ.get("FLINT_HEALTH_FAKE", "")
 BACKUP_TOOL = "/usr/bin/flint-backup"
 RESERVE = "/.snapshots/flint-space-reserve"
 RESERVE_FROM = 4 * GiB      # free: it comes back above this (stick-check, reserve())
+# Flint's own update source (package flint-archive-keyring): with it, fixes to
+# Flint come through the App Store; without it, as an update file.
+ONLINE = os.path.exists(os.environ.get("FLINT_HEALTH_OWN_SOURCE", "/etc/apt/sources.list.d/flint.sources"))
 
 
 # --------------------------------------------------------------------------
@@ -230,9 +233,10 @@ def notice_text(nid, f, args):
         "U-6": ("Updates weren't installed because Flint's start-up area is full",
                 "This is a fault in Flint, not something you did. Flint keeps "
                 "working, but it can't install updates until Flint itself is "
-                "fixed. Flint's own parts don't update from the internet yet: "
-                "the fix will come as an update file from wherever you got "
-                "Flint.", [("ok", "OK")]),
+                "fixed. " + ("The fix will come with the other updates." if ONLINE else
+                             "Flint's own parts don't update from the internet yet: "
+                             "the fix will come as an update file from wherever you got "
+                             "Flint."), [("ok", "OK")]),
         "U-7": ("Updates weren't installed because Flint couldn't be sure which "
                 "stick it was running from",
                 "Unplug other USB sticks and drives, then restart Flint to "
@@ -262,9 +266,11 @@ def notice_text(nid, f, args):
                   if a.get("date") else
                   "The maker's signature that keeps its updates safe has expired. ") +
                  f"{a.get('app', 'The app')} still works, but without security "
-                 "fixes. Flint's own parts don't update from the internet yet: "
-                 "a fix comes as an update file from wherever you got Flint. If "
-                 "none comes, you need a newer Flint stick.",
+                 "fixes. " + ("A fix to Flint may bring the maker's new signature "
+                              "with the other updates. " if ONLINE else
+                              "Flint's own parts don't update from the internet yet: "
+                              "a fix comes as an update file from wherever you got Flint. ")
+                 + "If none comes, you need a newer Flint stick.",
                  [("ok", "OK")]),
         "U-12": (f"{a.get('app', 'An app')} hasn't received updates for "
                  f"{a.get('n', 30)} days",

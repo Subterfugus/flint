@@ -26,6 +26,14 @@
 #             build, which flint-plymouth.pref keeps
 #       U-16  the stick is nearly full, and the last undo copy can only go
 #             after a full restart
+#   - Flint's own update source (flint.sources, package flint-archive-keyring):
+#     while it answers without a signed index (its pages gone, an empty page,
+#     a signature that doesn't verify), apt is told not to ask it (OWN_AWAY), so
+#     that the error doesn't stop Debian's updates from downloading by
+#     themselves (apt.systemd.daily fetches nothing after a failed update) and
+#     the App Store shows none. It is asked again at every run, and used again
+#     as soon as it answers properly. Offline or a server that is down only
+#     gives warnings, and changes nothing.
 #   - writes /var/lib/flint/update-status.json for Settings > About this
 #     System (/usr/lib/flint/about-updates)
 #   - starts the repair if something is only half installed
@@ -82,6 +90,16 @@ NAMES = {
     PROTON: "Proton Mail and Proton Pass",
 }
 FLATHUB_NAME = "Flathub apps"
+# Flint's own update source (package flint-archive-keyring), and the apt setting
+# that keeps apt away from it while it answers without a signed index.
+OWN_SOURCE = "flint.sources"
+OWN_NAME = "Flint's own parts"
+OWN_AWAY = os.environ.get("FLINT_OWN_AWAY", "/etc/apt/apt.conf.d/60flint-own-source-away")
+# What apt says when a source answers, but not with a signed index it can use.
+# (Not answering at all, offline or a server that is down, says none of these.)
+NO_INDEX = re.compile(r"does not have a Release file|no longer has a Release file|is not signed"
+                      r"|Clearsigned file isn't valid|signature verification failed|NO_PUBKEY|BADSIG"
+                      r"|EXPKEYSIG|\b404\b")
 
 
 def log(text):
@@ -232,11 +250,14 @@ def security_waiting(memory):
     """How long Debian's security updates have been AVAILABLE and not installed
     (audit B1: a reminder that only counts downloaded updates never reaches
     someone who doesn't click Update All). apt's lists are fetched daily
-    (70flint-periodic); its simulation names the source of each update."""
+    (70flint-periodic); its simulation names the source of each update.
+    Fixes to Flint's own parts count too (label "Flint", flint.sources): Flint
+    publishes nothing but fixes, some of them to its own security, and they
+    install the same way."""
     code, out = run("apt-get", "-s", "-q", "-o", "Debug::NoLocking=1", "dist-upgrade", timeout=600)
     if code != 0:
         return 0                # lists being written, or broken: ask again next time
-    names = sorted(set(re.findall(r"^Inst (\S+) .*\(\S+ [^)]*[Ss]ecurity", out, re.M)))
+    names = sorted(set(re.findall(r"^Inst (\S+) .*\(\S+ (?:[^)]*[Ss]ecurity|Flint:)", out, re.M)))
     old = memory.get("security_seen") if isinstance(memory.get("security_seen"), dict) else {}
     seen = {n: old.get(n, NOW) for n in names}
     memory["security_seen"] = seen
@@ -430,8 +451,10 @@ def read_sources():
         host = local or re.sub(r"^[a-z+]+://", "", uris[0]).split("/")[0]
         found.append({
             "file": path, "uris": uris, "keys": sorted(keys), "local": local,
-            "name": NAMES.get(host) or os.path.basename(path).rsplit(".", 1)[0].replace("-", " ").capitalize(),
+            "name": OWN_NAME if os.path.basename(path) == OWN_SOURCE else NAMES.get(host)
+                    or os.path.basename(path).rsplit(".", 1)[0].replace("-", " ").capitalize(),
             "debian": host.endswith(".debian.org"),
+            "own": os.path.basename(path) == OWN_SOURCE,
         })
     return found
 
@@ -445,7 +468,7 @@ def installed_packages():
 def in_use(source, installed):
     """Is any app from this source installed? (An app that was removed must
     not cause notices.) If unknown, yes."""
-    if source["debian"]:
+    if source["debian"] or source.get("own"):
         return True
     files = []
     if source["local"]:
@@ -468,9 +491,14 @@ def release_date(text):
         return None
 
 
-def probe(source):
+def hosts_of(uris):
+    return sorted({re.sub(r"^[a-z+]+://", "", u).split("/")[0].lower() for u in uris} - {""})
+
+
+def probe(source, why=None):
     """Ask one source. Returns (worked, date of its newest release or None,
-    True if the signature's key has run out)."""
+    True if the signature's key has run out). why (a list) gets "no-index" if
+    it answered without a signed index it can use, "no-answer" if it didn't."""
     work = tempfile.mkdtemp(prefix="source-check-", dir=RUN)
     os.chmod(work, 0o755)                   # apt downloads as the user _apt
     try:
@@ -481,6 +509,11 @@ def probe(source):
         options = []
         for target in sorted(set(re.findall(r"^Acquire::IndexTargets::deb::([^:\s]+)::", dump, re.M))):
             options += ["-o", f"Acquire::IndexTargets::deb::{target}::DefaultEnabled=false"]
+        if source.get("own") and os.path.exists(OWN_AWAY):
+            # Past the setting that keeps apt away from it: is it back?
+            for host in hosts_of(source["uris"]):
+                options += ["-o", f"Acquire::http::Proxy::{host}=DIRECT",
+                            "-o", f"Acquire::https::Proxy::{host}=DIRECT"]
         code, out = run("apt-get", "update", "-q", "-c", "/usr/share/flint/apt-probe.conf",
                         "-o", f"Dir::Etc::sourcelist={source['file']}",
                         "-o", f"Dir::State::lists={lists}/", *options)
@@ -490,6 +523,9 @@ def probe(source):
             log(f"{source['name']}: " + " / ".join(
                 line for line in out.splitlines() if line[:2] in ("E:", "W:"))[:500])
         expired = code != 0 and bool(re.search(r"EXPKEYSIG|key .*expired|expired on", out, re.I))
+        if why is not None and not (code == 0 and dates):
+            errors = "\n".join(line for line in out.splitlines() if line[:2] in ("E:", "W:", "Er"))
+            why.append("no-index" if code == 0 or NO_INDEX.search(errors) else "no-answer")
         return code == 0 and bool(dates), max(dates, default=None), expired
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -605,7 +641,9 @@ def check_sources(memory):
         # other sources working.
         elif not worked and len(m["fail_days"]) >= 3 and NOW - (m["last_ok"] or m.get("since") or NOW) >= 30 * DAY:
             failing.append(s["name"])
-        if not s["debian"] and worked and m.get("newest") and NOW - m["newest"] > QUIET_DAYS * DAY:
+        # (Flint's own parts: no new fix for a while is good news.)
+        if not s["debian"] and not s.get("own") and worked and m.get("newest") \
+                and NOW - m["newest"] > QUIET_DAYS * DAY:
             quiet.append(s["name"])
         if s["name"] not in listed:
             listed.append(s["name"])
@@ -647,6 +685,44 @@ def check_sources(memory):
     return True
 
 
+def write_text(path, text):
+    """In one step (a pulled stick leaves the old file or the new one)."""
+    if read(path) == text:
+        return
+    with open(path + ".new", "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def check_own_source():
+    """Flint's own update source: keep apt away from it while it answers
+    without a signed index, and let it back as soon as it answers properly.
+    apt then sees "can't connect", a warning as when offline: its other
+    sources still update, Debian's updates still download by themselves, and
+    the App Store shows no error. Nothing from that source is used either way.
+    The person isn't told; if it stays so for 30 days, U-12 says so."""
+    own = [s for s in read_sources() if s.get("own")]
+    if not own:
+        if os.path.exists(OWN_AWAY):
+            os.remove(OWN_AWAY)
+        return
+    why = []
+    if probe(own[0], why)[0]:
+        if os.path.exists(OWN_AWAY):
+            os.remove(OWN_AWAY)
+            log(f"{OWN_NAME}: its update source answers again")
+    elif why == ["no-index"] and not os.path.exists(OWN_AWAY):
+        # (Port 9 of this PC: nothing listens there, so apt can't connect, at once.)
+        write_text(OWN_AWAY, "// Written by /usr/lib/flint/flint-updates-daily, which takes it away again\n"
+                   "// as soon as Flint's own update source answers with a signed index (it says why).\n"
+                   + "".join(f'Acquire::{m}::Proxy::{h} "http://127.0.0.1:9";\n'
+                             for h in hosts_of(own[0]["uris"]) for m in ("http", "https")))
+        log(f"{OWN_NAME}: its update source has no signed index; apt leaves it alone until it has one")
+
+
 # --------------------------------------------------------------------------
 
 def main():
@@ -664,6 +740,7 @@ def main():
             return 0
         memory = read_json(MEMORY)
         sources_only = "--sources-only" in sys.argv
+        check_own_source()
 
         if not sources_only:
             newest = newest_kernel()

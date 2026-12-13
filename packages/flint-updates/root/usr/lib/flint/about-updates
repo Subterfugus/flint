@@ -11,6 +11,7 @@ import json
 import os
 
 STATUS = os.environ.get("FLINT_UPDATE_STATUS", "/var/lib/flint/update-status.json")
+OWN_SOURCE = os.environ.get("FLINT_OWN_SOURCE", "/etc/apt/sources.list.d/flint.sources")
 NEW_LINE = " "       # a line break inside the one line the page reads
 
 
@@ -44,9 +45,11 @@ def main():
         lines += [f"{name}: no longer kept up to date by its maker." for name in status.get("ended", [])]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
-    # Until Flint has its own update source (audit C1), say how its own parts are updated.
-    lines.append("Flint's own parts: not updated from the internet yet. "
-                 "Fixes to them come as an update file, from wherever you got Flint.")
+    # With Flint's own update source (flint-archive-keyring), flint-updates-daily
+    # lists it as "Flint's own parts". Without it, say how they are updated.
+    if not os.path.exists(OWN_SOURCE):
+        lines.append("Flint's own parts: not updated from the internet yet. "
+                     "Fixes to them come as an update file, from wherever you got Flint.")
     print("Software updates:")
     print(NEW_LINE.join(lines))
 
