@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-13 08:45: an inside audit of Flint on the owner's laptop was fixed overnight (102 + about 40 commits); an UPDATE FILE for the owner's existing stick and a new release image are in `out/final/`, tested in virtual PCs, not yet applied by the owner; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-13 11:50: the repo was made PUBLIC at the owner's word (this file with it); before that, an inside audit of Flint on the owner's laptop was fixed overnight (102 + about 40 commits); an UPDATE FILE for the owner's existing stick and a new release image are in `out/final/`, tested in virtual PCs, not yet applied by the owner; see "WHERE THINGS STAND"._
 
 ---
 
@@ -89,26 +89,32 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-13 08:45 ET)
 
-**GOING PUBLIC: checked 2026-12-13 11:45, nothing done yet, the owner decides.**
-The owner asked "i think it's about time we publicize this repo, don't you?".
-The GitHub repo is still private; local `main` is 734 commits ahead of it.
-What a check of the tracked files and the whole history found:
+**THE REPO IS PUBLIC SINCE 2026-12-13 (about 11:50). THIS FILE IS PUBLIC TOO.**
+Write nothing here that should not be read by strangers: no serial numbers,
+nothing about the owner's devices or network beyond what a fault needs, no
+names, no e-mail addresses. Earlier versions of this file (with the stick's
+serial number and the models of the owner's PCs) are in the public history;
+the owner knows and chose that.
 
-- No secret: no private key, token or password. `config/factory.key` is public
-  by design. `out/` (the laptop's scan, the hardware report with the drive's
-  serial number, briefs, images) is ignored and was never committed. No serial
-  number or network address of the laptop is in a tracked file.
-- This file would be public, in all its 26 versions: "About the owner", the
-  stick's serial number, the models of the owner's PCs. No name, no e-mail.
-- 734 commits carry the owner's commit e-mail alias; it would be readable.
-- Changing either of those two means rewriting the history and a forced push;
-  that is cheap only BEFORE the repo is public. Asked the owner; not answered.
-- Recommended to the owner: make the source public (push `main` and the four
-  `image-*` tags only, not the `t3/*` branches), but announce nothing and put
-  no image up until the update has run on the laptop and a signing key exists
-  (the README still says "no release key yet, and no release").
-- Pushing and switching the repo to public stay the owner's unless they say
-  in so many words that the coordinator should do it.
+- The owner asked whether it was time to make the repo public, first said
+  "scrub first" (take this file and the commit e-mail alias out of the
+  history), then asked whether that was needed. The coordinator advised
+  against: nothing in either can be used against the owner, and a rewrite
+  would cut the link between the images and their commits (the stick's
+  `3f11684`, the update file's `60a3866`), orphan T3 Code's restore points and
+  need the GitHub repo deleted and made again. The owner: "ok. publish then".
+- Checked before publishing, in the tracked files and in the whole history of
+  `main` and the tags: no private key, token or password; no name; no private
+  e-mail; nothing from `out/` (the laptop's scan, the hardware report with the
+  drive's serial number, briefs, images were never committed); no serial
+  number or network address of the laptop. `config/factory.key` is public by
+  design.
+- Published: `main` and the four `image-*` tags. NOT published: the `t3/*`
+  branches and `m2-integration` (all of `m2-integration` is in `main`).
+- **This was one go-ahead for one push.** Later pushes still need the owner's
+  word each time, as before. Nothing is announced, no image is uploaded, and
+  there is no release: those wait for the update to run on the laptop and for
+  a signing key (the README says "no release key yet, and no release").
 
 **THE TRIAL-2 IMAGE IS ON THE STICK (2026-12-13 00:04, read back and matching). Trial 2 is the owner's next step.**
 
@@ -1749,3 +1755,9 @@ git clone <repo-url> flint && cd flint
   feel (one stopped after 7 minutes "out of time"; tell them to use `date`);
   `git commit -- path` drops exec bits in the Windows worktree; a stand-in for
   Plymouth hid a real wrong-password fault that only the real Plymouth showed.
+- **2026-12-13, late morning.** The owner asked to make the repo public. A
+  check of the tracked files and the history found no secret and nothing
+  from the laptop. The owner first wanted this file and the commit e-mail
+  alias taken out of the history, then agreed it was not needed. The
+  coordinator pushed `main` and the four image tags and switched the repo to
+  public, on the owner's "ok. publish then". No release, no announcement.
