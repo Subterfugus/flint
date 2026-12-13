@@ -111,6 +111,28 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   The owner also said "it's not booting on my laptop" about this OLD image
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
+- **THE NIGHT'S FIX ROUND (owner at 02:38, going to bed): "You may run agents
+  as needed. I want this to be updated and ready when I wake up. you can fix
+  and implement as you wish."** This replaces "fix nothing" below.
+  - The audit from inside Flint on the laptop is in
+    `out/trial-2/flint-audit-yoga9.md` (25 worst findings first; A1 to G10).
+  - Plan (briefs `out/briefs/audit-fixes.md` and `out/briefs/audit-build.md`):
+    seven code-only builders, started 02:57 (1 backup/health/password,
+    2 updates/sources, 3 privacy/hardening, 4 start-up/sign-in, 5 desktop,
+    6 tools/firmware/keyboard, 7 the update file for a stick in use; sections
+    1, 3, 7 on Claude 1, the rest on Claude 2), then ONE build-and-test agent
+    (VMs allowed for it: the coordinator's decision, the owner's "no VMs" was
+    said about two earlier jobs) that must hand over by 08:45: an UPDATE
+    FILE for the owner's existing stick (tested by updating a VM stick set up
+    from image 231725) and a release image.
+  - When builders finish: save their reports with extract.py, fill "The
+    coordinator's notes" at the end of `audit-build.md`, start the build agent
+    (Claude 1 unless its limit is near; log
+    `tools/test/INTEGRATION-LOG-audit.md`), merge into `main` at the end,
+    write the morning message: what to copy to the laptop and the one
+    command. The stick is in the laptop; do NOT write it. Getting the file to
+    the laptop needs the owner (a USB drive, or their yes to a short-lived
+    download on the home network).
 - **FIX NOTHING FOR NOW (owner, 2026-12-13 about 01:30):** "Please don't go
   ahead and fix anything." The owner runs Flint on a laptop (Lenovo Yoga 9
   2-in-1 14ILL10, Intel graphics on the `xe` driver, Secure Boot off) with
