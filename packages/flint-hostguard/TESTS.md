@@ -163,7 +163,7 @@ Expected: no new `Boot####` entry, `BootOrder` unchanged, no `MokNew`/`MokSB`.
 ## T10. Kernel options
 
 ```sh
-cat /proc/cmdline       # contains: noresume nohibernate efi_pstore.pstore_disable=1 erst_disable
+cat /proc/cmdline       # contains: noresume nohibernate efi_pstore.pstore_disable=1 erst_disable panic=10
 cat /sys/power/state    # no "disk"
 systemctl hibernate     # refused
 systemctl is-enabled systemd-hibernate-clear.service systemd-pstore.service   # masked, masked

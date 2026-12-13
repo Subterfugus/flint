@@ -13,7 +13,7 @@ missing=()
 for opt in systemd.gpt_auto=0 rd.lvm=0 rd.md=0 rd.dm=0 \
            noresume nohibernate efi_pstore.pstore_disable=1 erst_disable \
            rd.shell=0 rd.emergency=reboot \
-           init_on_free=1 watchdog.stop_on_reboot=0; do
+           init_on_free=1 watchdog.stop_on_reboot=0 panic=10; do
     grep -qw -- "$opt" <<< "$cmdline" || missing+=("$opt")
 done
 [ ${#missing[@]} -eq 0 ] || fail "kernel command line lacks: ${missing[*]}"
