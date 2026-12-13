@@ -97,12 +97,28 @@ serial number and the models of the owner's PCs) are in the public history;
 the owner knows and chose that.
 
 - The owner asked whether it was time to make the repo public, first said
-  "scrub first" (take this file and the commit e-mail alias out of the
+  "scrub first" (take this file and the commit e-mail address out of the
   history), then asked whether that was needed. The coordinator advised
-  against: nothing in either can be used against the owner, and a rewrite
-  would cut the link between the images and their commits (the stick's
-  `3f11684`, the update file's `60a3866`), orphan T3 Code's restore points and
-  need the GitHub repo deleted and made again. The owner: "ok. publish then".
+  against; the owner: "ok. publish then". GitHub then REFUSED the push: the
+  owner's account blocks pushes that would show a private e-mail address.
+  That is the owner's own setting, so it was not worked around: the address
+  in the commits was replaced by GitHub's no-reply address (author and
+  committer only; files and messages unchanged). This file stayed.
+- **EVERY COMMIT AFTER THE FIRST THREE HAS A NEW NUMBER.** The numbers quoted
+  further down in this file, in the logs under `tools/test/` and in the
+  images' `/etc/flint/build-info` are the OLD ones; look them up in
+  `docs/old-commit-numbers.txt`. The images: `14e3451` is now `81f20f5`,
+  `3f11684` is `51fdeab`, `da98924` is `6cd4a8c`, `60a3866` is `65a5bef`;
+  `m2-integration` `73fdc5f` is `4c94675`. The tags were moved with them.
+- Kept on this PC, not published: the whole repository as it was
+  (`out/backup/flint-before-email-swap-20261213.bundle`), the full table of
+  numbers and the list of what every branch pointed at (same folder). T3
+  Code's restore points still point at the old commits and were not touched.
+- New commits in this repository and its working copies now use the no-reply
+  address (set for this repository only; the PC-wide git setting still has
+  the old address, and GitHub will refuse a push from any other repository
+  that uses it). The Linux clone used for builds needs
+  `git fetch origin && git reset --hard origin/<branch>` once.
 - Checked before publishing, in the tracked files and in the whole history of
   `main` and the tags: no private key, token or password; no name; no private
   e-mail; nothing from `out/` (the laptop's scan, the hardware report with the
@@ -1758,6 +1774,8 @@ git clone <repo-url> flint && cd flint
 - **2026-12-13, late morning.** The owner asked to make the repo public. A
   check of the tracked files and the history found no secret and nothing
   from the laptop. The owner first wanted this file and the commit e-mail
-  alias taken out of the history, then agreed it was not needed. The
-  coordinator pushed `main` and the four image tags and switched the repo to
+  address taken out of the history, then agreed it was not needed; GitHub
+  refused the push because of the address, so the address was replaced in
+  all commits (new commit numbers, table in `docs/old-commit-numbers.txt`).
+  The coordinator pushed `main` and the four image tags and switched the repo to
   public, on the owner's "ok. publish then". No release, no announcement.
