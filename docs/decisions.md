@@ -2458,3 +2458,43 @@ a suggested rewording:
 - **Image size.** Everything added is about 345 MB installed (82 MB to
   download on a stick in use). Image 231725's system takes 6.1 GB of an 8.5 GB
   build space. `IMAGE_SIZE` stays as it is.
+
+## Audit fixes, section 4: start-up and sign-in (2026-12-13)
+
+- **D2: the wallet opens in a systemd user service, not an autostart entry.**
+  `flint-kwallet-unlock.service` (flint-apps) sits where KDE's own
+  `plasma-kwallet-pam.service` does: after KWin, before kded6 and plasmashell,
+  pulled in by drop-ins on those two. kded6 waits until the wallet is open or
+  15 s (Type=notify); the helper then keeps trying for 5 minutes. The old
+  autostart entry stays with `Hidden=true`, so an update switches it off.
+- **D3: new Wi-Fi networks are saved for the whole computer**
+  (`/etc/xdg/plasma-nm`, `SystemConnectionsByDefault=true`). Networks saved
+  before are converted once by `wifi-for-everyone`, a user service after kded6
+  that runs only while the wallet is open: it fetches each password through
+  NetworkManager from Plasma's agent and saves the network again. Nothing is
+  deleted; a failure leaves the network as it was and tries again at the next
+  sign-in, 5 times at most. "Ask every time" networks and networks shared with
+  other named people are left alone. The user is in `sudo`, so Debian's polkit
+  rule lets them save system networks without a password, also without
+  `netdev` (B10).
+- **D7: GRUB's fallback by number, counted by update-grub.** The numbers are
+  written by `grub-fallback` into each new menu; Debian's "UEFI Firmware
+  Settings" entry, which GRUB adds only on some PCs, is moved to the end so the
+  numbers can't shift. If the count can't be sure, no fallback is set.
+- **C7: /boot/efi is mounted read-only** (a drop-in on `boot-efi.mount`), not
+  mounted only while updating: Flint's own tools already mount the partition
+  privately when they write, and logind's look at sign-in is then harmless.
+- **D1: Flint's own plymouth, 24.004.60-5+0flint1**, built by
+  `tools/build-plymouth.sh` with upstream 5c10072, d20b1be and fb802b9 (all
+  apply). The version sorts between Debian's -5 and any next one. It is held by
+  `flint-plymouth.pref` (flint-boot) at 990 for that exact version only, so the
+  pin does nothing on a stick without it. Whether it ships is the build agent's
+  VM test. Still needed if it ships: a notice when Debian has a newer plymouth
+  (section 2), and the plymouth .debs in the image build and the update file.
+- **A1: told, not changed.** SPEC and Help now say that Debian's shim may write
+  SbatLevel, and with Secure Boot off very likely sets it back at every start.
+  Flint doesn't ship a shim of its own (the owner: Flint never writes the PC's
+  firmware itself; a patched shim can't be signed anyway).
+- **D8 not done.** A drop-in can't remove `After=network.target` from
+  `systemd-user-sessions.service`; it would need a full copy of Debian's unit
+  on the sign-in path, which then stops following Debian. Not worth 2.5 s.
