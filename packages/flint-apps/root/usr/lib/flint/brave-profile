@@ -73,8 +73,9 @@ STATE_DIR = "/run/flint/brave-profile"
 KiB, MiB, GiB = 1 << 10, 1 << 20, 1 << 30
 EVERY = int(os.environ.get("FLINT_BRAVE_EVERY", "300"))    # seconds between two saves while Brave runs
 TICK = 15                       # how often to look whether Brave runs
-MIN_MEMORY = 5 * GiB            # a PC sold with 6 GB or more
-KEEP_FREE = 3 * GiB // 2        # memory left for everything else after loading
+# A PC sold with 6 GB or more. (The smoke test's VMs have less and set this.)
+MIN_MEMORY = int(os.environ.get("FLINT_BRAVE_MIN_MEMORY", 5 * GiB))
+KEEP_FREE = min(3 * GiB // 2, MIN_MEMORY // 2)     # memory left for everything else after loading
 PIECE = 64 * KiB
 PACE = 8 * MiB                  # at most this much waits to be written at any time
 FREEZE_LIMIT = 3.0              # seconds Brave may be stopped at most
@@ -263,19 +264,24 @@ def finish_save(parent):
     return True
 
 
-def prepare(parent):
-    """Before anything else: the folder is there, an interrupted save is
-    finished or thrown away. Returns the profile's size."""
+def settle(parent):
+    """Before the session, so before Brave can start (also where the profile
+    then stays on the stick): an interrupted save is finished or thrown away."""
     try:
         os.mkdir(NAME, 0o700, dir_fd=parent)
     except FileExistsError:
         pass
     finished = finish_save(parent)
     remove_tree(SAVING, parent)
+    return {"finished": finished}
+
+
+def measure(parent):
+    """The profile's size; Brave isn't running."""
     disk = open_folder(NAME, parent)
     for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):     # of a Brave that was cut off
         remove_tree(name, disk)
-    return {"finished": finished, "size": sum(i[1] for i in scan(disk).values())}
+    return {"size": sum(i[1] for i in scan(disk).values())}
 
 
 def load(parent, memory):
@@ -596,15 +602,14 @@ class Keeper:
             self.limit = space.f_blocks * space.f_frsize
             self.where = "memory"
             log("found the copy in memory of an earlier run; going on with it")
+        elif self.as_person(settle, self.disk)["finished"]:
+            log("finished a save that was cut off")
 
     def to_memory(self):
         """Load the profile and lay it over the folder on the stick. True, or
         False with the reason in self.why."""
         facts = memory_facts()
-        if facts["MemTotal"] < MIN_MEMORY:
-            self.why = "this PC has little memory"
-            return False
-        size = self.as_person(prepare, self.disk)["size"]
+        size = self.as_person(measure, self.disk)["size"]
         limit = facts["MemTotal"] // 4
         if size > limit // 2 or facts["MemAvailable"] < size + KEEP_FREE:
             self.why = "the profile is too big for this PC's memory"
@@ -729,18 +734,23 @@ class Keeper:
     # --- The whole session -------------------------------------------------------
     def run(self):
         self.begin()
+        # Only now the session begins. It doesn't wait for the loading.
+        notify("READY=1")
+        if self.where == "stick" and memory_facts()["MemTotal"] < MIN_MEMORY:
+            self.why = "this PC has little memory"
+            self.tell()
+            return 0
         retry = self.where == "stick"           # try to load (again)
         ran, saved_at = self.where == "memory", time.monotonic()
         while True:
             running = bool(self.brave())
             if self.where == "stick":
                 if retry and not running:
-                    if not self.to_memory() and "Brave" not in self.why:
-                        retry = False           # too little memory: next after Brave was used
+                    if not self.to_memory() and "already running" not in self.why:
+                        retry = False           # too big: again after Brave was used
                     saved_at = time.monotonic()
                 elif ran and not running:
-                    retry = self.why != "this PC has little memory"
-                    ran = False
+                    retry, ran = True, False
                     continue
                 elif running and retry and not self.why:
                     self.why = "Brave was already running"
@@ -818,14 +828,14 @@ def main():
         sys.exit("brave-profile: must run as root")
     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP})
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    # Nothing waits for this: the sign-in goes on at once.
-    notify("READY=1")
     uid = int(sys.argv[1])
     try:
         user = pwd.getpwuid(uid)
     except KeyError:
+        notify("READY=1")
         return 0
     if not 1000 <= uid < 60000 or not os.path.isdir(user.pw_dir):
+        notify("READY=1")
         return 0                                # the sign-in screen's own user, setup's
     os.umask(0o022)
     os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
@@ -837,6 +847,7 @@ def main():
     except OSError as e:
         # The profile on the stick is in order in every case, and Brave uses it.
         log(f"keeping Brave's profile in memory doesn't work here: {e}")
+        notify("READY=1")
         if keeper.where != "memory":
             keeper.why = str(e)
             keeper.tell()
