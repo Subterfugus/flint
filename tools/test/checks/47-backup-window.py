@@ -64,6 +64,17 @@ shown = [line for line in window.words().splitlines() if line.startswith("•")]
 if shown != ["• Projects", "• ann/Projects"]:
     note(f"the folders left out are shown as {shown}")
 
+# Audit G8: what Flint can't read is never called empty.
+for things, want, never in (
+        ([["", ui.UNKNOWN, 8e9]], "can't read what is on this stick", "contains"),
+        ([["PHOTOS", "FAT", 8e9], ["", ui.UNKNOWN, 8e9]], "can't read everything", "empty"),
+        ([["PHOTOS", "FAT", 8e9]], "PHOTOS", "can't read")):
+    words = window.whats_on_it({"kind": "files", "contents": things, "made": "", "here_made": ""})
+    if want not in words or never in words:
+        note(f"a stick with {things}: {words!r}")
+if ui.UNKNOWN != service.fb.UNKNOWN:
+    note("the window and the service have different words for what can't be read")
+
 window.show_spares()
 page = window.currentWidget()
 for answer, stays in (("Cancelled", ""), True), (("NotAllowed", "Flint couldn't ask."), False):

@@ -662,6 +662,45 @@ def erased_and_failed():
         note(f"the backup after that: {status()}")
 
 
+def what_is_on_it():
+    """Audit G8: a stick with something Flint can't read is never called empty; one
+    that was never written to is."""
+    path = f"{top}/other.img"
+
+    def look_at(fill):
+        with open(path, "wb") as f:
+            f.truncate(256 * MiB)
+        fill()
+        with Plugged(path) as disk:
+            facts = fb.inspect(fs.Job(), disk, None)
+        return facts["kind"], [what for _, what, _ in facts["contents"]]
+
+    def locked():                   # as VeraCrypt leaves it: random from the first byte
+        with open(path, "r+b") as f:
+            f.write(os.urandom(64 * MiB))
+
+    def table():                    # the same, in a partition
+        sh("sgdisk", "--clear", "--new=1:1MiB:0", path)
+        with open(path, "r+b") as f:
+            f.seek(MiB)
+            f.write(os.urandom(64 * MiB))
+
+    def late():                     # nothing at the start
+        with open(path, "r+b") as f:
+            f.seek(100 * MiB)
+            f.write(os.urandom(64 * MiB))
+    for name, fill, want in (("never used", lambda: None, ("empty", [])),
+                             ("an empty table", lambda: sh("sgdisk", "--clear", "--new=1:1MiB:0", path), ("empty", [])),
+                             ("locked as a whole", locked, ("files", [fb.UNKNOWN])),
+                             ("a locked partition", table, ("files", [fb.UNKNOWN])),
+                             ("data further on", late, ("files", [fb.UNKNOWN])),
+                             ("FAT", lambda: sh("mkfs.vfat", "-F", "32", "-n", "PHOTOS", path), ("files", ["FAT"]))):
+        found = look_at(fill)
+        if found != want:
+            note(f"a stick, {name}: Flint says {found}, not {want}")
+    os.unlink(path)
+
+
 def nearly_full():
     """Audit G2: with a main stick that is more than nine tenths full, even nearly
     out of space, updating the only spare still sends only what changed."""
@@ -1153,7 +1192,7 @@ try:
             f.truncate(3 * GiB)
         back_up(plan="format")
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home,
-                 nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
+                 what_is_on_it, nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
                  repair_last_look):
         if ONLY and step.__name__ not in ONLY:
             continue

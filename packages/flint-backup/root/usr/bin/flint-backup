@@ -69,6 +69,9 @@ class Call(QThread):
                 bus.close()
 
 
+UNKNOWN = "something Flint can't read"       # (as flint_backup.contents() says it)
+
+
 # --- Words -------------------------------------------------------------------------------------
 
 def when(value):
@@ -820,9 +823,17 @@ class Window(QStackedWidget):
         made, kind = day(facts["made"]) if facts["made"] else "an unknown day", facts["kind"]
         here_made = day(facts["here_made"]) if facts["here_made"] else "an unknown day"
         if kind == "files":
+            known = [c for c in facts["contents"] if c[1] != UNKNOWN]
             things = [(f"<b>\"{html.escape(name)}\"</b> " if name else "") + f"({html.escape(what)}, {size(n)})"
-                      for name, what, n in facts["contents"][:6]]
-            return "It now contains: " + ", ".join(things) + "."
+                      for name, what, n in known[:6]]
+            words = "It now contains: " + ", ".join(things) + "." if things else ""
+            if len(known) < len(facts["contents"]):
+                words += (" <b>Flint can't read everything that is on it. There may be files on it that Flint can't "
+                          "show you.</b>" if known else
+                          "<b>Flint can't read what is on this stick, so it can't tell you. It may hold files</b>, for "
+                          "example locked ones (VeraCrypt), or files from a camera or another device. If you aren't "
+                          "sure, stop here and look at it where it was last used.")
+            return words.strip()
         return {
             "empty": "It doesn't seem to contain any files.",
             "damaged": "It has a Flint system on it that is damaged.",

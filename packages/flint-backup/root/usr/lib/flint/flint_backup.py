@@ -274,18 +274,48 @@ KINDS = {"vfat": "FAT", "exfat": "exFAT", "ntfs": "Windows", "BitLocker": "locke
          "crypto_LUKS": "locked", "iso9660": "a disc image", "hfsplus": "Mac", "apfs": "Mac"}
 
 
+def blank(dev, size):
+    """Does nothing at all seem to be stored here? Looks at the first and the last
+    MB and at 200 places in between (a locked or unknown file system fills at
+    least its beginning). If it can't be read: no."""
+    try:
+        fd = os.open(dev, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        size = size or os.lseek(fd, 0, os.SEEK_END)
+        spots = [(0, MiB), (max(0, size - MiB), MiB)] + [(size * n // 201 // 4096 * 4096, 4096) for n in range(1, 201)]
+        for at, length in spots:
+            data = os.pread(fd, length, at)
+            # (Memory that was erased reads as zeros on most sticks, as ones on some.)
+            if data.strip(b"\0") and data.strip(b"\xff"):
+                return False
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+UNKNOWN = "something Flint can't read"
+
+
 def contents(disk):
-    """What's on a stick, for the erase question: [(name, kind, size)]."""
-    done = fl.run(["lsblk", "-J", "-b", "-o", "FSTYPE,LABEL,SIZE,TYPE", f"/dev/{disk.name}"], timeout=60)
+    """What's on a stick, for the erase question: [(name, kind, size)]. Also what
+    has no name Flint knows (a VeraCrypt stick, for example): that it can't be
+    read must never look like an empty stick."""
+    done = fl.run(["lsblk", "-J", "-b", "-o", "NAME,FSTYPE,LABEL,SIZE,TYPE", f"/dev/{disk.name}"], timeout=60)
     found = []
 
     def look(node):
-        kind = node.get("fstype")
+        kind, size = node.get("fstype"), int(node.get("size") or 0)
+        parts = [c for c in node.get("children") or [] if c.get("type") == "part"]
         if kind:
-            found.append((node.get("label") or "", KINDS.get(kind, "Linux"), int(node.get("size") or 0)))
-        for child in node.get("children") or []:
-            if child.get("type") == "part":
-                look(child)
+            found.append((node.get("label") or "", KINDS.get(kind, "Linux"), size))
+        elif not parts and size > MiB and not blank(f"/dev/{node['name']}", size):
+            found.append(("", UNKNOWN, size))
+        for child in parts:
+            look(child)
     for node in json.loads(done.stdout).get("blockdevices", []):
         look(node)
     return found
