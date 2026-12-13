@@ -159,7 +159,7 @@ echo "left=$(ls -d /var/lib/flint/updates/undone /.snapshots/updates/undo-starte
 echo "kept=$(ls -d /.snapshots/updates/undone-* 2>/dev/null | wc -l)"
 echo "archives=$(stat -c %i /var/cache/apt/archives)"
 echo "failed=$(failed_units | tr '\\n' ' ')"
-for k in /boot/vmlinuz-*; do dpkg-query -S "$k" > /dev/null || echo "orphan=$k"; done
+for k in /boot/vmlinuz-*; do [ -d "/usr/lib/modules/${{k#/boot/vmlinuz-}}/kernel" ] || echo "orphan=$k"; done
 journalctl -q -b -u flint-after-undo.service -o cat --no-pager | tail -n 25 >&2
 for u in $(systemctl --failed --plain --no-legend | awk '{{print $1}}'); do
     echo "--- why $u failed:" >&2
