@@ -93,6 +93,11 @@ If you don't see "Use a device", use Way 2.
 You missed the key. Restart and try again, tapping as soon as the screen goes
 dark, or use Way 1 from Windows.
 
+This also happens when Flint restarts the PC by itself: twice during the first
+setup, and after an update. On many PCs "start from the stick" counts for one
+start only, and Flint never changes the PC's own start order. Nothing is lost:
+start Flint again the same way, and it carries on where it was.
+
 ### The screen talks about security
 
 You may see "Security Policy Violation", "Verification failed: Security

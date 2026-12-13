@@ -74,6 +74,8 @@ PR_SET_PDEATHSIG = 1
 # SetPersonal's optional accessibility answers (only those that are on are sent).
 ACCESS_ANSWERS = ("text_size", "high_contrast", "screen_reader", "touch_keyboard")
 TEXT_SIZES = ("normal", "large", "largest")
+# How to choose the stick at this PC's next start (flow.start_menu).
+START_WAY, START_KEYS = flow.start_menu(*flow.pc_maker())
 
 
 def log(text):
@@ -358,6 +360,8 @@ class Setup(QObject):
             "error": self.value("Error"),
             "slowPort": self.value("SlowPort", False),
             "slowStick": self.value("SlowStick", False),
+            "startWay": START_WAY,
+            "startKeys": START_KEYS,
             "gigabytes": round(self.value("DiskSize", 0) / 1e9),
             "language": self.language,
             "country": self.country,

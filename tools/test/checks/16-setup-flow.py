@@ -110,6 +110,23 @@ def taken(name):
 for full, wanted in (("Zoë Müller", "zoe"), ("O'Brien", "obrien"), ("Łukasz", "lukasz"), ("Иван", "person"),
                      ("李", "person"), ("Anna-Lena K.", "anna"), ("123 Bob", "bob"), ("", "person")):
     expect(f"the folder of {full!r}", flow.user_name(full, taken), wanted)
+# "If Windows starts instead": the key for the PC's start menu (decision D9).
+for (maker, model, chassis), wanted in {
+        ("Acer", "Predator PO5-655 ", "3"): ("key", "F12"),             # the PC of trial 1
+        ("Dell Inc.", "XPS 13", "10"): ("key", "F12"),
+        ("HP", "HP Laptop 15", "10"): ("key", "Esc, and then F9,"),
+        ("Hewlett-Packard", "", "3"): ("key", "Esc, and then F9,"),
+        ("LENOVO", "20XW ThinkPad X1", "10"): ("key", "Enter, and then F12,"),
+        ("LENOVO", "82 IdeaPad 5", "10"): ("key", "F12"),
+        ("ASUSTeK COMPUTER INC.", "ROG Strix", "10"): ("key", "Esc"),
+        ("ASUSTeK COMPUTER INC.", "PRIME B550", "3"): ("key", "F8"),
+        ("Micro-Star International Co., Ltd.", "MS-7C91", "3"): ("key", "F11"),
+        ("Gigabyte Technology Co., Ltd.", "B650", "3"): ("key", "F12"),
+        ("Microsoft Corporation", "Surface Pro 9", "9"): ("surface", ""),
+        ("Microsoft Corporation", "Virtual Machine", "3"): ("other", ""),
+        ("Apple Inc.", "MacBookPro14,1", "9"): ("mac", ""),
+        ("QEMU", "", "1"): ("other", ""), ("", "", ""): ("other", "")}.items():
+    expect(f"the start menu of {maker!r} {model!r}", flow.start_menu(maker, model, chassis), wanted)
 if taken(flow.user_name("Root Daemon", taken)):
     problems.append("the folder's name for 'Root Daemon' is one of Flint's own")
 

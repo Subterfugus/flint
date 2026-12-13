@@ -19,4 +19,5 @@ Question {
         title: Texts.slowStickTitle
         body: Texts.slowStickBody
     }
+    WindowsNote { now: page.now }
 }
