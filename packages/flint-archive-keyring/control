@@ -6,16 +6,19 @@ Architecture: all
 Section: misc
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Description: Flint's apt repository: its signing key, address and limits
- Lets this computer receive updates to Flint's own packages (flint-*) through
- the normal Update button. It installs:
+Description: Flint's own update source: its address, signing key and limits
+ Lets this computer receive fixes to Flint's own parts from Flint's online
+ source, like Debian's updates: they download by themselves, the App Store
+ offers them, and they install at the next restart with an undo copy.
+ It installs:
  .
-  * the public key that Flint's repository is signed with
+  * the public key that Flint's source is signed with
     (/usr/share/keyrings/flint-archive-keyring.pgp), trusted for that
-    repository only;
-  * the repository's address (/etc/apt/sources.list.d/flint.sources);
-  * a rule that only flint-* packages may come from it
+    source only;
+  * the source's address (/etc/apt/sources.list.d/flint.sources);
+  * a rule that the source may supply only flint-* packages and the few
+    Debian packages Flint builds itself, by name
     (/etc/apt/preferences.d/flint-archive.pref).
  .
- A new Flint signing key, if one is ever needed, arrives as an update of
- this package.
+ A new signing key, if one is ever needed, arrives as an update of this
+ package, signed with the old key (packages/flint-archive-keyring/README.md).

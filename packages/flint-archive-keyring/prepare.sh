@@ -8,7 +8,7 @@ REPO=$2
 KEY=$REPO/tools/repo/keys/flint-archive-keyring.pgp
 
 [ -s "$KEY" ] || { echo "prepare.sh: $KEY is missing; see tools/repo/keys/README.md" >&2; exit 1; }
-# The address must have been filled in (tools/repo/keyring-package/README.md).
+# The address must have been filled in (packages/flint-archive-keyring/README.md).
 if grep -q CHANGE-ME "$STAGE/etc/apt/sources.list.d/flint.sources"; then
     echo "prepare.sh: flint.sources still says CHANGE-ME; put in the repository's address" >&2
     exit 1
