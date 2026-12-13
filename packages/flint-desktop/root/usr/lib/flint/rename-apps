@@ -25,9 +25,12 @@
 #
 #  4. Settings pages that Flint hides ([KDE Control Module Restrictions] in
 #     /etc/xdg/kdeglobals) lose their launcher as well (Hidden=true). Other
-#     pages link to them by that launcher: Settings' first page showed a
-#     "Global Theme" button that did nothing when clicked, because the page
-#     behind it is hidden. Without the launcher, KDE leaves such a button out.
+#     pages link to them by that launcher. (That alone didn't take the dead
+#     "Global Theme" button off Settings' first page, audit E5: the original
+#     launcher still answered. flint-desktop's postinst moves that one away,
+#     and KDE then leaves the button out.) Right-click menus of other apps
+#     (Settings' own: "Global Theme", "Users") lose their entries for such
+#     pages too.
 #
 #  5. Device actions: the tray's pop-up for a plugged-in drive offers
 #     "Download Photos with Gwenview"; the table's [solid:...] blocks rename
@@ -309,6 +312,37 @@ def add_flag(lines, flag):
     return out
 
 
+def page_actions(lines, pages):
+    """Names of [Desktop Action ...] blocks that open a hidden Settings page."""
+    dead, action = set(), None
+    for line in lines:
+        if line.startswith("["):
+            action = line.strip()[len("[Desktop Action "):-1] if line.startswith("[Desktop Action ") else None
+        elif action and line.startswith("Exec="):
+            m = re.match(r"(?:\S*/)?(?:systemsettings|kcmshell6)\s+(\S+)", line[5:])
+            if m and m.group(1) + ".desktop" in pages:
+                dead.add(action)
+    return dead
+
+
+def drop_actions(lines, dead):
+    """Job 4: takes those blocks, and their names in Actions=, out."""
+    out, skip, main = [], False, False
+    for line in lines:
+        if line.startswith("["):
+            main = line.strip() == "[Desktop Entry]"
+            skip = line.startswith("[Desktop Action ") and line.strip()[len("[Desktop Action "):-1] in dead
+        if skip:
+            continue
+        if main and line.startswith("Actions="):
+            keep = [a for a in line[len("Actions="):].strip().split(";") if a and a not in dead]
+            if not keep:
+                continue
+            line = "Actions=" + ";".join(keep) + ";\n"
+        out.append(line)
+    return out
+
+
 def add_remove(lines, app):
     """Job 6: "Remove this app" in the right-click menu (see /usr/lib/flint/remove-app)."""
     out, main, had_actions = [], False, False
@@ -390,10 +424,13 @@ def main():
                 print(f"rename-apps: can't read {path}: {e}", file=sys.stderr)
             continue
         terminal = is_terminal(lines)
-        if not (wanted or terminal):
+        dead = page_actions(lines, pages)
+        if not (wanted or terminal or dead):
             continue
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
+        if dead:
+            lines = drop_actions(lines, dead)
         if app in names and "Name" in names[app]:
             lines = rename(lines, names[app])
         if app in hidden or terminal:

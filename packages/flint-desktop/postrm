@@ -15,6 +15,10 @@ case "$1" in
         dpkg-divert --package flint-desktop --rename \
             --remove /usr/lib/x86_64-linux-gnu/qt6/plugins/discover/kns-backend.so >/dev/null || true
         rmdir /usr/lib/flint/discover-off 2>/dev/null || true
+        # ...and the Global Theme page's launcher.
+        dpkg-divert --package flint-desktop --rename \
+            --remove /usr/share/applications/kcm_lookandfeel.desktop >/dev/null || true
+        rmdir /usr/lib/flint/hidden-pages 2>/dev/null || true
         if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
             deb-systemd-helper purge flint-app-store-list-look.service flint-app-store-list.timer >/dev/null || true
             rm -f /var/lib/flint/app-store-list
