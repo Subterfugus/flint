@@ -92,7 +92,30 @@ for 90 s. `setup_vm.py` keeps the watchdog off while the screens are hidden. Whe
 it is content with the real screens is a question for the release image's walk. Good
 news on the side: setup carried on by itself after being cut off while encrypting.
 
-**Run 7** (= run 6 again, from 21:30, budget 40 min, same questions).
+**Run 7** (= run 6 again, from 21:24, budget 40 min, same questions). Result, on a
+stick as slow as the owner's, 8 GB memory:
+
+| | measured | limit |
+|---|---|---|
+| getting ready for the password check | 2.9 min | |
+| securing (encrypting) | 8.1 min | |
+| testing the stick / growing | 2 s / 3 s | 60 s each |
+| setup in all, from the password on | **15.3 min** | 45 |
+| password to first desktop | **37 s** | 120 s |
+| room two minutes later | **112 GB, 106 free** | 85 % |
+| click to window: App Store, Files, Settings | 2.5 / 1.3 / 2.3 s | |
+| longest small save meanwhile | 1.6 s | 8 s |
+| read / written in the first quarter of an hour | 1.6 / 3.6 GB | 12 / 8 |
+
+No job goes through the whole stick. Brave was there within 3 minutes and opens with
+a drawn page. Found and fixed: **Proton Mail and Pass could never install** from
+Proton's own server (apt's `--no-download` doesn't work for a `file:` source; the test
+copies come another way, so run 3 didn't show it); with the fix all six arrived (tried
+in this VM). The first Welcome window had dark colours on a light desktop (opened
+before setup's look was applied): waits now, not yet seen. The check itself was
+stopped by hand at 22:03, so its last part (the second day's start) didn't run.
+
+**Build 4** (release, `FLINT_DEV=0`, from 22:13): the image to hand over.
 
 ## How to run check 16 by hand
 In `~/flint-final`: `FLINT_DIR=$PWD FLINT_MODE=uefi-sb FLINT_STICK=flash-trial
@@ -100,5 +123,6 @@ FLINT_VM_MEMORY=8192 FLINT_RESULTS=$PWD/out/test/slow FLINT_IMAGE=<dev image>
 python3 -u tools/test/checks/16-first-day-slow.host.py`
 
 ## Now / Next
-Now: run 7. Next: the release image (the last build), its walk by hand, then two
-screens (`--run screens`) and one normal smoke run.
+Now: build 4 (the last one). Next: its walk by hand, the copy to `out/final/`, then,
+if there is time, two screens (`--run screens`) and one normal smoke run on the dev
+image (which lacks the two fixes after 21:44).
