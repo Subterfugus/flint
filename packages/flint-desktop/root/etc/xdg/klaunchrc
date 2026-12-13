@@ -1,0 +1,14 @@
+# /etc/xdg/klaunchrc: how long Plasma shows that an app is starting (from the
+# flint-desktop package). Users' own changes go to ~/.config/klaunchrc.
+#
+# After a click, the app's icon hops beside the mouse pointer and the taskbar
+# shows the app as starting. Both end by themselves when its window appears.
+# Plasma also gives up after 5 seconds, and on a USB stick most apps need
+# longer for their first start of the day: then nothing at all was left on the
+# screen, and the click seemed to have done nothing (first trial on a real PC,
+# 2026-12-12). A minute is longer than any app here takes.
+[BusyCursorSettings]
+Timeout=60
+
+[TaskbarButtonSettings]
+Timeout=60
