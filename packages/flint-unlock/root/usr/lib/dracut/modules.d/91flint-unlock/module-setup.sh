@@ -25,6 +25,9 @@ install() {
     inst_script "$moddir/flint-boot-keyboard.sh" /usr/lib/flint/flint-boot-keyboard
     inst_script "$moddir/flint-boot-hints.sh" /usr/lib/flint/flint-boot-hints
     inst_script "$moddir/flint-boot-ask.sh" /usr/lib/flint/flint-boot-ask
+    # inst_script keeps the file's mode. Without the "x" systemd can't start it,
+    # and the start-up screen asks for a password with no box to type it in.
+    chmod 0755 "$initdir"/usr/lib/flint/flint-boot-{keyboard,hints,ask}
     # (The second one takes over if the first can't work.)
     inst_multiple /usr/lib/systemd/systemd-reply-password systemd-tty-ask-password-agent
     inst_simple "$moddir/flint-boot-ask.conf" \
