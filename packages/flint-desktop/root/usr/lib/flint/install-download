@@ -17,6 +17,7 @@
 #    install-download --look FILE      for tests: prints what it sees in the file
 # =============================================================================
 import configparser
+import hashlib
 import os
 import re
 import shutil
@@ -53,6 +54,7 @@ REMOVED = "“%s” is removed."
 STORE = "Look in the App Store"
 ERRORS = {
     "damaged": "This file can't be read. It may not have downloaded completely. Download it again.",
+    "changed": "The file changed after you chose to install it, so Flint didn't install it. Open it again.",
     "arch": "This file is for another kind of computer. On the website, choose the download for “amd64”, "
             "“x86_64” or “64-bit Intel or AMD”.",
     "needs": "This app needs something that doesn't fit with Flint. Look for it in the App Store instead.",
@@ -288,6 +290,13 @@ def window(path, remove=""):
             except OSError:
                 return self.error("damaged")
             app = self.app
+            # What install-deb installs must be this very file (audit B15).
+            if not isinstance(app, AppImage):
+                try:
+                    with open(path, "rb") as f:
+                        self.sha = hashlib.file_digest(f, "sha256").hexdigest()
+                except OSError:
+                    return self.error("damaged")
             if app.already:
                 return self.show_page(ALREADY % app.name, "", yes=self.opener(), no=(CLOSE, self.close), default="yes")
             text = [WARNING]
@@ -313,7 +322,7 @@ def window(path, remove=""):
             self.run.readyReadStandardOutput.connect(self.heard)
             self.run.finished.connect(self.ended)
             self.run.errorOccurred.connect(lambda e: self.ended(1) if e == QProcess.ProcessError.FailedToStart else None)
-            self.run.start("pkexec", [HELPER, os.path.abspath(path)])
+            self.run.start("pkexec", [HELPER, os.path.abspath(path), self.sha])
 
         def copied(self, why):
             self.busy = False
