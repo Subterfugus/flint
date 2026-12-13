@@ -820,7 +820,11 @@ def install(apt, app, status, progress):
         os.sync()
         app.state = "installing"
         status.set("working", current=app.name)
-        apt.run(["install", "-y", "--no-download", "--no-remove", *app.packages], progress=progress)
+        # (Proton Mail and Pass lie in a folder on this stick, which apt reads as
+        # part of "downloading": with --no-download it doesn't find the file,
+        # "Pathname to install is not absolute".)
+        offline = [] if app.proton_local else ["--no-download"]
+        apt.run(["install", "-y", *offline, "--no-remove", *app.packages], progress=progress)
         clean = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, env=ENV).stdout.strip() == ""
         if clean:
             os.sync()
