@@ -4,7 +4,7 @@
 # trusted for nothing else. /etc/apt/preferences.d/flint-archive.pref limits
 # it to flint-* packages.
 Types: deb
-URIs: https://CHANGE-ME.github.io/flint-apt/
+URIs: https://subterfugus.github.io/flint-apt/
 Suites: trixie
 Components: main
 Architectures: amd64

@@ -1,6 +1,4 @@
 # flint-archive-keyring: lets a stick receive Flint's own updates.
-# NOT ACTIVE YET. This folder is a ready-made package that isn't built:
-# tools/repo/keyring-package/README.md says how to switch it on.
 # (Lines starting with # are removed at build time.)
 Package: flint-archive-keyring
 Version: 1.0
