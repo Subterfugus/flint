@@ -134,8 +134,53 @@ def clean_up():
             os.unlink(path)
 
 
-def factory_image(size):
-    """A stick of `size` GiB in the state of a fresh release image."""
+def fill_behind(disk, begin):
+    """Old data behind Flint, as on a stick that was used before: 1 MiB in every
+    128 MiB. A job that thinks it has to clean the stick finds work everywhere."""
+    size = json.loads(subprocess.run(["qemu-img", "info", "--output=json", disk], check=True,
+                                     capture_output=True, text=True).stdout)["virtual-size"]
+    step, MiB = 128 << 20, 1 << 20
+    places = range((begin + step - 1) // step * step, size - 2 * MiB, step)
+    subprocess.run(["qemu-io", "-f", "qcow2", disk], check=True, text=True, stdout=subprocess.DEVNULL,
+                   input="".join(f"write -q -P 0x5a {at} 1M\n" for at in places))
+
+
+def disk_use():
+    """(bytes read, bytes written) on the stick since the VM began, as QEMU counts."""
+    for drive in vmctl.qmp(MODE, "query-blockstats"):
+        if drive.get("device") == "stick":
+            return drive["stats"]["rd_bytes"], drive["stats"]["wr_bytes"]
+    raise VMError("QEMU doesn't know the stick any more")
+
+
+def put_checks(user):
+    """The checks' files into the VM, as smoke.py does it; what a check needs to
+    run there (see run_check)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("smoke", os.path.join(FLINT_DIR, "tools", "test", "smoke.py"))
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    smoke.upload_bundle(MODE, smoke.make_bundle())
+    return (f"export FLINT_MODE={MODE} FLINT_USER={user} FLINT_REPO={smoke.GUEST_REPO} "
+            f"FLINT_STICK={os.environ.get('FLINT_STICK', '')}; cd {smoke.GUEST_REPO}; ")
+
+
+def run_check(where, name, timeout, before=""):
+    """One of the checks for inside the VM, run there. Its last line; a failure
+    counts as one of this check."""
+    program = "python3" if name.endswith(".py") else "bash"
+    status, out, err = vmctl.agent_run(MODE, f"{where}{before} {program} tools/test/checks/{name}", timeout=timeout)
+    text = (out + err).decode("utf-8", "replace").strip()
+    print(text, flush=True)
+    last = text.splitlines()[-1] if text else "no output"
+    if status not in (0, 77):
+        note(f"{name}: {last if status != vmctl.EXIT_TIMEOUT else f'not done within {timeout} s'}")
+    return last
+
+
+def factory_image(size, used=False):
+    """A stick of `size` GiB in the state of a fresh release image. `used`: with old
+    data behind Flint."""
     if not IMAGE:
         raise VMError("smoke.py didn't say which image to start (FLINT_IMAGE)")
     base = os.path.join(VMDIR, f"setup-{MODE}-base.qcow2")
@@ -144,7 +189,13 @@ def factory_image(size):
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", os.path.realpath(IMAGE),
                     "-F", "qcow2" if IMAGE.endswith(".qcow2") else "raw", base, f"{size}G"], check=True)
     made.append(base)
-    start(base)
+    if used:
+        fill_behind(base, json.loads(subprocess.run(
+            ["qemu-img", "info", "-U", "--output=json", IMAGE], check=True, capture_output=True,
+            text=True).stdout)["virtual-size"])
+    # (Never slow: this part is preparation, not what a person goes through. Nor
+    # may the makers' apps arrive here: a release image has none.)
+    start(base, options=["--stick", "off", "--apps-repo", "off"])
     vmctl.agent_wait(MODE, 300 * vm.SLOW)
     vm.wait_desktop()
     guest(TO_FACTORY, timeout=300 * vm.SLOW)

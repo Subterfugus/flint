@@ -28,6 +28,9 @@ APPS = [("brave-origin.desktop", "brave", "brave_window_s"),
         ("org.kde.discover.desktop", "discover", "app_store_window_s"),
         ("org.kde.dolphin.desktop", "dolphin", "files_window_s"),
         ("systemsettings.desktop", "systemsettings", "settings_window_s")]
+# (16-first-day-slow.host.py asks for some of them, before the makers' apps are there.)
+if os.environ.get("FLINT_CLICK_ONLY"):
+    APPS = [a for a in APPS if a[1] in os.environ["FLINT_CLICK_ONLY"].split(",")]
 slow = os.environ.get("FLINT_STICK", "") not in ("", "off")
 said = []
 
@@ -148,4 +151,5 @@ if saves:
     if late:
         desktop.note(late)
     said.append(f"longest save {max(saves):.1f} s")
-desktop.done(f"after the click ({'slow' if slow else 'fast'} stick): {', '.join(said)}; Brave draws its page")
+desktop.done(f"after the click ({'slow' if slow else 'fast'} stick): {', '.join(said)}"
+             + ("; Brave draws its page" if "/drawn" in reached else ""))
