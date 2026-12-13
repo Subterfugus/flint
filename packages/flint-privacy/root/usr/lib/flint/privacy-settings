@@ -21,6 +21,7 @@ MARK = "# Changed by Flint (/usr/lib/flint/privacy-settings):"
 # Wi-Fi service, which runs as root. Wi-Fi, printing and scanning need neither.
 GROUPS = ("lpadmin", "netdev")
 GROUPS_DONE = "var/lib/flint/privacy/groups-2026-12"
+HOSTS_BEGIN = "# Flint: the App Store's reviews are off."
 
 
 def say(text):
@@ -75,6 +76,27 @@ def printing_rules(root):
     say("managing printers asks for the password")
 
 
+def no_reviews(root):
+    """The App Store (Discover) would send odrs.gnome.org a number that never
+    changes and is the same for every app page the person opens. It has no
+    switch for that. So its questions end inside this PC: pages then have no
+    reviews, and say nothing about it. Only complete lines of ours are touched."""
+    path = os.path.join(root, "etc/hosts")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+    except FileNotFoundError:
+        return
+    if re.search(r"(?m)^[^#\n]*\sodrs\.gnome\.org(\s|$)", old):
+        return
+    if old and not old.endswith("\n"):
+        old += "\n"
+    replace(path, old + f"{HOSTS_BEGIN} They would tell odrs.gnome.org which\n"
+                        "# app pages you open, with a number that is always the same.\n"
+                        "0.0.0.0\todrs.gnome.org\n::\todrs.gnome.org\n")
+    say("the App Store's reviews are off")
+
+
 def fewer_groups(root):
     """Once: someone who puts the account back stays the one who decides."""
     done = os.path.join(root, GROUPS_DONE)
@@ -98,7 +120,7 @@ def main():
     parser.add_argument("--root", default="/")
     root = parser.parse_args().root
     failed = False
-    for step in (printing_rules, printing_on_demand, fewer_groups):
+    for step in (printing_rules, printing_on_demand, no_reviews, fewer_groups):
         try:
             step(root)
         except (OSError, ValueError, subprocess.SubprocessError) as e:
