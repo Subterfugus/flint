@@ -111,6 +111,15 @@ ipp-usb
 print-manager
 printer-driver-gutenprint
 printer-driver-hpcups
+# USB laser and label printers that have no "driverless" mode (audit F6):
+# Brother lasers (brlaser), Samsung and Xerox lasers (splix), cheap HP, Minolta
+# and Oki lasers (foo2zjs), Epson inkjets (escpr), Brother label printers
+# (ptouch). 17 packages, about 13 MB.
+printer-driver-brlaser
+printer-driver-splix
+printer-driver-foo2zjs
+printer-driver-escpr
+printer-driver-ptouch
 skanlite
 sane-airscan
 
