@@ -1,0 +1,35 @@
+# Flint (flint-apps): opens the user's KDE Wallet at sign-in, before anything
+# in Plasma asks for it (/usr/lib/flint/kwallet-unlock says how and why).
+#
+# Why a service and not the autostart entry it used to be: autostart entries
+# start late, after kded6 (KDE's background service) has already asked for
+# the wallet. KWallet then shows a "wallet password" window that nobody can
+# answer, and while that window is open the silent unlock can't work either
+# (audit 2026-12-13, D2: lost on 1 of 2 starts with a saved Wi-Fi network).
+# Placed exactly where KDE's own unlock from the sign-in password
+# (plasma-kwallet-pam.service) runs: after the screen is up, before kded6 and
+# the desktop. Pulled in by plasma-kded6.service.d/50-flint-wallet.conf.
+#
+# kded6 waits at most until the program says "ready": when the wallet is
+# open, or after about 15 seconds. The program then keeps trying in the
+# background for up to 5 minutes, so a slow start still ends with an open
+# wallet. Restarted after a crash.
+[Unit]
+Description=Flint: open the wallet before Plasma asks for it
+ConditionUser=!@system
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service plasma-kcminit.service
+Before=plasma-kded6.service plasma-plasmashell.service
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/lib/flint/kwallet-unlock
+TimeoutStartSec=30s
+Restart=on-failure
+RestartSec=10s
+# Exit 3: nothing to do that a retry could change (no key, damaged key).
+RestartPreventExitStatus=3
+Slice=background.slice

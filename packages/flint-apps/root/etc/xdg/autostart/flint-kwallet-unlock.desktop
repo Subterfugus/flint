@@ -1,9 +1,12 @@
-# Opens the user's KDE Wallet at login without asking (see
-# /usr/lib/flint/kwallet-unlock for why).
+# Flint: the wallet is now opened by the systemd user service
+# flint-kwallet-unlock.service, which runs before kded6 and the desktop
+# (/usr/lib/systemd/user/flint-kwallet-unlock.service says why). This entry
+# stays, switched off, so that an update replaces the old one on sticks that
+# have it instead of leaving it behind to start a second, late unlock.
 [Desktop Entry]
 Type=Application
 Name=Flint wallet unlock
 Exec=/usr/lib/flint/kwallet-unlock
 NoDisplay=true
 OnlyShowIn=KDE;
-X-KDE-autostart-phase=0
+Hidden=true
