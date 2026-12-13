@@ -157,6 +157,12 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 - **Seven code-only builders started at about 19:40** in the shared
   checkout, each in its own files: storage, graphics-boot, desktop, apps
   (Claude 2) and unplug, updates-backup, tests (Claude 1). No build, no VM.
+  **Claude 2 hit its 5-hour limit at about 19:43 (resets 23:20):** its four
+  builders died with nothing committed; all four were restarted on Claude 1
+  between 19:45 and 19:55 as "(continued)", told to take over the
+  uncommitted edits in their own files. So all seven now run on Claude 1.
+  If Claude 1 hits its limit too, restart the unfinished ones on Claude 2
+  after 23:20 the same way (check `git status` for their half-done edits).
   Their final reports name what they need in each other's files ("for
   other areas"): apply those, then ONE build-and-test agent (one build, a
   short sanity run on the slow-stick profile, time-boxed), then write the
