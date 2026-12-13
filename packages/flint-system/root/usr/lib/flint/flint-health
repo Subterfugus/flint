@@ -220,7 +220,9 @@ def notice_text(nid, f, args):
         "U-6": ("Updates weren't installed because Flint's start-up area is full",
                 "This is a fault in Flint, not something you did. Flint keeps "
                 "working, but it can't install updates until Flint itself is "
-                "fixed.", [("ok", "OK")]),
+                "fixed. Flint's own parts don't update from the internet yet: "
+                "the fix will come as an update file from wherever you got "
+                "Flint.", [("ok", "OK")]),
         "U-7": ("Updates weren't installed because Flint couldn't be sure which "
                 "stick it was running from",
                 "Unplug other USB sticks and drives, then restart Flint to "
@@ -250,8 +252,9 @@ def notice_text(nid, f, args):
                   if a.get("date") else
                   "The maker's signature that keeps its updates safe has expired. ") +
                  f"{a.get('app', 'The app')} still works, but without security "
-                 "fixes. Install Flint's updates in the App Store. If this "
-                 "message comes back, you need a newer Flint stick.",
+                 "fixes. Flint's own parts don't update from the internet yet: "
+                 "a fix comes as an update file from wherever you got Flint. If "
+                 "none comes, you need a newer Flint stick.",
                  [("ok", "OK")]),
         "U-12": (f"{a.get('app', 'An app')} hasn't received updates for "
                  f"{a.get('n', 30)} days",
