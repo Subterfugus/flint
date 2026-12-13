@@ -68,7 +68,8 @@ if [ -f "$HELP" ] && [ -f "$TEMPLATE" ]; then
                   "Wi-Fi sign-in page" "Linked devices" "recovery phrase" "Security Key" \
                   "BitLocker recovery key" "Security Policy Violation" \
                   "If an app isn't in the App Store, its own website may offer a download for Linux." \
-                  "Get it on Flathub</strong>" "Debian or Ubuntu</strong>, then open the downloaded file: the App Store installs it." \
+                  "Get it on Flathub</strong>" "Debian or Ubuntu</strong>, or the one called" \
+                  "then open the downloaded file and choose <strong>Install</strong>." \
                   "Only do this for apps from makers you trust." \
                   "compare this fingerprint with the one on Flint's front page or your printed card" \
                   "Try normal graphics again" "Save a copy for Windows" \

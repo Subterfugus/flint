@@ -1,0 +1,10 @@
+// Flint (flint-desktop): an app installed from a file that a person downloaded
+// may bring its maker's own source of updates. That source may then only ever
+// supply this maker's own packages, never replace a part of Flint
+// (/usr/lib/flint/installer-sources; first real-PC trial, decision D4).
+//   before installing: which packages come from a downloaded file;
+//   after installing, and before any list is fetched: limit every new source.
+// "|| true": this must never make an update look failed.
+DPkg::Pre-Install-Pkgs { "if [ -x /usr/lib/flint/installer-sources ]; then /usr/lib/flint/installer-sources --note || true; else cat > /dev/null; fi"; };
+DPkg::Post-Invoke { "if [ -x /usr/lib/flint/installer-sources ]; then /usr/lib/flint/installer-sources --limit || true; fi"; };
+APT::Update::Pre-Invoke { "if [ -x /usr/lib/flint/installer-sources ]; then /usr/lib/flint/installer-sources --limit || true; fi"; };

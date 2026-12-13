@@ -18,6 +18,10 @@ plasma-pa
 powerdevil
 # kwriteconfig6, used to write per-user keyboard shortcuts.
 libkf6config-bin
+# Apps downloaded as one file (AppImage; flint-desktop's install-download).
+fuse3
+libfuse2t64
+pkexec
 # "Task Manager" (Ctrl+Shift+Esc), like Windows.
 plasma-systemmonitor
 # The usual folders (Documents, Downloads...), created at session start.

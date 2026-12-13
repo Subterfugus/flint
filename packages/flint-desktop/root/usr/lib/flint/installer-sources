@@ -1,0 +1,232 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/installer-sources: what the installers people download from
+#  websites (.deb files) may do to Flint's updates (decision D4 of the first
+#  real-PC trial). apt runs it (/etc/apt/apt.conf.d/85flint-installers), so it
+#  works the same for every way of installing.
+#
+#  Such an installer may add its maker's own source, so that the app is updated with
+#  everything else. apt would then take ANY package from there, a newer "system part"
+#  included. So each source that isn't Flint's gets two rules, as Flint's own makers
+#  have (flint-vendors.pref): the packages that came in that installer are fine,
+#  everything else from there is ignored.
+#
+#    --note    reads apt's list of package files about to be installed (standard
+#              input) and notes those that don't come from a source: downloads
+#    --limit   writes /etc/apt/preferences.d/00flint-installers.pref for all sources
+#              there are now. A new source belongs to the packages just noted. One that
+#              has no address of its own, or uses the address of one of Flint's, can't
+#              be limited: it is switched off (renamed to NAME.disabled).
+#    --source-of PACKAGE    the address that updates this package; nothing if none does
+#
+#  What it knows is in /var/lib/flint/installers.json. Removing the app and its source
+#  removes the rules with the next --limit.
+#  (An installer's own programs run with full rights while it is installed; no rule
+#  about sources changes that. This is about everything that comes later.)
+#
+#  Tests: FLINT_ROOT (a folder instead of /).
+# =============================================================================
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+ROOT = os.environ.get("FLINT_ROOT", "")
+NOTES = f"{ROOT}/var/lib/flint/installers.json"
+PREF = f"{ROOT}/etc/apt/preferences.d/00flint-installers.pref"
+LISTS = f"{ROOT}/etc/apt/sources.list.d"
+MAIN = f"{ROOT}/etc/apt/sources.list"
+# Where files that come from a source are when apt installs them.
+FROM_SOURCES = ("/var/cache/apt/archives/", "/var/cache/flint/first-apps/", "/var/lib/flint/proton-apps/")
+# Flint's own sources: the files (config/apt; also flint.sources and flint-*.sources),
+# and the addresses. Only these files may use these addresses, or others they name.
+OWN_FILES = re.compile(r"^(debian|brave-browser-release|element-io|protonvpn-stable|signal-desktop"
+                       r"|flint|flint-[a-z-]+)\.sources$")
+OWN_HOSTS = {"deb.debian.org", "security.debian.org", "ftp.debian.org", "httpredir.debian.org",
+             "brave-browser-apt-release.s3.brave.com", "packages.element.io", "repo.protonvpn.com",
+             "updates.signal.org"}
+NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
+HOST = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+
+
+def say(text):
+    print(f"installer-sources: {text}", file=sys.stderr)
+
+
+def read_notes():
+    try:
+        with open(NOTES, encoding="utf-8") as f:
+            notes = json.load(f)
+        return {"new": list(notes["new"]), "packages": list(notes["packages"]),
+                "hosts": {h: list(p) for h, p in notes["hosts"].items()}}
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return {"new": [], "packages": [], "hosts": {}}
+
+
+def write(path, text):
+    """In one step, so that a pulled stick leaves the old file or the new one."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def write_notes(notes):
+    write(NOTES, json.dumps(notes, indent=1, sort_keys=True) + "\n")
+
+
+def note(files):
+    """The packages of this run that come from a file somebody downloaded."""
+    names = []
+    for path in files:
+        path = path.strip()
+        if not path.endswith(".deb") or path.startswith(FROM_SOURCES):
+            continue
+        name = subprocess.run(["dpkg-deb", "-f", path, "Package"], capture_output=True, text=True,
+                              check=False).stdout.strip()
+        # (Flint's own packages are put in from files while the image is built.)
+        if NAME.match(name) and name not in names and not name.startswith("flint-"):
+            names.append(name)
+    notes = read_notes()
+    if not names and not notes["new"]:
+        return
+    notes["new"] = names
+    notes["packages"] = sorted(set(notes["packages"]) | set(names))
+    write_notes(notes)
+
+
+# --- The sources there are ------------------------------------------------------------
+
+def hosts_of(text, deb822):
+    """The addresses a source file uses; "" for one without an address of its own."""
+    if deb822:
+        uris = []
+        for stanza in re.split(r"\n\s*\n", re.sub(r"(?m)^#.*\n?", "", text)):
+            fields = dict(re.findall(r"(?mi)^([a-z-]+):[ \t]*((?:.*)(?:\n[ \t]+.*)*)", stanza))
+            fields = {k.lower(): v for k, v in fields.items()}
+            if fields.get("enabled", "yes").strip().lower() in ("no", "false", "0", "off"):
+                continue
+            uris += fields.get("uris", "").split()
+    else:
+        uris = [m for line in text.splitlines()
+                for m in re.findall(r"^\s*deb(?:-src)?\s+(?:\[[^]]*\]\s*)?(\S+)", line)]
+    found = set()
+    for uri in uris:
+        try:
+            host = (urlsplit(uri).hostname or "").lower()
+        except ValueError:
+            host = ""
+        found.add(host if HOST.match(host) else "")
+    return found
+
+
+def foreign_hosts():
+    """The addresses of all sources that aren't Flint's. What can't be limited goes off."""
+    found, ours, others = set(), set(OWN_HOSTS), {}
+    for path in sorted(glob.glob(f"{LISTS}/*.list") + glob.glob(f"{LISTS}/*.sources")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                hosts = hosts_of(f.read(), path.endswith(".sources"))
+        except OSError:
+            continue
+        if OWN_FILES.match(os.path.basename(path)):
+            ours |= hosts - {""}
+        else:
+            others[path] = hosts
+    for path, hosts in others.items():
+        if "" in hosts or hosts & ours:
+            os.replace(path, path + ".disabled")
+            say(f"switched off {os.path.basename(path)}: it uses "
+                + (", ".join(sorted(hosts & ours)) or "no address of its own"))
+        else:
+            found |= hosts
+    try:
+        with open(MAIN, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    kept = []
+    for line in lines:
+        hosts = hosts_of(line, False)
+        if hosts and ("" in hosts or hosts & ours):
+            say(f"switched off in sources.list: {line.strip()}")
+            line = "# off (Flint): " + line
+        else:
+            found |= hosts
+        kept.append(line)
+    if kept != lines:
+        write(MAIN, "\n".join(kept) + "\n")
+    return found
+
+
+def blocked():
+    """Packages Flint never installs (flint*.pref): no source gets a rule for them."""
+    names = set()
+    for path in glob.glob(f"{ROOT}/etc/apt/preferences.d/flint*.pref"):
+        with open(path, encoding="utf-8") as f:
+            text = re.sub(r"(?m)^#.*\n?", "", f.read())
+        for stanza in re.split(r"\n\s*\n", text):
+            if re.search(r"(?m)^Pin-Priority:\s*-", stanza) and re.search(r"(?m)^Pin:\s*release\s+\*", stanza):
+                for line in re.findall(r"(?m)^Package:(.*)$", stanza):
+                    names |= set(line.split())
+    return names
+
+
+def limit():
+    notes, hosts = read_notes(), foreign_hosts()
+    if not hosts and not notes["hosts"] and not notes["new"]:
+        if os.path.exists(PREF):
+            os.unlink(PREF)
+        return
+    taken = {p for h, ps in notes["hosts"].items() if h in hosts for p in ps}
+    for host in sorted(hosts - set(notes["hosts"])):
+        # Added just now by the installer; or later by the app itself: then it belongs to
+        # the downloaded packages that have no source yet.
+        notes["hosts"][host] = notes["new"] or [p for p in notes["packages"] if p not in taken]
+        say(f"{host} may supply: {' '.join(notes['hosts'][host]) or 'nothing'}")
+    notes["hosts"] = {h: p for h, p in notes["hosts"].items() if h in hosts}
+    notes["new"] = []
+    never = blocked()
+    text = ("# Written by /usr/lib/flint/installer-sources, which says why; changes here are lost.\n"
+            "# Sources that came with downloaded installers: each may supply its own app only.\n")
+    for host in sorted(hosts):
+        own = [p for p in notes["hosts"][host] if p not in never]
+        if own:
+            text += f'\nPackage: {" ".join(own)}\nPin: origin "{host}"\nPin-Priority: 500\n'
+        text += f'\nPackage: *\nPin: origin "{host}"\nPin-Priority: -1\n'
+    if hosts:
+        write(PREF, text)
+    elif os.path.exists(PREF):
+        os.unlink(PREF)
+    write_notes(notes)
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    if what == "--note":
+        note(sys.stdin.read().splitlines())
+    elif what == "--limit":
+        limit()
+    elif what == "--source-of" and len(sys.argv) == 3:
+        for host, packages in sorted(read_notes()["hosts"].items()):
+            if sys.argv[2] in packages:
+                print(host)
+                break
+    else:
+        sys.exit("usage: installer-sources --note | --limit | --source-of PACKAGE")
+
+
+if __name__ == "__main__":
+    main()

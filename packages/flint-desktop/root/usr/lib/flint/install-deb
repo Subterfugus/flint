@@ -1,0 +1,167 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/install-deb FILE.deb: the part of install-download (see there) that
+#  needs the password; pkexec starts it (org.flint.install-download.policy).
+#
+#  It copies the file to a folder only root can write to, so that what is installed is
+#  what was checked, and lets apt install it with whatever it needs. apt's hooks limit
+#  what a source that comes with it may supply (/usr/lib/flint/installer-sources).
+#
+#  One line each on standard output, for the window:
+#      busy              something else is being installed; waiting
+#      percent N         0 to 100
+#      done APP|HOST     the app's launcher, and the address its updates come from (or -)
+#      error WHY         damaged, needs (a part Flint can't get), space, offline, failed
+#  Everything apt says is in the journal.
+# =============================================================================
+import fcntl
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import syslog
+
+FOLDER = "/var/cache/flint/installer"
+WAIT = 15 * 60          # for another installation to end
+ENV = {"LC_ALL": "C.UTF-8", "LANGUAGE": "C", "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive",
+       "DEBCONF_NONINTERACTIVE_SEEN": "true", "APT_LISTCHANGES_FRONTEND": "none",
+       "PATH": "/usr/lib/flint/dpkg-path:/usr/sbin:/usr/bin:/sbin:/bin"}
+
+
+def tell(line):
+    print(line, flush=True)
+
+
+def stop(why):
+    tell(f"error {why}")
+    shutil.rmtree(FOLDER, ignore_errors=True)
+    sys.exit(1)
+
+
+def field(path, name):
+    return subprocess.run(["dpkg-deb", "-f", path, name], capture_output=True, text=True, check=False,
+                          env=ENV).stdout.strip()
+
+
+def copy(path):
+    """Only a plain file that the person who asked can read themselves."""
+    asked = int(os.environ.get("PKEXEC_UID", "-1"))
+    shutil.rmtree(FOLDER, ignore_errors=True)
+    os.makedirs(FOLDER, mode=0o755)
+    target = f"{FOLDER}/app.deb"
+    try:
+        source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        stop("damaged")
+    with os.fdopen(source, "rb") as f:
+        what = os.fstat(source)
+        if not stat.S_ISREG(what.st_mode) or (asked >= 0 and what.st_uid != asked and not what.st_mode & 0o004):
+            stop("damaged")
+        if shutil.disk_usage(FOLDER).free < what.st_size * 4 + (1 << 29):
+            stop("space")
+        with open(target, "wb") as out:
+            shutil.copyfileobj(f, out, 1 << 20)
+    os.chmod(target, 0o644)
+    return target
+
+
+def apt(*args):
+    """Runs apt-get; True if it worked, and what it said."""
+    read, send = os.pipe()
+    cmd = ["apt-get", "-y", "-q", "-o", f"APT::Status-Fd={send}", "-o", f"DPkg::Lock::Timeout={WAIT}",
+           "-o", "APT::Sandbox::User=root", "-o", "Dpkg::Use-Pty=0", *args]
+    log = open(f"{FOLDER}/log", "w+", encoding="utf-8", errors="replace")
+    run = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(send,), env=ENV)
+    os.close(send)
+    with os.fdopen(read, encoding="utf-8", errors="replace") as lines:
+        for line in lines:                  # dlstatus:1:12.5:..., pmstatus:app:40.0:...
+            part = line.split(":")
+            if len(part) > 2 and part[0] in ("dlstatus", "pmstatus"):
+                try:
+                    number = float(part[2])
+                except ValueError:
+                    continue
+                tell(f"percent {int(number / 2 if part[0] == 'dlstatus' else 50 + number / 2)}")
+    worked = run.wait() == 0
+    log.seek(0)
+    said = log.read()
+    log.close()
+    for line in said.splitlines()[-40:]:
+        syslog.syslog(line)
+    return worked, said
+
+
+def others_install():
+    """Does something else hold the lock of the package system?"""
+    try:
+        with open("/var/lib/dpkg/lock-frontend", "r+", encoding="utf-8") as f:
+            fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)       # (closing lets go)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def launcher(package):
+    """The app's entry in the Start menu."""
+    files = subprocess.run(["dpkg", "-L", package], capture_output=True, text=True, check=False,
+                           env=ENV).stdout.splitlines()
+    for path in files:
+        if path.startswith("/usr/share/applications/") and path.endswith(".desktop"):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    if "\nNoDisplay=true" not in f.read():
+                        return path
+            except OSError:
+                continue
+    return "-"
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 2 or not sys.argv[1].startswith("/"):
+        sys.exit("usage (as root): install-deb /FILE.deb")
+    syslog.openlog("install-deb")
+    os.umask(0o022)
+    one = open("/run/flint-install-deb.lock", "w", encoding="utf-8")
+    try:
+        fcntl.flock(one, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        tell("busy")
+        fcntl.flock(one, fcntl.LOCK_EX)
+    path = copy(sys.argv[1])
+    package = field(path, "Package")
+    if not package:
+        stop("damaged")
+    if others_install():
+        tell("busy")
+    # (--no-remove: never an app at the price of a part of Flint.)
+    worked, said = apt("install", "--no-remove", path)
+    if not worked and any(x in said for x in ("Unable to fetch", "Failed to fetch", "404  Not Found",
+                                              "not installable", "unmet dependencies")):
+        # The lists may be old: what it needs has moved on.
+        fetched, _ = apt("update")
+        worked, again = apt("install", "--no-remove", path)
+        said = again
+        if not worked and not fetched:
+            stop("offline")
+    if not worked:
+        if "No space left" in said or "enough free space" in said:
+            stop("space")
+        if any(x in said for x in ("unmet dependencies", "not installable", "held broken", "no installation candidate",
+                                    "remove is disabled")):
+            stop("needs")
+        if any(x in said for x in ("Unable to fetch", "Failed to fetch", "Temporary failure")):
+            stop("offline")
+        if "dpkg-deb: error" in said:
+            stop("damaged")
+        stop("failed")
+    host = subprocess.run(["/usr/lib/flint/installer-sources", "--source-of", package], capture_output=True,
+                          text=True, check=False, env=ENV).stdout.strip()
+    shutil.rmtree(FOLDER, ignore_errors=True)
+    tell(f"done {launcher(package)}|{host or '-'}")
+
+
+if __name__ == "__main__":
+    main()

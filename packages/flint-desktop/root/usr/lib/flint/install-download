@@ -1,0 +1,432 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/install-download FILE: opening an app that was downloaded from a
+#  website works as on Windows (decision D4 of the first real-PC trial): one question
+#  with one plain warning, then it is installed, then it can be opened.
+#
+#    FILE.deb        /usr/lib/flint/install-deb installs it (asks for the password).
+#                    The App Store did this before: it showed a page about a "local
+#                    package", said little about trust or updates, and first fetched
+#                    all its lists.
+#    FILE.AppImage   an app in one file. It goes to ~/.local/share/flint-apps, so that
+#                    the downloaded file can be deleted, and gets an entry in the Start
+#                    menu; right-click there > "Remove this app".
+#    (.flatpakref files open in the App Store, which then also updates the app.)
+#
+#    install-download --remove NAME    removes such an AppImage (the Start menu entry)
+#    install-download --look FILE      for tests: prints what it sees in the file
+# =============================================================================
+import configparser
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+APPS = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "flint-apps")
+MENU = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
+HELPER = "/usr/lib/flint/install-deb"
+
+# --- Every text -------------------------------------------------------------------------
+TITLE = "Install an app"
+QUESTION = "Install “%s”?"
+WARNING = ("This app comes from a website. Nobody has checked it for you, and it may not update by "
+           "itself. Only install it if you trust its maker.")
+MAKER = "The file says it is from: %s"
+REPLACES = "It replaces the version you have now."
+INSTALL, CANCEL, CLOSE, OPEN = "Install", "Cancel", "Close", "Open"
+REMOVE = "Remove"
+WORKING = "Installing “%s”…"
+ASKING = "Type your password in the window that opens."
+BUSY = "Another app is being installed or updated. This one comes next."
+DONT_UNPLUG = "Please don't unplug the stick now."
+DONE = "“%s” is installed."
+DONE_MORE = "You'll find it in the Start menu."
+UPDATES = "It gets its updates together with your other apps."
+NO_UPDATES = "For a new version, look at its website now and then, and install it the same way."
+ALREADY = "“%s” is installed already."
+REMOVE_ASK = "Remove “%s”?"
+REMOVE_MORE = "The app goes away. Files you made with it stay."
+REMOVED = "“%s” is removed."
+STORE = "Look in the App Store"
+ERRORS = {
+    "damaged": "This file can't be read. It may not have downloaded completely. Download it again.",
+    "arch": "This file is for another kind of computer. On the website, choose the download for “amd64”, "
+            "“x86_64” or “64-bit Intel or AMD”.",
+    "needs": "This app needs something that doesn't fit with Flint. Look for it in the App Store instead.",
+    "space": "There isn't enough free space on the stick.",
+    "offline": "This app needs more parts from the internet. Connect, and then open the file again.",
+    "failed": "It couldn't be installed. Nothing was changed. Look for it in the App Store instead.",
+}
+
+
+class Bad(Exception):
+    """Why the file can't be installed: one of ERRORS."""
+
+
+# --- What is in the file --------------------------------------------------------------------
+
+class Deb:
+    def __init__(self, path):
+        self.path = path
+        out = subprocess.run(["dpkg-deb", "-f", path, "Package", "Version", "Architecture", "Maintainer"],
+                             capture_output=True, text=True, errors="replace", check=False)
+        fields = dict(line.split(": ", 1) for line in out.stdout.splitlines() if ": " in line)
+        self.package, self.version = fields.get("Package", ""), fields.get("Version", "")
+        if out.returncode or not self.package:
+            raise Bad("damaged")
+        if fields.get("Architecture") not in ("amd64", "all"):
+            raise Bad("arch")
+        self.maker = re.sub(r"\s*<.*", "", fields.get("Maintainer", "")).strip()[:80]
+        self.name = self.package
+        there = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Version}", self.package],
+                               capture_output=True, text=True, check=False).stdout
+        self.has = there.split("|", 1)[1] if there.startswith("ii") else ""
+        # "ii" with the same or a newer version: nothing to do.
+        self.already = bool(self.has) and subprocess.run(
+            ["dpkg", "--compare-versions", self.has, "ge", self.version], check=False).returncode == 0
+
+    def launcher(self):
+        out = subprocess.run(["dpkg", "-L", self.package], capture_output=True, text=True, check=False).stdout
+        return next((p for p in out.splitlines()
+                     if p.startswith("/usr/share/applications/") and p.endswith(".desktop")), "")
+
+
+class AppImage:
+    maker, has = "", ""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            with open(path, "rb") as f:
+                head = f.read(64)
+        except OSError as e:
+            raise Bad("damaged") from e
+        if len(head) < 64 or head[:4] != b"\x7fELF":
+            raise Bad("damaged")
+        if head[4] != 2 or struct.unpack("<H", head[18:20])[0] != 62:
+            raise Bad("arch")                   # (62: 64-bit Intel and AMD)
+        name = re.sub(r"\.appimage$", "", os.path.basename(path), flags=re.I)
+        # "Obsidian-1.8.9", "balenaEtcher_2.1.0_x64", "app (1)" -> without version and kind
+        name = re.split(r"[-_. (]v?\d|[-_. ](?:x86|x64|amd64|linux)", name, maxsplit=1, flags=re.I)[0]
+        self.name = re.sub(r"[-_ ]+", " ", name).strip() or "App"
+        self.slug = re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-") or "app"
+        self.has = "yes" if os.path.exists(self.target()) else ""
+        self.already = False
+
+    def target(self):
+        return os.path.join(APPS, self.slug, f"{self.slug}.AppImage")
+
+    def launcher(self):
+        return os.path.join(MENU, f"flint-app-{self.slug}.desktop")
+
+    def install(self):
+        """Copies it, makes it startable, and takes its name and picture for the menu."""
+        folder = os.path.dirname(self.target())
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if shutil.disk_usage(folder).free < os.path.getsize(self.path) + (1 << 28):
+            raise Bad("space")
+        new = self.target() + ".new"
+        if subprocess.run(["cp", "--reflink=auto", "--", self.path, new], check=False).returncode:
+            raise Bad("failed")
+        os.chmod(new, 0o700)
+        os.replace(new, self.target())
+        entry, picture = self.inside(folder)
+        self.name = entry.get("Name") or self.name
+        start = self.target().replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
+        start = start.replace("\\", "\\\\").replace("%", "%%")
+        wants = re.search(r"%[uUfF]", entry.get("Exec", ""))
+        lines = ["[Desktop Entry]", "# Made by Flint from a downloaded app (/usr/lib/flint/install-download).",
+                 "Type=Application", f"Name={self.name}", f'Exec="{start}"' + (f" {wants.group()}" if wants else ""),
+                 f"Icon={picture or 'application-x-executable'}", "Terminal=false",
+                 f"Categories={entry.get('Categories') or 'Utility;'}"]
+        lines += [f"{k}={entry[k]}" for k in ("Comment", "MimeType", "StartupWMClass", "Keywords") if entry.get(k)]
+        lines += ["Actions=remove;", "", "[Desktop Action remove]", "Name=Remove this app", "Icon=edit-delete",
+                  f"Exec=/usr/lib/flint/install-download --remove {self.slug}"]
+        os.makedirs(MENU, exist_ok=True)
+        with open(self.launcher() + ".new", "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(self.launcher() + ".new", self.launcher())
+        if shutil.which("update-desktop-database"):
+            subprocess.run(["update-desktop-database", "-q", MENU], check=False, stderr=subprocess.DEVNULL)
+
+    def inside(self, folder):
+        """Its own Start menu entry and its picture, if it has them."""
+        entry, picture = {}, ""
+        with tempfile.TemporaryDirectory(dir=folder) as place:
+            for what in ("*.desktop", ".DirIcon", "*.svg", "*.png", "usr/share/icons/hicolor/*/apps/*"):
+                try:
+                    subprocess.run([self.target(), "--appimage-extract", what], cwd=place, check=False,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=120)
+                except (OSError, subprocess.TimeoutExpired):
+                    return entry, picture
+            root = os.path.join(place, "squashfs-root")
+            for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+                if name.endswith(".desktop"):
+                    reader = configparser.ConfigParser(interpolation=None, strict=False)
+                    reader.optionxform = str
+                    try:
+                        reader.read(os.path.join(root, name), encoding="utf-8")
+                        entry = {k: re.sub(r"[\r\n]+", " ", v) for k, v in reader["Desktop Entry"].items()}
+                    except (configparser.Error, KeyError, UnicodeDecodeError, OSError):
+                        pass
+                    break
+            icon = entry.get("Icon", "")
+            for name in (f"{icon}.svg", f"{icon}.png", ".DirIcon"):
+                found = os.path.realpath(os.path.join(root, name))
+                if os.path.isfile(found) and found.startswith(os.path.realpath(root) + "/"):
+                    with open(found, "rb") as f:
+                        kind = ".png" if f.read(4) == b"\x89PNG" else ".svg"
+                    picture = os.path.join(folder, "icon" + kind)
+                    shutil.copyfile(found, picture)
+                    break
+        return entry, picture
+
+
+def look(path):
+    with open(path, "rb") as f:
+        start = f.read(8)
+    return (Deb if start.startswith(b"!<arch>") else AppImage)(path)
+
+
+# --- The window -------------------------------------------------------------------------------
+
+def window(path, remove=""):
+    sys.path.insert(0, "/usr/lib/flint")
+    import flint_launch
+    from gi.repository import Gio
+    from PySide6.QtCore import QProcess, Qt, QThread, QTimer, Signal
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
+
+    class Copying(QThread):
+        ended = Signal(str)
+
+        def run(self):
+            try:
+                self.app.install()
+                self.ended.emit("")
+            except Bad as e:
+                self.ended.emit(str(e))
+            except OSError as e:
+                print(f"install-download: {e}", file=sys.stderr)
+                self.ended.emit("failed")
+
+    class Window(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.app, self.busy, self.answer = None, False, ""
+            self.setWindowTitle(TITLE)
+            self.setMinimumWidth(62 * self.fontMetrics().averageCharWidth())
+            picture = QLabel()
+            picture.setPixmap(QIcon.fromTheme("system-software-install").pixmap(48, 48))
+            picture.setAlignment(Qt.AlignmentFlag.AlignTop)
+            self.head, self.text = QLabel(), QLabel()
+            for label in (self.head, self.text):
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True)
+            font = self.head.font()
+            font.setBold(True)
+            font.setPointSizeF(font.pointSizeF() * 1.15)
+            self.head.setFont(font)
+            self.bar = QProgressBar()
+            self.bar.setTextVisible(False)
+            self.other, self.yes, self.no = QPushButton(), QPushButton(), QPushButton()
+            right = QVBoxLayout()
+            right.setSpacing(10)
+            for thing in (self.head, self.text, self.bar):
+                right.addWidget(thing)
+            right.addStretch(1)
+            top = QHBoxLayout()
+            top.setSpacing(16)
+            top.addWidget(picture)
+            top.addLayout(right, 1)
+            bottom = QHBoxLayout()
+            bottom.addStretch(1)
+            for button in (self.other, self.yes, self.no):
+                button.setAutoDefault(True)
+                bottom.addWidget(button)
+            whole = QVBoxLayout(self)
+            whole.setContentsMargins(18, 18, 18, 14)
+            whole.setSpacing(16)
+            whole.addLayout(top, 1)
+            whole.addLayout(bottom)
+
+        def show_page(self, head, text="", yes=None, no=None, other=None, bar=None, default=None):
+            self.head.setText(head)
+            self.text.setText(text)
+            self.text.setVisible(bool(text))
+            for button, what in ((self.yes, yes), (self.no, no), (self.other, other)):
+                try:
+                    button.clicked.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+                button.setVisible(bool(what))
+                if what:
+                    button.setText(what[0])
+                    button.setEnabled(True)
+                    button.clicked.connect(what[1])
+            self.bar.setVisible(bar is not None)
+            if bar is not None:
+                self.bar.setRange(0, 100 if bar else 0)         # (0 to 0: moves without a number)
+                self.bar.setValue(bar)
+            chosen = {"yes": self.yes, "no": self.no}.get(default)
+            if chosen:
+                chosen.setDefault(True)
+                chosen.setFocus()
+            self.adjustSize()
+
+        # --- The steps ---
+        def ask(self):
+            try:
+                self.app = look(path)
+            except Bad as e:
+                return self.error(str(e))
+            except OSError:
+                return self.error("damaged")
+            app = self.app
+            if app.already:
+                return self.show_page(ALREADY % app.name, "", yes=self.opener(), no=(CLOSE, self.close), default="yes")
+            text = [WARNING]
+            if app.maker:
+                text.append(MAKER % app.maker)
+            if app.has:
+                text.append(REPLACES)
+            self.show_page(QUESTION % app.name, "\n\n".join(text), yes=(INSTALL, self.install),
+                           no=(CANCEL, self.close), default="no")
+
+        def install(self):
+            self.busy = True
+            if isinstance(self.app, AppImage):
+                self.show_page(WORKING % self.app.name, DONT_UNPLUG, bar=0)
+                self.copying = Copying(self)
+                self.copying.app = self.app
+                self.copying.ended.connect(self.copied)
+                self.copying.start()
+                return
+            self.show_page(WORKING % self.app.name, ASKING, bar=0)
+            self.run = QProcess(self)
+            self.run.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedErrorChannel)
+            self.run.readyReadStandardOutput.connect(self.heard)
+            self.run.finished.connect(self.ended)
+            self.run.errorOccurred.connect(lambda e: self.ended(1) if e == QProcess.ProcessError.FailedToStart else None)
+            self.run.start("pkexec", [HELPER, os.path.abspath(path)])
+
+        def copied(self, why):
+            self.busy = False
+            if why:
+                self.error(why)
+            else:
+                self.finished(self.app.launcher(), "")
+
+        def heard(self):
+            while self.run.canReadLine():
+                word, _, rest = bytes(self.run.readLine().data()).decode("utf-8", "replace").strip().partition(" ")
+                if word == "busy":
+                    self.show_page(WORKING % self.app.name, BUSY, bar=0)
+                elif word == "percent" and rest.isdigit():
+                    if self.text.text() != DONT_UNPLUG:
+                        self.show_page(WORKING % self.app.name, DONT_UNPLUG, bar=0)
+                    self.bar.setRange(0, 100)
+                    self.bar.setValue(max(1, int(rest)))
+                elif word in ("done", "error"):
+                    self.answer = f"{word} {rest}"
+
+        def ended(self, status, *_):
+            self.heard()
+            self.busy = False
+            word, _, rest = self.answer.partition(" ")
+            if word == "done":
+                where, _, host = rest.partition("|")
+                self.finished("" if where == "-" else where, "" if host == "-" else host)
+            elif word == "error":
+                self.error(rest)
+            elif status in (126, 127):          # the password window was closed, or three wrong tries
+                self.ask()
+            else:
+                self.error("failed")
+
+        def finished(self, where, host):
+            text = " ".join(([DONE_MORE] if where else []) + [UPDATES if host else NO_UPDATES])
+            self.show_page(DONE % self.app.name, text, yes=self.opener(where), no=(CLOSE, self.close), default="yes")
+            self.activateWindow()
+
+        def opener(self, where=""):
+            where = where or self.app.launcher()
+            if not where or not os.path.exists(where):
+                return None
+
+            def start():
+                self.yes.setEnabled(False)
+                try:
+                    flint_launch.launch(Gio.DesktopAppInfo.new_from_filename(where))
+                except Exception as e:          # noqa: BLE001  (whatever Gio says: the app is in the menu)
+                    print(f"install-download: {e}", file=sys.stderr)
+                QTimer.singleShot(2500, self.close)         # (in front until the app has its permission)
+            return OPEN, start
+
+        def error(self, why):
+            def store():
+                name = self.app.name if self.app else ""
+                subprocess.Popen(["plasma-discover", "--backends", "packagekit-backend,flatpak-backend",
+                                  *(["--search", name] if name else [])], start_new_session=True)
+                self.close()
+            self.show_page(QUESTION.replace("Install", "Can't install").rstrip("?") % (
+                self.app.name if self.app else os.path.basename(path)), ERRORS.get(why, ERRORS["failed"]),
+                other=(STORE, store) if why in ("needs", "failed") else None, no=(CLOSE, self.close), default="no")
+
+        # --- Removing an AppImage ---
+        def ask_remove(self):
+            info = Gio.DesktopAppInfo.new_from_filename(os.path.join(MENU, f"flint-app-{remove}.desktop"))
+            name = info.get_name() if info else remove
+
+            def go():
+                for thing in (os.path.join(MENU, f"flint-app-{remove}.desktop"),):
+                    if os.path.exists(thing):
+                        os.unlink(thing)
+                shutil.rmtree(os.path.join(APPS, remove), ignore_errors=True)
+                self.show_page(REMOVED % name, no=(CLOSE, self.close), default="no")
+            self.show_page(REMOVE_ASK % name, REMOVE_MORE, yes=(REMOVE, go), no=(CANCEL, self.close), default="no")
+
+        def closeEvent(self, event):            # noqa: N802
+            if self.busy:
+                event.ignore()                  # (half an installation helps nobody)
+            else:
+                super().closeEvent(event)
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationDisplayName(TITLE)
+    app.setDesktopFileName("flint-install-download")
+    main_window = Window()
+    if remove:
+        main_window.ask_remove()
+    else:
+        main_window.ask()
+    main_window.show()
+    return app.exec()
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--look":
+        try:
+            app = look(args[1])
+        except Bad as e:
+            print(f"error {e}")
+            return 1
+        print(f"{type(app).__name__}|{app.name}|{app.maker}|{'already' if app.already else 'new'}")
+        return 0
+    if len(args) == 2 and args[0] == "--remove":
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args[1]):
+            sys.exit("install-download: not a name")
+        return window("", remove=args[1])
+    if len(args) != 1:
+        sys.exit("usage: install-download FILE")
+    return window(args[0])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
