@@ -460,7 +460,7 @@ together.
   that is plugged in now.
 - Of all the others, **at most one per sign-in**, no sooner than 2 minutes after it.
   If several are waiting, the first in this order wins: H-8, H-2, H-9, H-4, T-1,
-  U-16, U-14, U-1, U-15, U-20, U-18, U-8, U-9, U-4, U-5, U-7, U-19, U-10, U-12,
+  U-16, U-14, U-1, U-15, U-18, U-8, U-9, U-4, U-5, U-7, U-19, U-10, U-12,
   U-12b, B-1, B-6, B-4, H-7, H-6, T-2, S-1, S-2, L-1, B-2.
 - {Braces} are filled in.
 - **If Back up Flint isn't installed**, *Back up now* becomes *Open Files* and the
@@ -500,7 +500,7 @@ them)
 | ID | When, and how often | Title and text | Buttons |
 |---|---|---|---|
 | B-1 | The last backup stopped half-way | **Your last backup didn't finish** — Your spare stick still has the backup from {date}. Try again with Back up Flint. | Back up now |
-| B-2 | The spare has never been started from | **Your spare stick hasn't been tried yet** — Start your PC from it once, so you know it works when you need it. | OK · Remind me next month |
+| B-2 | The spare has never been started from | **Your spare stick hasn't been tried yet** — Start your PC from it once, so you know it works when you need it. Shut down, unplug this stick, plug in the spare and switch on. If Windows starts instead, see Help. | OK · Remind me next month |
 | B-3 | Running from the spare | **You're using your spare stick** — It has a copy of your Flint from {date}. If your main stick is lost or broken, keep using this one, and back it up to a new stick when you can. | OK · Open Back up Flint |
 | B-4 | The password was changed after the last backup | **Your spare stick still opens with your old password** — Plug in {name} and back up to give it your new one. | Open Back up Flint · Remind me in a week |
 | B-5 | The spare is plugged in and its backup is over 12 hours old | **Your spare stick is plugged in** — Update your backup now? You can keep working while it copies. | Open Back up Flint · Not now |
@@ -520,7 +520,7 @@ each; U-9a is a question, not a notice, and is there)
 | U-7 | Put off: `own-disk` wasn't sure | **Updates weren't installed because Flint couldn't be sure which stick it was running from** — Unplug other USB sticks and drives, then restart Flint to install them. | OK |
 | U-8 | Installed without an undo copy | **Updates were installed** — There wasn't room to keep an undo copy this time. | OK |
 | U-9 | After an Undo | **Flint is back to how it was on {date}** — Your files, passwords and Wi-Fi networks were kept. Apps installed since then are gone. The App Store will offer the newer updates again. If they caused the problem, wait a few days before installing them. | OK |
-| U-10 | Downloaded updates waiting 7 days or more | **Updates have been waiting for {n} days** — To install them, choose Restart in the Start menu, then "Install Updates and Restart". It takes a few minutes. | OK · Remind me tomorrow |
+| U-10 | Downloaded updates waiting 7 days or more | **Updates have been waiting for {n} days** — To install them, choose Restart in the Start menu, then "Install Updates and Restart". A large update can take 5 to 20 minutes. | OK · Remind me tomorrow |
 | U-11 ⚠ | An app maker's signing key has expired, or will within 30 days | Before: **{App} will stop getting updates on {date}** — The maker's signature that keeps its updates safe expires then. … After: **{App} can't get updates any more** — The maker's signature that keeps its updates safe has expired. … Both go on: {App} still works, but without security fixes. Install Flint's updates in the App Store. If this message comes back, you need a newer Flint stick. | OK |
 | U-12 | A source failed on 3 days and hasn't worked for 30 | **{App} hasn't received updates for {n} days** — Flint is checking. If this message stays for another two weeks, you may need a newer Flint stick. | OK |
 | U-12b | The maker has published nothing for 120 days, or declared the app finished | **{App} hasn't received updates from its maker for 4 months** *(or* **{App} is no longer kept up to date by its maker***)* — It still works, but security problems in it may not get fixed. Consider another app for anything important. | OK |
@@ -531,7 +531,7 @@ each; U-9a is a question, not a notice, and is there)
 | U-17 ⚠ | A start-up file isn't what Flint wrote | **Something outside Flint changed how this stick starts** — If you didn't expect this, stop using this stick on computers you don't know. Start from your spare stick and repair this one with Back up Flint. *(Without Back up Flint: Copy your important files to another drive, then get a new Flint stick.)* | OK |
 | U-18 | The shim on the stick lost Microsoft's 2011 signature. Once ever | **Flint has updated how it starts** — Some older PCs that haven't had Windows Update or a BIOS update for a while may now refuse to start Flint. If that happens, see "When a computer won't start Flint" in Help. | Open Help · OK |
 | U-19 | Part of an update wasn't installed, nothing is broken | **Updates couldn't be installed this time** — Nothing is broken, and Flint works as before. They will be tried again the next time you choose "Install Updates and Restart". | OK |
-| U-20 | This PC got basic graphics | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. Everything works, but it may be slower. | OK · Try normal graphics next time |
+| U-20 | This PC got basic graphics; right away, once for each time it happens | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. *(After starts that ended early:* Flint's last starts on this PC ended early, so it switched to them to be safe.*)* Everything works, but it may be slower, and you may not be able to change the picture's size or use a second screen. | OK · Try normal graphics next time |
 
 **Shown directly by other parts, not by `flint-health`:**
 

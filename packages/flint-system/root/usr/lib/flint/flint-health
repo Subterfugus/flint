@@ -16,7 +16,8 @@
 # Every text the user can see is in NOTICES below.
 #
 # Rules: at most ONE non-urgent notice per sign-in, the most important first
-# (B-3 and B-5, about the spare stick, are about this moment and come anyway).
+# (B-3 and B-5, about the spare stick, and U-20, about this PC's graphics, are
+# about this moment and come anyway).
 # Urgent ones may appear at any time and come back at each sign-in until the
 # cause is gone. Each notice has its own repeat rule (see decide()).
 #
@@ -174,7 +175,8 @@ def notice_text(nid, f, args):
                 "Try again with Back up Flint.", [backup_btn]),
         "B-2": ("Your spare stick hasn't been tried yet",
                 "Start your PC from it once, so you know it works when you "
-                "need it.", [("ok", "OK"), ("snooze30", "Remind me next month")]),
+                "need it. Shut down, unplug this stick, plug in the spare and "
+                "switch on. If Windows starts instead, see Help.", [("ok", "OK"), ("snooze30", "Remind me next month")]),
         "B-3": ("You're using your spare stick",
                 "It has a copy of your Flint" +
                 (f" from {a['date']}" if a.get("date") else "") +
@@ -233,7 +235,8 @@ def notice_text(nid, f, args):
                 "days before installing them.", [("ok", "OK")]),
         "U-10": (f"Updates have been waiting for {a.get('n', 7)} days",
                  "To install them, choose Restart in the Start menu, then "
-                 "\"Install Updates and Restart\". It takes a few minutes.",
+                 "\"Install Updates and Restart\". A large update can take 5 to "
+                 "20 minutes.",
                  [("ok", "OK"), ("snooze1", "Remind me tomorrow")]),
         "U-11": ((f"{a.get('app', 'An app')} will stop getting updates on "
                   f"{a['date']}") if a.get("date") else
@@ -268,7 +271,13 @@ def notice_text(nid, f, args):
                  "works as before. Flint will try the newest one again after "
                  "the next update.", [("ok", "OK")]),
         "U-20": ("This PC is using basic graphics",
-                 "Its normal graphics didn't work with Flint. Everything works, but it may be slower.",
+                 # (Two reasons, see /usr/lib/flint/pc-graphics; the first one also
+                 # comes from pulled sticks and long presses of the power button.)
+                 ("Flint's last starts on this PC ended early, so it switched to them "
+                  "to be safe. " if a.get("reason") == "starts" else
+                  "Its normal graphics didn't work with Flint. ") +
+                 "Everything works, but it may be slower, and you may not be able "
+                 "to change the picture's size or use a second screen.",
                  [("ok", "OK"), ("gfx", "Try normal graphics next time")]),
         "U-16": ("Restart Flint to finish the update",
                  "Your Flint stick is getting full. After a restart, Flint can "
@@ -296,10 +305,10 @@ def notice_text(nid, f, args):
 URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
           "U-17"}
 # Non-urgent notices, most important first (one per sign-in).
-# (B-3 and B-5 are not in this list: they say what is going on right now, so
-# they don't wait for their turn.)
+# (B-3, B-5 and U-20 are not in this list: they say what is going on right now,
+# so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-20", "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
          "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
@@ -403,6 +412,23 @@ def pc_kind(salt, mem_total):
                           ).hexdigest()[:16]
 
 
+def graphics_reason():
+    """Why this model of PC gets basic graphics: "picture" (its normal ones showed
+    none), "starts" (several starts in a row ended early), or None.
+    /usr/lib/flint/pc-graphics wrote it down."""
+    try:
+        with open("/sys/class/dmi/id/sys_vendor") as fh:
+            maker = fh.read().rstrip("\n")
+        with open("/sys/class/dmi/id/product_name") as fh:
+            model = fh.read().rstrip("\n")
+    except OSError:
+        return None
+    if not maker or not model or "/" in maker + model:
+        return None
+    where = f"/boot/grub/flint-graphics/{maker}/{model}"
+    return read(where + ".basic") or read(where + ".hybrid")
+
+
 def session_key():
     """Changes at every sign-in: boot id + start time of the user's systemd."""
     boot = read("/proc/sys/kernel/random/boot_id", "")
@@ -483,6 +509,7 @@ def gather():
         if isinstance(n, dict) and n.get("id"):
             notices.append(n)
     f["updates"] = notices
+    f["graphics_reason"] = graphics_reason()
     if FAKE:
         fake = read_json(FAKE, {}) or {}
         f.update(fake)
@@ -697,6 +724,13 @@ def decide(f, s):
         if i in URGENT or n.get("urgent"):
             if not shown_this_session(key):
                 urgent.append((i, dict(n.get("args") or {}, _key=key)))
+        elif i == "U-20":
+            # Right away, once for each time it happened: until then the person
+            # only sees a slow picture, or a second screen that stays dark.
+            if key not in shown:
+                args = dict(n.get("args") or {}, _key=key)
+                args.setdefault("reason", f.get("graphics_reason"))
+                current.append((i, args))
         elif key not in shown and not snoozed(i):
             normal.setdefault(i, dict(n.get("args") or {}, _key=key))
 
@@ -741,7 +775,7 @@ def list_all():
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
-        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + ["B-3", "B-5"] + sorted(
+        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + ["B-3", "B-5", "U-20"] + sorted(
                 i for i in URGENT if i.startswith("U-")):
             title, body, buttons = notice_text(nid, f, examples.get(nid, {}))
             print(f"{nid}{' (urgent)' if nid in URGENT else ''}: {title}. {body} "
