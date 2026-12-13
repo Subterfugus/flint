@@ -1480,6 +1480,9 @@ number.
     appears. Help mentions it. (gap analysis 4.6, task W1.4)
   - **Changed 2026-12-12** (O8): before Brave has arrived, the address opens
     in Flint's plain page window (`flint-web`) instead, the same way.
+  - **Changed 2026-12-12 (first real-PC trial):** the entry looks first how the
+    PC is connected. Without a connection it shows the Wi-Fi networks, and when
+    all is well it says "You're online" (the page can still be opened).
 
 ## J. Apps and defaults
 

@@ -139,6 +139,8 @@ journalctl -q -b -u packagekit-offline-update.service -u flint-update-repair.ser
     else:
         guest("""set -e
 echo kept > /home/flint-undo-test
+mkdir -p /var/lib/flint/first-apps
+touch /var/lib/flint/first-apps/undo-test /var/lib/flint/updates/app-updates
 mkdir -p /etc/NetworkManager/system-connections
 printf '[connection]\\nid=undo-test\\ntype=wifi\\nautoconnect=false\\n\\n[wifi]\\nssid=undo-test\\n' \
     > /etc/NetworkManager/system-connections/undo-test.nmconnection
@@ -150,6 +152,7 @@ test -f /usr/local/share/applications/org.flint.undo.desktop || echo 'PROBLEM: n
 echo "version=$(test_update_version)"
 echo "home=$(cat /home/flint-undo-test 2>/dev/null)"
 echo "wifi=$(ls /etc/NetworkManager/system-connections/undo-test.nmconnection 2>/dev/null | wc -l)"
+echo "apps=$(ls /var/lib/flint/first-apps/undo-test /var/lib/flint/updates/app-updates 2>/dev/null | wc -l)"
 echo "trigger=$(ls -d /system-update 2>/dev/null | wc -l)"
 echo "notice=$(cat /var/lib/flint/updates/notices/U-9.json 2>/dev/null | tr -d '\\n')"
 echo "left=$(ls -d /var/lib/flint/updates/undone /.snapshots/updates/undo-started /.snapshots/updates/{got['copy']} 2>/dev/null | wc -l)"
@@ -170,6 +173,8 @@ done
             note("Undo changed files in Home")
         if got.get("wifi") != "1":
             note("Undo lost a Wi-Fi network")
+        if got.get("apps") != "0":
+            note("after Undo, Flint still thinks the makers' apps of the newer system are there")
         if got.get("trigger") != "0":
             note("the undone update would be installed again")
         if "U-9" not in got.get("notice", ""):
