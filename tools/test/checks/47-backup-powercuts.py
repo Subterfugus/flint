@@ -779,6 +779,26 @@ def earlier_states():
         note(f"for lack of room the earlier states should go one by one: {asked}")
     os.unlink(f"{HOME}/ann/big2.bin")
     back_up(plan="update")
+    back_up(plan="update")
+    settled()
+    # The spare itself is in use and gets full: it lets go of them too, oldest first.
+    with Plugged() as disk, fs.Stick(disk, fs.Job(), "use") as s:
+        s.unlock(fb.Pair.load(fb.locked_part(disk)).key(), fb.PAIRING_SLOT)
+        s.mount_top()
+        had, live = sorted(fb.earlier(s.top)), fb.live_copy(s.top)
+        keep = fb.origin, fb.own_top, fb.os.statvfs
+        fb.origin, fb.own_top = lambda: {"self": "x"}, lambda: contextlib.nullcontext(s.top)
+        fb.os.statvfs = lambda path: types.SimpleNamespace(
+            f_bavail=fb.NEARLY_FULL if len(fb.earlier(s.top)) < len(had) - left else GiB, f_frsize=1)
+        try:
+            for left in (-1, 0):                    # room enough; then until one is gone
+                fb.release_earlier(fs.Job())
+                if sorted(fb.earlier(s.top)) != had[left + 1:]:
+                    note(f"a spare in use, {left}: {had} became {sorted(fb.earlier(s.top))}")
+        finally:
+            fb.origin, fb.own_top, fb.os.statvfs = keep
+        if len(had) < 2 or fb.live_copy(s.top) != live or not os.path.isdir(f"{s.top}/.flint-backup/home-{live[0]}"):
+            note(f"a spare in use that gets full: {had}, {live}")
     settled()
 
 

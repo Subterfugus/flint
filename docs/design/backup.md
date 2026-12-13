@@ -784,7 +784,8 @@ replace this if test BK-12 shows the simple probe misses a case.
   update. They are read-only, and the first thing to go when room is needed: the
   oldest is dropped while less than 1/7 of the stick is free, and all of them
   before "too full" is said. "Open its files…" mounts them next to the newest
-  copy, each in a folder named after its day.
+  copy, each in a folder named after its day. On a spare that is itself in use,
+  the daily run lets go of them below 3 GiB free.
 - **Which disks are offered:** USB sticks and SD cards in a card slot only;
   never FireWire disks and never the PC's own disks.
 - **A spare that takes over.** When Flint runs from a spare and makes a spare

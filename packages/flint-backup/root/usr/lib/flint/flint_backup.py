@@ -1997,18 +1997,12 @@ class Backup:
         here = origin()
         if not here:
             return
-        folder, job = state_file("backup"), self.job
-        where = os.path.join(fs.Paths.work, "own")
+        folder = state_file("backup")
         try:
             fl.rename_file(folder + "/origin.json", folder + "/origin.previous.json")
-            source = fl.run(["findmnt", "-n", "-v", "-o", "SOURCE", "--target", Places.root], timeout=60).stdout.strip()
-            os.makedirs(where, mode=0o700, exist_ok=True)
-            fl.run(["mount", "-t", "btrfs", "-o", "subvolid=5,noatime,nodev,nosuid,noexec", source, where], timeout=120)
-            try:
-                for path in glob.glob(where + "/.flint-backup/*-*"):
-                    fs.delete_subvolume(job, path)
-            finally:
-                fl.run(["umount", where], timeout=300)
+            with own_top() as top:
+                for path in glob.glob(top + "/.flint-backup/*-*"):
+                    fs.delete_subvolume(self.job, path)
             write_status()
         except (fl.LuksError, OSError, Problem, Cancelled) as e:
             log(f"backup: {e}")
@@ -2028,6 +2022,37 @@ MAIN_ERRORS = ("Parts of the Flint stick you are using can't be read any more: i
 # backups go. (No share of the stick's size: "a tenth" was 12 GB of a 128 GB stick,
 # and made every backup of a well-filled one a complete copy.)
 NEARLY_FULL = 3 * GiB
+
+
+@contextlib.contextmanager
+def own_top():
+    """The top of the file system that Flint is running from."""
+    where = os.path.join(fs.Paths.work, "own")
+    source = fl.run(["findmnt", "-n", "-v", "-o", "SOURCE", "--target", Places.root], timeout=60).stdout.strip()
+    os.makedirs(where, mode=0o700, exist_ok=True)
+    fl.run(["mount", "-t", "btrfs", "-o", "subvolid=5,noatime,nodev,nosuid,noexec", source, where], timeout=120)
+    try:
+        yield where
+    finally:
+        fl.run(["umount", where], timeout=300)
+
+
+def release_earlier(job):
+    """Flint runs from a spare, whose earlier states of Home hold on to deleted
+    files too: when it gets full they go, the oldest first."""
+    def full():
+        st = os.statvfs(Places.store if os.path.isdir(Places.store) else Places.root)
+        return st.f_bavail * st.f_frsize < NEARLY_FULL
+    if not origin() or not full():
+        return
+    with own_top() as top:
+        for k in sorted(earlier(top)):
+            log(f"backup: nearly full: the files of backup {k} go")
+            fs.delete_subvolume(job, f"{top}/.flint-backup/home-{k}")
+            fs.sync_fs(job, top)
+            fs.wait_for_space(job, top)
+            if not full():
+                break
 
 
 def release_space(job, keep=""):
@@ -2065,6 +2090,10 @@ def daily():
                 fl.remove_file(notes)
             if os.path.isdir(Places.store):
                 release_space(fs.Job())
+            try:
+                release_earlier(fs.Job())
+            except (fl.LuksError, OSError, Problem) as e:
+                log(f"backup: {e}")
             write_status()
     except fl.Busy:
         pass
