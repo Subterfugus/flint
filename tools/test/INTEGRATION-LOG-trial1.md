@@ -115,7 +115,37 @@ in this VM). The first Welcome window had dark colours on a light desktop (opene
 before setup's look was applied): waits now, not yet seen. The check itself was
 stopped by hand at 22:03, so its last part (the second day's start) didn't run.
 
-**Build 4** (release, `FLINT_DEV=0`, from 22:13): the image to hand over.
+**Build 4** (release, `FLINT_DEV=0`, 22:12 to 22:19): `flint-20261212-221238.img`,
+sha256 `ca1406ab8fd6c58aa4227c19ecf24ab46ef531526f6428844b61354cb150cc56`, head `a93bd95`.
+
+**Run 8** (walk of build 4, real setup screens, slow stick, from 22:19). Setup's first
+screen within 40 s. `release-check.py` didn't know the "try your keyboard" screen
+(fixed). **Setup's password check asked in one line of plain text**, the fault of the
+first real-PC trial. (Typing there worked; setup went on.) At that minute WSL was
+starved and refused connections. The graphics watchdog was content with the real
+screens. Parked at "Securing 27 %" (`out/vm/parked`), to find the cause.
+
+**Run 9** (proof on the dev image, 22:36 to 22:41; question: does Plymouth fall back to
+text when udev announces fb0 late?): **yes**. fb0 held back with a udev rule:
+| | code | shown | password works |
+|---|---|---|---|
+| A: 6 s late | old | plain text, same picture as in run 8 | yes |
+| B: 6 s late | new | **the box** | yes |
+| C: 60 s late | new | plain text after about 14 s | yes |
+| D: no fb0 at all (`video=efifb:off`) | new | an empty screen, as with the old code | yes, typed blind |
+Fix `6684868`: Plymouth starts when fb0 is announced, 10 s at most. It names only
+`/sys/class/graphics/fb0`, which here was the kernel's "EFI VGA frame buffer"
+(efifb, the firmware's picture; the same driver a real UEFI PC uses), not QEMU's card.
+
+**By hand on the dev image** (22:42 to 22:50): Welcome's Get online, Create a recovery
+key and Back up Flint open the right windows; the App Store's front page is full; the
+hardware report and its copy for Windows are there; with two screens each has a
+taskbar and the Screens page opens. `smoke.py --run screens` itself did NOT test
+anything: it took the newest image, the release one, which has no test agent (my
+mistake, 5 minutes). The normal smoke run was not repeated.
+
+**Build 5** (release, from 22:51): one more than the brief's four, allowed by the
+coordinator at 22:38, with time until about 23:45. The image to hand over.
 
 ## How to run check 16 by hand
 In `~/flint-final`: `FLINT_DIR=$PWD FLINT_MODE=uefi-sb FLINT_STICK=flash-trial
@@ -123,6 +153,6 @@ FLINT_VM_MEMORY=8192 FLINT_RESULTS=$PWD/out/test/slow FLINT_IMAGE=<dev image>
 python3 -u tools/test/checks/16-first-day-slow.host.py`
 
 ## Now / Next
-Now: build 4 (the last one). Next: its walk by hand, the copy to `out/final/`, then,
-if there is time, two screens (`--run screens`) and one normal smoke run on the dev
-image (which lacks the two fixes after 21:44).
+Now: build 5. Next: its walk (setup's password check, ordinary start, desktop, Brave,
+the pull; no two-screen or smoke run), the copy to `out/final/` with its `.sha256`,
+the report. If build 5 fails: hand over build 4 with the text prompt named first.
