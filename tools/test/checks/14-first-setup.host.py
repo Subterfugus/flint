@@ -136,7 +136,7 @@ rm /run/flint-needles""", timeout=1800)
 
 def check_start_options():
     """HO-4: the one-time start for the check, and only that one."""
-    guest("""for option in flint.proof=handover tries=4; do
+    guest("""for option in flint.proof=handover tries=0; do
     grep -q "$option" /proc/cmdline || { echo "the check start lacks $option"; exit 1; }
 done
 ! grep -q 'rd.luks.key=' /proc/cmdline || { echo "the check start had the public key"; exit 1; }

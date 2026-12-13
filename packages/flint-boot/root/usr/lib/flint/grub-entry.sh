@@ -59,11 +59,14 @@ flint_options() {
     printf '%s\n' "$GRUB_CMDLINE_LINUX" | sed 's/\(^\| \)rd\.luks\.key=[^ ]*//g'
 }
 
-# The same, but after 3 wrong passwords the PC restarts (into the default
-# entry) instead of asking forever. tries=4 gives 3 tries to type it, because
-# the first attempt reuses a remembered password (W0.2).
-flint_options_3_tries() {
-    flint_options | sed 's/\(rd\.luks\.options=[^ ]*\)tries=0/\1tries=4/'
+# The options of a check start (setup's password check, a password change's
+# check). They ask as often as needed, like every start: tries=0. (Until
+# 2026-12-13 they had tries=4 and restarted the PC after 2 or 3 wrong
+# passwords; on a real PC that restart lands wherever the firmware starts by
+# itself, usually not the stick: the owner's "the user is screwed".) The way
+# back to setup is to turn the PC off and on; the box says so.
+flint_options_check() {
+    flint_options
 }
 
 # flint_entry ID TITLE OPTIONS [KERNEL]: one menu entry, for the newest kernel

@@ -22,7 +22,9 @@ while :; do
         if [ -n "$proof" ]; then
             case $n in
                 1) msg=${HINT_PROOF:-} ;;
-                *) msg=${HINT_WRONG:-} ;;
+                2|3) msg=${HINT_WRONG:-} ;;
+                # It asks as often as needed: say how to get back to setup.
+                *) msg=${HINT_PROOF_BACK:-${HINT_WRONG:-}} ;;
             esac
         else
             case $n in

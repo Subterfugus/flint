@@ -38,8 +38,8 @@ install() {
     inst_simple "$moddir/flint-boot-keyboard.service" "$systemdsystemunitdir/flint-boot-keyboard.service"
     inst_simple "$moddir/flint-boot-hints.service" "$systemdsystemunitdir/flint-boot-hints.service"
     inst_simple "$moddir/flint-clock-at-start.service" "$systemdsystemunitdir/flint-clock-at-start.service"
-    # Check starts (tries=4) restart the PC as soon as systemd-cryptsetup gives
-    # up, instead of dracut's wait of 3 minutes.
+    # If systemd-cryptsetup ever gives up (not for wrong passwords: tries=0),
+    # restart the PC at once instead of dracut's wait of 3 minutes.
     inst_simple "$moddir/flint-failure.conf" \
         "$systemdsystemunitdir/systemd-cryptsetup@.service.d/flint-failure.conf"
     $SYSTEMCTL -q --root "$initdir" enable flint-boot-keyboard.service flint-boot-hints.service

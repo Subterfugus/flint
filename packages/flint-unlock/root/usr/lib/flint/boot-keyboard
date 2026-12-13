@@ -107,13 +107,19 @@ def write_hints(layout, variant):
     name = rules.layout_name(layout, variant)
     lines = {
         "HINT_CHANGED": "You changed your password: type the new one.",
-        "HINT_WRONG": "That didn't work. Check Caps Lock, and use the number keys above the letters.",
-        "HINT_FOREIGN": "Using a different keyboard? Press the keys where they would be "
-                        f"on your {name} keyboard.",
+        # Under the box again after a wrong password: what happened, and the two
+        # usual causes, in one line (owner's report 2026-12-13).
+        "HINT_WRONG": f"That password is not right. Try again. Check Caps Lock. Keyboard: {name}.",
+        "HINT_FOREIGN": "That password is not right. Using a different keyboard? Press the "
+                        f"keys where they would be on your {name} keyboard.",
         "HINT_PROOF": "Type the password you just chose, to check it works.",
+        # Setup's check asks as often as needed; this is the way back to setup.
+        "HINT_PROOF_BACK": "That password is not right. Forgot it? Turn the PC off and on "
+                           "again to go back to setup.",
     }
     if os.path.exists(RECOVERY_FILE):
-        lines["HINT_RECOVERY"] = "You can also type your recovery key: 24 letters in groups of 4."
+        lines["HINT_RECOVERY"] = ("That password is not right. You can also type your "
+                                  "recovery key: 24 letters in groups of 4.")
     text = "# Written by /usr/lib/flint/boot-keyboard. Read by a shell script.\n"
     for key, value in lines.items():
         # Inside double quotes for sh: take out the few characters that mean something.

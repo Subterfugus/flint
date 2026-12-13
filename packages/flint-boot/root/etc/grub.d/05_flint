@@ -28,6 +28,6 @@ flint_entry flint-setup "Flint: first-time setup" \
     "$(flint_options) rd.luks.key=$luks=/etc/flint/factory.key flint.setup=factory"
 
 [ "$phase" = proof-pending ] || exit 0
-options=$(flint_options_3_tries)
-case "$options" in *tries=4*) ;; *) flint_fail "no tries=0 in rd.luks.options" ;; esac
+options=$(flint_options_check)
+case "$options" in *rd.luks.options=*tries=0*) ;; *) flint_fail "no tries=0 in rd.luks.options" ;; esac
 flint_entry flint-proof "Flint: check your new password" "$options flint.proof=handover"
