@@ -7,12 +7,15 @@ set -e
 
 case "$1" in
     configure)
-        # Printing on demand, the account's groups. What
+        # Printing on demand, the App Store's reviews, the account's groups. What
         # can't be done now is done by the next update; nothing may stop this one.
         /usr/lib/flint/privacy-settings || true
         if [ -d /run/systemd/system ]; then
             # The LogLevelMax drop-ins in /etc/systemd/system/*.service.d/.
             systemctl daemon-reload || true
+            # Finding printers and Chromecasts, with Flint's own settings.
+            # (Printing itself follows at the next start: something may be printing.)
+            systemctl try-restart avahi-daemon.service || true
             # Name lookups, system log, clock: re-read their .conf.d files.
             systemctl try-reload-or-restart systemd-resolved.service || true
             systemctl try-restart systemd-journald.service || true
