@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents found the causes (`out/trial-1/SUMMARY.md`); waiting for the owner's decisions; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents found the causes (`out/trial-1/SUMMARY.md`); the owner decided, seven code-only builders are fixing; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,7 +87,7 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 19:30 ET)
+### WHERE THINGS STAND (2026-12-12 19:40 ET)
 
 **THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, between about 18:25 and 19:05).
 "Proven in VMs" turned out to mean little. Read this block first.**
@@ -142,10 +142,30 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   password needed); Plymouth's text fallback; launch signs that stop after
   5 s; notice buttons whose apps get killed; unplug shows and wipes nothing
   by design. The O8 code has faults of its own (review-desktop-apps 1-5).
-- **Waiting for the owner:** their four decisions and a go-ahead for the
-  fix round. Do NOT start fixing or building before that. The stick's log
-  is still unread: Windows did not see the stick when it was plugged back
-  in (no USB storage device present at 19:15 and 19:26).
+- **THE OWNER DECIDED (about 19:35) and the fix round is running.** Their
+  words on the cleaning job: "Tails doesnt take 80 damn minutes." Unplug:
+  level (c), wipe memory like Tails, and they want the visible list of
+  lines Tails shows on a pull. Brave's profile in memory and installers
+  from websites: "Your choice" (coordinator: yes to both). Steam games:
+  not a goal, they were examples. All decisions, D1 to D12, are written in
+  **`out/briefs/trial-1-fixes.md`** (whole stick usable from the first
+  desktop and no whole-stick job ever; memory wipe with a visible list;
+  Brave profile in RAM; website installers; Brave first and alone in the
+  first-online install; backports kernel, firmware and Mesa; no sleep on
+  mains; no firmware writes; 90-day backup rule gone; a waiting update
+  holds after a pull; no redesign this round).
+- **Seven code-only builders started at about 19:40** in the shared
+  checkout, each in its own files: storage, graphics-boot, desktop, apps
+  (Claude 2) and unplug, updates-backup, tests (Claude 1). No build, no VM.
+  Their final reports name what they need in each other's files ("for
+  other areas"): apply those, then ONE build-and-test agent (one build, a
+  short sanity run on the slow-stick profile, time-boxed), then write the
+  stick with `out/final/write-stick.ps1` and the owner tries again.
+  The storage builder adds a "save the hardware report where Windows can
+  read it" button so the next trial's evidence can be read on this PC.
+- The trial stick's log is still unread: Windows did not see the stick
+  when it was plugged back in (no USB storage device present at 19:15 and
+  19:26). Not needed for the fix round; still worth reading if it shows up.
 
 
 **AFTER THE ROUND CLOSED (2026-12-12 18:00). The owner answered the open
