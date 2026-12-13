@@ -87,24 +87,16 @@ expect("H-3 almost full", run(free=400 << 20, session="s3"), ["RELEASE", "H-3"])
 expect("H-5 emergency space used", run(free=int(1.3 * GiB), session="s3",
        reserve_exists=False, reserve_released=T0 + 10, now=T0 + 20), ["H-5"])
 
-# First setup's cleaner is still adding the rest of the stick: no H-3 or H-4,
-# however little is free. The emergency space still works, and once the cleaner
-# is done (or has given up) the notices are back.
-fresh(); run()
-expect("cleaning, 2.5 GiB", run(cleaning=True, free=int(2.5 * GiB), session="s2"), [])
-expect("cleaning, 250 MiB", run(cleaning=True, free=250 << 20, session="s3",
-       reserve_exists=False), [])
-expect("cleaning, emergency space needed", run(cleaning=True, free=250 << 20,
-       session="s4"), ["RELEASE"])
-expect("cleaning over", run(free=400 << 20, session="s4", reserve_exists=False), ["H-3"])
-# The same, with the file the cleaner writes instead of a made-up fact.
+# Low space is always told (decision D1, trial 1): the first desktop has the
+# whole stick, and nothing in /var/lib/flint/tail-state holds the notices back.
+# (Before, "dirty" and "unread" hid them while the stick was nearly full.)
 tail = os.path.join(tmp, "tail-state")
-for word, want in (("dirty", []), ("unread", []), ("clean", ["H-4"]), ("counterfeit", ["H-4"]),
-                   ("fixed", ["H-4"])):
+for word in ("dirty", "unread", "partial", "clean", "counterfeit", "fixed"):
     with open(tail, "w") as fh:
         fh.write(word + "\n")
     fresh(); run()
-    expect(f"tail-state {word}", run(free=int(2.5 * GiB), session="s2"), want)
+    expect(f"tail-state {word}, 2.5 GiB", run(free=int(2.5 * GiB), session="s2"), ["H-4"])
+    expect(f"tail-state {word}, 250 MiB", run(free=250 << 20, session="s3", reserve_exists=False), ["H-3"])
 os.remove(tail)
 
 # Backups (CK-H4): 13 days old nothing, 15 days H-7; never and 3 days of use H-6.
