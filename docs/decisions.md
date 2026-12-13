@@ -1952,6 +1952,19 @@ number.
     a stick used on real hardware holds no real passwords, accounts or files,
     and starts on the owner's own PC first, from a port on the PC itself
     (W5.1, W5.2). (gap analysis "Safe first-use boundary")
+- **Q5. Q:** What has to pass before a stick is handed to a person?
+  - **Decided (2026-12-12, after the first real-PC trial):** besides the smoke
+    test on a fast disk: the run on a slow 115 GB stick, the run with two
+    monitors, and `release-check.py` on the release image itself; and the image
+    must hold what was decided here (`tools/release/decisions-gate.py` stops the
+    release otherwise; putting a decision off is written down there, with who and
+    why). Slowness is a failure, with the limits in `tools/test/lib/limits.py`:
+    two minutes from the password to the desktop, 15 seconds from the click to
+    Brave. So are a password prompt in plain text and graphics or disk trouble in
+    the log. The person gets `tools/release/real-pc-card.html`.
+  - **Why:** every check was green, and the first real PC was unusable. The
+    virtual PCs had a fast disk, one monitor and no graphics card, and the newer
+    kernel of M1 had never been put in. (`tools/test/README.md`)
 - **Q3. Q:** What must be tested first, before building on it?
   - **Decided:** the risky assumptions listed in SPEC "Milestones" and
     `docs/build-plan.md` §1, run as VM experiments before the feature work that
@@ -2045,7 +2058,7 @@ What the builders did:
 ## Count
 
 - **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 on 2026-12-12.
-- **Decided:** 151 entries (L8 and N3 record owner answers), plus the 35
+- **Decided:** 152 entries (L8 and N3 record owner answers), plus the 35
   gap-analysis verdicts in section R, as follows.
 
 | Group | Topic | Count |
@@ -2065,7 +2078,7 @@ What the builders did:
 | M | Hardware | 7 |
 | N | Making sticks | 10 |
 | P | Packaging and the Flint repository | 5 |
-| Q | Build and test | 4 |
+| Q | Build and test | 5 |
 | R | Gap analysis verdicts | 35 |
 
 L8 and N3 record the owner's answers O6 and O4. Several entries bundle a
