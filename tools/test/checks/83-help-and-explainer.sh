@@ -147,7 +147,7 @@ EOF
 catalog=$(zcat /var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz 2>/dev/null | grep -oP '(?<=<id>)[^<]+' | sed 's/\.desktop$//')
 while read -r kind id; do
     case "$kind" in
-        store) grep -qxF "$id" <<< "$catalog" || problems+=("the explainer offers $id, which Flathub doesn't have") ;;
+        store) grep -qxF "${id%.desktop}" <<< "$catalog" || problems+=("the explainer offers $id, which Flathub doesn't have") ;;
         have)  [ -f "/usr/share/applications/$id" ] || echo "note: $id isn't installed (the explainer then searches the App Store)" ;;
     esac
 done < <(grep -oE 'echo "(store|have) [^ ]+' /usr/lib/flint/windows-program | cut -d'"' -f2)

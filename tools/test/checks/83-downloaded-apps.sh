@@ -87,6 +87,13 @@ grep -i "^[EW]:" "$tmp/policy" && problems+=("apt complains about the rules")
 # --- A source added by hand (the maker's instructions, no installer) ------------------------
 # It may supply nothing until its owner says which app is its own (--allow), and then
 # only that. (Stand-alone, with more cases: tools/test/installer-sources-allow.sh.)
+# (A downloaded app without a source, left by an earlier check, would be given this one.)
+python3 - <<'PY'
+import json
+p = "/var/lib/flint/installers.json"
+notes = json.load(open(p)); notes["packages"] = ["test-download-app"]; notes["new"] = []
+json.dump(notes, open(p, "w"))
+PY
 echo "deb [trusted=yes] https://apt.byhand.invalid/deb stable main" > /etc/apt/sources.list.d/$APP-byhand.list
 /usr/lib/flint/installer-sources --limit 2> /dev/null
 grep -v '^#' "$PREF" | tr '\n' ' ' | grep -q "Pin: origin \"apt.byhand.invalid\" Pin-Priority: [0-9]" \
