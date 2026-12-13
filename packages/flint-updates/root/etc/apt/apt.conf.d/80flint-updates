@@ -2,8 +2,10 @@
 // leaves a marker while dpkg is at work. If the stick is pulled out or the
 // power goes, it's still there at the next start, and
 // /usr/lib/flint/update-repair finishes the job before the sign-in screen
-// (docs/design/updates-and-recovery.md §6.1). apt doesn't run Post-Invoke when
-// dpkg failed, so then it stays too.
+// (docs/design/updates-and-recovery.md §6.1). apt runs Post-Invoke after a
+// failed dpkg too, so the marker says "cut off", not "failed": whoever wants a
+// failed installation repaired puts it back (first-apps does), and update-repair
+// also looks at what dpkg itself left unfinished.
 DPkg::Pre-Invoke { "mkdir -p /var/lib/flint/updates && touch /var/lib/flint/updates/dpkg-running && sync /var/lib/flint/updates/dpkg-running || true"; };
 DPkg::Post-Invoke { "sync -f /var/lib/dpkg || true; rm -f /var/lib/flint/updates/dpkg-running"; };
 
