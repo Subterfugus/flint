@@ -324,6 +324,9 @@ On every machine try: Secure Boot **on** (with the CA enabled if needed), Secure
 
 ### 6.2 The 15-minute session, for a non-technical tester
 
+> **Replaced, 2026-12-12**, by `tools/release/real-pc-card.html`: the same idea, with times to
+> measure, the password screen, several monitors and the pull, after the first real-PC trial.
+
 A printed card with tick boxes, one card per PC. Note the PC's make and model first.
 
 1. **Start** (stopwatch running): did the Flint menu appear? Splash? Desktop? Note the seconds from power-on to the sign-in screen. Black screen for more than 2 minutes → note it and power off (the next boot should go to safe graphics on its own; tick if it did).
