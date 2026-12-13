@@ -38,8 +38,19 @@ backports kernel puts `/boot/vmlinuz-*` there as a hard link to
 Fixed: `/boot` is copied by itself, and the kernels are compared afterwards.
 The start-up files are 63 MB (6.12) and 65 MB (7.3); they were about 170.
 
-**Build 3** (dev, from 20:33, with `REUSE_ROOTFS=1`: the system of build 2 is
-complete, both kernels included; only the failed step is new).
+**Build 3** (dev, 20:30 to 20:33, with `REUSE_ROOTFS=1`: the system of build 2 is
+complete, both kernels included). First try stopped at the App Store's lists and
+showed **a serious fault**: `installer-sources` (flint-desktop, D4) had switched off
+Debian's own source in the image (`0000debian.sources.disabled`): no stick would
+ever have had a security update. Cause: the build renamed that file only after
+Flint's packages were installed. Fixed in `b912cc4` (renamed before, the program
+knows both names, and the build now compares the source and refuses a switched-off
+one). Second try **built**: `flint-DEV-20261212-203106.img`.
+
+**Run 3** (uefi-sb, 6 GB memory, from 20:34, budget 20 min): questions: does it
+start and reach the desktop (10, 20), on which kernel, do the makers' apps arrive,
+is the start right (21, 30 to 37), and the pull (93, 99). Stop: the run ends.
 
 ## Now / Next
-Now: build 3 (dev). Next: step 3 of the brief (it starts, `uefi-sb`).
+Now: run 3. Next: step 4 of the brief (setup on a slow 115 GB stick: check 16 by
+hand with `FLINT_STICK=flash-trial`, the owner's stick).
