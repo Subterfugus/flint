@@ -326,9 +326,10 @@ def notice_text(nid, f, args):
         # The kernel from backports hasn't caught up with Debian's security fix
         # (written by flint-updates-daily; audit B11).
         "U-21": ("Flint's core may be missing a security fix",
-                 f"Debian fixed a security problem in the core of its system {a.get('n', 14)} "
-                 "days ago. Flint uses a newer core that also works on new PCs, and that one "
-                 "hasn't been fixed yet. The App Store offers the fix as soon as there is one. "
+                 f"A security problem was fixed {a.get('n', 14)} days ago in the older "
+                 "version of the core that Flint is built on. Flint uses a newer one, so that "
+                 "it works on new PCs, and that one may not have been fixed yet. The App Store "
+                 "offers the fix as soon as there is one. "
                  "Until then, be careful with files and links from people you don't know.",
                  [("ok", "OK")]),
     }
