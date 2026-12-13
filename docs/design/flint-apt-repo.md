@@ -1,10 +1,24 @@
 # Flint's apt repository: design
 
-**Until it is live, updates come as a file: section 10 (built 2026-12-13).**
+**Status (2026-12-13):** switched on, waiting for the first publish.
 
-**Status:** decided, not live. The tools that build a signed repository
-exist (`tools/repo/`); nothing has been published, no key has been made, and
-no stick trusts a Flint repository yet. The owner's answers are in section 8.
+- **The key exists** (made 2026-12-13): ed25519, no expiry, fingerprint
+  `4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81`. Public half:
+  `tools/repo/keys/flint-archive-keyring.pgp`. The secret half is in GnuPG in
+  WSL (the distro is **Debian**) on the owner's PC, with a passphrase only the
+  owner has.
+- **The hosting exists:** `https://github.com/Subterfugus/flint-apt` (public),
+  served at `https://subterfugus.github.io/flint-apt/` (HTTPS enforced).
+- **`flint-archive-keyring` is switched on** with that address: images built
+  from now on trust the source, and the next update file brings it to sticks
+  already in use (section 10).
+- **Live after the coordinator's first publish** (section 7): the signed
+  repository with the `flint-*` packages of `main`. From then on a fix to a
+  Flint package reaches every stick that has the keyring through the normal
+  update path (notice, App Store, installed at restart with an undo copy).
+  Until a stick has the keyring, updates come to it as a file (section 10).
+
+The owner's answers are in section 8.
 
 **Reconciled 2026-12-11** (`docs/decisions.md`). Going ahead, the hosting
 account and the key are the owner's (decisions O1, O2, O7). Decided: no
@@ -27,12 +41,14 @@ and 6-build-code-quality M5 (version numbers: see `packages/README.md`).
 2. **`tools/repo/build-repo.sh`** builds and signs the repository on that PC
    from a clean `main` build, and refuses anything unsafe (lower or reused
    versions, uncommitted builds, other branches, non-`flint-*` packages).
-3. **Hosting on GitHub Pages**, in a public repository `<account>/flint-apt`
+3. **Hosting on GitHub Pages**, in a public repository `Subterfugus/flint-apt`
    next to the public Flint repository, over HTTPS. Free, and far inside its
    limits.
 4. **Sticks trust it through `flint-archive-keyring`**, installed in the
    image from the local build: the key with `Signed-By` for this source only,
-   and an apt pin so the repository can supply `flint-*` packages and nothing else.
+   and an apt pin so the repository can supply `flint-*` packages, and the
+   few packages of Debian's that Flint builds itself (named one by one), and
+   nothing else.
 5. **No key expiry and no `Valid-Until`**, so a stick left in a drawer for
    years still updates. A key change is done by overlap: a keyring update with
    both keys, and both keys signing, for as long as old sticks may exist.
@@ -65,7 +81,7 @@ it helps little: a malicious new version of `flint-theme` is already root.
 subkeys: simpler, and trixie's apt, which checks signatures with `sqv`,
 accepts it). Signatures use SHA-512.
 
-**Where it lives:** in GnuPG inside the owner's WSL Ubuntu, the same Linux
+**Where it lives:** in GnuPG inside the owner's WSL Debian, the same Linux
 that builds Flint (`~/.gnupg`). That disk is a file in the Windows user's
 local app data, which OneDrive doesn't sync. The key file is encrypted with
 the passphrase; the passphrase is stored in Proton Pass and nowhere else.
@@ -99,7 +115,7 @@ gpg --export "$FPR" > tools/repo/keys/flint-archive-keyring.pgp
 gpg --export-secret-keys --armor "$FPR" > ~/flint-signing-key-SECRET.asc
 cp ~/.gnupg/openpgp-revocs.d/"$FPR".rev ~/flint-signing-key-revoke.rev
 #   -> attach both files to the Proton Pass entry (from Windows:
-#      \\wsl.localhost\Ubuntu\home\<you>), then delete the two copies:
+#      \\wsl.localhost\Debian\home\<you>), then delete the two copies:
 #      rm ~/flint-signing-key-SECRET.asc ~/flint-signing-key-revoke.rev
 ```
 
@@ -140,9 +156,12 @@ It doesn't upload; the owner pushes `out/repo/` with git (below).
 
 ## 3. Hosting: GitHub Pages, in its own repository
 
-**Recommended:** a new public repository, e.g. `<account>/flint-apt`, that
-holds only the built repository, served by GitHub Pages at
-`https://<account>.github.io/flint-apt/` (HTTPS is enforced on `github.io`).
+**Done:** a public repository, `Subterfugus/flint-apt`, that holds only the
+built repository, served by GitHub Pages at
+`https://subterfugus.github.io/flint-apt/` (HTTPS is enforced on `github.io`).
+`build-repo.sh` writes `.nojekyll` (files served as they are) and
+`.gitattributes` with `* -text` (git never changes a line ending under a
+signature), and leaves the hosting repository's `README.md` alone.
 
 Why:
 
@@ -175,32 +194,47 @@ size first; if they are bigger, they need a different host.
 
 ## 4. How sticks trust it
 
-All of it comes in one package, `flint-archive-keyring`, which is ready in
-`tools/repo/keyring-package/` but not active:
+All of it comes in one package, `packages/flint-archive-keyring/` (switched
+on 2026-12-13):
 
 - `/usr/share/keyrings/flint-archive-keyring.pgp`: the public key. It's under
   `/usr`, so a keyring update always replaces it.
 - `/etc/apt/sources.list.d/flint.sources`: the HTTPS address, with
   `Signed-By:` that keyring. The key is trusted for this one source only; it
   is never added to apt's global trusted keys.
-- `/etc/apt/preferences.d/flint-archive.pref`: `flint-*` from
+- `/etc/apt/preferences.d/flint-archive.pref`: what Flint may supply from
   `Origin: Flint` at priority 500, everything else from it at -1 (never
   installed). It matches the signed `Origin`, so it keeps working if the
   hosting moves. Check once on a stick:
   `apt-cache policy flint-theme libc6`.
 
-**The first trusted key comes from the image**, never from the network: the
-image build installs `flint-archive-keyring` from the local build like the
-other Flint packages. Sticks made before it was switched on have no trust in
-the repository at all. Today those are only development sticks; switch it on
-before the first real stick (milestone 4). A stick that somehow lacks it can
-be fixed by copying the package over on a USB stick and running
-`sudo apt install ./flint-archive-keyring_*.deb`, after comparing the key's
-fingerprint with the one in Proton Pass.
+**What Flint may supply is one list:** the first `Package:` line of that file:
+`flint-*`, and the packages of Debian's that Flint has to build itself
+(today `plymouth libplymouth5 plymouth-label plymouth-themes`, from
+`tools/build-plymouth.sh`, versions `…+0flintN`). `build-repo.sh` (with
+`--extra-deb` for those) and `make-update.sh` read the same line and refuse
+anything else; the update file's `flint-local.pref` gets the same line. To add
+a package: add its name there, and nowhere else.
 
-Switching it on before the repository is live would make every stick show an
-error at each update check, so the order is: key, then repository online,
-then the package.
+A later fix to the patched plymouth (`+0flint2`) travels online like any
+other, **once** `flint-boot`'s `flint-plymouth.pref` no longer holds the
+installed `+0flint1` at 990 (a pin on that exact version keeps it above any
+500 candidate); `Pin: version 24.004.60-5+0flint*` holds every Flint build of
+that Debian version instead.
+
+**The first trusted key comes from the image or from an update file**, never
+from the network: the image build installs `flint-archive-keyring` from the
+local build like the other Flint packages, and sticks made before (the owner's
+stick: image `20261212-231725` plus the first update file) get it from the
+next update file, which they trust by its SHA-256 (section 10.5). A stick that
+somehow lacks it can be fixed by copying the package over on a USB stick and
+running `sudo apt install ./flint-archive-keyring_*.deb`, after comparing the
+key's fingerprint with the one in `tools/repo/keys/README.md`.
+
+A stick that has the keyring before the first publish asks an address that
+has no signed index yet; the stick's side keeps that quiet (builder S's part
+of 2026-12-13). Still: publish before giving out an image or file with the
+keyring.
 
 Also worth adding to the image build (not done here): a check that no Debian
 or app maker's repository offers a package whose name starts with `flint-`.
@@ -253,42 +287,84 @@ fresh image. This is why the backups matter.
 
 ## 7. Publishing an update: the owner's procedure
 
-### One-time setup
+On this PC: the build clone is `~/flint-final` in WSL (its `origin` is the
+Windows checkout `C:\Users\Owner\flint`, not GitHub); the hosting clone is on
+the Windows side, `C:\Users\Owner\flint\out\flint-apt`
+(`/mnt/c/Users/Owner/flint/out/flint-apt` in WSL); pushes happen from Windows.
+The key and the signing stay in WSL.
 
-1. Make the key (section 1). Commit
-   `tools/repo/keys/flint-archive-keyring.pgp`.
-2. On github.com: **New repository** → name `flint-apt`, **Public**, add a
-   README → Create. Then **Settings → Pages → Build and deployment →
-   Source: Deploy from a branch → Branch: main, / (root) → Save**.
-3. In WSL, from the Flint folder:
-   `git clone https://github.com/<account>/flint-apt.git out/repo`
-4. Switch on `flint-archive-keyring` (`tools/repo/keyring-package/README.md`),
-   with `<account>` in its address. Commit and push.
-5. Publish (below). Then build an image: sticks made from it trust the
-   repository.
+### One-time setup (done 2026-12-13, except step 3)
 
-### Every time
+1. The key (section 1); `tools/repo/keys/flint-archive-keyring.pgp` committed.
+2. `Subterfugus/flint-apt` on GitHub, public, Pages from `main`, `/ (root)`.
+3. The hosting clone, in PowerShell:
 
-In the WSL window, from the Flint folder:
-
-```sh
-git checkout main
-git pull                                  # the latest Flint
-git log --oneline published..main         # what will go out (first time: skip)
-#   -> ask the AI helper to review these changes before publishing
-bash packages/build-debs.sh               # build the packages
-git -C out/repo pull                      # the latest published state
-tools/repo/build-repo.sh --dry-run        # check; it explains anything it refuses
-tools/repo/build-repo.sh --key <FINGERPRINT>
-#   -> asks for the key's passphrase (from Proton Pass)
-git -C out/repo add -A
-git -C out/repo commit -m "Publish $(date -u +%F)"
-git -C out/repo push                      # this is the upload
-git tag -f published main && git push -f origin published   # mark what went out
+```powershell
+git clone -c core.autocrlf=false https://github.com/Subterfugus/flint-apt.git C:\Users\Owner\flint\out\flint-apt
+git -C C:\Users\Owner\flint\out\flint-apt config user.name  "$(git -C C:\Users\Owner\flint config user.name)"
+git -C C:\Users\Owner\flint\out\flint-apt config user.email "$(git -C C:\Users\Owner\flint config user.email)"
 ```
 
-About a minute later GitHub has the new files. On a test stick, Discover's
-**Update** shows the new `flint-*` versions (or: `sudo apt update` and
+(The last two give it the same no-reply commit address as the Flint
+repository.)
+
+### Every time: from "packages built from main" to "pushed"
+
+1. **PowerShell:** Flint's `main` is on GitHub (`build-repo.sh` asks GitHub
+   itself), and the hosting clone is up to date:
+
+```powershell
+git -C C:\Users\Owner\flint push origin main
+git -C C:\Users\Owner\flint\out\flint-apt pull --ff-only
+```
+
+2. **WSL** (`wsl -d Debian`), the packages from exactly that `main`, then the
+   signed repository in the hosting clone:
+
+```sh
+cd ~/flint-final
+git fetch origin && git checkout main && git merge --ff-only origin/main
+git status --short                        # must print nothing
+git log --oneline published..main         # what goes out; have it reviewed (first time: skip)
+bash packages/build-debs.sh
+REPO=/mnt/c/Users/Owner/flint/out/flint-apt
+tools/repo/build-repo.sh --dry-run --repo "$REPO"     # explains anything it refuses
+( umask 077; read -rsp 'Passphrase of the Flint key: ' p; echo; printf '%s\n' "$p" > /dev/shm/flint-pass )
+tools/repo/build-repo.sh --key 4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81 \
+    --passphrase-file /dev/shm/flint-pass --repo "$REPO"
+rm -f /dev/shm/flint-pass
+tools/repo/check-repo.sh "$REPO"          # as a stick sees it, with the public key alone
+```
+
+   With a rebuilt plymouth (`tools/build-plymouth.sh`), add
+   `--extra-deb FILE` for each of its four `.deb` files to both
+   `build-repo.sh` lines.
+
+3. **PowerShell:** look, then upload:
+
+```powershell
+cd C:\Users\Owner\flint\out\flint-apt
+git add -A
+git status --short
+git commit -m "Publish $(Get-Date -Format yyyy-MM-dd)"
+git push
+git -C C:\Users\Owner\flint tag -f published main
+git -C C:\Users\Owner\flint push -f origin published
+```
+
+4. **WSL**, about a minute later: `tools/repo/check-repo.sh` (no argument:
+   the live address). It checks the signature with
+   `tools/repo/keys/flint-archive-keyring.pgp` alone, every index against the
+   signed Release file, every package against the index, and that every
+   package is on the list. By hand, the same with `gpgv` only:
+
+```sh
+curl -fsS https://subterfugus.github.io/flint-apt/dists/trixie/InRelease -o /tmp/InRelease
+gpgv --keyring ~/flint-final/tools/repo/keys/flint-archive-keyring.pgp /tmp/InRelease
+```
+
+On a stick with the keyring, Flint's daily check then finds the new versions
+and offers them like any other update (or by hand: `sudo apt update` and
 `apt list --upgradable`).
 
 Images built for real use should come from the same commit that was published,
@@ -423,20 +499,53 @@ deleted stays deleted** (setup deletes the dracut setting with the factory key).
 
 ### 10.5 Trust
 
-There is no key yet, so no signature. The person compares nothing; what vouches for the
-file is the SHA-256 the owner gets with it, and that they copy it themselves. The place
-for the check is marked in `update-from-file` ("THE PLACE FOR THE SIGNATURE CHECK");
-with a key, `Trusted: yes` becomes `Signed-By:`. Until then **don't give such a file to
-anyone else, and don't offer it for download**: whoever starts it gives it all rights.
+**A stick without Flint's key** (every stick until it has `flint-archive-keyring`, among
+them the owner's): what vouches for the file is the SHA-256 the owner gets with it, and
+that they copy it themselves. The file that brings the keyring is the last one of that
+kind.
+
+**A stick with the key:** `make-update.sh --sign FINGERPRINT` writes
+`flint-update-….run.sig`, a detached signature over the whole file with the same key as
+the online source, and checks it with the committed public key. On the stick, the
+**stick's own** `/usr/lib/flint/update-from-file` checks it ("THE PLACE FOR THE
+SIGNATURE CHECK"), before anything from the file runs: the file is copied where only root
+can change it, the copy is checked and the copy runs. A file's own program can't vouch
+for itself, so the check can't be inside the file. The file's first lines hand over to
+the stick's program by themselves, so `sudo bash flint-update-….run` still works; a file
+from anyone but Flint's maker should be started as
+`sudo /usr/lib/flint/update-from-file flint-update-….run`, which no file can get around.
+Without a `.sig` it is refused, unless the person adds `--without-signature`; a `.sig`
+that doesn't fit is always refused.
+
+The package source the file sets up (`flint-local.sources`) keeps `Trusted: yes`: it is a
+folder only root can change, filled from a file that was checked. **Don't give an
+unsigned file to anyone else, and don't offer one for download**: whoever starts it gives
+it all rights.
 
 ### 10.6 Making one
 
 ```sh
 bash packages/build-debs.sh          # (build.sh does this)
 sudo FLINT_DEV=0 ./build.sh
-sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img
-sudo tools/test/update-from-file.sh out/flint-20261212-231725.img out/flint-update-DATE.run
+sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img \
+    --sign 4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81 [--passphrase-file /dev/shm/flint-pass]
+sudo tools/test/update-from-file.sh out/flint-20261212-231725.img out/flint-update-20261213.run out/flint-update-DATE-TIME.run
 ```
+
+The name has the date and the time (`flint-update-20261214-0930.run`), so a second file
+on the same day has its own; an existing file is never overwritten. The stick's log
+names the file and the commit of each run. Give the `.run`, its `.sha256` and its `.sig`
+together.
+
+**Versions after the change of commit numbers (2026-12-13).** A package's version is
+`BASE+DATE.TIME.gHASH` (`packages/README.md`), and the commit numbers changed with the
+dates kept. A package nobody touched since comes out as the same date with another
+`gHASH`, which can sort above or below the stick's. Above: the stick takes the same files
+once more. Below: the stick keeps its own (`update-from-file`: "already newer"; apt never
+goes down). Both are harmless, and `make-update.sh` and `build-repo.sh` only note it;
+an older *date* than on sticks is still refused. No version depends on a count of
+commits, and two different contents can't share a version (a change is a new commit, so
+a new date or hash).
 
 ## Appendix: overlay files that should become package files (audit 6 L13)
 

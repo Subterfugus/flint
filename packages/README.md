@@ -187,6 +187,13 @@ dates, so the version wouldn't go up. Make a new commit that touches the
 package (any small edit) with the clock right. And if a version ever has to go
 backwards for a reason like that, raise `BASE` in `control` instead.
 
+**The commit numbers changed on 2026-12-13** (an e-mail address was replaced in
+the history; files and dates stayed; `docs/old-commit-numbers.txt`). A package
+nobody changed since then builds as the same `DATE.TIME` with a new `gHASH`, which
+dpkg may sort below the old one. That is harmless (same files; a stick keeps its
+own, apt never goes down) and the publishing tools only note it. The first change
+to such a package gives it a later date, and from then on it goes up as always.
+
 ## Compiled programs (for example flint-unplugd, in C)
 
 - Set `Architecture: amd64` in `control`. The file is then named
@@ -248,12 +255,20 @@ they're in.
 
 ## Publishing
 
-Not live yet. The design (signing key, hosting on GitHub Pages, how sticks
-trust the repository, key rotation, and the owner's step-by-step procedure)
-is in [`docs/design/flint-apt-repo.md`](../docs/design/flint-apt-repo.md).
+Switched on 2026-12-13: the key and the hosting exist
+(`https://subterfugus.github.io/flint-apt/`), and `flint-archive-keyring`
+points sticks there; it is live once the coordinator publishes. The design
+(signing key, hosting, how sticks trust it, key changes, and the publishing
+procedure command by command) is in
+[`docs/design/flint-apt-repo.md`](../docs/design/flint-apt-repo.md).
 The tools are in [`tools/repo/`](../tools/repo/): they turn `out/debs/` into a
-signed repository in `out/repo/`, with a dry-run mode, and never upload
-anything themselves.
+signed repository in a clone of the hosting repository, with a dry-run mode,
+and never upload anything themselves.
+
+**What may be published:** `flint-*`, and the packages of Debian's that Flint
+builds itself, named on the first `Package:` line of
+`flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref` (the one
+list; the update file uses it too).
 
 ## Open decisions (the owner's)
 
