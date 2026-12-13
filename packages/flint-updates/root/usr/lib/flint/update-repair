@@ -202,6 +202,7 @@ sync
 had_failed=no
 if [ -e "$ONLINE" ]; then had_failed=yes; fi
 rm -f "${MARKER:?}" "${FAST:?}" "${CHECK_LIST:?}" "${ONLINE:?}" "${RESULTS:?}"
+rm -rf /var/lib/flint/updates/boot-before    # (update-from-file was cut off: about 135 MB)
 notice_clear U-2 U-3
 if [ "$(boot_fingerprint)" != "$before" ]; then
     write_file "$NEED_START" "$(cat /proc/sys/kernel/random/boot_id)"

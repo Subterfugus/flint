@@ -406,7 +406,10 @@ def read_sources():
                 continue
             uris += fields["uris"].split()
             keys |= {k for k in fields.get("signed-by", "").split() if k.startswith("/")}
-        if not uris:
+        # Flint's own parts from an update file (update-from-file): a folder on the
+        # stick. It always answers, also offline, and is never "quiet"; about-updates
+        # says how Flint's own parts are updated.
+        if not uris or all(u.startswith("copy:/var/lib/flint/repo") for u in uris):
             continue
         local = re.sub(r"^file:(//)?", "", uris[0]).rstrip("/") if uris[0].startswith("file:") else None
         host = local or re.sub(r"^[a-z+]+://", "", uris[0]).split("/")[0]
