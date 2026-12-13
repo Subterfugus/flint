@@ -432,7 +432,13 @@ boots (test HO-4). The kernel command line has no `rd.luks.key=`, and has
 `rd.shell=0 rd.emergency=reboot` (section 8.3). Plymouth shows the password box,
 with the keymap from phase A.
 
-- **Wrong 3 times** (the proof entry's `tries=4`, i.e. 3 typed attempts; normal entries use `tries=0`): the cryptsetup unit fails,
+- **Changed 2026-12-13:** the proof entry asks without limit (`tries=0`) and never
+  restarts the PC (on a real PC a restart goes wherever the firmware starts). After
+  the third wrong try the box says: "That password is not right. Forgot it? Turn
+  the PC off and on again to go back to setup." Off and on gives phase
+  `proof-failed` and screen 5, as below. HO-5 in check 14 is rewritten for this.
+  The next point is how it was until then.
+- **Wrong 3 times (until 2026-12-13)** (the proof entry's `tries=4`, i.e. 3 typed attempts; normal entries use `tries=0`): the cryptsetup unit fails,
   its initramfs drop-in `FailureAction=reboot` restarts the PC within seconds
   (test HO-5; without the drop-in dracut would wait `rd.retry`, 180 s, first). GRUB's
   default is still the setup entry, so the stick comes back to the wizard through
