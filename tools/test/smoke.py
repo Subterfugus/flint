@@ -186,10 +186,11 @@ def outcome(status, out, err, log_path, timeout=CHECK_TIMEOUT):
 # =============================================================================
 #  Talking to the VM
 # =============================================================================
-def screenshot(mode, path):
+def screenshot(mode, path, screen=1):
     """Save the VM's screen as a PNG. Never fails the test by itself."""
+    which = {"device": f"gpu{screen}"} if screen > 1 else {}
     try:
-        vmctl.qmp(mode, "screendump", {"filename": os.path.abspath(path), "format": "png"})
+        vmctl.qmp(mode, "screendump", {"filename": os.path.abspath(path), "format": "png", **which})
         return True
     except VMError as e:
         say(f"[{mode}] (no screenshot: {e})")
@@ -379,6 +380,8 @@ def test_mode(mode, args, checks, outdir, bundle):
             save_log(log, out, err)
             results[DESKTOP] = ("FAIL", f"no usable desktop within {args.desktop_timeout} s", log)
         screenshot(mode, os.path.join(mdir, "desktop.png"))
+        for number in range(2, int(os.environ.get("FLINT_SCREENS", "1")) + 1):
+            screenshot(mode, os.path.join(mdir, f"desktop-screen{number}.png"), number)
         say(f"[{mode}] desktop: {summary_line(out, err)}")
 
         # --- 2a. The makers' apps arrive (first online start, decisions O8) ----------

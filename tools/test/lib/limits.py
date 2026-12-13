@@ -43,7 +43,7 @@ LIMITS = {
     "setup_stick_test_s": 60,
     "setup_total_min": 45,
     # The start-up file every start reads before it can ask for the password.
-    "start_file_mb": 160,
+    "start_file_mb": 110,
 }
 
 
