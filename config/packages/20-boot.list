@@ -1,4 +1,6 @@
 # Kernel, initramfs, bootloader and disk encryption.
+# From trixie-backports (config/apt/flint-backports.pref). Debian 13's own 6.12
+# kernel is added beside it by hooks/bootstrap/fallback-kernel.sh.
 linux-image-amd64
 # dracut builds a generic initramfs that works on any PC (SPEC: "Initramfs").
 dracut

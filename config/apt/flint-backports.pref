@@ -1,0 +1,17 @@
+# What Flint takes from trixie-backports (decisions M1; trial 1 on a PC with an
+# RTX 4070 Ti): the kernel, its firmware and Mesa, which have to fit each other.
+# Installed as /etc/apt/preferences.d/flint-backports.pref, so later updates of
+# them come from there too.
+#
+# Debian 13's own Mesa (25.0) draws with a driver for NVIDIA cards that its makers
+# gave up, and on which Brave switches the graphics card off altogether. Its own
+# kernel and firmware don't know the newest cards and Wi-Fi chips at all.
+#
+# "src:" means every package made from that source. 500 is what Debian 13's own
+# packages have, so the newer version wins; everything else in backports keeps
+# apt's 100 ("only if asked for"). Debian 13's own 6.12 kernel stays on the
+# stick as the older version in the start-up menu
+# (hooks/bootstrap/fallback-kernel.sh).
+Package: src:linux src:linux-signed-amd64 src:linux-base src:firmware-nonfree src:mesa
+Pin: release n=trixie-backports
+Pin-Priority: 500

@@ -831,7 +831,8 @@ else
     #     the like), root-owned, so they apply from the first package on.
     # The apt cache trick: copy previously downloaded .debs in before apt
     # runs (sync-in), and copy the new ones back out afterwards (sync-out).
-    # In between, hooks/bootstrap/vendor-apps.sh installs the apps that come
+    # In between, hooks/bootstrap/fallback-kernel.sh adds Debian's own 6.12
+    # kernel beside the newer one, and vendor-apps.sh installs the apps that come
     # from their makers' own repos (Brave, Signal, Element, Proton) to prove a
     # stick can, and purges them again; their downloads stay in the cache
     # (the smoke test serves them to its VMs).
@@ -849,6 +850,7 @@ else
         --setup-hook="install -m 0644 -o root -g root ${PREF_FILES[*]} \"\$1/etc/apt/preferences.d/\"" \
         --setup-hook="sync-in $APT_CACHE /var/cache/apt/archives/" \
         --essential-hook="chroot \"\$1\" debconf-set-selections < $CONFIG/debconf.preseed" \
+        --customize-hook="bash \"$FLINT_DIR/hooks/bootstrap/fallback-kernel.sh\" \"\$1\"" \
         --customize-hook="bash \"$FLINT_DIR/hooks/bootstrap/vendor-apps.sh\" \"\$1\"" \
         --customize-hook="sync-out /var/cache/apt/archives $APT_CACHE" \
         "$SUITE" "$ROOTFS" "$CONFIG/apt/debian.sources"
