@@ -1,0 +1,10 @@
+# Flint (flint-system): on mains power the PC never falls asleep by itself
+# (decision D8, trial 1). Plasma's own default is 15 minutes. Waking needs the
+# graphics card and the stick to come back, and that has not been tried on real
+# PCs yet: if it fails, unsaved work is gone. The screen still goes dark after
+# 10 minutes, Sleep in the Start menu works, and on battery everything is as
+# Plasma has it. Settings > Power Management changes it for one person.
+# Keys: PowerDevil 6.3 PowerDevilProfileSettings.kcfg; 0 = do nothing.
+# Check: tools/test/checks/62-sleep.sh.
+[AC][SuspendAndShutdown]
+AutoSuspendAction=0

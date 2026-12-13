@@ -16,7 +16,12 @@ case "$(call CanHybridSleep)" in na|no) ;; *) fail "logind offers hybrid sleep" 
 grep -qw noresume /proc/cmdline || fail "kernel command line has no noresume"
 [ "$(systemctl is-enabled systemd-hibernate-clear.service 2>/dev/null)" = masked ] \
     || fail "systemd-hibernate-clear.service is not masked"
+# On mains power Flint never sleeps by itself (decision D8). Plasma's own default
+# can't be seen in a virtual PC (it is off there), so read what Flint ships.
+idle=$(sudo -u "$FLINT_USER" kreadconfig6 --file powerdevilrc --group AC --group SuspendAndShutdown --key AutoSuspendAction --default unset)
+echo "sleep by itself on mains power: $idle (0 = never)"
+[ "$idle" = 0 ] || fail "on mains power the PC would fall asleep by itself after 15 minutes"
 lock=$(sudo -u "$FLINT_USER" kreadconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume --default true)
 echo "LockOnResume: $lock"
 [ "$lock" = true ] || fail "the screen doesn't lock on waking"
-pass "sleep offered, hibernation and hybrid sleep not; noresume; hibernate-clear masked; locks on wake"
+pass "sleep offered, hibernation and hybrid sleep not; noresume; hibernate-clear masked; locks on wake; never sleeps by itself on mains power"

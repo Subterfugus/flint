@@ -267,7 +267,12 @@ directly on its time-zone tab.
   data is synced at once, and plugging in the charger keeps the session. Sleep
   mode is suspend-to-RAM. Lid action is suppressed when an external monitor is
   connected. In a VM, PowerDevil turns off idle and lid sleep (KDE bug 473835),
-  which keeps QEMU tests stable. **So Flint ships no `powerdevilrc`.**
+  which keeps QEMU tests stable.
+- **Changed 2026-12-12 (D8, trial 1): on mains power Flint never sleeps by
+  itself**, until waking has been tried on real PCs. `flint-system` ships
+  `/etc/xdg/powerdevilrc` with `[AC][SuspendAndShutdown] AutoSuspendAction=0`. The
+  screen still goes dark, Sleep in the Start menu stays, and on battery nothing
+  changes.
 - Lock on wake: kscreenlocker's `LockOnResume` defaults to true. **Needs a
   test** (CK-S2).
 
