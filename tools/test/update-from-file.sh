@@ -15,7 +15,7 @@
 #    3  too old a Flint, a low battery, a file cut short: refused
 #    4  it installs; what the person has is still there; an undo copy is there
 #    5  a second time there is nothing to do, and nothing is written
-#    6  cut off in the middle: the repair of the next start, then the file again
+#    6  cut off in the middle, and near the end: the repair of the next start, then the file again
 #    7  a fault in the middle: Undo is set, and brings back the same packages, sources
 #       and start-up files
 #  Not checked here: starting. (update-repair and after-undo are run by hand, as their
@@ -186,11 +186,14 @@ if says "written: "; then bad "... and nothing written"; grep '^written' "$W/in/
 [ "$failed" = 0 ] || cat "$W/in/said"
 
 # ---- 6 -----------------------------------------------------------------------------------------------------
-echo "cut off in the middle"
+# Twice: when the first of Flint's packages is set up, and when the last package is in (then
+# the repair finishes the packages alone, but not the start-up files of the older Linux).
+for cut in "Setting up flint-" "Processing triggers for dracut"; do
+echo "cut off at \"$cut\""
 cp --sparse=always "$W/new.img" "$W/stick.img"
 inside "$W/stick.img" <<EOF
 $COMMON
-( until grep -q '^Setting up flint-' \$LOG 2>/dev/null; do sleep 0.05; done; echo pulled; kill -9 -1 ) &
+( until grep -q '^$cut' \$LOG 2>/dev/null; do sleep 0.05; done; echo pulled; kill -9 -1 ) &
 bash update.run
 EOF
 check "it was cut off" says pulled
@@ -200,14 +203,18 @@ $COMMON
 echo "audit=[\$(dpkg --audit)]"
 copy=\$(ls /.snapshots/updates | grep -m 1 '^update-[0-9-]*\$')
 bash update.run; echo "again=\$?"
+last=\$(stat -c %Y /var/lib/dpkg/info/*.list | sort -n | tail -n 1)
+echo "stale=[\$(for i in /boot/initrd.img-*; do [ "\$(stat -c %Y "\$i")" -gt "\$last" ] || echo "\$i"; done)]"
 [ "\$(/usr/lib/flint/undo-copies newest | cut -d' ' -f1)" = "\$copy" ] && echo same-copy
 bash update.run
 EOF
 check "the next start repairs it" says "repair=0"
 check "no package is half installed" says "audit=[]"
 check "the file again: all in" says "again=0"
+check "... and the start-up files of every Linux are newer than the last package" says "stale=[]"
 check "Undo still goes back to before the first try" says same-copy
 check "then there is nothing to do" says "There is nothing to do."
+done
 
 # ---- 7 -----------------------------------------------------------------------------------------------------
 echo "a fault in the middle"

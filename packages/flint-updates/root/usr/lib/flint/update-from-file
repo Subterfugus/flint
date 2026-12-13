@@ -156,7 +156,11 @@ while IFS= read -r line; do
     settings+=("$path")
 done < "$DIR/etc-new"
 
-if [ ${#wanted[@]} -eq 0 ] && [ ${#debian[@]} -eq 0 ] && [ ${#settings[@]} -eq 0 ]; then
+# Cut off before it was done? The repair at the next start may have put in every package,
+# but not made the start-up files of the older Linux again: then the rest of this still runs.
+unfinished=no
+[ ! -e "$COPY_NOTE" ] || unfinished=yes
+if [ ${#wanted[@]} -eq 0 ] && [ ${#debian[@]} -eq 0 ] && [ ${#settings[@]} -eq 0 ] && [ "$unfinished" = no ]; then
     tell "This stick already has this update. There is nothing to do."
     exit 0
 fi
@@ -458,7 +462,11 @@ rm -f "${MARKER:?}"
 unset SYSTEMD_OFFLINE
 [ ! -d /run/systemd/system ] || systemctl daemon-reload >&2
 tell ""
-tell "Done. $count packages were installed or renewed, and nothing was removed."
+if [ "$count" -gt 0 ]; then
+    tell "Done. $count packages were installed or renewed, and nothing was removed."
+else
+    tell "Done. What was left of the update is in now."
+fi
 tell "Now restart Flint (Start menu, Restart). The new parts are used from then on."
 tell "If something doesn't work afterwards, \"Undo the last update\" in the Start menu goes back to how it was before."
 exit 0
