@@ -20,6 +20,8 @@
 #       U-14  a new start-up version has been waiting for a restart for a week
 #       U-20  a source added by hand may supply nothing until its owner
 #             allows its app (installer-sources --allow)
+#       U-21  Debian fixed its own kernel 14 days ago and the backports kernel
+#             Flint uses has no newer version since (weekly)
 #       U-16  the stick is nearly full, and the last undo copy can only go
 #             after a full restart
 #   - writes /var/lib/flint/update-status.json for Settings > About this
@@ -296,6 +298,49 @@ def check_blocked_sources():
     for host, apps in blocked.items():
         notice("U-20", {"host": host, "apps": apps[:3], "more": max(0, len(apps) - 3)}, 30, host)
     clear_others("U-20", blocked)
+
+
+def madison(package):
+    """{suite: newest version} that apt's lists offer for a package."""
+    _, out = run("apt-cache", "madison", package)
+    found = {}
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) == 3 and parts[0] == package and len(parts[2].split()) > 1:
+            suite = parts[2].split()[1].split("/")[0]
+            if suite not in found or run("dpkg", "--compare-versions", parts[1], "gt", found[suite])[0] == 0:
+                found[suite] = parts[1]
+    return found
+
+
+def check_backports_kernel(memory):
+    """U-21 (audit B11): Flint's kernel comes from trixie-backports, which Debian's
+    security team doesn't look after. Once a week: when Debian's own kernel got a
+    security update and the backports kernel hasn't had a new version in the 14
+    days since, say so. Each source's version is remembered with the day it was
+    first seen."""
+    k = memory.setdefault("kernel", {})
+    if 0 <= NOW - k.get("checked", 0) < 7 * DAY:
+        return
+    _, have = run("dpkg-query", "-W", "-f", "${Version}", "linux-image-amd64")
+    if "bpo" not in have:
+        clear("U-21")                   # Debian's own kernel: its security team looks after it
+        return
+    offered = madison("linux-image-amd64")
+    bpo = next((v for s, v in offered.items() if s.endswith("-backports")), None)
+    sec = next((v for s, v in offered.items() if s.endswith("-security")), None)
+    if not bpo:
+        return                          # lists not there (yet): next run
+    k["checked"] = NOW
+    for name, version in (("bpo", bpo), ("sec", sec)):
+        if version and version != k.get(name):
+            k[name], k[f"{name}_since"] = version, NOW
+    behind = (sec and k.get("sec_since", 0) > k.get("bpo_since", NOW)
+              and NOW - k["sec_since"] >= 14 * DAY)
+    if behind:
+        notice("U-21", {"n": int((NOW - k["sec_since"]) // DAY)}, 30)
+    else:
+        clear("U-21")
 
 
 def check_support_end():
@@ -611,6 +656,7 @@ def main():
             check_half_installed()
             check_support_end()
             check_blocked_sources()
+            check_backports_kernel(memory)
             write_json(MEMORY, memory)
 
         # Once a day, or sooner if the PC was offline then. (A clock that was

@@ -323,6 +323,14 @@ def notice_text(nid, f, args):
                  ([("allow0", "Allow only this app")] if len(a.get("apps") or []) == 1 else
                   [(f"allow{i}", f"Allow only {n}") for i, n in enumerate((a.get("apps") or [])[:3])])
                  + [("ok", "Not now")]),
+        # The kernel from backports hasn't caught up with Debian's security fix
+        # (written by flint-updates-daily; audit B11).
+        "U-21": ("Flint's core may be missing a security fix",
+                 f"Debian fixed a security problem in the core of its system {a.get('n', 14)} "
+                 "days ago. Flint uses a newer core that also works on new PCs, and that one "
+                 "hasn't been fixed yet. The App Store offers the fix as soon as there is one. "
+                 "Until then, be careful with files and links from people you don't know.",
+                 [("ok", "OK")]),
     }
     return T[nid]
 
@@ -333,7 +341,7 @@ URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
 # (H-8 isn't picked from this list, and B-3 and B-5 are not in it: they say what is going on right now,
 # so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-12",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-21", "U-12",
          "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
@@ -829,7 +837,8 @@ def list_all():
                 "U-11": {"app": "Signal"}, "U-12": {"app": "Signal", "n": 31},
                 "U-12b": {"app": "Signal"},
                 "U-13": {"date": "30 June 2030"},
-                "U-20": {"host": "downloads.claude.ai", "apps": ["claude-desktop"]}}
+                "U-20": {"host": "downloads.claude.ai", "apps": ["claude-desktop"]},
+                "U-21": {"n": 16}}
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
