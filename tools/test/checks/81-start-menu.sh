@@ -148,6 +148,21 @@ f=$(effective flint-help.desktop) && help=$(key "$f" Exec) && [ -f "${help#kde-o
     || problems+=("Help's page ${help#kde-open } is missing")
 f=$(effective flint-format-drive.desktop) && [ -x "$(key "$f" Exec)" ] \
     || problems+=("Format drive's launcher doesn't start /usr/lib/flint/format-drive")
+# "Try normal graphics again" only on a PC that Flint put on basic graphics
+# (audit E14; the person's own hidden copy, written at sign-in).
+own_ng="$(getent passwd "$FLINT_USER" | cut -d: -f6)/.local/share/applications/flint-normal-graphics.desktop"
+if [ -z "$(/usr/lib/flint/pc-graphics show 2>/dev/null)" ] && ! grep -qw nomodeset /proc/cmdline; then
+    { [ -f "$own_ng" ] && [ "$(key "$own_ng" NoDisplay)" = true ]; } \
+        || problems+=("'Try normal graphics again' shows on a PC with normal graphics")
+fi
+# No "Uninstall or Manage Add-Ons…" (audit E1, E9): no app opens appstream:// links.
+f=$(effective org.kde.discover.urlhandler.desktop) && grep -q 'x-scheme-handler/appstream' "$f" \
+    && problems+=("the Start menu still offers 'Uninstall or Manage Add-Ons…' ($f opens appstream:// links)")
+# Apps the App Store can't remove have "Remove this app" (audit E1).
+while read -r app pkg; do
+    f=$(effective "$app") && grep -qx 'Exec=/usr/lib/flint/remove-app '"$app" "$f" \
+        || problems+=("$app ($pkg) has no 'Remove this app'")
+done < <(/usr/lib/flint/remove-app --list)
 
 [ ${#problems[@]} -eq 0 ] || fail "${#problems[@]} problems: $(IFS=';'; echo "${problems[*]:0:4}")"
 pass "$visible launchers visible, no terminal or hidden tool among them; $renamed plain names (with German); drive pop-up says Import photos; Element via XWayland; App Store without KDE Store; Help, Wi-Fi sign-in, Screens and Format drive present"
