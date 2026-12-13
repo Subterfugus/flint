@@ -15,11 +15,16 @@
 #  the new ones come again by themselves.
 #
 #  It does nothing at all while
-#    - an update is downloaded, armed, postponed or being repaired: a change of
-#      packages would make PackageKit drop it (and it has these apps in it);
+#    - an update is chosen ("Install Updates and Restart"), armed, postponed,
+#      being installed or repaired;
 #    - a backup runs, the connection is metered or missing, or less than 3 GB
 #      is free;
 #    - the apps haven't all arrived for the first time (first-apps).
+#  An update that is only downloaded and prepared (the App Store's "Update All")
+#  doesn't stop it any more (audit B6: someone who keeps choosing the plain
+#  Restart got no Brave fixes at all). After an app is installed, its packages
+#  are taken out of the prepared list (PackageKit's and Flint's copy), so that
+#  the restart doesn't try to put the older versions back.
 #  It leaves to the App Store, and so to the restart:
 #    - an app that is open (except Brave, which is made for being replaced
 #      while it runs: it goes on with the old version until it's restarted);
@@ -52,9 +57,11 @@ LAST = f"{UPD}/app-updates"                 # when every maker was last asked, a
 ONCE_A_DAY = 20 * 3600
 ROOM = 3 << 30
 # The same names as in updates-lib.sh.
-UPDATE_GOING_ON = ("/system-update", "/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update",
-                   f"{UPD}/rearm", f"{UPD}/dpkg-running", f"{UPD}/fast", f"{UPD}/repair-online",
-                   f"{UPD}/undone")
+UPDATE_GOING_ON = ("/system-update", f"{UPD}/rearm", f"{UPD}/dpkg-running", f"{UPD}/fast",
+                   f"{UPD}/repair-online", f"{UPD}/undone")
+# A list of updates the App Store downloaded, waiting for "Install Updates and
+# Restart"; and Flint's copy of it (updates-lib.sh: PREPARED, COPY).
+PREPARED_LISTS = ("/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update")
 # An app's main package, where it comes from (a word in its .sources file), and
 # whether it may be replaced while it's open.
 MAKERS = {
@@ -132,6 +139,48 @@ def is_open(packages, env):
     return False
 
 
+def trim_prepared(env):
+    """Take the packages that are now installed at the prepared version or newer
+    out of the prepared lists; a list left empty goes."""
+    for path in PREPARED_LISTS:
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        out, changed, empty = [], False, False
+        for line in lines:
+            if line.startswith("prepared_ids="):
+                kept = []
+                for pid in filter(None, line[len("prepared_ids="):].split(",")):
+                    name, version, arch = (pid.split(";") + ["", "", ""])[:3]
+                    q = name + (f":{arch}" if arch not in ("", "all") else "")
+                    have = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Version}", q],
+                                          capture_output=True, text=True, env=env).stdout
+                    if have[1:2] == "i" and subprocess.run(
+                            ["dpkg", "--compare-versions", have.split("|", 1)[1], "ge", version], env=env).returncode == 0:
+                        changed = True
+                        continue
+                    kept.append(pid)
+                empty = not kept
+                line = "prepared_ids=" + ",".join(kept)
+            out.append(line)
+        if empty and changed:
+            log(f"the prepared list {path} held only what is now installed: removed")
+            os.remove(path)
+        elif changed:
+            log(f"the prepared list {path} no longer names what was just installed")
+            write, st = "\n".join(out) + "\n", os.stat(path)
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                f.write(write)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(path + ".new", 0o644)
+            os.replace(path + ".new", path)
+            # (Keeps its date: U-10 counts the days it has been waiting.)
+            os.utime(path, (st.st_atime, st.st_mtime))
+
+
 def update(fa, apt, app, test):
     """One app. False if it has to be tried again soon."""
     main = next(p for p in app.packages if p in MAKERS)
@@ -164,6 +213,7 @@ def update(fa, apt, app, test):
         return False
     log(f"{app.name}: installing {' '.join(new)}")
     fa.install(apt, app, NoStatus(), None)
+    trim_prepared(fa.ENV)
     return True
 
 
