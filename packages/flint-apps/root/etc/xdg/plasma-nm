@@ -1,0 +1,12 @@
+# Flint (flint-apps): Wi-Fi networks are saved for the whole computer, with
+# their password in NetworkManager's own file (readable only by the system,
+# on the encrypted stick), not in the KDE Wallet.
+#
+# Why: a network saved "for this user" keeps its password only in the
+# wallet, and the wallet is only there once the desktop has started. So at
+# every start NetworkManager tried the network before anyone could give it
+# the password, failed, wrote the network's name in the log, and Wi-Fi came
+# up half a minute late (audit 2026-12-13, D3 and B14). Networks saved before
+# this are converted once by /usr/lib/flint/wifi-for-everyone.
+[General]
+SystemConnectionsByDefault=true
