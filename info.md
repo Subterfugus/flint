@@ -125,6 +125,25 @@ of truth for what to do next, and `docs/decisions.md` for why.**
     said about two earlier jobs) that must hand over by 08:45: an UPDATE
     FILE for the owner's existing stick (tested by updating a VM stick set up
     from image 231725) and a release image.
+  - **03:40: all seven builders finished** (102 commits, 145 files, +5,830
+    lines on `96c759e`; branch head `829afb1` plus the coordinator's exec-bit
+    repair `6c59b4e`). Reports: `out/wave-reports/flint-audit-fixes-*.md`.
+    Nothing built or started. Nearly every audit finding has a fix; left
+    out: F3, D8, E11, the sign-in screen's on-screen keyboard (by decision),
+    parts of G10, E8, E12, E13, B15, F5.
+  - **03:45: the ONE build-and-test agent started on Claude 1** (task title
+    "Flint audit round: build, test the update on a lived-in stick, hand
+    over"; brief `out/briefs/audit-build.md` with the coordinator's notes at
+    its end; log `tools/test/INTEGRATION-LOG-audit.md` on the branch;
+    deadline 08:45). If Claude 1's limit cuts it off, restart it on Claude 2
+    from its log.
+  - The update file's commands (section 7): make with
+    `sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img`; apply
+    on the stick with `sudo bash flint-update-DATE.run --check` then without
+    `--check`, then restart; needs internet (about 82 MB from Debian).
+  - Trap found tonight: in the Windows worktree `git commit -- path` drops an
+    exec bit set with `git update-index --chmod=+x`; commit without paths, or
+    with a temporary index and `git commit-tree`.
   - When builders finish: save their reports with extract.py, fill "The
     coordinator's notes" at the end of `audit-build.md`, start the build agent
     (Claude 1 unless its limit is near; log
