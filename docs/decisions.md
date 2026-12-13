@@ -1704,6 +1704,16 @@ number.
     `/usr/lib/flint/installer-sources` after each installation and before each look
     for updates). One that uses the address of Debian or of Flint's own makers is
     switched off.
+  - **A source added by hand** (2026-12-13, the owner added Anthropic's source for
+    Claude Desktop as its instructions say): no installer told Flint which app is
+    that source's own, so it may supply nothing until its owner says so:
+    `sudo /usr/lib/flint/installer-sources --allow ADDRESS PACKAGE` (for example
+    `--allow downloads.claude.ai claude-desktop`). Then that package installs and
+    updates with everything else, and the rest of that source stays ignored.
+    `--allow` refuses a package that Debian or one of Flint's own sources has, and
+    one Flint never installs; `--forget` takes it back; `--list` shows it. The
+    message about a new source names the command. There is no window for this yet:
+    whoever adds a source by hand is in a terminal already.
   - **What this can't do:** an installer's programs run with full rights while it is
     installed. The warning is for that.
   - **AppImages** are copied into the home folder and get a Start-menu entry with

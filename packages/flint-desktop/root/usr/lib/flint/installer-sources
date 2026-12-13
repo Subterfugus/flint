@@ -19,8 +19,18 @@
 #              be limited: it is switched off (renamed to NAME.disabled).
 #    --source-of PACKAGE    the address that updates this package; nothing if none does
 #
+#  A source somebody adds by hand, following its maker's instructions, came with no
+#  installer, so nothing tells Flint which app is its own: it may supply nothing until
+#  its owner says so (as root):
+#    --allow ADDRESS PACKAGE...    this source may supply these packages, and still
+#              nothing else. Refused for a package that Debian or one of Flint's own
+#              sources has, and for one Flint never installs: a source added by hand
+#              must not replace a part of Flint either.
+#    --forget ADDRESS [PACKAGE...] takes that back (all of it without a package)
+#    --list    every such source and what it may supply
+#
 #  What it knows is in /var/lib/flint/installers.json. Removing the app and its source
-#  removes the rules with the next --limit.
+#  removes the rules with the next --limit; what --allow said stays until --forget.
 #  (An installer's own programs run with full rights while it is installed; no rule
 #  about sources changes that. This is about everything that comes later.)
 #
@@ -61,9 +71,11 @@ def read_notes():
         with open(NOTES, encoding="utf-8") as f:
             notes = json.load(f)
         return {"new": list(notes["new"]), "packages": list(notes["packages"]),
-                "hosts": {h: list(p) for h, p in notes["hosts"].items()}}
+                "hosts": {h: list(p) for h, p in notes["hosts"].items()},
+                # (Notes written before --allow existed have no such entry.)
+                "allowed": {h: list(p) for h, p in notes.get("allowed", {}).items()}}
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
-        return {"new": [], "packages": [], "hosts": {}}
+        return {"new": [], "packages": [], "hosts": {}, "allowed": {}}
 
 
 def write(path, text):
@@ -195,14 +207,20 @@ def limit():
         # Added just now by the installer; or later by the app itself: then it belongs to
         # the downloaded packages that have no source yet.
         notes["hosts"][host] = notes["new"] or [p for p in notes["packages"] if p not in taken]
-        say(f"{host} may supply: {' '.join(notes['hosts'][host]) or 'nothing'}")
+        may = sorted(set(notes["hosts"][host]) | set(notes["allowed"].get(host, [])))
+        say(f"{host} may supply: {' '.join(may) or 'nothing'}")
+        if not may:
+            # Added by hand: no installer said which app is this source's own.
+            say(f"to let it supply its app: sudo /usr/lib/flint/installer-sources --allow {host} PACKAGE")
     notes["hosts"] = {h: p for h, p in notes["hosts"].items() if h in hosts}
     notes["new"] = []
     never = blocked()
     text = ("# Written by /usr/lib/flint/installer-sources, which says why; changes here are lost.\n"
             "# Sources that came with downloaded installers: each may supply its own app only.\n")
     for host in sorted(hosts):
-        own = [p for p in notes["hosts"][host] if p not in never]
+        own = [p for p in notes["hosts"][host] + sorted(notes["allowed"].get(host, []))
+               if p not in never]
+        own = list(dict.fromkeys(own))
         if own:
             text += f'\nPackage: {" ".join(own)}\nPin: origin "{host}"\nPin-Priority: 500\n'
         text += f'\nPackage: *\nPin: origin "{host}"\nPin-Priority: -1\n'
@@ -213,6 +231,94 @@ def limit():
     write_notes(notes)
 
 
+# --- What the owner says about a source added by hand ------------------------------------
+
+def own_hosts():
+    """The addresses of Flint's own sources (as foreign_hosts() knows them; changes nothing)."""
+    ours = set(OWN_HOSTS)
+    for path in glob.glob(f"{LISTS}/*.list") + glob.glob(f"{LISTS}/*.sources"):
+        if OWN_FILES.match(os.path.basename(path)):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    ours |= hosts_of(f.read(), path.endswith(".sources")) - {""}
+            except OSError:
+                pass
+    return ours
+
+
+def offered_by(name):
+    """The addresses that have this package now, by apt's lists (none in a test folder)."""
+    if ROOT:
+        listed = os.environ.get("FLINT_TEST_MADISON", "")
+    else:
+        listed = subprocess.run(["apt-cache", "madison", name], capture_output=True, text=True,
+                                check=False).stdout
+    found = set()
+    for line in listed.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) == 3 and parts[0] == name:
+            try:
+                found.add((urlsplit(parts[2].split()[0]).hostname or "").lower())
+            except (ValueError, IndexError):
+                pass
+    return found - {""}
+
+
+def need_root():
+    if not ROOT and os.geteuid() != 0:
+        sys.exit("installer-sources: this changes what may be installed; run it with sudo")
+
+
+def allow(host, names):
+    need_root()
+    host = host.lower()
+    ours = own_hosts()
+    if not HOST.match(host) or "." not in host:
+        sys.exit(f"installer-sources: '{host}' isn't an address like downloads.example.com "
+                 "(the part of the source's URL between https:// and the next /)")
+    if host in ours:
+        sys.exit(f"installer-sources: {host} is one of Flint's own sources; nothing to allow")
+    never = blocked()
+    for name in names:
+        if not NAME.match(name):
+            sys.exit(f"installer-sources: '{name}' isn't a package name")
+        if name in never or name.startswith("flint-"):
+            sys.exit(f"installer-sources: Flint never installs {name} from another source")
+        theirs = offered_by(name) & ours
+        if theirs:
+            sys.exit(f"installer-sources: {name} comes from {', '.join(sorted(theirs))}, which is part "
+                     f"of Flint; {host} may not replace it")
+    notes = read_notes()
+    notes["allowed"][host] = sorted(set(notes["allowed"].get(host, [])) | set(names))
+    write_notes(notes)
+    limit()
+    say(f"{host} may now supply: {' '.join(supplies(read_notes(), host))}; everything else from there stays ignored")
+    if host not in read_notes()["hosts"]:
+        say(f"(no source with the address {host} is set up yet; this applies as soon as one is)")
+    else:
+        say("now: sudo apt update, then sudo apt install " + " ".join(names))
+
+
+def forget(host, names):
+    need_root()
+    host = host.lower()
+    notes = read_notes()
+    left = [p for p in notes["allowed"].get(host, []) if names and p not in names]
+    if left:
+        notes["allowed"][host] = left
+    else:
+        notes["allowed"].pop(host, None)
+    if host in notes["hosts"]:
+        notes["hosts"][host] = [p for p in notes["hosts"][host] if names and p not in names]
+    write_notes(notes)
+    limit()
+    say(f"{host} may now supply: {' '.join(supplies(read_notes(), host)) or 'nothing'}")
+
+
+def supplies(notes, host):
+    return sorted(set(notes["hosts"].get(host, [])) | set(notes["allowed"].get(host, [])))
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "--note":
@@ -220,12 +326,23 @@ def main():
     elif what == "--limit":
         limit()
     elif what == "--source-of" and len(sys.argv) == 3:
-        for host, packages in sorted(read_notes()["hosts"].items()):
-            if sys.argv[2] in packages:
+        notes = read_notes()
+        for host in sorted(notes["hosts"]):
+            if sys.argv[2] in supplies(notes, host):
                 print(host)
                 break
+    elif what == "--allow" and len(sys.argv) >= 4:
+        allow(sys.argv[2], sys.argv[3:])
+    elif what == "--forget" and len(sys.argv) >= 3:
+        forget(sys.argv[2], sys.argv[3:])
+    elif what == "--list":
+        notes = read_notes()
+        for host in sorted(set(notes["hosts"]) | set(notes["allowed"])):
+            where = "" if host in notes["hosts"] else "  (no such source set up)"
+            print(f"{host}: {' '.join(supplies(notes, host)) or 'nothing'}{where}")
     else:
-        sys.exit("usage: installer-sources --note | --limit | --source-of PACKAGE")
+        sys.exit("usage: installer-sources --note | --limit | --source-of PACKAGE\n"
+                 "       installer-sources --allow ADDRESS PACKAGE... | --forget ADDRESS [PACKAGE...] | --list")
 
 
 if __name__ == "__main__":
