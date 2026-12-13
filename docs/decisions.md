@@ -2615,8 +2615,9 @@ a suggested rewording:
 - **G9: setup stops repeating "Try again".** After the second try that fails it
   says to write the stick again, then to use another one.
 - **G10: `passwd` in a terminal is still undone at the next start, but not
-  silently.** The keyboard of the start-up screen still isn't carried back by
-  Undo (`30-flint-keyboard.cfg`): open, belongs to flint-updates.
+  silently.** Undo keeps `/etc/flint/boot-keyboard` but not what is made from
+  it (`/etc/default/grub.d/30-flint-keyboard.cfg`): open, belongs to
+  flint-updates (`flint-undo-swap`).
 - **C7: one non-urgent notice a day**, not one per sign-in. H-8 (no proper
   shutdown) doesn't wait in that queue. "Slow USB port" asks the stick itself
   whether it can do USB 3 (its BOS descriptor) instead of trusting its name for
