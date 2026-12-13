@@ -1286,6 +1286,17 @@ flow, and it is a real install, not a live system with overlays.
   `tools/test/checks/` through a dev-only virtio-serial agent (never on a real
   PC), and prints a pass/fail table.
   Checks that take long or need a release-like stick run only with `--stage 2`.
+- A virtual PC is fast, has one screen and no graphics card; it hid most of what
+  went wrong on the first real PC (2026-12-12). So before a stick goes to a person
+  (decision Q5; written, not yet run):
+  - `smoke.py --run slow`: a used 115 GB stick as slow as a cheap flash drive
+    (`tools/stick-speed.py`); what takes longer than `tools/test/lib/limits.py`
+    allows fails
+  - `smoke.py --run screens`: two monitors
+  - `tools/test/release-check.py`: the release image itself, from first setup on
+  - `tools/release/decisions-gate.py`: what was decided (kernel, graphics
+    drivers, memory clearing, ...) is in the image, or it isn't released
+  - `tools/release/real-pc-card.html`: two pages for a person at a real PC
 - Checks named `*.host.sh` or `*.host.py` run on the build PC (for example the
   network capture). A `*.last.host.py` check is destructive and runs last in
   each mode: `99-pull-stick` pulls the stick and expects the VM to power off.
@@ -1363,7 +1374,9 @@ assets/icon.svg          # the Flint mark
 tools/art/               # palette and generators for wallpapers, splash, colour schemes
 tools/repo/              # signed apt repository builder and keyring package
 tools/test/              # VM smoke test: smoke.py, checks/, test disks, pcap summary
-tools/run-vm.sh          # QEMU runner (uefi-sb, uefi, bios)
+tools/run-vm.sh          # QEMU runner (uefi-sb, uefi, bios; slow sticks, more screens)
+tools/stick-speed.py     # how fast real flash drives are, for the test VMs
+tools/release/           # release tools, the decisions gate, the Flint card, the real-PC card
 tools/vm-ctl.py          # QMP control and the guest command channel
 tools/wsl-setup.sh       # sets up the WSL build distro
 docs/decisions.md        # every decision, plain words
@@ -1528,7 +1541,8 @@ UEFI with Secure Boot, plain UEFI and BIOS.
 **Checklist:**
 - [ ] The machine list in `hardware-compatibility.md` §6: Intel, AMD and
       NVIDIA graphics, the main Wi-Fi chipsets, Secure Boot on and off, a
-      BitLocker laptop, the owner's PC. Run the 15-minute session on each.
+      BitLocker laptop, the owner's PC. On each, go through
+      `tools/release/real-pc-card.html`.
 - [ ] Two or three candidate stick models qualified: speed, 50 pulls under
       load with scrub after each (CK R-tests), and the fake-capacity check.
 - [ ] Sleep and lid on at least three laptops. Decide per model whether lid
