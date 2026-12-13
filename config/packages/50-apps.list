@@ -82,6 +82,9 @@ gwenview
 kolourpaint
 elisa
 vlc
+# Camera: KDE's small camera app, for photos and videos from the webcam (audit
+# E14: there was none). 25 packages, about 12 MB.
+kamoso
 
 # --- Fonts: every script in the world, plus colour emoji ---------------------
 fonts-noto-core
