@@ -1,5 +1,5 @@
 #!/bin/bash
-# Flint: the start-up keyboard and the hints under the password box.
+# Flint: the start-up keyboard, the password box's words and the hints under it.
 # Nothing secret goes into the initramfs here: it lies on the unencrypted /boot.
 
 check() {
@@ -21,9 +21,14 @@ install() {
     done
     [[ -f $dracutsysrootdir/etc/flint/boot-hints ]] && inst_simple /etc/flint/boot-hints
 
-    inst_multiple loadkeys kbd_mode sed grep cat sleep mv mkdir chroot
+    inst_multiple loadkeys kbd_mode setleds sed grep cat sleep mv mkdir chroot
     inst_script "$moddir/flint-boot-keyboard.sh" /usr/lib/flint/flint-boot-keyboard
     inst_script "$moddir/flint-boot-hints.sh" /usr/lib/flint/flint-boot-hints
+    inst_script "$moddir/flint-boot-ask.sh" /usr/lib/flint/flint-boot-ask
+    # (The second one takes over if the first can't work.)
+    inst_multiple /usr/lib/systemd/systemd-reply-password systemd-tty-ask-password-agent
+    inst_simple "$moddir/flint-boot-ask.conf" \
+        "$systemdsystemunitdir/systemd-ask-password-plymouth.service.d/flint-boot-ask.conf"
     inst_simple "$moddir/flint-boot-keyboard.service" "$systemdsystemunitdir/flint-boot-keyboard.service"
     inst_simple "$moddir/flint-boot-hints.service" "$systemdsystemunitdir/flint-boot-hints.service"
     inst_simple "$moddir/flint-clock-at-start.service" "$systemdsystemunitdir/flint-clock-at-start.service"
