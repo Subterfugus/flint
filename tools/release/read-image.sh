@@ -41,7 +41,7 @@ if ! flock -n 9; then
 fi
 
 TMP=$(mktemp -d /tmp/flint-read.XXXXXX)
-mkdir "$TMP/root" "$TMP/esp"
+mkdir "$TMP/root" "$TMP/esp" "$TMP/boot"
 LOOP=""
 OPEN=0
 # (If this is killed hard, "sudo ./build.sh --cleanup" releases what is left: it
@@ -52,11 +52,12 @@ release() {
     trap - EXIT
     cd /
     ! mountpoint -q "$TMP/esp"  || umount "$TMP/esp"  || status=1
+    ! mountpoint -q "$TMP/boot" || umount "$TMP/boot" || status=1
     ! mountpoint -q "$TMP/root" || umount "$TMP/root" || status=1
     [ "$OPEN" = 0 ] || cryptsetup close "$MAPPER" || status=1
     [ -z "$LOOP" ] || losetup -d "$LOOP" || status=1
     # (rmdir removes only empty folders, so never anything that is in the image.)
-    rmdir "$TMP/esp" "$TMP/root" "$TMP" || true
+    rmdir "$TMP/esp" "$TMP/boot" "$TMP/root" "$TMP" || true
     exit "$status"
 }
 trap release EXIT
@@ -83,6 +84,7 @@ OPEN=1
 btrfs device scan --forget >/dev/null 2>&1 || true
 mount -o ro,noexec,nosuid,nodev,subvol=@ "/dev/mapper/$MAPPER" "$TMP/root"
 mount -t vfat -o ro,noexec,nosuid,nodev "${LOOP}p2" "$TMP/esp"
+mount -t ext4 -o ro,noload,noexec,nosuid,nodev "${LOOP}p3" "$TMP/boot"
 ROOT=$TMP/root
 
 # --- What build is it? ---------------------------------------------------------
@@ -120,6 +122,12 @@ CA=${CA#+}
 [ -n "$CA" ] || problem "its start-up code isn't signed by Microsoft, so PCs with Secure Boot refuse it"
 cmp -s "$SHIM" "$ROOT/usr/lib/shim/shimx64.efi.signed" \
     || problem "EFI/BOOT/BOOTX64.EFI is not the shim of the installed package"
+
+# --- Is what was decided in it? -----------------------------------------------------
+# (The kernel of the first real-PC trial was decided long before, and not in it.)
+GATE=0
+python3 -I "$HERE/decisions-gate.py" "$ROOT" --boot "$TMP/boot" --channel "$CHANNEL" >&2 || GATE=$?
+[ "$GATE" = 0 ] || problem "something that was decided isn't in it (the list above; tools/release/decisions-gate.py)"
 
 if [ -n "$PROBLEMS" ]; then
     if [ "$CHANNEL" = release ]; then
