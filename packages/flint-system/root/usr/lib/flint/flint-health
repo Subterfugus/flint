@@ -19,8 +19,9 @@
 # copied to the spare, and a healthy spare must not be called failing. So the ID
 # of the stick's file system is kept with it ("stick"; see other_stick()).
 #
-# Rules: at most ONE non-urgent notice per sign-in, the most important first
-# (B-3 and B-5, about the spare stick, are about this moment and come anyway).
+# Rules: at most ONE non-urgent notice a day, the most important first. (Not per
+# sign-in: who only closes the lid signs in once in weeks.)
+# (H-8, B-3 and B-5 are about this moment and come anyway).
 # (U-20, basic graphics, is not here any more: /usr/lib/flint/graphics-notice.)
 # Urgent ones may appear at any time and come back at each sign-in until the
 # cause is gone. Each notice has its own repeat rule (see decide()).
@@ -44,6 +45,7 @@ import glob
 import hashlib
 import json
 import locale
+import math
 import os
 import secrets
 import shutil
@@ -61,6 +63,7 @@ LIB = os.environ.get("FLINT_HEALTH_LIB", "/var/lib/flint")
 FAKE = os.environ.get("FLINT_HEALTH_FAKE", "")
 BACKUP_TOOL = "/usr/bin/flint-backup"
 RESERVE = "/.snapshots/flint-space-reserve"
+RESERVE_FROM = 4 * GiB      # free: it comes back above this (stick-check, reserve())
 
 
 # --------------------------------------------------------------------------
@@ -132,7 +135,7 @@ def notice_text(nid, f, args):
                 "Delete files you don't need, or move them to another drive.",
                 [("files", "Open Files"), ("snooze1", "Remind me later")]),
         "H-5": ("Flint has used its emergency space so you can keep working",
-                "Free up at least 3 GB, and Flint will set it aside again.",
+                f"Free up about {a.get('gb', 4)} GB, and Flint will set it aside again.",
                 [("files", "Open Files")]),
         "H-6": (("You don't have a backup of Flint" if tool else
                  "Keep a copy of your important files"),
@@ -326,8 +329,8 @@ def notice_text(nid, f, args):
 
 URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
           "U-17"}
-# Non-urgent notices, most important first (one per sign-in).
-# (B-3 and B-5 are not in this list: they say what is going on right now,
+# Non-urgent notices, most important first (one a day).
+# (H-8 isn't picked from this list, and B-3 and B-5 are not in it: they say what is going on right now,
 # so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
          "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-12",
@@ -370,6 +373,24 @@ def parse_time(value):
         return dt.timestamp()
     except ValueError:
         return None
+
+
+def usb3_stick(dev):
+    """Is this USB stick faster than USB 2, in the right port? In a slow port the
+    stick itself calls itself USB 2.1, whatever it is; what else it can do is in
+    its list of abilities (the "BOS": 0x10, then 0x03 or 0x0a = SuperSpeed)."""
+    try:
+        with open(dev + "/bos_descriptors", "rb") as fh:
+            data = fh.read()
+    except OSError:
+        data = b""
+    at = data[0] if data else 0         # (first its header, then one after the other)
+    while 0 < at and at + 2 < len(data) and data[at] >= 3:
+        if data[at + 1] == 0x10 and data[at + 2] in (0x03, 0x0a):
+            return True
+        at += data[at]
+    version = float(read(dev + "/version", "0") or 0)
+    return version >= (3.0 if data else 2.1)
 
 
 def root_disk():
@@ -501,7 +522,7 @@ def gather():
     f["mem_total"] = mem
     dev = usb_device_of(root_disk())
     f["stick_speed"] = int(read(dev + "/speed", "0") or 0) if dev else None
-    f["stick_version"] = float(read(dev + "/version", "0") or 0) if dev else None
+    f["stick_usb3"] = usb3_stick(dev) if dev else None
     f["host_usb3"] = any(int(read(p, "0") or 0) >= 5000
                          for p in glob.glob("/sys/bus/usb/devices/usb*/speed"))
     f["zone"] = zone_now()
@@ -667,7 +688,8 @@ def decide(f, s):
         release_reserve()
     if f.get("reserve_released") and f["reserve_released"] > shown.get(
             "H-5", {}).get("t", 0):
-        urgent.append(("H-5", {}))
+        # (stick-check sets it aside again above RESERVE_FROM.)
+        urgent.append(("H-5", {"gb": max(1, math.ceil((RESERVE_FROM - free) / 1e9))}))
     if free < 1 * GiB:
         last_free = s.get("h3_free")
         if not shown_this_session("H-3") or (last_free and free <= last_free / 2):
@@ -712,7 +734,7 @@ def decide(f, s):
     # ---- Not shut down properly (H-8): first three times ever ----
     unclean = f.get("unclean")
     if unclean and unclean > s.get("h8_last", 0) and s.get("h8_count", 0) < 3:
-        normal["H-8"] = {}
+        current.append(("H-8", {}))
 
     # ---- USB connection keeps dropping (H-9): two days within a week ----
     recent = [d for d in f.get("usb_reset_days", [])
@@ -723,7 +745,7 @@ def decide(f, s):
     # ---- Time zone (T-1 not chosen yet; T-2 travel hint) ----
     zone = f.get("zone", "Etc/UTC")
     if zone in ("Etc/UTC", "UTC", "Etc/Universal", "Universal", "Zulu", "Etc/Zulu"):
-        if not shown_this_session("T-1"):
+        if not shown_this_session("T-1") or since("T-1") >= DAY:
             normal["T-1"] = {}
     elif f.get("ntp_synced") and f.get("rtc_offset") is not None:
         off = f["rtc_offset"]
@@ -751,7 +773,7 @@ def decide(f, s):
         if not f.get("host_usb3"):
             if kind not in s["told"].get("S-2", []):
                 normal["S-2"] = {"kind": kind}
-        elif (f.get("stick_version") or 0) >= 3.0 and kind not in s["told"].get("S-1", []):
+        elif f.get("stick_usb3") and kind not in s["told"].get("S-1", []):
             normal["S-1"] = {"kind": kind}
 
     # ---- Updates (U-1 ... U-19), written by root ----
@@ -768,13 +790,14 @@ def decide(f, s):
         elif key not in shown and not snoozed(i):
             normal.setdefault(i, dict(n.get("args") or {}, _key=key))
 
-    # ---- At most one non-urgent notice per sign-in ----
+    # ---- At most one non-urgent notice a day ----
     picked = []
-    if s.get("normal_sess") != sess:
+    s.pop("normal_sess", None)          # (it was one per sign-in until 2026-12-13)
+    if s.get("normal_day") != today:
         for i in ORDER:
             if i in normal:
                 picked = [(i, normal[i])]
-                s["normal_sess"] = sess
+                s["normal_day"] = today
                 break
 
     out = urgent + current + picked

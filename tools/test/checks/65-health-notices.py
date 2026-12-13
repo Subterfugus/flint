@@ -23,7 +23,7 @@ BASE = {
     "backup_last_success": T0 - DAY, "backup_last_failure": None,
     "spare_untried": False, "backup_tool": False, "unclean": None,
     "usb_reset_days": [], "mem_total": 8 * GiB, "stick_speed": 5000,
-    "stick_version": 3.0, "host_usb3": True, "zone": "America/New_York",
+    "stick_usb3": True, "host_usb3": True, "zone": "America/New_York",
     "zone_offset": -18000, "ntp_synced": True, "rtc_offset": -18000,
     "updates": [], "pc": "pcA", "this_is_spare": None,
     "spare_old_password": "", "spare_errors": "", "spare_plugged": None,
@@ -196,12 +196,15 @@ run()
 expect("B-5 beside another", run(**plugged(30), session="s2", free=int(2.5 * GiB)),
        ["B-5", "H-4"])
 
-# One non-urgent notice per sign-in, most important first (H-4 before H-7).
+# One non-urgent notice a day, most important first (H-4 before H-7): not more for
+# who signs in often, not fewer for who only closes the lid (audit C7).
 fresh(); run()
-expect("one per sign-in", run(free=int(2.5 * GiB), backup_last_success=T0 - 15 * DAY,
+expect("one a day", run(free=int(2.5 * GiB), backup_last_success=T0 - 15 * DAY,
        session="s2"), ["H-4"])
-expect("the other one next time", run(free=int(2.5 * GiB), backup_last_success=T0 - 15 * DAY,
-       session="s3", now=T0 + 3600), ["H-7"])
+expect("not the other one at the next sign-in", run(free=int(2.5 * GiB), backup_last_success=T0 - 15 * DAY,
+       session="s3", now=T0 + 600), [])
+expect("the other one the next day, without signing in", run(free=int(2.5 * GiB), backup_last_success=T0 - 15 * DAY,
+       session="s3", now=T0 + DAY - 60), ["H-7"])
 
 # H-8 (CK-H5): shown after an unclean end, the first three times only.
 fresh(); run()
@@ -235,7 +238,7 @@ expect("not synchronised", run(rtc_offset=3600, ntp_synced=False), [])
 fresh()
 expect("3 GB PC", run(mem_total=3 * GiB), ["L-1"])
 expect("3 GB PC again", run(mem_total=3 * GiB, session="m2"), [])
-expect("3 GB, another PC", run(mem_total=3 * GiB, session="m3", pc="pcB"), ["L-1"])
+expect("3 GB, another PC", run(mem_total=3 * GiB, session="m3", pc="pcB", now=T0 + DAY), ["L-1"])
 
 # S-1 / S-2 (CK-M2): USB 3 stick in a USB 2 port; a PC with only USB 2.
 fresh()
@@ -243,7 +246,32 @@ expect("slow port", run(stick_speed=480), ["S-1"])
 fresh()
 expect("only slow ports", run(stick_speed=480, host_usb3=False), ["S-2"])
 fresh()
-expect("USB 2 stick in USB 2 port, USB 3 PC", run(stick_speed=480, stick_version=2.0), [])
+expect("USB 2 stick in USB 2 port, USB 3 PC", run(stick_speed=480, stick_usb3=False), [])
+
+# Is it a USB 3 stick? In a slow port it says "USB 2.1", like some that are no more.
+import importlib.machinery, importlib.util
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("flint_health", HEALTH)
+health = importlib.util.module_from_spec(importlib.util.spec_from_loader("flint_health", loader))
+loader.exec_module(health)
+USB2, USB3 = bytes.fromhex("07100206000000"), bytes.fromhex("0a100300 0e00010a ff07".replace(" ", ""))
+for name, version, abilities, want in (
+        ("a USB 3 stick", " 2.10", [USB2, USB3], True), ("a USB 2.1 stick", " 2.10", [USB2], False),
+        ("a USB 3 stick, an older kernel", " 2.10", None, True), ("a USB 2 stick", " 2.00", None, False),
+        ("a USB 3 stick in a fast port", " 3.20", [USB2, USB3], True)):
+    dev = tempfile.mkdtemp(dir=tmp)
+    with open(dev + "/version", "w") as fh:
+        fh.write(version + "\n")
+    if abilities is not None:
+        with open(dev + "/bos_descriptors", "wb") as fh:
+            body = b"".join(abilities)
+            fh.write(bytes([5, 0x0f, 5 + len(body), 0, len(abilities)]) + body)
+    if health.usb3_stick(dev) is not want:
+        failures.append(f"{name} counts as USB 3: {not want}")
+got = run(free=int(1.3 * GiB), session="h5", reserve_exists=False, reserve_released=T0 + 99 * DAY, now=T0 + 100 * DAY,
+          backup_last_success=T0 + 100 * DAY)
+if not any("about 3 GB" in line for line in got if "H-5" in line):
+    failures.append(f"H-5 asks for another amount than what brings the emergency space back: {got}")
 
 # Updates (UP §10.2): urgent U-3 plus the session's one non-urgent U-5.
 fresh(); run()
