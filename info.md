@@ -118,6 +118,61 @@ do it then. agents please." Brief: `out/briefs/online-source.md`.
   time, signs, pushes `flint-apt`, and the build agent checks a virtual stick
   against the real source. Last, the owner applies update file 2 (served over
   the home network as the first was).
+- **Builders done 13:08** (reports in `out/wave-reports/` and in
+  `tools/test/INTEGRATION-LOG-online-source.md`). Found and fixed: a Flint
+  source that answers 404, an empty page or a bad signature would have
+  stopped Debian's updates and shown an error; the daily check now sets it
+  aside quietly (`60flint-own-source-away`) until it answers properly. One
+  list says what Flint may supply (`flint-*` and the four plymouth packages).
+  `build-repo.sh` signs with `--passphrase-file`; new `check-repo.sh`. Update
+  files are now named with date and time, and a stick that has the key wants
+  a signed file (`--without-signature` otherwise). Versions: packages
+  unchanged since image 055213 have the same date and another hash since the
+  commit numbers changed; harmless, the tools only note it.
+- **Build-and-test agent started 13:09** (brief
+  `out/briefs/online-source-build.md`, 2 h 30 min): update file 2 on a virtual
+  stick like the owner's, a fix arriving from a test source, the release
+  image's walk. While it runs the coordinator commits nothing on `main`.
+- **Build-and-test agent done about 14:45** (3 of 4 builds; report in
+  `out/wave-reports/`, log on the branch). Built from `e6844fc`; `main` is
+  at its last commit plus this file. In `out/final/`:
+  `flint-update-20261213-1413.run` (update file 2, unsigned, 3,075,501 bytes,
+  sha256 `cab2e18d…d89629`, checked on the Windows copy) and
+  `flint-20261213-140546.img` (release image, sha256 `acee5e6f…da1f84`).
+  - **File 2 on a virtual stick like the owner's** (231725 set up through its
+    screens, lived in, first file applied): 8 packages, none removed, 76 s;
+    restart with a wrong then the right password, desktop in 11 s, no failed
+    unit, everything of the person's kept; keyring, source and rule in place;
+    seven `flint-*` packages went up, seven kept the stick's own version,
+    none went down; a second run says there is nothing to do; Undo from the
+    Start menu works.
+  - **A fix arriving by itself** (throw-away key, test source): the daily
+    check found and downloaded a newer `flint-welcome`, the App Store's
+    Updates page listed it, it installed at the restart with an undo copy,
+    Undo brought the old version back. NOT seen: the update icon in the
+    taskbar (waited 60 s).
+  - **The release image walks:** setup 6 min, wrong then right password,
+    desktop in 21 s, makers' apps, tools, an online fix, restart, switch-off.
+  - **OPEN: a Flint source without a valid index breaks the App Store's
+    refresh** (`pkcon refresh` exits 7) on every stick that has the keyring,
+    also after the daily check has set the source aside for apt. So: publish
+    BEFORE file 2 or the new image reaches anyone, and never leave the
+    hosting without an index. No error message was seen on screen, only that
+    exit code; whether a person would see one is not known.
+  - Fixed on the way: the image build stopped at `apt-get update` while the
+    source had no index (`e6844fc`); a test built its keyring without the
+    package's scripts.
+  - Not seen: a signed update file or a power cut during file 2 in a virtual
+    PC (the stand-alone test covers both, 58 checks, with an earlier file 2
+    that differed only in the keyring package and `build.sh`); a virtual PC
+    at image 055213; check 96 as a script.
+  - Kept for the follow-up: `~/os/stick-after-file1.qcow2` in WSL (the stick
+    at "231725 + first file"), `~/os/from-kept.sh` puts an overlay on it.
+- **Next:** the coordinator pushes `main`, asks the owner for the passphrase,
+  runs builder P's publishing steps, pushes `out/flint-apt`, checks the live
+  source with `tools/repo/check-repo.sh`; then the agent's second job (the
+  real file 2 against the real source, and the taskbar icon); then file 2 to
+  the owner.
 - The owner's go-ahead covers this publishing: the key, the hosting, pushing
   `main` for it and publishing the signed packages. Not an image release.
 
