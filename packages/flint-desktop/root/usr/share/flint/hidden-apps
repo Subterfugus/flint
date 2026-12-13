@@ -8,6 +8,7 @@
 org.kde.konsole.desktop               # the terminal; a helper opens it with Ctrl+Alt+T
 vim.desktop                           # opens a terminal running Vim
 nvim.desktop                          # the same, if it is ever installed
+htop.desktop                          # a terminal program (Task Manager is the plain one)
 org.kde.kate.desktop                  # a programmer's editor (Text Editor is the plain one)
 org.kde.kfind.desktop                 # the Start menu and Files already search
 org.kde.kwalletmanager.desktop        # Flint looks after the password wallet itself
