@@ -40,7 +40,8 @@ j4=("Folders               inode/directory                                    or
     "Office(Excel)         application/vnd.openxmlformats-officedocument.spreadsheetml.sheet libreoffice-calc.desktop"
     "Office(PowerPoint)    application/vnd.openxmlformats-officedocument.presentationml.presentation libreoffice-impress.desktop"
     "PDF                   application/pdf                                    org.kde.okular.desktop"
-    "Debian-package        application/vnd.debian.binary-package              org.kde.discover.desktop"
+    "Debian-package        application/vnd.debian.binary-package              flint-install-download.desktop"
+    "AppImage              application/x-flint-linux-app                      flint-install-download.desktop"
     "Windows-program(.exe) application/x-msdownload                           $EXPLAINER"
     "Windows-program(.msi) application/x-msi                                  $EXPLAINER"
     "Web                   x-scheme-handler/https                             brave-origin.desktop")
@@ -104,7 +105,7 @@ clicks=("folder                  org.kde.dolphin.desktop"
         "sheet.xlsx              libreoffice-calc.desktop"
         "slides.pptx             libreoffice-impress.desktop"
         "document.pdf            org.kde.okular.desktop"
-        "package.deb             org.kde.discover.desktop"
+        "package.deb             flint-install-download.desktop"
         "program.exe             $EXPLAINER"
         "installer.msi           $EXPLAINER"
         "https://www.debian.org/ brave-origin.desktop")
@@ -137,8 +138,8 @@ for row in "${clicks[@]}"; do
     as_user systemctl --user stop 'app-*kde-open*' >/dev/null 2>&1
     wait 2>/dev/null
 done
-# Opening the .deb starts the App Store, which asks PackageKit to refresh the
-# package lists; that keeps apt's lock for a while after the window closes.
+# If something opened the App Store after all, it asks PackageKit to refresh the
+# package lists, which keeps apt's lock for a while after the window closes.
 # Wait until it is done, so later checks (76) can use apt.
 for _ in $(seq 1 90); do
     lslocks -n -o PATH 2>/dev/null | grep -q -E '^/var/lib/(apt/lists|dpkg)/lock' || break
