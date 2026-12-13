@@ -91,7 +91,8 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 
 **IN PROGRESS SINCE 2026-12-13 12:05: FLINT'S ONLINE UPDATE SOURCE.**
 The owner applied the first update file on the laptop (fetched 11:54 over the
-home network; its result is not yet reported) and then asked why Flint's own
+home network; the owner at about 12:15: "Yeah, update worked." So the
+update file has now run on one real PC; no scan of the laptop after it yet) and then asked why Flint's own
 updates need a terminal. Answer: no signed source existed. The owner: "okay.
 do it then. agents please." Brief: `out/briefs/online-source.md`.
 
