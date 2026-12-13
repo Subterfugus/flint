@@ -584,7 +584,7 @@ Every keyslot operation in Flint (handover, this helper, Back up Flint, header b
 | 9 | If the layout changed: `boot-keyboard pending <layout> <variant>` (writes `/etc/flint/boot-keyboard.pending` and its kmap, then rebuilds the initramfs so the kmap is inside; 1–2 minutes, with progress shown). Set one-shot boot arguments: `flint.kbd=<new> flint.hint=changed` if the layout changed, else `flint.hint=changed` (§9.6) | added |
 | 10 | Journal → `pending-proof`. Run `/usr/lib/flint/keyslots-changed.d/*` (header backup and similar hooks, §13.3). Release the lock | pending-proof |
 
-The app then says (M20): "**Almost done.** Restart Flint and type your new password to finish. Until then, your old password still opens Flint too." Buttons: [Restart now] [Later]. With "Later", a notification appears at each login until the change is finished (M21).
+The app then says (M20): "**Almost done.** Restart Flint and type your new password to finish. Until then: the lock screen, and anything else that asks for your password, already wants your new one. The start-up screen takes both." Buttons: [Restart now] [Later]. With "Later", a notification appears at each login until the change is finished (M21).
 
 The account already uses the new password after step 8, so the lock screen and admin prompts take the new one.
 
@@ -689,6 +689,14 @@ At the startup prompt, the user types it exactly as written, small letters with 
 
 > **You used your recovery key.** Choose a new password now, so you don't need the key next time.
 > [Choose a new password]
+
+Until then the lock screen still wants the forgotten password (it must never take
+the recovery key, §8.2), and whoever is locked out there loses unsaved work. So
+(audit G6, 2026-12-13) `password-notice` keeps Flint from locking or going to sleep
+by itself until a new password is chosen (a `org.freedesktop.ScreenSaver` inhibitor
+and a `systemd-inhibit --what=idle`, held while `/run/flint/recovery-boot` exists),
+and the page says not to lock, close the lid or let the PC sleep before that.
+Windows+L, the lid and waking up still lock.
 
 That runs the §9 change without asking for the old password. Instead it asks for the last group of the recovery key (§9.2). The recovery key stays valid. The app offers "Make a new recovery key" afterwards, but doesn't push it.
 
@@ -904,8 +912,8 @@ with the texts as built.
 | M9 | Meter | §7.3 |
 | M10 | After a failed proof boot | §12.3 |
 | M11–M16 | Boot hints | §11.2 table |
-| M20 | Change done, restart needed | "**Almost done.** Restart Flint and type your new password to finish. Until then, your old password still opens Flint too." [Restart now] [Later] |
-| M21 | Reminder at login | "Restart Flint to finish changing your password." |
+| M20 | Change done, restart needed | "**Almost done.** Restart Flint and type your new password to finish. Until then: the lock screen, and anything else that asks for your password, already wants your new one. The start-up screen takes both." [Restart now] [Later] |
+| M21 | Reminder at login | "**Restart Flint to finish changing your password.** The lock screen already wants your new password. The start-up screen takes both until you restart." |
 | M22 | Change finished | "Your new password is set. Your backup sticks still open with your old password until you next back up to them." |
 | M23 | Old password used | §9.5 |
 | M24 | Went back | "Your old password is back. Nothing else changed." |
@@ -935,7 +943,7 @@ with the texts as built.
 | F9 | Power loss after step 10 (`pending-proof`) | Normal pending: both work; whichever is typed decides (§9.4/9.5). |
 | F10 | Power loss during finishing (§9.4) | Before the slot kill: repeated next boot. After: the journal is cleaned up next boot (P gone, N works). The layout is committed first, so the default boot always uses a layout the remaining password was proven with. |
 | F11 | Keyboard change, new password fails in the one-shot boot | Power off/on → default boot with the old layout → the old password works → M23 → "Go back". |
-| F12 | User changes the password with `passwd` in Konsole | The lock screen uses it until restart; at the next startup §8 resets it to the startup password. |
+| F12 | User changes the password with `passwd` in Konsole | The lock screen uses it until restart; at the next startup §8 resets it to the startup password, and a notice says so (`/run/flint/password-matched`; audit G10). |
 | F13 | btrfs rollback restores an old `/etc/shadow` | Fixed at the next startup (§8). |
 | F14 | Forgotten password, recovery key exists | Type the recovery key → desktop → M30 → new password. |
 | F15 | Forgotten password, no recovery key | Data lost, as warned (M3). A spare with an older password may still open if that password is remembered. |
@@ -1014,7 +1022,7 @@ All tests use `tools/run-vm.sh` on a throwaway overlay. Add to `tools/vm-ctl.py`
 | PW-K5 One-shot keyboard | Arm `flint.kbd=de` once; boot twice | First boot uses `de`, second uses the default |
 | **PW-C1 Unlock cost** | 2 GiB RAM, 2 vCPU (`-m 2048 -smp 2`, KVM, `-cpu Haswell-noTSX`), and 1.5 GiB as a margin check: slot made with `FLINT_PBKDF_ARGS`. Measure time from Enter to `systemd-cryptsetup@…: Finished` (journal) and log `MemAvailable` at the prompt (test-only initrd unit). Repeat with a slot made by cryptsetup's own benchmark on the owner's PC. Then on the slowest real PC available | ≤ 5 s, no OOM at 2 GiB; numbers recorded in `info.md` |
 | **PW-S1 Keyring** | Type one wrong then the right password; in the booted system, as a root unit with `KeyringMode=shared`, `keyctl search @u user cryptsetup` and `pipe` it | Last NUL-separated entry = right password; record seconds from typing to `unlock-sync` start on the slowest profile |
-| PW-S2 Sync | Change the account password with `chpasswd` behind Flint's back; reboot | The lock screen takes the startup password; the journal says "re-synced" |
+| PW-S2 Sync | Change the account password with `chpasswd` behind Flint's back; reboot | The lock screen takes the startup password; the journal says "re-synced"; after sign-in a notice says the password was put back |
 | PW-S3 Bookkeeping mismatch | Edit `keyslots.json` to name a wrong slot | No action, M41 shown |
 | **PW-PR1 Proof (handover)** | Run the handover to the proof boot. (a) Right password → `proved`. (b) Wrong ×3 → the PC restarts by itself within 15 s → factory fallback → `fallback`, wizard shows M10. (c) Right password, but `unlock-sync` delayed 3 min (test drop-in) → `proved` by elimination | All three as described; the factory slot still exists until (a) completes |
 | **PW-CH1 Change transaction** | Script a change and hard-reset the VM (`system_reset`) after each of steps 3–10, and again in §9.4 between steps 1 and 2. 20 runs | After each: the stick opens with at least one of the two passwords; after the next boot the state matches F7–F10; never zero working slots; `keyslots.json` matches `luksDump` |

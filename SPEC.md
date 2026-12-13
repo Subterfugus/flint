@@ -987,7 +987,8 @@ smoke-tested). Decisions G1–G11.
   - A 1 GiB space reserve is kept.
   - If the stick's USB connection keeps resetting (more than 5 times in 10
     minutes, on two days within a week), a notice suggests another USB port.
-- **One notifier, `flint-health`.** It shows every recurring Flint notice, for:
+- **One notifier, `flint-health`.** Urgent notices come at once, the others one a
+  day. It shows every recurring Flint notice, for:
   - stick errors, low space and a stale backup;
   - the spare stick (running from it, old password, plugged in, errors);
   - interrupted or postponed updates, expired keys and quiet app makers;
@@ -1123,6 +1124,9 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
     start-up menu then makes the new copy live. Cut off at any moment, the spare
     still starts one whole backup, the last one or the new one, never a mixture.
   - Later runs send only what changed.
+  - While there is room, the spare also keeps Home as it was at up to 3 earlier
+    backups. "Open its files" gets a deleted file back.
+  - Files that the main stick can't give any more are left out and named.
   - The spare's start-up code is written by `install-bootloader --disk`.
 - **What's in it.** Everything saved up to the moment the copy **began**; the result
   names that time. A folder in Home that a program made as a btrfs subvolume of its
@@ -1138,8 +1142,8 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
   spare opens with the old password, and the app says so.
 - **Reminders.**
   - A reminder after 14 days without a backup, then weekly.
-  - Plugging in a known spare asks "Update your backup now?". Nothing starts
-    on its own.
+  - Plugging in a known spare offers its files and "Update my backup". Nothing
+    starts on its own.
   - The guide suggests two spares used in turn.
   - After the first backup to a stick: "Try starting from your spare once."
     Until it has started once, the app shows the spare as not yet proven.

@@ -1367,7 +1367,8 @@ number.
       while it runs.
     - Until a time zone is set (development images; setup sets one), notice
       T-1 asks for it at each sign-in, and changing the zone needs no password.
-    - At most one non-urgent notice per sign-in.
+    - At most one non-urgent notice per sign-in. (**Changed 2026-12-13:** one a
+      day; see "Audit fixes, section 1".)
     - Low-space notices wait while setup's background cleaner still runs.
       (**Changed 2026-12-12:** there is no cleaner any more, B8; they never wait.)
   - **Rough edges:** "Choose time zone" opens Settings on the Date & Time page,
@@ -2305,9 +2306,8 @@ rest, and **5 and 8 are open**. Each item ends with its state.
    person who signs in once a day can wait days for the next one. *Suggest:* show
    the next non-urgent one a few minutes after the previous one was dismissed,
    at most three per sign-in.
-   → **Open.** The code still shows one per sign-in. Deciding needs a choice
-   of how many notices per sign-in are too many, best made after some days of real
-   use (W5.3).
+   → **Decided 2026-12-13:** one a day, however often someone signs in ("Audit
+   fixes, section 1", C7).
 6. **The cleaner's three notices** ("Flint is cleaning your stick", "All space
    is available", "This stick holds less than it says") come straight from
    `flint-firstboot`, not through `flint-health`, against G5's one notifier.
@@ -2584,3 +2584,40 @@ a suggested rewording:
 - **E2 (with section 6).** `/etc/xdg/kwinrc` sets Maliit as KWin's input
   method with `VirtualKeyboardEnabled=true`; setup's session sets it empty
   (setup has its own touch keyboard). People with Fcitx keep Fcitx.
+
+## Audit fixes, section 1: backup, health, password (2026-12-13)
+
+- **G1: only a finished backup counts.** A spare's record says "erasing" from
+  before its first block is overwritten, and the date of the last backup is read
+  from the spares that are ready, never from a separate note of "last success".
+- **G2: the backups' own space is given up below 3 GiB free**, no longer below
+  10 % (on a 256 GB stick that was 25 GB, and made nearly every backup a full
+  one). Never that of the spare that is about to be updated.
+- **G3: a warning belongs to one stick.** `health.json` travels to the spare with
+  Home, so it names its file system, and another stick starts with a clean
+  slate. On the same stick a complete check without errors ends "Your stick is
+  failing". New read errors bring the next check forward to within a day.
+- **G4: files that can't be read are left out and named, without asking.** A
+  failing stick may not last until someone answers, and a backup of everything
+  else is right in every case. More than 1,000 of them, or a folder that can't be
+  listed: no backup, and the message that the stick is failing.
+- **G5, G6: the lock screen never takes the recovery key or the old password.**
+  The texts say what it wants instead. After a start with the recovery key
+  Flint doesn't lock or sleep by itself until a new password is chosen. The price:
+  a PC left alone in that state stays open, which is why the question is on the
+  screen. Windows+L, the lid and waking up still lock.
+- **G7: the spare keeps Home as it was at up to 3 earlier backups**, while there
+  is room; they go before anything else does. A routine update still asks for no
+  password (backup.md, decision 2), but says first that deletions are copied too,
+  and offers the spare's files.
+- **G8: "empty" is only said of a stick that is blank.** Anything else that
+  Flint can't read is named as such before it is erased.
+- **G9: setup stops repeating "Try again".** After the second try that fails it
+  says to write the stick again, then to use another one.
+- **G10: `passwd` in a terminal is still undone at the next start, but not
+  silently.** The keyboard of the start-up screen still isn't carried back by
+  Undo (`30-flint-keyboard.cfg`): open, belongs to flint-updates.
+- **C7: one non-urgent notice a day**, not one per sign-in. H-8 (no proper
+  shutdown) doesn't wait in that queue. "Slow USB port" asks the stick itself
+  whether it can do USB 3 (its BOS descriptor) instead of trusting its name for
+  the speed it has now. H-5 says how much is missing to 4 GiB free.

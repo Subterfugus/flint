@@ -65,6 +65,8 @@ what the rest of this document assumes.
    you back up. *Recommended: 14 days, then weekly.*
 4. **Plugging in your backup stick.** Plugging in a known backup stick shows
    "Update your backup now?" with one button, and nothing starts on its own.
+   **Changed 2026-12-13** (audit G7): the notice and the app first say that what
+   you deleted here since then goes there too, and offer "Open its files".
    *Recommended: ask, don't start automatically.*
 5. **How many backup sticks.** The app supports any number of backup sticks, and
    the guide suggests two used in turn, so there is always one older copy if you
@@ -563,9 +565,13 @@ btrfs filesystem sync $TOP
 - `receive` marks the subvolume read-only only after it finishes. A partly
   received subvolume is left writable with no Received UUID (BUGS section of
   `btrfs-receive(8)`), so a leftover is easy to recognise and delete.
-- A read error on the main stick (a bad flash block under a file) aborts `send`.
-  The run fails cleanly, the backup stick keeps its previous copy, and the app
-  shows the "main stick is failing" message (§9.5).
+- A read error on the main stick (a bad flash block under a file) aborts `send`
+  (seen: "send ioctl failed with -5"). Then Flint reads every file of the
+  snapshot, makes a writable copy of it without the files that can't be read, and
+  sends that (audit G4, 2026-12-13). The result names them, and says of which ones
+  the spare keeps an older version (in an earlier state of Home, §8.10). Over
+  1,000 such files, or a folder that can't be listed, the run fails with the "main
+  stick is failing" message (§9.5) and the backup stick keeps its previous copy.
 
 ### 8.5 Phase V: verify
 
@@ -770,7 +776,15 @@ replace this if test BK-12 shows the simple probe misses a case.
   start log, the start-up file list, health and scrub results, the password
   change journal, the random seed, the backup status).
 - **A spare that is too full or damaged** gets the offer "erase and start
-  again".
+  again". From the moment it is erased its record says "erasing", so nothing
+  (notices included) counts it as a backup until the new copy is ready (audit G1).
+- **Earlier states of Home** (audit G7, 2026-12-13). The spare keeps Home as it
+  was at up to 3 backups before the newest one (`.flint-backup/home-N`, their days
+  in `.flint-backup/made.json`), so a deleted file isn't gone with the next
+  update. They are read-only, and the first thing to go when room is needed: the
+  oldest is dropped while less than 1/7 of the stick is free, and all of them
+  before "too full" is said. "Open its files…" mounts them next to the newest
+  copy, each in a folder named after its day.
 - **Which disks are offered:** USB sticks and SD cards in a card slot only;
   never FireWire disks and never the PC's own disks.
 - **A spare that takes over.** When Flint runs from a spare and makes a spare
@@ -893,7 +907,8 @@ screen on its own until then. Press Windows+L before you walk away.", and a
 | Stick pulled / cancelled / power lost | "This backup didn't finish. Your previous backup from Tuesday is still on the stick and still works. Plug it in and try again." (first ever backup: "The stick doesn't have a working backup yet. Plug it in and try again.") |
 | Fake stick | "This stick isn't as big as it says (it really holds about 8 GB). It would lose your files. Please use a different stick." |
 | Errors on the backup stick | "The backup stick made errors while we checked the copy. It may be worn out or faulty. Please use a different stick." |
-| Read error on the main stick | "Some of your files on this Flint stick couldn't be read. This stick may be wearing out. Your previous backup was not changed. Start from your backup stick to check it, and get a new stick soon." |
+| Some files on the main stick can't be read | The backup finishes without them, and the result names them: those that are nowhere any more, and those the spare has an older version of (§8.4) |
+| Too many files can't be read, or whole folders | "Parts of the Flint stick you are using can't be read any more: it is failing. Copy your most important files to another drive now. If you have a spare stick with an older backup, start your PC from that one, plug this stick in there, and choose "Check or repair another Flint stick"." |
 | Backup stick too full | "Your backup stick is too full to make a new backup while keeping the old one. Use a bigger stick." |
 | Busy | "Flint is still preparing its start-up files. Try again in a few minutes." |
 
@@ -951,8 +966,9 @@ The sketches below show the intent; where they differ from §4.3, §4.3 is right
   keep data you deleted since the last backup to that stick. This is the
   space cost of incremental backups.
 - **Automatic release**: before each run, and daily from the notifier service,
-  if the main stick has less than 10 % or 3 GiB free, the helper deletes backup
-  parents, starting with the backup stick that was updated longest ago, until it
+  if the main stick has less than 3 GiB free (until 2026-12-13 also: less than
+  10 %, which on a big stick made nearly every backup a full one; audit G2), the
+  helper deletes backup parents, never those of the spare it is about to update, starting with the backup stick that was updated longest ago, until it
   is above the threshold. The only cost is that the next backup to that stick is
   a full copy; on a spare without room for a second full copy that means erasing
   it first. Therefore parents are **not** dropped just because a spare wasn't
@@ -1288,7 +1304,7 @@ test checks at the end that the host disks' first and last MiB are unchanged
 | BK-15 | Timings: full and incremental at 7 GB / 1 GB on QEMU with W0.3's `flash-good`, `flash-cheap` and `flash-cheap-usb2` profiles (`tools/exp/handover/env.sh`) | Record; update §3 |
 | BK-16 | Size estimate: `send --no-data | receive --dump`, sum of `update_extent len=` | Within 20 % of bytes actually sent |
 | BK-17 | `btrfs device stats --check` exit code on a healthy and on a corrupted device | Non-zero only with errors |
-| BK-18 | Read error on main: `blkdebug` on the main image injecting EIO at a block inside a home file | Run fails with the "main stick" message; spare unchanged |
+| BK-18 | Read error on main: `blkdebug` on the main image injecting EIO at a block inside a home file | The backup finishes without that file and names it (step `unreadable_files` of check 47-backup-powercuts) |
 | BK-19 | Errors on spare: corrupt a few MiB of the spare's ciphertext on the host between runs | Scrub fails; "errors on backup stick" message |
 | BK-20 | Space: fill main to 92 %; back up; fill spare | Parents dropped automatically; "too full" refusal before writing |
 | BK-21 | Password drift: change password on main, back up | Asked for password; spare opens with the new one only; an interruption between add and kill leaves both, the next run removes the old |

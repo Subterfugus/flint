@@ -415,7 +415,8 @@ correctly.
    space aside again if there is room, and starts the **monthly check** (a btrfs
    "scrub": it reads everything and compares it with its checksums) if all of these
    hold:
-   - the last *completed* check is at least 30 days old;
+   - the last *completed* check is at least 30 days old, or data couldn't be read
+     back since then (at most one such early check a day);
    - the PC is on mains power or has no battery;
    - no Flint long job is running.
 
@@ -459,7 +460,9 @@ together.
 - ⚠ = urgent: shown as soon as the cause is found, and again at every sign-in until
   it is gone. B-3 and B-5 also don't wait their turn, because they are about a stick
   that is plugged in now.
-- Of all the others, **at most one per sign-in**, no sooner than 2 minutes after it.
+- Of all the others, **at most one a day**, no sooner than 2 minutes after a sign-in
+  (until 2026-12-13: one per sign-in, so a PC that only sleeps saw one a week, and
+  one that is restarted often saw them all at once; audit C7).
   If several are waiting, the first in this order wins: H-8, H-2, H-9, H-4, T-1,
   U-16, U-14, U-1, U-15, U-18, U-8, U-9, U-4, U-5, U-7, U-19, U-10, U-12,
   U-12b, B-1, B-6, B-4, H-7, H-6, T-2, S-1, S-2, L-1, B-2.
@@ -479,8 +482,8 @@ together.
 | H-2 | Write errors in two separate sessions, or the monthly check repaired something. Once a day until there is a newer backup | **Your Flint stick is showing signs of wear** — Back it up soon. | Back up now · Remind me tomorrow |
 | H-3 ⚠ | Less than 1 GiB free; again when that has halved | **Your Flint stick is almost full ({free} left)** — Programs may stop working. Delete files you don't need, or move them to another drive. | Open Files |
 | H-4 | Less than 3 GiB free. Once a day at most | **Your Flint stick is getting full ({free} left)** — Delete files you don't need, or move them to another drive. | Open Files · Remind me later |
-| H-5 ⚠ | Less than 512 MiB was free, and the emergency space was given up | **Flint has used its emergency space so you can keep working** — Free up at least 3 GB, and Flint will set it aside again. | Open Files |
-| H-6 | No backup yet after 3 days of use. Weekly; never on a spare | **You haven't backed up Flint yet** — If this stick is lost or breaks, everything on it is gone. Back up to a second USB stick? *(Without Back up Flint: title **Keep a copy of your important files**.)* | Back up now · Remind me in a week |
+| H-5 ⚠ | Less than 512 MiB was free, and the emergency space was given up | **Flint has used its emergency space so you can keep working** — Free up about {gb} GB, and Flint will set it aside again. *(What is missing to 4 GiB free, where it does.)* | Open Files |
+| H-6 | No backup yet after 3 days of use. Weekly; never on a spare | **You don't have a backup of Flint** — If this stick is lost or breaks, everything on it is gone. Back up to a second USB stick? *(Without Back up Flint: title **Keep a copy of your important files**.)* | Back up now · Remind me in a week |
 | H-7 | Last backup 14 or more days old. Weekly | **Your last backup was {days} days ago** — Back up Flint to your spare stick? | Back up now · Remind me in a week |
 | H-8 | The last session ended without a shutdown. The first 3 times only | **Flint wasn't shut down properly last time** — The stick was removed or the power went off. Anything unsaved, or saved in the last half minute or so, may be lost. Next time, choose Shut Down in the Start menu first. | OK |
 | H-9 | The stick's USB connection reset more than 5 times in 10 minutes, on two days within a week. Weekly | **Your Flint stick keeps losing its connection** — Try a different USB port, ideally one on the computer itself rather than a hub or front panel. If it keeps happening, back up Flint. | Back up now |
@@ -489,10 +492,10 @@ together.
 
 | ID | When, and how often | Title and text | Buttons |
 |---|---|---|---|
-| T-1 | No time zone set yet. Each sign-in | **Set your time zone** — Flint's clock isn't set to your time zone yet, so it may show the wrong time. Choose where you are, and the clock will be right from then on. | Choose time zone · Later |
+| T-1 | No time zone set yet. Each sign-in, and daily | **Set your time zone** — Flint's clock isn't set to your time zone yet, so it may show the wrong time. Choose where you are, and the clock will be right from then on. | Choose time zone · Later |
 | T-2 | The PC's own clock shows another zone on two different days (§1.4). Once per PC | **Different time zone?** — This computer's own clock shows {14:05}, but Flint shows {13:05}, the time in {city}. Is Flint set to the wrong time zone? | Change time zone · Not on this PC |
 | L-1 | Less than 3.5 GiB of memory. Once per PC | **This PC has little memory ({4} GB)** — Flint works, but keep to a few apps and browser tabs at a time. If memory runs out, Flint closes the app using the most so the rest keeps working. | OK |
-| S-1 | A USB 3 stick in a USB 2 port of a PC that has faster ones. Once per PC | **Flint is in a slow USB port** — Next time, plug the stick into a blue port or one marked "SS" and Flint will be much faster. | OK |
+| S-1 | A USB 3 stick in a USB 2 port of a PC that has faster ones (the stick says itself that it can do USB 3: its BOS descriptor). Once per PC | **Flint is in a slow USB port** — Next time, plug the stick into a blue port or one marked "SS" and Flint will be much faster. | OK |
 | S-2 | The PC has only USB 2 ports. Once per PC | **This PC only has slow USB ports** — Flint will be slower here than usual. | OK |
 
 **Backups (B)** (`backup.md` §9.6 says when Back up Flint writes the state behind
@@ -504,7 +507,7 @@ them)
 | B-2 | The spare has never been started from | **Your spare stick hasn't been tried yet** — Start your PC from it once, so you know it works when you need it. Shut down, unplug this stick, plug in the spare and switch on. If Windows starts instead, see Help. | OK · Remind me next month |
 | B-3 | Running from the spare | **You're using your spare stick** — It has a copy of your Flint from {date}. If your main stick is lost or broken, keep using this one, and back it up to a new stick when you can. | OK · Open Back up Flint |
 | B-4 | The password was changed after the last backup | **Your spare stick still opens with your old password** — Plug in {name} and back up to give it your new one. | Open Back up Flint · Remind me in a week |
-| B-5 | The spare is plugged in and its backup is over 12 hours old | **Your spare stick is plugged in** — Update your backup now? You can keep working while it copies. | Open Back up Flint · Not now |
+| B-5 | The spare is plugged in and its backup is over 12 hours old | **Your spare stick is plugged in** — It has your files from {date}. Do you need back something you deleted or changed since then? Open its files first. A new backup replaces them. | Open its files · Update my backup · Not now |
 | B-6 | The spare gave wrong data back when checked | **Your spare stick has errors** — {name} made mistakes the last time Flint checked it. It may be worn out. Please back up to a different stick. | Open Back up Flint · Remind me in a week |
 
 **Updates and starting (U)** (`updates-and-recovery.md` §10.2 says which program posts
@@ -545,7 +548,8 @@ each; U-9a is a question, not a notice, and is there)
 | the same | After three starts a place still can't be read or written; once | **Part of your stick can't be used** — Flint couldn't read or write part of this stick, so it uses only the first {size} GB. Your files are safe there. If this stick is old or was cheap, consider moving to a new one from a known brand. |
 | the same | What was written doesn't come back | **This stick holds less than it says** — Part of it doesn't keep what is written there, so Flint won't use more of it. Your files are safe in the part that works. Consider moving to a stick from a known brand. |
 | `password-notice` (`flint-unlock`, once per sign-in; app name "Password") | The password change was finished at start-up | **Your new password is set** — Your backup sticks still open with your old password until you next back up to them. *(If the old start-up keyboard was kept:* Your startup keyboard is still {keyboard}: that's the one you typed it on. …*)* |
-| the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — Your old password still works until then. |
+| the same | A change was started but the restart hasn't happened | **Restart Flint to finish changing your password** — The lock screen already wants your new password. The start-up screen takes both until you restart. |
+| the same | The lock screen's password was another one than the start-up password, and was put back (`passwd` in a terminal, or an Undo) | **Your lock screen password was put back** — It was different from the password you start Flint with: it was changed outside the Password app, or an Undo brought back an older one. Now both are the one you start with. To change your password, open Password. |
 | the same | The change was undone at start-up | **Your password change didn't finish** — Nothing changed. Your password is still your old one. |
 | the same | A recovery key was made but never confirmed | **Your recovery key isn't finished** — You made a recovery key, but didn't confirm that you wrote it down. Open Password to make a new one. |
 | the same | The stick's keyslots don't match Flint's record (urgent, stays) | **Flint needs attention** — Flint found something unexpected about how your stick is locked. Your files are fine. Back up Flint now, and don't change your password until this message goes away. |
@@ -556,12 +560,17 @@ each; U-9a is a question, not a notice, and is there)
 
 The Windows-disk notices must appear the moment the disk is opened, and the others
 belong to the moment their program acts, so they don't go through `flint-health`'s
-one-per-sign-in queue. Whether one non-urgent notice per sign-in is enough is still
-open (`decisions.md`, "For the integration task to check", point 5).
+one-a-day queue.
 
 The baseline for the error counters is taken at first login, and after each H-1/H-2
 it is updated so that the same errors don't alert twice. A counter reading of
 `invalid` is ignored.
+
+**A warning belongs to one stick** (audit G3, 2026-12-13). `health.json` is in Home,
+so a backup carries it to the spare. It names the file system it is about; on
+another stick `flint-health` forgets what was said about the old one (H-1 to H-5,
+H-9). On the same stick, H-1 ends when a complete check that started after the last
+error finds nothing. New read errors make that check due within a day.
 
 ### 4.4 Rescue when the root won't mount
 
