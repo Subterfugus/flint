@@ -21,8 +21,8 @@ case "$(tr -d ' \n\t' < "$change" | sed -n 's/.*"state":"\([a-z-]*\)".*/\1/p')" 
     *) exit 0 ;;
 esac
 
-options=$(flint_options_3_tries)
-case "$options" in *tries=4*) ;; *) flint_fail "no tries=0 in rd.luks.options" ;; esac
+options=$(flint_options_check)
+case "$options" in *rd.luks.options=*tries=0*) ;; *) flint_fail "no tries=0 in rd.luks.options" ;; esac
 options="$options flint.proof=change flint.hint=changed"
 
 # The new keyboard layout waits in boot-keyboard.pending, written like

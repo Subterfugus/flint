@@ -96,7 +96,7 @@ try:
         note("the new password on the German keyboard didn't start Flint")
         raise VMError("stopped after the first change")
     options = guest("cat /proc/cmdline")
-    for wanted in ("flint.proof=change", "flint.kbd=de", "tries=4"):
+    for wanted in ("flint.proof=change", "flint.kbd=de", "tries=0"):
         if wanted not in options:
             note(f"the one-time start lacks {wanted}")
     wait_sync()

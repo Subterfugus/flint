@@ -310,6 +310,13 @@ exec > >(trap '' INT; exec tee -a "$LOGFILE" 9>&-) 2>&1
 START=$(date +%s)
 log "Flint build $STAMP: commit $COMMIT, $([ "$FLINT_DEV" = 1 ] && echo DEV build || echo non-dev build)"
 
+# A wrong password at the start-up box must say so and ask again, as often as the
+# person wants (owner's report 2026-12-13). Needs no VM: about a minute.
+log "     checking what a wrong start-up password does (tools/test/wrong-password.sh)"
+mkdir -p "$OUT"
+bash "$FLINT_DIR/tools/test/wrong-password.sh" > "$OUT/wrong-password-$STAMP.txt" 2>&1 \
+    || { cat "$OUT/wrong-password-$STAMP.txt"; die "a wrong start-up password doesn't ask again (see above)"; }
+
 # =============================================================================
 #  Releasing what this build attached, opened and mounted
 # =============================================================================

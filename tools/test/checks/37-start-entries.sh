@@ -84,8 +84,8 @@ expect() {   # ID, MENU, SED SCRIPT ON THE NORMAL OPTIONS, EXTRA OPTIONS
     diff <(words "$(sed "$3" <<< "$base") $4") <(words "$have") || note "$1 has other options than expected"
 }
 expect flint-setup "$pending" '' "rd.luks.key=$luks=/etc/flint/factory.key flint.setup=factory"
-expect flint-proof "$pending" 's/tries=0/tries=4/' "flint.proof=handover"
-expect flint-check "$check" 's/tries=0/tries=4/' "flint.proof=change flint.hint=changed flint.kbd=de:nodeadkeys"
+expect flint-proof "$pending" 's/tries=0/tries=0/' "flint.proof=handover"
+expect flint-check "$check" 's/tries=0/tries=0/' "flint.proof=change flint.hint=changed flint.kbd=de:nodeadkeys"
 
 # ---- boot-once -----------------------------------------------------------------------------
 /usr/lib/flint/boot-once flint-no-such-entry; status=$?

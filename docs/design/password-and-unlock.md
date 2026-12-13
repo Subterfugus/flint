@@ -40,6 +40,13 @@
 >    attempts), and the initramfs drop-in `FailureAction=reboot` restarts the
 >    PC as soon as systemd-cryptsetup gives up, back to the saved default
 >    (decisions C5, D4; W0.2).
+>    **Changed 2026-12-13 (owner: "when a wrong password is typed, the user is
+>    screwed"):** the proof entries use `tries=0` too. On a real PC the restart
+>    lands wherever the firmware starts by itself, usually not the stick. The
+>    way back to setup is off and on; the box says so after the third wrong
+>    try (`HINT_PROOF_BACK`). Every hint after a wrong password starts "That
+>    password is not right." `tools/test/wrong-password.sh` checks it without a
+>    VM, and `build.sh` runs it. Text below that says `tries=4` is out of date.
 > 4. **Keyslot numbers** (§8.3): after the handover's re-encryption the
 >    surviving slot number is read from `luksDump` (cryptsetup keeps only the
 >    `--key-slot` slot and does not document its final number). Recovery

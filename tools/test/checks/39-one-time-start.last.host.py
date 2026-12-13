@@ -125,7 +125,7 @@ chmod 0600 /var/lib/flint/password-change.json
     options = cmdline()
     if "flint.proof=change" not in options:
         note("the entry chosen with boot-once was not the one that started")
-    if not any(o.startswith("rd.luks.options=") and "tries=4" in o for o in options):
+    if not any(o.startswith("rd.luks.options=") and "tries=0" in o for o in options):
         note("the one-time start doesn't limit the password tries")
     if any(o.startswith("rd.luks.key=") for o in options):
         note("the one-time start can use a key file")

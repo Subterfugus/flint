@@ -58,6 +58,19 @@ try:
             times.append(took)
         print(f"start {number} ({kind}): {'the box' if len(vm.problems) == before else 'NO BOX'} "
               f"after {took:.0f} s", flush=True)
+        # A wrong password first (owner's report 2026-12-13): the box must come back,
+        # and the PC must not restart. (Written 2026-12-13, not run yet.)
+        firmware = sv.firmware_starts()
+        vm.keys(vm.us_keys(f"not it {number}"))
+        time.sleep(2)               # (the box goes away as soon as Enter is pressed)
+        end = time.monotonic() + 30 * vm.SLOW
+        while time.monotonic() < end and not vm.prompt_shown():
+            time.sleep(1)
+        vm.screenshot(f"prompt-{number:02d}-after-wrong")
+        if sv.firmware_starts() != firmware:
+            raise VMError(f"start {number} ({kind}): a wrong password restarted the PC")
+        if not vm.prompt_shown():
+            note(f"start {number} ({kind}): no password box after a wrong password")
         vm.keys(vm.us_keys(PASSWORD))
         if not vm.wait_up(boot, 240 * vm.SLOW):
             vm.screenshot(f"prompt-{number:02d}-stuck")
