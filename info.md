@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents found the causes (`out/trial-1/SUMMARY.md`); the owner decided, seven code-only builders are fixing; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents found the causes (`out/trial-1/SUMMARY.md`); the fixes are written (65 commits, unbuilt); one agent is building and testing the trial-2 image; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,7 +87,7 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 19:40 ET)
+### WHERE THINGS STAND (2026-12-12 20:20 ET)
 
 **THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, between about 18:25 and 19:05).
 "Proven in VMs" turned out to mean little. Read this block first.**
@@ -169,6 +169,35 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   stick with `out/final/write-stick.ps1` and the owner tries again.
   The storage builder adds a "save the hardware report where Windows can
   read it" button so the next trial's evidence can be read on this PC.
+- **ALL SEVEN BUILDERS FINISHED by 20:14** (about 35 minutes; 65 commits,
+  229 files, +12,386 lines on `m2-integration`, head `b084c68`, tree
+  clean; NONE of it built or started). Reports:
+  `out/wave-reports/flint-trial-1-fixes-*.md`. What changed, in short:
+  no cleaner job, whole stick at the first desktop (D1); backports kernel
+  7.3.4, firmware and Mesa 26.1 with 6.12 as the way back, graphics
+  drivers OUT of the start-up files plus a 3 s Plymouth timeout, a new
+  password agent `flint-boot-ask`, start count no longer forces basic
+  graphics; pull clears memory and shows a text list (D2), with
+  `init_on_free=1` and `watchdog.stop_on_reboot=0`; Brave first and alone
+  at first online start, its profile in memory on PCs with 5 GiB or more;
+  Brave, Signal, Element, Proton Mail and Pass update in the background
+  (new decision E13); App Store front page of Flint's own with Flathub as
+  the default source (this REVERSES decision J7; told to the owner);
+  `.deb` and AppImage installers; a taskbar per screen and a Screens entry;
+  hardware report with "Save a copy for Windows" to the FAT start-up
+  partition; slow-stick, two-screen and clicking checks, a decisions gate,
+  a real-PC card (`tools/release/real-pc-card.html`).
+- **ONE build-and-test agent started at 20:17 on Claude 1**: brief
+  `out/briefs/trial-1-build.md` (loose ends between the builders, static
+  sweep, one dev image, uefi-sb only, the first hour on a slow stick-sized
+  disk, the pull, two screens, one smoke run, then a release image taken
+  by hand to a working Brave; three hours, four builds at most). Its log:
+  `tools/test/INTEGRATION-LOG-trial1.md` on the branch. It hands over an
+  uncompressed release image plus `.img.sha256` in `out/final/`; then the
+  coordinator writes the stick with `out/final/write-stick.ps1` (needs the
+  stick visible in Windows, the image path and its SHA-256; one admin
+  prompt) and the owner runs trial 2 with the real-PC card. If Claude 1
+  hits its limit, restart the agent on Claude 2 (resets 23:20) from its log.
 - The trial stick's log is still unread: Windows did not see the stick
   when it was plugged back in (no USB storage device present at 19:15 and
   19:26). Not needed for the fix round; still worth reading if it shows up.
