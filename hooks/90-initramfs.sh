@@ -31,5 +31,18 @@ for img in /boot/initrd.img-*; do
         echo "ERROR: $img lacks the USB driver xhci-pci-renesas" >&2
         exit 1
     fi
+    # Without Flint's start-up picture every start asks for the password in one
+    # line of plain text (flint-theme's update-boot-splash).
+    for part in 'plymouth/themes/flint/flint\.plymouth' 'plymouth/themes/flint/entry\.png' 'plymouth/two-step\.so'; do
+        if ! grep -q "$part" <<<"$contents"; then
+            echo "ERROR: $img lacks the start-up picture ($part)" >&2
+            exit 1
+        fi
+    done
+    # (The "x" as well: without it there is no password box.)
+    if ! grep -qE '^-rwxr-xr-x .*usr/lib/flint/flint-boot-ask$' <<<"$contents"; then
+        echo "ERROR: $img lacks the password box's program, or it can't be started" >&2
+        exit 1
+    fi
     echo "$img: $(($(stat -c %s "$img") / 1048576)) MB"
 done
