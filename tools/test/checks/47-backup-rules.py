@@ -112,17 +112,20 @@ try:
     fb.Places.store = store
     os.makedirs(f"{store}/snap/a/root-1")
     fb.Pair.all = classmethod(lambda cls: [types.SimpleNamespace(
-        last_ok="2020-01-01T00:00:00Z", name="Old spare", snaps=f"{store}/snap/a")])
+        id="a", last_ok="2020-01-01T00:00:00Z", name="Old spare", snaps=f"{store}/snap/a")])
     fs.delete_subvolume = lambda job, path: deleted.append(path)
     fs.sync_fs = lambda job, path: None
     fs.wait_for_space = lambda job, path, seconds=0: waited.append(path)
     real = os.statvfs
-    for free, want in ((50, 0), (2, 1)):
+    # (Audit G2: nine tenths full is no reason, or every backup of a well-filled
+    # stick is a complete copy. And never the spare's that is being updated.)
+    for free, keep, want in ((50, "", 0), (9, "", 0), (4, "", 0), (2, "a", 0), (2, "", 1)):
         deleted.clear()
         os.statvfs = lambda path, free=free: types.SimpleNamespace(f_bavail=free * GiB, f_frsize=1, f_blocks=100 * GiB)
-        fb.release_space(fs.Job())
+        fb.release_space(fs.Job(), keep=keep)
         if len(deleted) != want:
-            note(f"with {free} of 100 GB free, a spare not seen for years loses {len(deleted)} snapshots")
+            note(f"with {free} of 100 GB free, a spare not seen for years loses {len(deleted)} snapshots"
+                 + (" although it is being updated" if keep else ""))
     if len(waited) != 1:
         note("the next spare's snapshots would go too, before the freed space counts")
 

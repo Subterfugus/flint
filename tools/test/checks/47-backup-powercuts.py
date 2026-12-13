@@ -35,6 +35,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 
 sys.path.insert(0, "/usr/lib/flint")
 import flint_backup as fb
@@ -487,6 +488,8 @@ def set_up():
     # These sticks are far smaller than any real one: no minimum size, and no
     # letting go of snapshots because there's "only" 2 GB free.
     fb.space_needed = lambda: GiB
+    global RELEASE
+    RELEASE = fb.release_space
     fb.release_space = lambda job, keep="": None
     rescue.GiB = MiB
     Main.make()
@@ -657,6 +660,23 @@ def erased_and_failed():
     settled()
     if look() != now_here() or not status().get("last_success") or status().get("last_failure"):
         note(f"the backup after that: {status()}")
+
+
+def nearly_full():
+    """Audit G2: with a main stick that is more than nine tenths full, even nearly
+    out of space, updating the only spare still sends only what changed."""
+    write(f"{HOME}/ann/Documents/one more.txt", "one more\n")
+    room = types.SimpleNamespace(f_bavail=GiB, f_bfree=GiB, f_frsize=1, f_blocks=64 * GiB)
+    real, stat = fb.release_space, os.statvfs
+    fb.release_space = RELEASE
+    fb.os.statvfs = lambda path: room if str(path) == fb.Places.store else stat(path)
+    try:
+        result = back_up(plan="update")
+        if result["bytes"] > 20 * MiB:
+            note(f"a nearly full main stick: an update sent {result['bytes']} bytes, not only what changed")
+    finally:
+        fb.release_space, fb.os.statvfs = real, stat
+    settled()
 
 
 def nested_in_home():
@@ -1133,7 +1153,7 @@ try:
             f.truncate(3 * GiB)
         back_up(plan="format")
     for step in (exchange, fake_stick, power_cuts, used_on_its_own, saved_during_copy, nested_in_home,
-                 erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
+                 nearly_full, erased_and_failed, passwords, lock_repair, spare_recovery_key, bad_blocks, read_only_stick, older_lock, boot_part_doubt,
                  repair_last_look):
         if ONLY and step.__name__ not in ONLY:
             continue

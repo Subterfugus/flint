@@ -784,7 +784,9 @@ class Backup:
                 ready_to_back_up()
                 if self.password is not None and not check_password(self.password):
                     raise Problem("wrong-password", "That's not your Flint password. Try again.")
-                release_space(job)
+                # (Never this spare's own snapshots: without them the backup that
+                # is about to start would have to be a complete copy.)
+                release_space(job, keep=locked_part(self.disk))
                 return self.run_locked()
         except fl.Busy:
             raise Problem("busy", "Flint is changing your password or making another backup. Try again in a "
@@ -1812,20 +1814,26 @@ MAIN_ERRORS = ("Some of your files on this Flint stick couldn't be read. This st
 
 # --- Looking after the main stick (daily, and before each run) ----------------------------------------------
 
-def release_space(job):
+# Less than this free on the main stick, and the snapshots kept for the next
+# backups go. (No share of the stick's size: "a tenth" was 12 GB of a 128 GB stick,
+# and made every backup of a well-filled one a complete copy.)
+NEARLY_FULL = 3 * GiB
+
+
+def release_space(job, keep=""):
     """The snapshots kept for the next backup hold on to deleted files. Let go of
     them when this stick gets full, the longest unused spare's first. The next
     backup to that spare is then a complete copy, and where that doesn't fit next
     to the old one, the old one has to be erased first. So never just because a
-    spare hasn't been seen for a while (decisions F14)."""
+    spare hasn't been seen for a while (decisions F14), and never those of the
+    spare that is about to be updated (keep: its ID)."""
     pairs = sorted(Pair.all(), key=lambda p: epoch(p.last_ok))
     for pair in pairs:
         paths = sorted(glob.glob(pair.snaps + "/*"))
-        if not paths:
+        if not paths or pair.id == keep:
             continue
         st = os.statvfs(Places.store)
-        free, size = st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize
-        if free < max(size // 10, 3 * GiB):
+        if st.f_bavail * st.f_frsize < NEARLY_FULL:
             log(f"backup: freeing the space kept for {pair.name}")
             for path in paths:
                 fs.delete_subvolume(job, path)
