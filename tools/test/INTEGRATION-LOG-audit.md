@@ -134,7 +134,23 @@ and 29 (three wrong passwords in a check start, then the right one).
 **Run 8** (dev image, check 49: back up to a spare and start from it, from 07:50). Question: do this round's changes to
 backup (G1, G7) leave the spare working? Stop: 08:30, finished or not.
 
+Result (08:33): the 4th try **passes in full**: the spare pulled out in the middle of the backup and put back, finished,
+starts with the password, repairs the main stick twice, saves its files, is backed up to again, and pulling it never switches the PC off.
+Tries 1 and 3 FAILED at one step: the main stick didn't switch off within 4 min of `systemctl poweroff`, about 3 min after its
+start (picture of try 3: a normal, living desktop). Try 2 got past it and was stopped by me. So 2 of 4, **cause not found**.
+Not Back up Flint: it only holds off sleep and idle. A watch of the list of blocks over the first 195 s of a start, and
+the lists in try 4, show no block on switching off. Nobody has the list from a moment it failed. Next time: make
+`switch_off()` in check 49 print `systemd-inhibit --list` and the journal of the poweroff when it fails.
+
+**Seen on the way (old, not from this round; no fix made): "Shut Down" while apps are being installed.** A program can
+block switching off (logind's inhibitor). With such a block faked in the dev VM, Start > Shut Down > Enter gave a
+black screen with a pointer, and the PC was still on 40 s later. PackageKit (the App Store) really sets that block while it
+installs (6 of 18 looks during one small install; 0 during checking for updates and downloading). Not tried: whether the PC
+goes off by itself when the block ends. It may be why check 49 hung twice: not proven. For the next update: say "Apps are being installed" before the screen goes, or wait and then
+switch off.
+
 ## Now / Next
-Run 8, then the report. The hand-over is done (06:35).
+The report. The hand-over is done (06:35). For the next build: `f1ad89f` (the notice's Undo button), switching off (above),
+70-first-apps-cut.
 Helpers in WSL: `~/d1.py` (password starts), `~/rcx.py` (drives a release image's screens), `~/serve` (port 80:
 the test agent's installer for a release VM, and a made-up app source).
