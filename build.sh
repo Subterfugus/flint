@@ -1062,13 +1062,16 @@ truncate -s "$IMAGE_SIZE" "$IMG_PART"     # sparse: takes no space until written
 #   4  root        rest     LUKS2 -> btrfs (shrunk at the end of step 4)
 # Partition 4 is named "Flint" because the password prompt at start-up shows
 # that name ("Please enter passphrase for disk Flint").
+# Partition 4 starts at a whole number of 16 MiB (2576 MiB; 14 MiB before it stay
+# unused): cheap flash drives write in blocks of 4 MiB or more, and a system that
+# starts in the middle of one makes the drive rewrite two blocks for one.
 # --align-end keeps every partition a whole number of 4 KiB blocks (LUKS below
 # uses 4 KiB sectors, which is faster on flash).
 sgdisk --clear --align-end \
     --new=1:1MiB:+1MiB --typecode=1:EF02 --change-name=1:"BIOS boot"  --partition-guid=1:"$BIOS_PARTUUID" \
     --new=2:0:+512MiB  --typecode=2:EF00 --change-name=2:"EFI system" --partition-guid=2:"$ESP_PARTUUID" \
     --new=3:0:+2GiB    --typecode=3:8300 --change-name=3:"Flint boot" --partition-guid=3:"$BOOT_PARTUUID" \
-    --new=4:0:0        --typecode=4:8309 --change-name=4:"Flint"      --partition-guid=4:"$ROOT_PARTUUID" \
+    --new=4:2576MiB:0  --typecode=4:8309 --change-name=4:"Flint"      --partition-guid=4:"$ROOT_PARTUUID" \
     "$IMG_PART"
 
 attach_image
