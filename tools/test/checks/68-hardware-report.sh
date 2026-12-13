@@ -40,7 +40,7 @@ done
 grep -n "(failed: \|(not everything: " "$out" && fail "a part of the report failed"
 leaks=$(grep -nE '([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-|\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "$out" | grep -v 'XX:XX' | head)
 [ -z "$leaks" ] || { echo "$leaks"; fail "the report contains addresses or IDs"; }
-grep -n "/home/$FLINT_USER" "$out" && fail "the report contains the user name"
+grep -nE "/home/$FLINT_USER(/|[^a-z0-9-]|\$)" "$out" && fail "the report contains the user name"
 grep -nE "flint-extra|iSerial +[0-9]+ [^<]" "$out" && fail "the report contains serial numbers"
 grep -niE "SER4711XYZ|Madeup letter|Madeup Wi-Fi|\b$(cat /etc/machine-id)\b" "$out" && fail "the report names a disk, a file, a network or this installation"
 grep -Eq 'root=UUID=<id> .*panic=10' "$out" || fail "the kernel options in the report are cut short"

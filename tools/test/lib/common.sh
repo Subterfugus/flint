@@ -15,14 +15,18 @@ start_partition_writable() {
     mkdir -p /run/systemd/system/boot-efi.mount.d
     printf '[Mount]\nOptions=rw,umask=0077,noatime,nofail\n' > /run/systemd/system/boot-efi.mount.d/99-check.conf
     systemctl daemon-reload
-    umount /boot/efi 2>/dev/null
+    start_partition_away
     ls /boot/efi > /dev/null
 }
 start_partition_as_usual() {
     rm -f /run/systemd/system/boot-efi.mount.d/99-check.conf
     systemctl daemon-reload
-    umount /boot/efi 2>/dev/null
-    true
+    start_partition_away
+}
+# Only the partition: without it, umount takes away what opens it again (the automount).
+start_partition_away() {
+    ! findmnt -t vfat /boot/efi > /dev/null || umount /boot/efi
+    systemctl -q is-active boot-efi.automount || systemctl restart boot-efi.automount
 }
 
 # Variables every check can use (set by tools/test/smoke.py):
