@@ -67,11 +67,30 @@ brown) then. Check 99 corrected; what may stay of a file on the stick is 3 % now
 75 min; script in "How to" below): question: setup, first desktop, room, times,
 Brave on a stick as slow as the owner's. Stop: it ends, or 22:00.
 
+Result (stopped 20:49): setup's own start that tries the new password showed the
+logo and "Type the password you just chose" but **no password box**, for good: nobody
+could have finished setup. 4.9 GB were free before setup; "getting ready for the
+password check" took 1.9 min.
+
+**Prompt, by hand** (20:49 to 20:54): why? `flint-boot-ask.sh` had no exec bit
+(100644), so systemd couldn't start it ("203/EXEC, Permission denied"). My static
+sweep looked for *lost* bits only and missed it. Fixed (`f40a117`, `102267b`: the
+module sets the mode itself too). No new build for it: the dev image was patched in
+place (the two module files, then dracut in a chroot, as the build does).
+
+**Run 5** (check 31 by hand, fast disk, 20:54 to 21:05): question: is the box there on
+ordinary starts, with two screens, without a graphics driver? **Yes, on 5 of 5**, and
+the password typed there started Flint. The check said no: it took the new sentence
+under the box for the box's edge. `prompt_shown()` corrected, tried on 5 pictures with
+a box and 1 without. Cosmetic: at 800x600 the hint touches the keyboard line.
+
+**Run 6** (= run 4 again, from 21:07, budget 45 min, same questions).
+
 ## How to run check 16 by hand
 In `~/flint-final`: `FLINT_DIR=$PWD FLINT_MODE=uefi-sb FLINT_STICK=flash-trial
 FLINT_VM_MEMORY=8192 FLINT_RESULTS=$PWD/out/test/slow FLINT_IMAGE=<dev image>
 python3 -u tools/test/checks/16-first-day-slow.host.py`
 
 ## Now / Next
-Now: run 4. Next: batch what it finds; then two screens (`--run screens`), one
-normal smoke run, the release image.
+Now: run 6. Next: the release image (the last build), its walk by hand, then two
+screens (`--run screens`) and one normal smoke run.
