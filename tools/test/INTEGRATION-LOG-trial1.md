@@ -32,7 +32,14 @@ lost. shellcheck: only its usual remarks.
 stops itself. Fixed: such leftovers are removed. Good news from the same log:
 kernel 7.3.4 from backports and 6.12.121 beside it both install.
 
+**Build 2** (dev, 20:23 to 20:29): **FAILED** while copying into the image: the
+backports kernel puts `/boot/vmlinuz-*` there as a hard link to
+`/usr/lib/modules/.../vmlinuz`, and rsync can't keep that link across partitions.
+Fixed: `/boot` is copied by itself, and the kernels are compared afterwards.
+The start-up files are 63 MB (6.12) and 65 MB (7.3); they were about 170.
+
+**Build 3** (dev, from 20:33, with `REUSE_ROOTFS=1`: the system of build 2 is
+complete, both kernels included; only the failed step is new).
+
 ## Now / Next
-Now: build 2 (dev). Next: step 3 of the brief (it starts, `uefi-sb`).
-If a step after the first one fails: the system is complete then, so
-`REUSE_ROOTFS=1` finds the next fault in 3 minutes (not for a kept image).
+Now: build 3 (dev). Next: step 3 of the brief (it starts, `uefi-sb`).
