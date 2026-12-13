@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 evening: milestones 1 to 6 and 8 are built and proven in VMs only; `main` now holds that state; the owner is about to try a real stick; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 19:40: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents are finding out why; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,7 +87,51 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 15:20 ET)
+### WHERE THINGS STAND (2026-12-12 19:40 ET)
+
+**THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, about 18:45-19:05).
+"Proven in VMs" turned out to mean little. Read this block first.**
+
+- The owner started the release image `flint-20261212-144521` from the
+  SanDisk stick on their own PC (Acer Predator PO5-655, RTX 4070 Ti SUPER,
+  several monitors), went through setup and used the desktop. Their report,
+  word for word, is in `out/briefs/trial-1-common.md`. In short: (1) no way
+  to pick the primary display, no easy multi-monitor settings; (2) the
+  password screen is "extremely ugly and isn't even a proper gui"; (3) the
+  App Store lacks Steam, Discord, T3 Code; (4) extraordinarily slow, "a ton
+  of trouble with brave"; (5) "some kind of bug ... literally making it
+  impossible to run"; (6) some buttons do nothing; (7) pulling the stick
+  shows no screen and does not appear to wipe RAM ("See tailsos docs").
+  They told us to learn from the Tails source code.
+- **Owner's instructions for this:** find the causes with agents, WITHOUT
+  starting any VM ("PLEASE"), then come back to them; 5 to 10 Opus agents
+  for a full code review are allowed.
+- **Running since 19:35, all READ-ONLY (no code changes, no VM, no build):**
+  six investigations on Claude 2 (slow, graphics, appstore, buttons,
+  unplug, tails) and six area reviews on Claude 1 (boot, setup-storage,
+  updates, backup, desktop-apps, build-tests). Briefs:
+  `out/briefs/trial-1-common.md`, `trial-1-investigations.md`,
+  `trial-1-review.md`. Reports land in `out/trial-1/<name>.md` (saved as
+  they go). The Tails source is at `out/trial-1/ref/tails`; the image's
+  package list and build log are in `out/trial-1/`.
+- **Coordinator's leading guess, unproven:** nouveau did not drive the RTX
+  4070 Ti SUPER (kernel is Debian stable 6.12.121, not the backports kernel
+  the hardware research recommended), so Flint ran on basic graphics with
+  software rendering: that alone would give the text password prompt, no
+  monitor settings, and a slow desktop and browser. Second guess: Flint's
+  own background jobs (stick-grow reading and growing a 115 GB stick, the
+  "SSD-speed assumptions" at the end of `docs/decisions.md` that were never
+  dealt with) saturate a cheap stick.
+- **Real evidence is on the stick:** Flint keeps its system log
+  (`Storage=persistent`). Reading it needs the stick plugged into this PC,
+  the stick attached to WSL (usbipd-win is not installed; needs admin) and
+  the owner's stick password (ask with the private secret card, never in
+  chat). Offered to the owner; not done yet.
+- **Next:** when the twelve reports are in, merge them into one ranked list
+  for the owner (causes, fixes with sizes, decisions that are theirs), in
+  plain words. Do NOT start fixing or building before the owner has seen
+  it. The O8 code (apps at first online start) is still unbuilt.
+
 
 **AFTER THE ROUND CLOSED (2026-12-12 18:00). The owner answered the open
 questions:**
@@ -1332,3 +1376,9 @@ git clone <repo-url> flint && cd flint
   stay; small faults wait until after the trial. `main` fast-forwarded to
   the tested state `6ef10b7`, `info.md` committed, tag
   `image-20261212-144521` on `14e3451`. Nothing pushed.
+- **2026-12-12 evening, later.** The owner tried the stick on their own PC:
+  slow to the point of unusable, text password screen, no monitor settings,
+  App Store too small, dead buttons, no screen on unplug (their words in
+  `out/briefs/trial-1-common.md`). Twelve read-only Opus agents started at
+  19:35 (six investigations, six area reviews), no VMs by the owner's order.
+  The O8 code-only work finished at 18:22 (12 commits, unbuilt).
