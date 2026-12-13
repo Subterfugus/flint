@@ -25,6 +25,34 @@ tools/test/smoke.py --memory 2560 --disk $D/host-ext4.img:nvme --disk $D/host-nt
     --disk $D/host-lvm.img:nvme --disk $D/host-md-a.img:sata --disk $D/host-md-b.img:sata
 ```
 
+### What an ordinary run doesn't tell you
+
+An ordinary run uses the build PC's fast disk, one screen and an image that signs
+in by itself. Every check was green the day the first real PC failed (2026-12-12).
+Before a stick goes to a person, run these as well. They are written but have
+**not been run yet**; the first run will show which of their limits are wrong:
+
+```sh
+tools/test/smoke.py --run slow            # a used 115 GB stick as slow as a cheap flash drive, stage 2
+tools/test/smoke.py --run screens         # two monitors
+tools/test/release-check.py               # the RELEASE image itself, from first setup on (1 to 2 hours)
+tools/release/real-pc-card.html           # two pages for a person at a real PC
+```
+
+- **The slow stick** (`tools/stick-speed.py list`): QEMU holds the disk to the
+  speed of a real flash drive, stops it for up to two seconds now and then as
+  cheap sticks do, and fills the space behind the image with old data.
+  `tools/run-vm.sh MODE --stick flash-cheap --stick-size 115 --used-stick` does the
+  same by hand. The numbers of `flash-trial` come from the owner's stick (47 MB/s);
+  its small writes were not measured, so they are an assumption.
+- **How slow is too slow** is in one file, `lib/limits.py`: 120 s from the password to
+  the desktop, 15 s from the click to Brave's window, and so on. What takes longer
+  fails. The card asks a person for the same numbers.
+- **Troubles in the log fail the run** (`lib/log_watch.py`): a graphics driver that
+  reset, a crashed desktop, read errors, a job stuck on the disk. Other warnings that
+  the last good run of the same mode didn't have are listed in `warnings-new.txt`.
+- **A password prompt in plain text fails**, in every check that restarts the VM.
+
 It exits
 with status 1 if anything failed, so other scripts can use it. Everything it
 saves goes to `out/test/<date-time>/`:
@@ -86,6 +114,7 @@ Each check is one small file in `checks/`, run in name order:
 | `13-setup-sticks.py` | on scratch disks: fake sticks are noticed and genuine ones aren't accused; a used stick is cleaned, also after a cut; a re-encryption cut in its last moment is repaired |
 | `14-first-setup.host.py` | (20 to 40 minutes per mode, its own VMs, up to 25 GiB in `out/vm`) the whole of first setup on a stick as fresh as a release image, with the password typed at the real prompt: three wrong passwords, power cuts, a crash; then nothing is readable with the public key. `FLINT_SETUP_CUTS=10 FLINT_SETUP_RESTARTS=10` for the long run before a release |
 | `15-two-sticks.host.py` | (about 30 minutes, its own VMs, `uefi` and `bios`) two sticks from one image, set up and started next to each other, are never mixed up; a missing menu entry stops setup with an error |
+| `16-first-day-slow.host.py` | (stage 2, slow stick only, its own VM, about two hours) a fresh 115 GB stick: setup, first desktop, first quarter of an hour with a stopwatch; how much the stick reads and writes; free space; clicks while the makers' apps install. The times are in `first-day.txt` |
 | `16-setup-flow.py` | the right setup screen in every state setup can be in, also after a crash or a power cut |
 | `17-setup-region.py` | languages, countries, keyboards, time zones in setup: good first guesses, and nothing the engine refuses |
 | `18-setup-screens.py` | every setup screen loads (pretend engine, no display); setup can be done with the keyboard alone |
@@ -101,6 +130,7 @@ Each check is one small file in `checks/`, run in name order:
 | `28-startup-keyboards.last.host.py` | (about 12 minutes, one restart per keyboard) the special characters of 7 keyboards arrive exactly at the real prompt; Alt+Shift does nothing there |
 | `29-unlock-tries-and-time.last.host.py` | after 3 wrong passwords a check start restarts by itself into an ordinary one; how long one unlock takes |
 | `30-root-encryption.sh` | `/`, `/home`, `/.snapshots` are btrfs on LUKS2, with build.sh's mount options; partition 4 is named Flint, `/boot` is 2 GiB, `/boot/efi` mounts on demand, fstab uses partition IDs, downloaded packages have their own subvolume, setup counts as done |
+| `31-prompt-is-drawn.host.py` | (its own VMs) ten starts, two of them with two monitors and two with a screen that Linux has no driver for: the password box is drawn every time. Look at `prompt-*.png` |
 | `32-kernel-cmdline.sh` | the kernel has hostguard's options (`noresume nohibernate efi_pstore.pstore_disable=1 erst_disable`, `rd.lvm=0`...) and the unlock ones (`tries=0 rd.shell=0 rd.emergency=reboot`), no hibernation, pstore masked |
 | `34-initramfs.sh` | the initramfs has no RAID/LVM/resume code, and the factory key only while the system has it |
 | `35-boot-files-atomic.sh` | `dracut` and `update-grub` are Flint's wrappers; a failed or cut-short build keeps the old initramfs, a good one swaps it in one step; a menu with an unfinished kernel is refused and the old one kept |
@@ -115,6 +145,7 @@ Each check is one small file in `checks/`, run in name order:
 | `41-windows-disk-read-only.sh` | a USB disk with a hibernated Windows on it opens read-only, read-write is refused, one notice says why; a clean one opens read-write (the last part needs `--disk FILE:usb`, and erases that disk inside the VM) |
 | `42-firmware-readonly.sh` | EFI variables are read-only (even for root); no `efibootmgr`, `fwupdmgr`, `bootctl` |
 | `45-welcome-tour.sh` | the welcome tour comes at login until it is closed once, again after a pulled stick, never on a test image |
+| `46-welcome-clicks.py` | every button of the welcome tour is pressed, and a window comes or the tour goes on |
 | `46-welcome-cards.sh` | its cards; "Create a recovery key" opens the Password app |
 | `47-backup-powercuts.py` | (15 to 60 minutes, on scratch disks) Back up Flint with the power cut at every point of a first backup and an update: the spare always has the old or the new copy, complete, and the next backup works; a used spare is never overwritten unasked; changed password, recovery key, damaged lock, unreadable files, a stick that lies about its size |
 | `47-backup-window.py` | the words of the Back up Flint window, with made-up answers: left-out folders as they are called in Home, Cancel in the password window goes back with nothing said, a stick to be rescued isn't called too small, "Looking for USB sticks…" until Flint has looked, a stick that is open in Files can be chosen, a rescue without room offers to open the files, the progress page says not to shut down |
@@ -128,6 +159,7 @@ Each check is one small file in `checks/`, run in name order:
 | `53-unplugd-dead-stick.last.host.py` | a stick the kernel gave up on: power-off after about 15 s (restarts the VM) |
 | `54-unplugd-not-usb.host.py` | started from a virtio disk instead of USB, `flint-unplugd` has nothing to watch and ends without an error (its own short VM, `uefi` only) |
 | `55-update-preflight.sh` | before an update is installed: a low battery or a full start-up area postpones it, with a notice, and it is offered again; on the charger an undo copy is made first |
+| `55-app-updates.py` | (some minutes; needs the test source of the makers' apps) a new version of Proton Pass is installed in the background without a restart and without an undo copy, not while updates wait, only once a day, and only if it needs nothing but its own packages |
 | `55-update-chosen.sh` | waiting updates are installed only if the person chose "Install Updates and Restart": not after a pulled stick, not after a restart for something else; the start-up screen says "Please don't unplug" whatever PackageKit writes |
 | `56-update-at-restart.last.host.py` | with an update waiting, a cut start leads to the desktop and installs nothing; then a whole update at a restart, with one full start only; then "Undo the last update" from the start-up menu: the old version is back, files in Home and Wi-Fi networks stay (restarts the VM four times) |
 | `57-update-repair.sh` | what a power cut leaves behind is repaired at the next start: a half-installed app, an empty file, an update that never began, a download that is gone |
@@ -135,16 +167,21 @@ Each check is one small file in `checks/`, run in name order:
 | `58-after-undo.sh` | after an Undo, the start-up menu changes before the undone kernel is deleted: cut off at any point, with a menu that can't be made or a full `/boot`, every entry still starts and the next start finishes it |
 | `59-update-sources.sh` | made-up app sources: one quiet for 150 days, one with an expired key and one that is gone are each noticed; the update lines in the About page |
 | `60-zram.sh` | swap is zram only |
+| `65-notice-buttons.py` | a button on a notice is pressed as a person does it: its app opens and stays open |
 | `70-first-apps.sh` | none of the makers' apps (Brave, Signal, Element, Proton VPN, Mail, Pass) was in the image; all arrived at the first online start (from the build's cache, see below); each has its stand-in, and the real app's launcher wins over it |
 | `70-first-apps-cut.sh` | the first-online job killed in the middle of installing, with dpkg: the next start repairs it, the next round finishes, nothing half done |
 | `70-first-apps-one-maker.sh` | one maker's server missing or dead: the other apps are installed, the missing one stays on the list ("retry") and arrives at the next round |
 | `70-first-apps-portal.sh` | without Brave, a sign-in page opened the desktop's way (`kioclient exec`) loads in the plain page window (`flint-web`); with Brave back, Brave opens web addresses again |
 | `70-first-apps-real.sh` | stage 2: all six apps from their makers' real servers in one round (about 600 MB) |
 | `70-packages-present.sh` | every package in `config/packages/*.list` and in `/usr/share/flint/first-apps` is installed |
+| `73-wanted-apps.sh` | the App Store finds the apps people look for (`lib/wanted-apps.tsv`: Steam, Discord, Spotify...) |
 | `75-packages-blocked.py` | nothing blocked in `config/apt/*.pref` is installed |
 | `76-vendor-pins.sh` | after `apt-get update`: each maker's repo supplies only its own apps (Proton's `python3-dbus-fast` at -1), vendor apps at 500, no `brave-browser` candidate, the local Proton repo's pin works (tested with a throwaway repo of the same origin), `full-upgrade` holds nothing back. Needs the VM's network |
 | `77-app-sandbox.sh` | every vendor app's `chrome-sandbox` is 0755 (not setuid); nothing world-writable in `/usr`, `/opt`, `/etc` |
 | `80-pinned-apps.sh` | every pinned app's `.desktop` file exists |
+| `81-every-app-opens.py` | every app in the Start menu is opened once: a window comes, and something moves within 2 s of the click |
+| `82-settings-links.py` | the pages Settings links to open, and none of its buttons leads nowhere |
+| `82-two-screens.py` | (two monitors only) a picture and a taskbar on both, windows open on the right one, another main screen can be chosen and stays. Look at `desktop-screen2.png` |
 | `83-format-drive-swap.last.host.py` | Format drive's real windows, with the chosen USB stick swapped for an identical-looking one while they are open: the other stick is never changed; without a swap the chosen one is formatted. Look at `format-*.png` |
 | `85-host-disks-untouched.sh` | extra disks (`--disk`) are not mounted or assembled (skipped without `--disk`) |
 | `86-host-disks-guarded.sh` | extra disks are classed `host`, hidden from Files, read-only in the kernel, root's raw writes fail; polkit refuses the desktop user outright (no password prompt); no RAID/LVM assembled (skipped without `--disk`) |
@@ -157,8 +194,11 @@ Each check is one small file in `checks/`, run in name order:
 | `94-system-policy.sh` | the setuid/setgid programs and the enabled system units are exactly `setuid-allowed.txt` and `enabled-units.txt`; no file outside `/home` owned by a user; no shim fallback (`fbx64.efi`) on the EFI partition; GRUB's debconf answers match `config/debconf.preseed` |
 | `92-privacy-settings.sh` | no LLMNR/mDNS answering, per-network MAC in use, no hostname in DHCP, NTP on, journal capped, no core dumps, DrKonqi uploads masked, OpenVPN idle service off, hostname/mailname `flint`, Brave's DNS policy readable |
 | `95-network-traffic.host.sh` | report only: DNS names and addresses the VM contacted (from the pcap) |
+| `97-click-to-window.py` | Brave, App Store, Files and Settings opened from the taskbar with nothing of them in memory: seconds from click to window, and to a drawn web page |
 | `97-apps-start.sh` | Brave Origin, Signal, Element, Proton Mail and Proton Pass each start in the session and show a window |
 | `99-pull-stick.last.host.py` | **destructive, runs last:** after the stick is pulled out, the screen shows Flint's text, the VM is off within 30 s, and planted marks and the stick's key are gone from its memory (needs free space in `out/vm` for a copy of the VM's memory). Look at `pull-screen.png` |
+
+Not every check has a row here; the first lines of each file say what it looks at.
 
 ### Adding a check
 
@@ -186,8 +226,11 @@ Each check is one small file in `checks/`, run in name order:
    `# smoke-timeout: 300`. A check for stage 2 (a release image, first setup,
    or a long run of power cuts) says so too, with the reason:
    `# smoke-stage: 2 first setup on a fresh stick`. Such checks SKIP with that
-   reason unless smoke.py runs with `--stage 2`. Marked now: 12, 14, 15, 19,
-   47, 48, 49, 56, 70-first-apps-real.
+   reason unless smoke.py runs with `--stage 2`. Marked now: 12, 14, 15, 16-first-day-slow,
+   19, 47, 48, 49, 56, 70-first-apps-real. A check that means nothing without a slow stick
+   or a second monitor says `# smoke-needs: slow-stick` or `# smoke-needs: two-screens`
+   and is skipped in other runs (`# smoke-needs: ... or any` lets it run everywhere).
+   A check that presses things uses `lib/desktop.py` (open, press, wait for a window).
 5. Mark it executable (`git update-index --chmod=+x` on Windows) and run
    `tools/test/smoke.py --only NN-what` to try it.
 
