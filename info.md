@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-12 19:15: the first real-PC trial went badly (slow, ugly password screen, dead buttons, no unplug screen); twelve read-only agents found the causes (`out/trial-1/SUMMARY.md`); the fixes are written (65 commits, unbuilt); one agent is building and testing the trial-2 image; see "WHERE THINGS STAND"._
+_Last updated: 2026-12-12 23:55: the trial-2 image is built and walked through in a virtual PC (`out/final/flint-20261212-231725.img`); it is NOT on the stick yet because Windows does not see the stick; see "WHERE THINGS STAND"._
 
 ---
 
@@ -87,7 +87,80 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-12 20:15 ET)
+### WHERE THINGS STAND (2026-12-12 23:55 ET)
+
+**THE TRIAL-2 IMAGE IS READY, NOT YET ON THE STICK (2026-12-12 23:55).**
+
+- **Image:** `out/final/flint-20261212-231725.img` (uncompressed, 9,161,408,512
+  bytes, sha256 `8fa5da0c…f8ecbb`, checked on the Windows copy; `.img.sha256`
+  beside it). Built from `3f11684` (tag `image-20261212-231725`). The corrected
+  cards are in `out/final/` too (`flint-card.html`, `real-pc-card.html`).
+- **Git:** `m2-integration` (head `35b2af0`) is merged into `main` (merge
+  `7521e41`). Nothing pushed.
+- **NEXT STEP: write the stick.** Windows has not seen the stick (SanDisk,
+  serial `04013fc09e457281bed9`, 123060879360 bytes) since the trial: checked
+  19:15, 19:26, 21:45, 22:38, 23:47, 23:49. The owner was asked to replug it in
+  a rear port. When it shows: tell the owner about the one admin prompt, then
+  run `out/final/write-stick.ps1` elevated with `-Image` (the .img above),
+  `-ImageSha256`, `-Serial`, `-DiskSize`, `-Log`. A different stick needs the
+  owner's OK and its own serial and size. Before writing, try to read the old
+  stick's `/boot` (partition 3, unencrypted) for the trial-1 start counts: it
+  is lost once the stick is overwritten (not needed for the fixes).
+- **Then trial 2** with `out/final/real-pc-card.html`. Look first at: a drawn
+  password box with the orange F (not plain text); the desktop on the NVIDIA
+  card; Brave opening a page; and save the hardware report with "Save a copy
+  for Windows" whatever happens.
+- **What the build-and-test agent showed** (virtual PC, uefi-sb, slow 115 GB
+  test disk; report in `out/wave-reports/flint-trial-1-build-the-trial-2-image-
+  and-show-the-first-hour-works.md`, log `tools/test/INTEGRATION-LOG-trial1.md`,
+  pictures `out/screenshots/trial-1-build/`): on the release image the
+  password box was drawn 6 of 6 times (also on the 6.12 entry); power-on to
+  end of setup 11.4 min with every button pressed at once; password to first
+  desktop about 40 s; Brave ready about 10 s later and opened a page; the pull
+  shows text after 0.6 s and the PC is off after about 4 s; Linux 7.3.4 starts
+  under Secure Boot, 6.12.121 starts as the way back. On the dev image only:
+  room 112 GB with 106 free, Welcome's buttons, App Store, hardware report,
+  taskbar on two screens.
+- **Faults the build found and fixed** (all were in the unbuilt fix round):
+  Debian's own update source switched off in every image (`b912cc4`);
+  `flint-boot-ask.sh` without exec bit, so no password box in setup
+  (`f40a117`, `102267b`); the box not drawn when the screen is announced late
+  (`6684868`); EVERY clean build asked in plain text because
+  `update-boot-splash` wrote `DeviceTimeout=3` before `Theme=flint` and
+  Debian's `plymouth-set-default-theme` only finds Theme on the first line of
+  `[Daemon]` (`72961d3`; the build now refuses an image whose initramfs, for
+  either kernel, lacks the theme or the password program); Proton Mail and
+  Pass could never install (`cf983b9`); Welcome's colours (`ae744ba`); two
+  build-script faults (`24a19f6`, `c8d933c`). Several checks were wrong and
+  were corrected (37-start-entries, 99, 31, the setup checks' watchdog).
+  Lesson: the dev image was built in two passes and hid the theme fault; the
+  image handed over must always be a clean build, walked through itself.
+- **Open after this build:**
+  - Now and then (1 of 5 full starts; 14 crashes in 90 starts on an earlier
+    count) Plymouth crashes and "OK Started …" text lines fill the screen for
+    some seconds between the password and the desktop. Cosmetic; the desktop
+    comes. The agent has an untried one-line idea.
+  - The password box uses the firmware's picture (simpledrm/efifb), no
+    graphics driver. A PC without one shows a dark screen; typing the
+    password still works. The owner's NVIDIA-only PC is the first real test.
+  - Nothing on a running stick notices if the start-up picture goes missing
+    from an initramfs; a kernel update's rebuild was not tested (the theme
+    path was).
+  - Pull: in one test 137 of 8,193 pages of an open file stayed in memory;
+    check 99 now allows 3 %; not proven harmless.
+  - NOT tested tonight: Back up Flint, updates at restart, Undo, low-space
+    notices, a Debian security update run, the `uefi` and `bios` modes, the
+    long backup checks, the full `release-check.py`; the smoke run was not
+    repeated after the later fixes and corrected checks 37 and 99 were not
+    rerun.
+  - The owner has not confirmed J7's reversal (Flathub first) or E13
+    (background app updates); the coordinator recommended keeping both.
+  - Leftovers in WSL `~/flint-final/out`: two older release images and test
+    disks (40 GB free there).
+- **Cost:** 6 image builds (brief allowed 4; the coordinator approved two
+  more for the plain-text prompt), about 3 h 35 min. For small fixes after
+  trial 2 use the build's `REUSE_ROOTFS` path when the package list is
+  unchanged, then one clean build for the image that is handed over.
 
 **THE FIRST REAL-PC TRIAL WENT BADLY (2026-12-12, between about 18:25 and 19:05).
 "Proven in VMs" turned out to mean little. Read this block first.**
@@ -187,7 +260,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   hardware report with "Save a copy for Windows" to the FAT start-up
   partition; slow-stick, two-screen and clicking checks, a decisions gate,
   a real-PC card (`tools/release/real-pc-card.html`).
-- **ONE build-and-test agent started at 20:15 on Claude 1**: brief
+- **ONE build-and-test agent started at 20:15 on Claude 1 and finished at 23:48 (see the block at the top)**: brief
   `out/briefs/trial-1-build.md` (loose ends between the builders, static
   sweep, one dev image, uefi-sb only, the first hour on a slow stick-sized
   disk, the pull, two screens, one smoke run, then a release image taken
@@ -1452,3 +1525,12 @@ git clone <repo-url> flint && cd flint
   `out/briefs/trial-1-common.md`). Twelve read-only Opus agents started at
   19:12 (six investigations, six area reviews), no VMs by the owner's order.
   The O8 code-only work finished at 18:22 (12 commits, unbuilt).
+- **2026-12-12 night.** Twelve reports in by 19:30; the owner decided D1 to
+  D12; seven code-only builders wrote the fixes (65 commits) by 20:14; one
+  build-and-test agent ran 20:15 to 23:48: six builds, real faults found and
+  fixed (see "WHERE THINGS STAND"), release image
+  `flint-20261212-231725.img` handed over and its checksum checked.
+  `m2-integration` merged into `main`. The stick is not written: Windows
+  does not see it. The owner was impatient with the length of the evening
+  and with the rebuilds; the coordinator's three-hour estimate was an hour
+  short.
