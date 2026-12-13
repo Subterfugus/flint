@@ -46,8 +46,9 @@ doesn't this work?" moment.
 |---|---|
 | Join a network with several printers, wait 2 min, `lpstat -v` | empty (nothing was added by itself) |
 | **must pass before v1:** plug in a USB printer made in the last ~8 years | it appears in the print dialog and in Settings → Printers |
-| On a second computer: `avahi-browse -art` | nothing from this stick except possibly `flint` and its addresses (no printers, no workstation, no HINFO) |
-| Experiment for the owner's decision: set `publish-addresses=no` in `/etc/avahi/avahi-daemon.conf`, `sudo systemctl restart avahi-daemon`, repeat the USB printer test | if the USB printer still works, Flint can stop announcing `flint.local` too |
+| On a second computer: `avahi-browse -art` and `avahi-resolve -n flint.local` | nothing from this stick, not even its name (`avahi-listen-only.nft`) |
+| `lpadmin -p x -E -v socket://127.0.0.1:9 -m raw` as the person | asks for the password; Settings → Printers → Add printer asks once, too |
+| `systemctl is-active cups.service` two minutes after signing in, no printer used | `inactive` (it stays up after a job has been printed, until the next start) |
 
 ## DNS
 
