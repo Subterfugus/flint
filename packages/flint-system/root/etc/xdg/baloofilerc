@@ -4,3 +4,10 @@
 # Check: tools/test/checks/66-fewer-writes.sh.
 [General]
 only basic indexing=true
+
+# File search is on (audit E4: it was off, so the Start menu never found a
+# file although Help says it does). Names only, as above. Someone who turns it
+# off in Settings > File Search keeps it off: that is saved in their own
+# ~/.config/baloofilerc, which wins over this file.
+[Basic Settings]
+Indexing-Enabled=true
