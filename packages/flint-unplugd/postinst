@@ -18,6 +18,12 @@ case "$1" in
             systemctl --system daemon-reload >/dev/null || true
             deb-systemd-invoke restart flint-unplugd.service >/dev/null || true
         fi
+        # The kernel options (40-flint-unplugd.cfg) go into the boot menu. While
+        # the image is being built, build.sh does that itself afterwards.
+        if [ -d /boot/grub ] && command -v update-grub >/dev/null 2>&1 \
+            && ! systemd-detect-virt --chroot >/dev/null 2>&1; then
+            update-grub
+        fi
         ;;
 esac
 
