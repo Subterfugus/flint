@@ -27,10 +27,9 @@ SystemCallArchitectures=native
 ProtectHostname=yes
 ProtectControlGroups=yes
 # You keep working while it copies: whatever else wants the stick goes first.
-# ("idle", not a low priority within "best-effort": on Flint's own stick (bfq,
-# 91-flint-stick-queue.rules) idle requests really wait, and the spare's
-# mq-deadline looks at the class only. Both let an idle request through after a
-# while, so the backup always goes on.)
+# ("idle", not a low priority within "best-effort": the kernel's usual scheduler
+# for USB sticks, mq-deadline, looks at the class only. It lets an idle request
+# wait 10 seconds at most, so the backup always goes on.)
 Nice=10
 IOSchedulingClass=idle
 # Shutting down: only the service itself is told, and it stops its programs in

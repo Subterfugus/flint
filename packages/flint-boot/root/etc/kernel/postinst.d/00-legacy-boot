@@ -1,0 +1,33 @@
+#!/bin/sh
+# Copies a newly installed kernel to /boot (package flint-boot). Called by the
+# kernel's package with its version and the name it gets in /boot.
+#
+# Since Linux 6.17 or so, Debian's kernel packages keep their files in
+# /usr/lib/modules/VERSION, and Debian's own script of this name
+# (/usr/share/kernel/postinst.d, package linux-base) copies them, writing
+# straight over the old file. If the stick is pulled out at that moment, the
+# kernel is half there. This one has the same name in a folder that comes first,
+# so it runs instead, and swaps the files in one step.
+set -eu
+
+version=$1
+image=$2
+# (What the kernel package's own script was called with.)
+# shellcheck disable=SC2086
+set -- ${DEB_MAINT_PARAMS:-unknown}
+[ "$1" = configure ] || exit 0
+
+put() {
+    [ -e "$1" ] || return 0             # (older packages put it into /boot themselves)
+    ! cmp -s "$1" "$2" || return 0
+    # A name that nothing takes for a kernel, if this is cut off.
+    new=${2%/*}/.${2##*/}.flint-new
+    rm -f "$new"
+    cp -p "$1" "$new"
+    sync "$new"
+    mv -f "$new" "$2"
+}
+put "/usr/lib/modules/$version/vmlinuz" "$image"
+put "/usr/lib/modules/$version/config" "${image%/*}/config-$version"
+sync -f "${image%/*}" 2>/dev/null || true
+exit 0

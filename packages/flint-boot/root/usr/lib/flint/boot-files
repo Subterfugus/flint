@@ -139,8 +139,14 @@ all_names() {
 }
 # The file of an installed package that NAME is a copy of.
 package_file() {
-    local name=$1 language
+    local name=$1 language version
     case "$name" in
+        # (Newer kernel packages have their files here, and a copy in /boot. Older
+        # ones put them straight into /boot: package_sum.)
+        boot/vmlinuz-*|boot/config-*)
+            version=${name#boot/*-}
+            set -- "/usr/lib/modules/$version/$(basename "${name%%-*}")"
+            [ ! -f "$1" ] || echo "$1" ;;
         boot/grub/i386-pc/*|boot/grub/x86_64-efi/*) echo "/usr/lib/grub/${name#boot/grub/}" ;;
         boot/grub/unicode.pf2|boot/grub/fonts/unicode.pf2) echo /usr/share/grub/unicode.pf2 ;;
         boot/grub/locale/*.mo)
@@ -152,7 +158,7 @@ package_file() {
         esp/EFI/BOOT/grubx64.efi) echo /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed ;;
     esac
 }
-# A kernel's own files: their (MD5) checksum in the list of its package.
+# An older kernel's own files: their (MD5) checksum in the list of its package.
 package_sum() {
     case "$1" in
         boot/vmlinuz-*|boot/System.map-*|boot/config-*)
