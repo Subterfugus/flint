@@ -2498,3 +2498,35 @@ a suggested rewording:
 - **D8 not done.** A drop-in can't remove `After=network.target` from
   `systemd-user-sessions.service`; it would need a full copy of Debian's unit
   on the sign-in path, which then stops following Debian. Not worth 2.5 s.
+- **C4.** A source added by hand stays limited to nothing until its owner
+  names its app. U-20 (from flint-updates-daily, every 4 hours) names what
+  apt's lists say that source offers and has "Allow only this app" (up to
+  three buttons), which runs `installer-sources --allow` through pkexec
+  (polkit action `org.flint.installer-sources`, password each time). The
+  notice goes once the source is allowed or removed. flint-updates-daily now
+  watches `*.list` files too.
+- **B6.** app-updates no longer waits while an update is only prepared; it
+  still waits while one is chosen, armed, being installed or repaired. After
+  installing, it takes what is now installed out of PackageKit's prepared list
+  and Flint's copy, keeping the file's date (U-10 counts from it).
+- **Proton VPN in the background.** It was left out on purpose (its update
+  restarts its service and the connection), and its code is in Proton's
+  `python3-proton-*` libraries, which app-updates refused as "more than the
+  app's own packages". Now it is updated while no Proton VPN connection is up
+  and the app isn't open (scripts run by python3 count, system services
+  don't), with Proton's own libraries.
+- **B15.** The install window passes the SHA-256 of the file it checked to
+  install-deb, which refuses a copy that differs. The password window still
+  says "this app": polkit can't show the name without a password window of
+  Flint's own; the install window shows it right behind.
+- **AppImages (C7).** Which app an AppImage is comes from the name of its own
+  `.desktop` file (read after the person chose Install, as before) and is
+  noted as `X-Flint-App-Id`; another app with a similar file name gets its
+  own place (`tool-2`) instead of replacing the first.
+- **B11.** Weekly: when trixie-security has a newer linux-image-amd64 than
+  14 days ago and trixie-backports has none since, notice U-21. Nothing on a
+  stick that runs Debian's own kernel.
+- **F5 (for section 6).** Only new accounts get Brave's PipeWire camera
+  switch (`Local State`). An existing profile is left alone: it may be held
+  in memory by brave-profile and saved back at sign-out, and a safe merge
+  needs to hook into that, which was not done.
