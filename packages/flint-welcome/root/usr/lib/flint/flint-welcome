@@ -13,12 +13,17 @@
 #                           out, so after a pulled stick it comes again.
 #                           Never on a test image (its account isn't from setup).
 # =============================================================================
+import getpass
 import os
 import sys
+import time
 
-NOTED = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
-                     "flint", "welcome-seen")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "flint")
+NOTED = os.path.join(STATE, "welcome-seen")
 BUILD_INFO = "/etc/flint/build-info"
+# (Both written by flint-firstboot: what setup chose, and "it's applied".)
+LOOK_CHOSEN = f"/var/lib/flint/first-login/{getpass.getuser()}.conf"
+LOOK_APPLIED = os.path.join(STATE, "first-login")
 
 # --- Every text of the tour ---------------------------------------------------------------
 TITLE = "Welcome to Flint"
@@ -70,6 +75,15 @@ def wanted_at_login():
 
 if "--once" in sys.argv[1:] and not wanted_at_login():
     sys.exit(0)             # before anything big is loaded: this runs at every login
+
+if "--once" in sys.argv[1:]:
+    # The very first login applies the look chosen in setup at the same moment
+    # (flint-firstboot's first-login). A window opened before that keeps the dark
+    # colors on a light desktop. Not worth waiting for longer than this.
+    for _ in range(60):
+        if os.path.exists(LOOK_APPLIED) or not os.path.exists(LOOK_CHOSEN):
+            break
+        time.sleep(0.25)
 
 import gi                                                   # noqa: E402
 gi.require_version("Gio", "2.0")
