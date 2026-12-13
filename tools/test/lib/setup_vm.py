@@ -44,6 +44,13 @@ printf '[Journal]\nStorage=volatile\n' > /etc/systemd/journald.conf.d/60-flint-s
 printf '[Coredump]\nStorage=none\n' > /etc/systemd/coredump.conf.d/60-flint-setup.conf
 rm -rf /var/log/journal/* /var/lib/systemd/coredump/*
 systemctl mask flint-setup-ui.service
+# No screens, no picture: during setup the graphics watchdog would restart the PC
+# after 90 seconds (rightly). It stays off until setup is over or they are back.
+mkdir -p /etc/systemd/system/flint-graphics-watchdog.service.d
+cat > /etc/systemd/system/flint-graphics-watchdog.service.d/test-without-screens.conf << 'X'
+[Service]
+ExecCondition=/bin/sh -c '[ ! -e /var/lib/flint/handover/active ] || [ "$$(readlink -f /etc/systemd/system/flint-setup-ui.service)" != /dev/null ]'
+X
 mountpoint -q /boot
 printf 'phase=factory\nfactory_slot=0\ninterruptions=0\n' > /var/lib/flint/handover/state
 : > /var/lib/flint/handover/active

@@ -84,7 +84,15 @@ the password typed there started Flint. The check said no: it took the new sente
 under the box for the box's edge. `prompt_shown()` corrected, tried on 5 pictures with
 a box and 1 without. Cosmetic: at 800x600 the hint touches the keyboard line.
 
-**Run 6** (= run 4 again, from 21:07, budget 45 min, same questions).
+**Run 6** (= run 4 again, from 21:04, budget 45 min, same questions). Stopped 21:29.
+The proof start works now: box, password, setup goes on. Then the PC restarted by
+itself in the middle of "securing" and came back with basic graphics. **The test's
+fault**: it hides setup's screens, so the graphics watchdog rightly saw no picture
+for 90 s. `setup_vm.py` keeps the watchdog off while the screens are hidden. Whether
+it is content with the real screens is a question for the release image's walk. Good
+news on the side: setup carried on by itself after being cut off while encrypting.
+
+**Run 7** (= run 6 again, from 21:30, budget 40 min, same questions).
 
 ## How to run check 16 by hand
 In `~/flint-final`: `FLINT_DIR=$PWD FLINT_MODE=uefi-sb FLINT_STICK=flash-trial
@@ -92,5 +100,5 @@ FLINT_VM_MEMORY=8192 FLINT_RESULTS=$PWD/out/test/slow FLINT_IMAGE=<dev image>
 python3 -u tools/test/checks/16-first-day-slow.host.py`
 
 ## Now / Next
-Now: run 6. Next: the release image (the last build), its walk by hand, then two
+Now: run 7. Next: the release image (the last build), its walk by hand, then two
 screens (`--run screens`) and one normal smoke run.
