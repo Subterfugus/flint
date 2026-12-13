@@ -152,7 +152,29 @@ In `~/flint-final`: `FLINT_DIR=$PWD FLINT_MODE=uefi-sb FLINT_STICK=flash-trial
 FLINT_VM_MEMORY=8192 FLINT_RESULTS=$PWD/out/test/slow FLINT_IMAGE=<dev image>
 python3 -u tools/test/checks/16-first-day-slow.host.py`
 
+Result: built 22:50 to 22:57, `flint-20261212-224957.img`, sha256
+`759a88f3d2db9a4de0f949197ef90aff553df5af23c92d7b22dc10e780162544`, head `421d4b8`.
+
+**Run 10** (walk of build 5, from 23:06; 8 minutes lost before that, the walk hadn't
+started): **plain text again** in setup's password check. So run 9's race is real but
+was not the cause. **The cause, certain:** the release image's initramfs has no
+`themes/flint` and no `two-step.so` at all (contents of both images listed).
+`update-boot-splash` (flint-theme, since "Plymouth waits 3 seconds") wrote
+`DeviceTimeout=3` in front of `Theme=flint`; Debian's `plymouth-set-default-theme`
+finds a theme only as the first line of `[Daemon]`, so dracut packed another one.
+Every clean build asks in plain text at every start. The dev image came from a second
+pass over the same system (`REUSE_ROOTFS`), which put the lines right by accident:
+**a dev image built that way is not proof of a clean build.**
+Fixed: the line goes after `Theme=`, the script stops if the theme isn't found, and
+`hooks/90-initramfs.sh` refuses an image if ANY initramfs lacks the theme, `two-step.so`
+or a startable `flint-boot-ask`.
+
+**Build 6** (release; the coordinator allowed it at 23:19, with its walk, until about
+00:15; the last one tonight, whatever comes): the image to hand over.
+
 ## Now / Next
-Now: build 5. Next: its walk (setup's password check, ordinary start, desktop, Brave,
-the pull; no two-screen or smoke run), the copy to `out/final/` with its `.sha256`,
-the report. If build 5 fails: hand over build 4 with the text prompt named first.
+Now: a short proof on the dev image (wrong order: text; new script: box), then build 6.
+Next: list its initramfs contents; its walk (setup's password check, 3 ordinary starts
+and one on 6.12 (`boot-once flint-previous`) with a picture of each prompt, desktop,
+Brave, the pull); copy to `out/final/` with `.sha256`; report. If build 6 fails for a new
+reason: hand over the better of builds 5 and 6, faults named first. No seventh build.
