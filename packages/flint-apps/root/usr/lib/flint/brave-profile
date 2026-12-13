@@ -1,0 +1,844 @@
+#!/usr/bin/python3
+# =============================================================================
+#  flint brave-profile UID: keeps Brave's profile (history, open tabs,
+#  cookies, bookmarks, extensions) in memory while a person is signed in, and
+#  saves it to the stick every few minutes, when Brave is closed, at sign-out
+#  and at shut-down (docs/decisions.md, trial 1 decision D3).
+#
+#  Why: Brave's small databases ask many times a minute for a finished save.
+#  A cheap stick manages only a few dozen small writes a second, so Brave's
+#  windows stood still whenever anything else was writing, and the stick wore
+#  out faster. The price: pulling the stick out loses the last few minutes of
+#  history and tabs. Bookmarks, passwords and settings changed in those
+#  minutes are lost with them; everything older is on the stick.
+#
+#  Started for each person by flint-brave-profile@UID.service, just before
+#  their session (user@.service.d/50-flint-brave-profile.conf), as root,
+#  because it mounts. Everything that touches the person's files runs as the
+#  person, in a child process.
+#
+#  How it stays safe:
+#    - ~/.config/BraveSoftware/Brave-Origin on the stick is always the real,
+#      complete profile of the last save. The copy in memory is only laid
+#      OVER that folder (a mount). After a pulled stick, a power cut or a
+#      crash of this program there is nothing to put back, and a backup or
+#      another computer finds an ordinary profile.
+#    - A save is all or nothing. What changed is first written next to the
+#      profile (.Brave-Origin.saving) and flushed, then that folder is
+#      renamed to .Brave-Origin.saved, and only then its files are moved into
+#      the profile. A cut before the rename leaves the old save; after it, the
+#      next sign-in finishes the moving.
+#    - The copy of a moment: Brave is stopped for the fraction of a second in
+#      which the changed files are copied from memory to memory, so a
+#      database and its journal always fit together. The slow writing to the
+#      stick happens after that, beside the running Brave.
+#    - Only changed files are written, and of big files only the changed
+#      64 KiB pieces (the rest is shared with the old file: btrfs).
+#    - Caches that Brave makes again by itself are never written.
+#    - When the stick is pulled out, flint-unplugd empties every folder that is
+#      in memory. So that it never has to go through Home (a folder on the
+#      stick that is gone) to find this one, the memory is mounted at
+#      /run/flint/brave-profile/UID; Home only shows the same folder.
+#
+#  When the profile stays on the stick, as it would without this program: a PC
+#  with under 5 GiB of memory; a profile that is too big for this PC's memory;
+#  Brave already running when the copy was ready (then it changes over once
+#  Brave is closed); any error. Nobody needs to do anything about that.
+#
+#  "systemctl reload flint-brave-profile@UID" saves now and returns when it is
+#  done (Back up Flint and the updates can use it).
+#  State, readable by everyone: /run/flint/brave-profile/UID.json.
+# =============================================================================
+import ctypes
+import fcntl
+import json
+import os
+import pwd
+import select
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import time
+import traceback
+
+PARENT = (".config", "BraveSoftware")
+NAME = "Brave-Origin"
+SAVING = ".Brave-Origin.saving"
+SAVED = ".Brave-Origin.saved"
+PROGRAMS = os.environ.get("FLINT_BRAVE_DIR", "/opt/brave.com/")     # whose processes are Brave's
+STATE_DIR = "/run/flint/brave-profile"
+
+KiB, MiB, GiB = 1 << 10, 1 << 20, 1 << 30
+EVERY = int(os.environ.get("FLINT_BRAVE_EVERY", "300"))    # seconds between two saves while Brave runs
+TICK = 15                       # how often to look whether Brave runs
+MIN_MEMORY = 5 * GiB            # a PC sold with 6 GB or more
+KEEP_FREE = 3 * GiB // 2        # memory left for everything else after loading
+PIECE = 64 * KiB
+PACE = 8 * MiB                  # at most this much waits to be written at any time
+FREEZE_LIMIT = 3.0              # seconds Brave may be stopped at most
+
+# Made again by Brave, or meaningless after it ends: never copied.
+TOP_SKIP = {"SingletonLock", "SingletonCookie", "SingletonSocket", "Crashpad", "BrowserMetrics",
+            "BrowserMetrics-spare.pma", "DeferredBrowserMetrics", "component_crx_cache",
+            "extensions_crx_cache"}
+CACHES = {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "GraphiteDawnCache",
+          "DawnCache", "DawnWebGPUCache", "DawnGraphiteCache", "blob_storage"}
+
+
+def log(text):
+    print(f"brave-profile: {text}", file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------------
+# The kernel's mount calls that work on open folders instead of paths: a
+# person who swaps a folder for a link can't send a mount somewhere else.
+# --------------------------------------------------------------------------
+LIBC = ctypes.CDLL(None, use_errno=True)
+AT_EMPTY_PATH = 0x1000
+OPEN_TREE_CLONE = 1
+MNT_DETACH = 2
+MOVE_MOUNT_EMPTY_PATHS = 0x4 | 0x40
+FSCONFIG_SET_STRING, FSCONFIG_CMD_CREATE = 1, 6
+FSMOUNT_CLOEXEC, MOUNT_ATTR_NOSUID, MOUNT_ATTR_NODEV = 1, 2, 4
+FICLONE = 0x40049409
+SYS_IOPRIO_SET = 251            # x86-64
+
+
+def call(name, *args):
+    result = getattr(LIBC, name)(*args)
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, f"{name}: {os.strerror(code)}")
+    return result
+
+
+def memory_folder(size, uid, gid):
+    """A new folder in memory that is not mounted anywhere yet: its fd."""
+    fs = call("fsopen", b"tmpfs", 1)
+    try:
+        for key, value in (("source", "flint-brave"), ("size", str(size)), ("mode", "0700"),
+                           ("uid", str(uid)), ("gid", str(gid))):
+            call("fsconfig", fs, FSCONFIG_SET_STRING, key.encode(), value.encode(), 0)
+        call("fsconfig", fs, FSCONFIG_CMD_CREATE, None, None, 0)
+        return call("fsmount", fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
+    finally:
+        os.close(fs)
+
+
+def copy_of_mount(fd):
+    """The folder behind fd as a mount of its own, without anything that is
+    mounted inside it: through this, the stick's own folder stays visible
+    under the copy in memory."""
+    return call("open_tree", fd, b"", OPEN_TREE_CLONE | os.O_CLOEXEC | AT_EMPTY_PATH)
+
+
+def mount_over(mount_fd, target_fd):
+    call("move_mount", mount_fd, b"", target_fd, b"", MOVE_MOUNT_EMPTY_PATHS)
+
+
+def unmount(root_fd):
+    call("umount2", f"/proc/self/fd/{root_fd}".encode(), MNT_DETACH)
+
+
+# --------------------------------------------------------------------------
+# Work on the person's files, as the person
+# --------------------------------------------------------------------------
+
+def skipped(parts):
+    return (len(parts) == 1 and parts[0] in TOP_SKIP) or (len(parts) <= 2 and parts[-1] in CACHES)
+
+
+def scan(fd):
+    """{relative path: (kind, size, mtime, mode)}; kind f, d or l (a link)."""
+    found = {}
+    for root, dirs, files, root_fd in os.fwalk(".", dir_fd=fd, follow_symlinks=False):
+        prefix = [] if root == "." else root[2:].split("/")
+        for name in list(dirs):
+            if skipped(prefix + [name]):
+                dirs.remove(name)
+        for name in dirs + files:
+            parts = prefix + [name]
+            if skipped(parts):
+                continue
+            try:
+                st = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            kind = {stat.S_IFREG: "f", stat.S_IFDIR: "d", stat.S_IFLNK: "l"}.get(stat.S_IFMT(st.st_mode))
+            if kind:
+                found["/".join(parts)] = (kind, st.st_size if kind == "f" else 0,
+                                          st.st_mtime_ns if kind != "d" else 0, stat.S_IMODE(st.st_mode))
+    return found
+
+
+def copy_file(src_fd, src, dst_fd, dst, info):
+    """One file, with its date (that is how a later save knows it hasn't changed)."""
+    a = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=src_fd)
+    try:
+        b = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    info[3] | 0o200, dir_fd=dst_fd)
+        try:
+            while data := os.read(a, MiB):
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(b, view):]
+            os.fchmod(b, info[3])
+            os.utime(b, ns=(info[2], info[2]))
+        finally:
+            os.close(b)
+    finally:
+        os.close(a)
+
+
+def remove_tree(name, dir_fd):
+    """Like rm -rf, for something inside dir_fd."""
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(name, dir_fd=dir_fd)
+        return
+    for _root, dirs, files, root_fd in os.fwalk(name, topdown=False, dir_fd=dir_fd, follow_symlinks=False):
+        for f in files:
+            os.unlink(f, dir_fd=root_fd)
+        for d in dirs:
+            if stat.S_ISLNK(os.stat(d, dir_fd=root_fd, follow_symlinks=False).st_mode):
+                os.unlink(d, dir_fd=root_fd)
+            else:
+                os.rmdir(d, dir_fd=root_fd)
+    os.rmdir(name, dir_fd=dir_fd)
+
+
+def open_folder(name, dir_fd):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+
+
+def exists(name, dir_fd):
+    try:
+        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def finish_save(parent):
+    """Move the files of a complete save into the profile. Can be cut off at
+    any point and simply done again."""
+    if not exists(SAVED, parent):
+        return False
+    saved, disk = open_folder(SAVED, parent), open_folder(NAME, parent)
+    try:
+        try:
+            with open(os.open("manifest", os.O_RDONLY | os.O_CLOEXEC, dir_fd=saved), encoding="utf-8") as f:
+                plan = json.load(f)
+        except FileNotFoundError:
+            plan = None                 # the moving was finished, only the tidying wasn't
+        if plan:
+            for path in plan["delete"]:
+                remove_tree(path, disk)
+            for path, mode in plan["dirs"]:
+                try:
+                    os.mkdir(path, mode | 0o700, dir_fd=disk)
+                except FileExistsError:
+                    pass
+            for path, target in plan["links"]:
+                remove_tree(path, disk)
+                os.symlink(target, path, dir_fd=disk)
+            for number, path in enumerate(plan["files"]):
+                try:
+                    os.rename(str(number), path, src_dir_fd=saved, dst_dir_fd=disk)
+                except FileNotFoundError:
+                    if exists(str(number), saved):
+                        raise
+                    # (moved already, before a cut)
+            os.unlink("manifest", dir_fd=saved)
+    finally:
+        os.close(saved)
+        os.close(disk)
+    remove_tree(SAVED, parent)
+    return True
+
+
+def prepare(parent):
+    """Before anything else: the folder is there, an interrupted save is
+    finished or thrown away. Returns the profile's size."""
+    try:
+        os.mkdir(NAME, 0o700, dir_fd=parent)
+    except FileExistsError:
+        pass
+    finished = finish_save(parent)
+    remove_tree(SAVING, parent)
+    disk = open_folder(NAME, parent)
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):     # of a Brave that was cut off
+        remove_tree(name, disk)
+    return {"finished": finished, "size": sum(i[1] for i in scan(disk).values())}
+
+
+def load(parent, memory):
+    disk = open_folder(NAME, parent)
+    files = scan(disk)
+    for path in sorted(files):                  # a folder comes before what is in it
+        kind, _size, _mtime, mode = info = files[path]
+        if kind == "d":
+            os.mkdir(path, mode | 0o700, dir_fd=memory)
+        elif kind == "l":
+            os.symlink(os.readlink(path, dir_fd=disk), path, dir_fd=memory)
+            os.utime(path, ns=(info[2], info[2]), dir_fd=memory, follow_symlinks=False)
+        else:
+            copy_file(disk, path, memory, path, info)
+    return {"files": len(files)}
+
+
+class Pace:
+    """Never more than PACE waits to be written: on a slow stick a big pile
+    of unsaved data makes every program wait."""
+
+    def __init__(self, on):
+        self.on, self.waiting, self.written = on, 0, 0
+
+    def wrote(self, fd, n):
+        self.waiting += n
+        self.written += n
+        if self.on and self.waiting >= PACE:
+            os.fdatasync(fd)
+            self.waiting = 0
+
+
+def write_changed(stage, number, old, saving, info, pace):
+    """The staged file as saving/NUMBER: as a copy that shares everything
+    with the old file on the stick and gets only the changed pieces; or
+    written whole."""
+    size = info[1]
+    src = os.open(str(number), os.O_RDONLY | os.O_CLOEXEC, dir_fd=stage)
+    dst = os.open(str(number), os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=saving)
+    try:
+        shared = False
+        if old is not None and size >= MiB:
+            try:
+                fcntl.ioctl(dst, FICLONE, old)
+                shared = True
+            except OSError:
+                pass
+        at = 0
+        while at < size:
+            data = os.pread(src, MiB, at)
+            if not data:
+                break
+            for i in range(0, len(data), PIECE if shared else MiB):
+                piece = data[i:i + (PIECE if shared else MiB)]
+                if shared and os.pread(dst, len(piece), at + i) == piece:
+                    continue
+                view, done = memoryview(piece), 0
+                while done < len(view):
+                    done += os.pwrite(dst, view[done:], at + i + done)
+                pace.wrote(dst, len(piece))
+            at += len(data)
+        os.ftruncate(dst, size)
+        os.fchmod(dst, info[3])
+        os.utime(dst, ns=(info[2], info[2]))
+    finally:
+        os.close(src)
+        os.close(dst)
+
+
+def save(parent, memory, stage, freeze, thaw, gentle):
+    """Everything that changed since the last save, all or nothing."""
+    if gentle:
+        os.nice(10)
+        LIBC.syscall(SYS_IOPRIO_SET, 1, 0, (2 << 13) | 7)          # last in the queue, but never starved
+    finish_save(parent)
+    remove_tree(SAVING, parent)
+    disk = open_folder(NAME, parent)
+    before = scan(disk)
+
+    # --- The moment: copy what changed, from memory to memory ---------------
+    freeze()
+    try:
+        now = scan(memory)
+        changed = [p for p, i in now.items() if i[0] == "f" and before.get(p, ())[:3] != i[:3]]
+        for number, path in enumerate(changed):
+            copy_file(memory, path, stage, str(number), now[path])
+        links = [[p, os.readlink(p, dir_fd=memory)] for p, i in now.items()
+                 if i[0] == "l" and before.get(p, ())[:3] != i[:3]]
+    finally:
+        thaw()
+
+    dirs = sorted([p, i[3]] for p, i in now.items() if i[0] == "d" and before.get(p, " ")[0] != "d")
+    # Gone, or now something else (a file where a folder was). What is inside
+    # a folder that goes needn't be named.
+    gone = {p for p, i in before.items() if p not in now or now[p][0] != i[0]}
+    gone = sorted(p for p in gone if not any(p.startswith(q + "/") for q in parents(p) if q in gone))
+    if not (changed or links or dirs or gone):
+        return {"files": 0, "bytes": 0}
+
+    # --- Beside the profile, then in one step ------------------------------------
+    pace = Pace(gentle)
+    os.mkdir(SAVING, 0o700, dir_fd=parent)
+    try:
+        saving = open_folder(SAVING, parent)
+        for number, path in enumerate(changed):
+            old = None
+            if before.get(path, " ")[0] == "f":
+                old = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=disk)
+            try:
+                write_changed(stage, number, old, saving, now[path], pace)
+            finally:
+                if old is not None:
+                    os.close(old)
+            os.unlink(str(number), dir_fd=stage)            # its memory is free again
+        fd = os.open("manifest", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=saving)
+        with open(fd, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "files": changed, "dirs": dirs, "links": links, "delete": gone}, f)
+        call("syncfs", saving)
+        os.close(saving)
+        os.rename(SAVING, SAVED, src_dir_fd=parent, dst_dir_fd=parent)
+    except OSError:
+        try:
+            remove_tree(SAVING, parent)                     # a full stick: give the room back
+        except OSError:
+            pass
+        raise
+    finish_save(parent)
+    return {"files": len(changed), "bytes": pace.written}
+
+
+def parents(path):
+    parts = path.split("/")
+    return ["/".join(parts[:n]) for n in range(1, len(parts))]
+
+
+# --------------------------------------------------------------------------
+# The program itself (root)
+# --------------------------------------------------------------------------
+
+class Stopped(Exception):
+    """Asked to end while the profile was being loaded."""
+
+
+class Keeper:
+    def __init__(self, user):
+        self.user = user
+        self.where, self.why = "stick", ""
+        self.parent = self.disk = self.memory = None
+        self.limit = 0
+        self.info = {}
+
+    # --- Brave's processes -----------------------------------------------------
+    def brave(self):
+        """Process numbers of this person's Brave."""
+        pids = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                if not os.readlink(f"/proc/{entry}/exe").startswith(PROGRAMS):
+                    continue
+                with open(f"/proc/{entry}/status") as f:
+                    uid = next(line for line in f if line.startswith("Uid:")).split()[1]
+                if int(uid) == self.user.pw_uid:
+                    pids.append(int(entry))
+            except (OSError, StopIteration):
+                continue
+        return pids
+
+    def signal_brave(self, what, fds):
+        for fd in fds:
+            try:
+                signal.pidfd_send_signal(fd, what)
+            except OSError:
+                pass
+
+    def freeze(self):
+        fds = []
+        for pid in self.brave():
+            try:
+                fds.append(os.pidfd_open(pid))
+            except OSError:
+                pass
+        self.signal_brave(signal.SIGSTOP, fds)
+        return fds
+
+    def thaw(self, fds):
+        self.signal_brave(signal.SIGCONT, fds)
+        for fd in fds:
+            os.close(fd)
+
+    # --- One job as the person -------------------------------------------------
+    def as_person(self, job, *args, stoppable=False, tell=None):
+        """Run job(*args) in a child process with the person's rights; its
+        result (a dict). A job that takes freeze and thaw gets them: they
+        stop Brave for a moment, at most FREEZE_LIMIT."""
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        pid = os.fork()
+        if pid == 0:
+            code = 1
+            try:
+                ours.close()
+                signal.pthread_sigmask(signal.SIG_SETMASK, [])
+                for s in (signal.SIGTERM, signal.SIGHUP):
+                    signal.signal(s, signal.SIG_IGN)          # (the parent decides)
+                os.initgroups(self.user.pw_name, self.user.pw_gid)
+                os.setresgid(*[self.user.pw_gid] * 3)
+                os.setresuid(*[self.user.pw_uid] * 3)
+                os.umask(0o077)
+                f = theirs.makefile("rw", encoding="utf-8")
+
+                def ask(word):
+                    f.write(json.dumps(word) + "\n")
+                    f.flush()
+                    if f.readline() != "ok\n":
+                        raise OSError(f"no answer to {word}")
+                result = job(*args, lambda: ask("freeze"), lambda: ask("thaw"), not tell) if job is save else job(*args)
+                f.write(json.dumps({"result": result}) + "\n")
+                f.flush()
+                code = 0
+            except OSError as e:
+                f.write(json.dumps({"error": str(e)}) + "\n")
+                f.flush()
+            except BaseException:
+                traceback.print_exc()
+            finally:
+                os._exit(code)
+        theirs.close()
+        frozen, frozen_at, answer, buffer = None, 0.0, None, b""
+        began = told = time.monotonic()
+        try:
+            while True:
+                ready, _, _ = select.select([ours], [], [], 0.2)
+                now = time.monotonic()
+                if frozen is not None and now - frozen_at > FREEZE_LIMIT:
+                    raise OSError("copying took too long with Brave stopped; trying again later")
+                if stoppable and signal.SIGTERM in signal.sigpending():
+                    raise Stopped()
+                if tell and now - began > 2 and now - told > 3:
+                    told = now
+                    tell()
+                if not ready:
+                    continue
+                data = ours.recv(65536)
+                if not data:
+                    break
+                buffer += data
+                while b"\n" in buffer:
+                    line, buffer = buffer.split(b"\n", 1)
+                    word = json.loads(line)
+                    if word == "freeze":
+                        frozen_at = time.monotonic()
+                        frozen = self.freeze()
+                    elif word == "thaw":
+                        self.thaw(frozen)
+                        self.info["brave_stopped_ms"] = round((time.monotonic() - frozen_at) * 1000)
+                        frozen = None
+                    else:
+                        answer = word
+                        continue
+                    ours.sendall(b"ok\n")
+        except BaseException:
+            os.kill(pid, signal.SIGKILL)
+            raise
+        finally:
+            if frozen is not None:
+                self.thaw(frozen)
+            ours.close()
+            os.waitpid(pid, 0)
+        if not answer or "result" not in answer:
+            raise OSError((answer or {}).get("error", "the helper process failed"))
+        return answer["result"]
+
+    # --- The folders -----------------------------------------------------------
+    def open_parent(self):
+        """~/.config/BraveSoftware, step by step, never through a link and
+        only through folders that belong to the person."""
+        fd = os.open(self.user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        for name in PARENT:
+            step = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = step
+            if os.fstat(fd).st_uid != self.user.pw_uid:
+                raise OSError(f"{name} doesn't belong to {self.user.pw_name}")
+        return fd
+
+    def mounted(self):
+        """The copy in memory as it lies over the folder now, or None."""
+        try:
+            fd = os.open(NAME, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.parent)
+        except OSError:
+            return None
+        if os.fstat(fd).st_dev != os.fstat(self.parent).st_dev:
+            return fd
+        os.close(fd)
+        return None
+
+    def begin(self):
+        def make_folders(home):
+            for n in range(1, len(PARENT) + 1):
+                try:
+                    os.mkdir(os.path.join(home, *PARENT[:n]), 0o700)
+                except FileExistsError:
+                    pass
+            return {}
+        self.as_person(make_folders, self.user.pw_dir)
+        self.parent = self.open_parent()
+        self.disk = copy_of_mount(self.parent)
+        lying = self.mounted()
+        if lying is not None:
+            # This program was cut off and started again: the copy in memory is
+            # still in place, perhaps with Brave at work in it. Go on with it.
+            self.memory = self.hold(lying)
+            os.close(lying)
+            space = os.fstatvfs(self.memory)
+            self.limit = space.f_blocks * space.f_frsize
+            self.where = "memory"
+            log("found the copy in memory of an earlier run; going on with it")
+
+    def to_memory(self):
+        """Load the profile and lay it over the folder on the stick. True, or
+        False with the reason in self.why."""
+        facts = memory_facts()
+        if facts["MemTotal"] < MIN_MEMORY:
+            self.why = "this PC has little memory"
+            return False
+        size = self.as_person(prepare, self.disk)["size"]
+        limit = facts["MemTotal"] // 4
+        if size > limit // 2 or facts["MemAvailable"] < size + KEEP_FREE:
+            self.why = "the profile is too big for this PC's memory"
+            log(f"{self.why}: {size >> 20} MiB, {facts['MemAvailable'] >> 20} MiB of memory free")
+            return False
+        began = time.monotonic()
+        memory = memory_folder(limit, self.user.pw_uid, self.user.pw_gid)
+        try:
+            self.as_person(load, self.disk, memory, stoppable=True)
+            if self.brave():
+                self.why = "Brave was already running"
+                return False
+            self.anchor(memory)
+        finally:
+            os.close(memory)
+        under_run = os.open(f"{STATE_DIR}/{self.user.pw_uid}",
+                            os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        target = os.open(NAME, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.parent)
+        # This program holds the memory through a mount of its own that is
+        # nowhere in the file tree: systemd may take the other two away at
+        # shut-down before the last save, and isn't held up by us.
+        self.memory, self.limit = self.hold(under_run), limit
+        layer = copy_of_mount(under_run)
+        try:
+            mount_over(layer, target)
+        except OSError:
+            self.lift()
+            raise
+        finally:
+            for fd in (layer, target, under_run):
+                os.close(fd)
+        if exists("SingletonLock", self.under()):
+            # Brave started in the moment before the mount: it works on the stick.
+            self.lift()
+            self.why = "Brave was already running"
+            return False
+        self.where, self.why = "memory", ""
+        self.info.update(size=size, load_seconds=round(time.monotonic() - began, 1))
+        log(f"Brave's profile ({size >> 20} MiB) is in memory, after {self.info['load_seconds']} s")
+        return True
+
+    def under(self):
+        """The profile on the stick, under the copy in memory."""
+        return os.open(NAME, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.disk)
+
+    def anchor(self, memory=None):
+        """Mount the memory under /run (for flint-unplugd); None: take it away."""
+        path = f"{STATE_DIR}/{self.user.pw_uid}"
+        os.makedirs(path, mode=0o755, exist_ok=True)
+        fd = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            if os.fstat(fd).st_dev != os.stat(STATE_DIR).st_dev:
+                unmount(fd)
+        finally:
+            os.close(fd)
+        if memory is None:
+            return
+        fd = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            mount_over(memory, fd)
+        finally:
+            os.close(fd)
+
+    def hold(self, mounted):
+        own = copy_of_mount(mounted)
+        try:
+            return os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=own)
+        finally:
+            os.close(own)
+
+    def lift(self):
+        """Take the copy in memory away: the folder on the stick shows again."""
+        lying = self.mounted()
+        if lying is not None:
+            unmount(lying)
+            os.close(lying)
+        self.anchor(None)
+        os.close(self.memory)
+        self.memory, self.where = None, "stick"
+
+    def save(self, last=False):
+        """True if the stick now has everything."""
+        began = time.monotonic()
+        stage = memory_folder(self.limit, self.user.pw_uid, self.user.pw_gid)
+        try:
+            inside = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=stage)
+            try:
+                done = self.as_person(save, self.disk, self.memory, inside,
+                                      tell=tell_shutdown if last else None)
+            finally:
+                os.close(inside)
+        except OSError as e:
+            log(f"couldn't save Brave's profile: {e}")
+            self.info["error"] = str(e)
+            return False
+        finally:
+            os.close(stage)
+        self.info.pop("error", None)
+        self.info.update(saved=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        if done["files"]:
+            self.info.update(saved_files=done["files"], saved_bytes=done["bytes"],
+                             save_seconds=round(time.monotonic() - began, 1))
+            log(f"saved {done['files']} files, {done['bytes'] >> 10} KiB written in {self.info['save_seconds']} s"
+                + (f", Brave stopped for {self.info['brave_stopped_ms']} ms" if "brave_stopped_ms" in self.info else ""))
+        return True
+
+    def nearly_full(self):
+        space = os.fstatvfs(self.memory)
+        return space.f_bavail * 5 < space.f_blocks
+
+    def tell(self):
+        """The state file, and systemctl status."""
+        text = f"Brave's profile is in {'memory' if self.where == 'memory' else 'its place on the stick'}"
+        notify(f"STATUS={text}{' (' + self.why + ')' if self.why else ''}")
+        path = f"{STATE_DIR}/{self.user.pw_uid}.json"
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump({"where": self.where, "why": self.why, **self.info}, f, indent=1)
+        os.chmod(path + ".new", 0o644)
+        os.replace(path + ".new", path)
+
+    # --- The whole session -------------------------------------------------------
+    def run(self):
+        self.begin()
+        retry = self.where == "stick"           # try to load (again)
+        ran, saved_at = False, time.monotonic()
+        while True:
+            running = bool(self.brave())
+            if self.where == "stick":
+                if retry and not running:
+                    if not self.to_memory() and "Brave" not in self.why:
+                        retry = False           # too little memory: next after Brave was used
+                    saved_at = time.monotonic()
+                elif ran and not running:
+                    retry = self.why != "this PC has little memory"
+                    ran = False
+                    continue
+                elif running and retry and not self.why:
+                    self.why = "Brave was already running"
+            elif (ran and not running) or (running and time.monotonic() - saved_at >= EVERY):
+                good = self.save()
+                saved_at = time.monotonic()
+                if good and not self.brave() and self.nearly_full():
+                    self.lift()
+                    self.why = "the profile is too big for this PC's memory"
+                    retry = False
+                    log(self.why)
+            ran = running
+            self.tell()
+            got = signal.sigtimedwait({signal.SIGTERM, signal.SIGHUP}, TICK)
+            if got is None:
+                continue
+            if got.si_signo == signal.SIGTERM:
+                return self.end()
+            notify(f"RELOADING=1\nMONOTONIC_USEC={time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000}")
+            if self.where == "memory":
+                self.save()
+                saved_at = time.monotonic()
+                self.tell()
+            notify("READY=1")
+
+    def end(self):
+        """Sign-out or shut-down; the person's programs have ended by now."""
+        if self.where != "memory":
+            return 0
+        good = self.save(last=True) or self.save(last=True)
+        if self.brave():
+            # Only this service was stopped, Brave goes on in its memory copy.
+            log("Brave is still running: its copy in memory stays in place")
+        elif good:
+            self.lift()
+        self.tell()
+        return 0 if good else 1
+
+
+def memory_facts():
+    facts = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            key, value = line.split(":", 1)
+            if key in ("MemTotal", "MemAvailable"):
+                facts[key] = int(value.split()[0]) * 1024
+    return facts
+
+
+def tell_shutdown():
+    """If the shut-down screen is up and this takes a moment."""
+    try:
+        subprocess.Popen(["plymouth", "display-message",
+                          "--text=Saving your browser's history and tabs. Please don't unplug Flint yet."],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def notify(text):
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        try:
+            s.sendto(text.encode(), "\0" + address[1:] if address[0] == "@" else address)
+        except OSError:
+            pass
+
+
+def main():
+    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
+        sys.exit("usage: brave-profile UID   (flint-brave-profile@UID.service)")
+    if os.geteuid() != 0:
+        sys.exit("brave-profile: must run as root")
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP})
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    # Nothing waits for this: the sign-in goes on at once.
+    notify("READY=1")
+    uid = int(sys.argv[1])
+    try:
+        user = pwd.getpwuid(uid)
+    except KeyError:
+        return 0
+    if not 1000 <= uid < 60000 or not os.path.isdir(user.pw_dir):
+        return 0                                # the sign-in screen's own user, setup's
+    os.umask(0o022)
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    keeper = Keeper(user)
+    try:
+        return keeper.run()
+    except Stopped:
+        return 0                                # signed out again before it was loaded
+    except OSError as e:
+        # The profile on the stick is in order in every case, and Brave uses it.
+        log(f"keeping Brave's profile in memory doesn't work here: {e}")
+        if keeper.where != "memory":
+            keeper.why = str(e)
+            keeper.tell()
+            return 0
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main())
