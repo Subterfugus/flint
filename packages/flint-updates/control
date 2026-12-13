@@ -30,5 +30,7 @@ Description: Flint's updates: installed at start-up, repaired, and undone
   * a repair that finishes an update by itself when the stick was pulled out
     or the power went
   * Flint starting after an update without asking for the password again
+  * new versions of Brave, Signal, Element, Proton Mail and Proton Pass in the
+    background, without a restart
   * a daily check that tells when an app no longer gets updates, when updates
     have been waiting, and when support for this version of Flint ends

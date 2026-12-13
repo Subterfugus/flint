@@ -408,9 +408,23 @@ prompt).
 - **The makers' apps at the first online start** (decisions O8,
   `/usr/lib/flint/first-apps`) are installed the same way: straight away, apt's
   lock, the `dpkg-running` note, no undo copy. So "Undo the last update" never
-  removes them; an Undo to a copy from before they arrived also undoes the job's
-  notes, and it installs them again when next online. It waits while an update
+  removes them; an Undo to a copy from before they arrived also takes back the
+  job's notes (`/var/lib/flint/first-apps` is the one folder of Flint's own that
+  comes from the copy), and it installs them again when next online. It waits while an update
   is armed for the restart (installing would drop it) or a backup runs.
+- **New versions of the makers' apps** (decisions E13, `/usr/lib/flint/app-updates`,
+  `flint-app-updates.timer`): Brave, Signal, Element, Proton Mail and Proton Pass
+  are updated in the background once a day, the same way: without a restart and
+  without an undo copy. "Undo the last update" stays sound: it brings back the
+  versions of the day its copy was made, and this job brings the new ones again
+  the same day (that also helps apps that refuse to open files of a newer version
+  of themselves). It does nothing while updates are downloaded, armed, postponed
+  or being repaired (installing would make PackageKit drop them, and they include
+  these apps), during a backup, on a metered connection, or with less than 3 GB
+  free. Left to the App Store and the restart: an app that is open all day
+  (except Brave, which goes on with its old version until it's restarted), an
+  update that needs other packages, and Proton VPN, whose update restarts its
+  service and would cut the connection.
 - **Flatpak.** Discover's Flatpak backend updates online even in offline mode.
   Flatpak writes objects into its OSTree repository and switches the app's
   deployment in one rename, so a pull leaves either the old or the new version.

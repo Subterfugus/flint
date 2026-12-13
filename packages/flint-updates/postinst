@@ -4,7 +4,8 @@ set -e
 
 UNITS="flint-update-repair.service flint-update-repair-online.service
        flint-update-rearm.service flint-update-chosen.service
-       flint-after-undo.service flint-updates-daily.timer"
+       flint-after-undo.service flint-updates-daily.timer
+       flint-app-updates.timer"
 
 case "$1" in
     configure)
@@ -27,7 +28,7 @@ case "$1" in
             dpkg-trigger --no-await update-initramfs || true
             if [ -d /run/systemd/system ]; then
                 systemctl daemon-reload || true
-                systemctl start flint-updates-daily.timer || true
+                systemctl start flint-updates-daily.timer flint-app-updates.timer || true
             fi
         fi
         ;;

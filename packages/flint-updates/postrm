@@ -8,7 +8,7 @@ case "$1" in
         if [ -x /usr/bin/deb-systemd-helper ]; then
             for unit in flint-update-repair.service flint-update-repair-online.service \
                         flint-update-rearm.service flint-update-chosen.service flint-after-undo.service \
-                        flint-updates-daily.timer; do
+                        flint-updates-daily.timer flint-app-updates.timer; do
                 deb-systemd-helper purge "$unit" >/dev/null || true
             done
         fi

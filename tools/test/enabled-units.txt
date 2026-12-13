@@ -71,6 +71,8 @@ flint-update-rearm.service
 flint-update-chosen.service
 flint-after-undo.service
 flint-updates-daily.timer
+# ... and once a day new versions of Brave, Signal, Element, Proton Mail and Pass.
+flint-app-updates.timer
 # flint-backup: one line per start (tells whether a spare was used on its own);
 # the first start of a new copy on a spare makes that spare's start-up menu (else
 # skipped); once a day, a look whether kept snapshots should make room.
