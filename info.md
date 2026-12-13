@@ -117,7 +117,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   - The audit from inside Flint on the laptop is in
     `out/trial-2/flint-audit-yoga9.md` (25 worst findings first; A1 to G10).
   - Plan (briefs `out/briefs/audit-fixes.md` and `out/briefs/audit-build.md`):
-    seven code-only builders, started 02:57 (1 backup/health/password,
+    seven code-only builders, started 02:43 (1 backup/health/password,
     2 updates/sources, 3 privacy/hardening, 4 start-up/sign-in, 5 desktop,
     6 tools/firmware/keyboard, 7 the update file for a stick in use; sections
     1, 3, 7 on Claude 1, the rest on Claude 2), then ONE build-and-test agent
