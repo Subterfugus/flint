@@ -1,0 +1,158 @@
+#!/bin/bash
+# =============================================================================
+#  tools/repo/test-build-repo.sh: tries build-repo.sh on made-up packages, with
+#  a throw-away key in a temporary GNUPGHOME. Run it in WSL (no root, no
+#  image, no internet; under a minute):
+#
+#      tools/repo/test-build-repo.sh
+#
+#  The real key, tools/repo/keys/ and out/ are not touched: the script under
+#  test is copied into a made-up Flint folder with its own git history, and a
+#  local bare repository stands in for GitHub.
+#  Needs: git, gpg, gpgv, dpkg-deb, apt-ftparchive, apt-get.
+# =============================================================================
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+FLINT_REAL=$(cd "$HERE/../.." && pwd -P)
+T=$(mktemp -d)
+cleanup() {
+    gpgconf --homedir "$T/gnupg" --kill all 2>/dev/null || :
+    rm -rf --one-file-system -- "${T:?}"
+}
+trap cleanup EXIT
+FAILS=0
+ok()   { echo "ok:   $*"; }
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else fail "$what"; fi; }
+export LC_ALL=C.UTF-8 GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+
+# ---- A throw-away key ---------------------------------------------------------------
+export GNUPGHOME=$T/gnupg
+mkdir -m 700 "$GNUPGHOME"
+PASS="test-passphrase-$$-do-not-print"
+printf '%s\n' "$PASS" > "$T/pass"; chmod 600 "$T/pass"
+printf 'wrong\n' > "$T/wrongpass"; chmod 600 "$T/wrongpass"
+gpg --batch --quiet --pinentry-mode loopback --passphrase-file "$T/pass" \
+    --quick-gen-key "Flint test key (throw-away)" ed25519 sign never 2>/dev/null
+FPR=$(gpg --list-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
+gpg --export "$FPR" > "$T/pub.pgp"
+
+# ---- A made-up Flint folder, and a stand-in for GitHub ---------------------------------
+F=$T/flint
+mkdir -p "$F/tools/repo" "$F/tools/release/images" "$F/packages/flint-archive-keyring/root/etc/apt/preferences.d" "$F/out"
+cp "$HERE/build-repo.sh" "$F/tools/repo/"
+PREF_REL=packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
+cp "$FLINT_REAL/$PREF_REL" "$F/$PREF_REL"
+printf 'package flint-demo 1.0+20261213.080000.gaaaaaaa manual\npackage flint-same 1.0+20261213.080000.g9999999 manual\n' |
+    gzip -9n > "$F/tools/release/images/20261213-055213.facts.gz"
+printf 'out/\n' > "$F/.gitignore"
+git -C "$F" init -q -b main
+git -C "$F" add -A
+git -C "$F" commit -q -m one
+git clone -q --bare "$F" "$T/github.git"
+COMMIT=$(git -C "$F" rev-parse HEAD)
+
+# make_deb NAME VERSION ARCH: a tiny package in $T/debs
+mkdir -p "$T/debs" "$T/extra"
+make_deb() {
+    local d=$T/build/$1 out=${4:-$T/debs}
+    rm -rf "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/$1"
+    printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: test <test@example.invalid>\nDescription: test\n' \
+        "$1" "$2" "$3" > "$d/DEBIAN/control"
+    echo "$1 $2 ${5:-}" > "$d/usr/share/doc/$1/test"
+    dpkg-deb --root-owner-group -Zxz -b "$d" "$out/${1}_${2}_$3.deb" >/dev/null
+}
+write_info() {
+    {
+        echo "commit=${1:-$COMMIT}"; echo "branch=main"; echo "clean=yes"; echo "built=now"
+        for deb in "$T"/debs/*.deb; do
+            echo "package=$(dpkg-deb -f "$deb" Package) $(dpkg-deb -f "$deb" Version) $(dpkg-deb -f "$deb" Architecture) $(sha256sum "$deb" | cut -d' ' -f1)"
+        done
+    } > "$T/debs/flint-build-info.txt"
+}
+make_deb flint-demo 1.0+20261213.120000.gbbbbbbb all
+make_deb flint-same 1.0+20261213.080000.g1111111 all    # same date as on sticks, new number
+make_deb plymouth 24.004.60-5+0flint2 amd64 "$T/extra"
+make_deb libc6 9.99-1 amd64 "$T/extra"
+write_info
+
+BR=(bash "$F/tools/repo/build-repo.sh" --debs "$T/debs" --repo "$T/repo" --source-repo "$T/github.git")
+REAL=(--key "$FPR" --pubkey "$T/pub.pgp" --passphrase-file "$T/pass")
+run() { "${BR[@]}" "$@" > "$T/said" 2>&1 && return 0; local s=$?; return "$s"; }
+
+# 1. Dry run, with no key at all.
+s=0; GNUPGHOME=$T/empty-gnupg run --dry-run --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb" || s=$?
+check "dry run works without a key" test "$s" = 0
+check "dry run: .nojekyll and a README" test -f "$F/out/repo-dry-run/.nojekyll" -a -f "$F/out/repo-dry-run/README.md"
+check "dry run: nothing in the real place" test ! -e "$T/repo"
+check "same date, new commit number: only a note" grep -q 'note: flint-same' "$T/said"
+
+# 2. Not on the list.
+if run --dry-run --extra-deb "$T/extra/libc6_9.99-1_amd64.deb"; then fail "libc6 refused"; else
+    check "libc6 refused (not on the list)" grep -q 'Flint may not supply libc6' "$T/said"; fi
+
+# 3. The real thing, with the throw-away key and a passphrase file.
+s=0; run "${REAL[@]}" --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb" || s=$?
+check "signed run works" test "$s" = 0
+check "InRelease verifies with the public key alone" gpgv --keyring "$T/pub.pgp" "$T/repo/dists/trixie/InRelease"
+check "Release.gpg verifies too" gpgv --keyring "$T/pub.pgp" "$T/repo/dists/trixie/Release.gpg" "$T/repo/dists/trixie/Release"
+check "Origin: Flint" grep -qx 'Origin: Flint' "$T/repo/dists/trixie/Release"
+check "plymouth from Flint is in it" grep -qx 'Package: plymouth' "$T/repo/dists/trixie/main/binary-amd64/Packages"
+check "the passphrase is not in the output" bash -c "! grep -qF -- '$PASS' '$T/said'"
+check ".nojekyll" test -f "$T/repo/.nojekyll"
+check "README.md written when there is none" grep -q 'Nobody needs' "$T/repo/README.md"
+
+# 4. apt reads it, with the throw-away key as Signed-By and Flint's pin.
+A=$T/apt; mkdir -p "$A/lists/partial" "$A/cache/archives/partial" "$A/prefs"
+cp "$F/$PREF_REL" "$A/prefs/"
+echo "deb [signed-by=$T/pub.pgp] file:$T/repo trixie main" > "$A/sources.list"
+APT=(-o "Dir::Etc::SourceList=$A/sources.list" -o Dir::Etc::SourceParts=/dev/null
+     -o "Dir::Etc::PreferencesParts=$A/prefs" -o Dir::Etc::Preferences=/dev/null
+     -o "Dir::State::Lists=$A/lists" -o "Dir::Cache=$A/cache" -o Dir::State::status=/dev/null
+     -o Debug::NoLocking=1 -o APT::Architecture=amd64)
+check "apt-get update accepts the signature" apt-get -q "${APT[@]}" update
+apt-cache "${APT[@]}" policy flint-demo plymouth > "$T/policy" 2>&1 || :
+check "flint-demo at 500 (pin)" grep -q '^ *1.0+20261213.120000.gbbbbbbb 500$' "$T/policy"
+check "plymouth at 500 (on the list)" grep -q '^ *24.004.60-5+0flint2 500$' "$T/policy"
+
+# 5. The hosting repository's own README stays.
+echo "the owner's own text" > "$T/repo/README.md"
+make_deb flint-demo 1.0+20261213.130000.gccccccc all; rm -f "$T"/debs/flint-demo_1.0+20261213.120000*; write_info
+s=0; run "${REAL[@]}" || s=$?
+check "second run works" test "$s" = 0
+check "the hosting README stays" grep -qx "the owner's own text" "$T/repo/README.md"
+check "the previous flint-demo stays downloadable" test -f "$T/repo/pool/main/f/flint-demo/flint-demo_1.0+20261213.120000.gbbbbbbb_all.deb"
+
+# 6. Wrong passphrase: refused, nothing changed.
+before=$(cd "$T/repo" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
+make_deb flint-demo 1.0+20261213.140000.gddddddd all; rm -f "$T"/debs/flint-demo_1.0+20261213.130000*; write_info
+gpgconf --homedir "$GNUPGHOME" --reload gpg-agent 2>/dev/null || :     # (forget the cached passphrase)
+if run --key "$FPR" --pubkey "$T/pub.pgp" --passphrase-file "$T/wrongpass"; then fail "wrong passphrase refused"; else ok "wrong passphrase refused"; fi
+after=$(cd "$T/repo" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
+check "nothing changed after the wrong passphrase" test "$before" = "$after"
+
+# 7. A passphrase file others can read: refused.
+chmod 644 "$T/pass"
+if run "${REAL[@]}"; then fail "readable passphrase file refused"; else ok "readable passphrase file refused"; fi
+chmod 600 "$T/pass"
+
+# 8. A commit that isn't on "GitHub" yet.
+echo x > "$F/x"; git -C "$F" add x; git -C "$F" commit -q -m two
+write_info "$(git -C "$F" rev-parse HEAD)"
+if run "${REAL[@]}"; then fail "commit not on GitHub refused"; else
+    check "commit not on GitHub refused" grep -q "isn't on the main branch" "$T/said"; fi
+git -C "$F" push -q "$T/github.git" main
+s=0; run "${REAL[@]}" || s=$?
+check "...and taken once it is there" test "$s" = 0
+
+# 9. Lower than on sticks (not just a new commit number): refused.
+make_deb flint-demo 1.0+20261213.070000.geeeeeee all
+rm -f "$T"/debs/flint-demo_1.0+20261213.140000*
+mkdir -p "$T/repo2"
+write_info "$(git -C "$F" rev-parse HEAD)"
+if "${BR[@]/$T\/repo/$T/repo2}" --dry-run > "$T/said" 2>&1; then fail "lower than on sticks refused"; else
+    check "lower than on sticks refused" grep -q 'lower than 1.0+20261213.080000.gaaaaaaa on sticks' "$T/said"; fi
+
+echo
+if [ "$FAILS" = 0 ]; then echo "test-build-repo: all OK"; else echo "test-build-repo: $FAILS FAILED"; exit 1; fi

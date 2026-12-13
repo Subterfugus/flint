@@ -1,15 +1,22 @@
-# Flint's repository may provide only Flint's own packages (flint-*).
-# Anything else it ever listed, by mistake or otherwise, is never installed,
-# so it can't replace a Debian or app maker's package.
+# Flint's repository may provide only Flint's own packages (flint-*), and the
+# few packages of Debian's that Flint builds itself, by name. Anything else it
+# ever listed, by mistake or otherwise, is never installed, so it can't
+# replace a Debian or app maker's package.
 # (From the flint-archive-keyring package; docs/design/flint-apt-repo.md.)
+#
+# THE LIST: the "Package:" line of the first rule below is the one place that
+# says which packages Flint may supply. tools/repo/build-repo.sh (the online
+# source) and tools/release/make-update.sh (the update that comes as a file)
+# read it from here and refuse any other package. To add one of Debian's
+# packages that Flint has to build itself: add its name here, in this line.
 #
 # "o=Flint" is the "Origin: Flint" line of the repository's signed Release
 # file, so this works wherever the repository is hosted.
 # Check on a stick:  apt-cache policy flint-theme libc6
 #   flint-theme: 500 from the Flint repository; libc6: no Flint entry, or -1.
 
-# flint-* packages from Flint: normal priority (never a downgrade).
-Package: flint-*
+# Flint's packages from Flint: normal priority (never a downgrade).
+Package: flint-* plymouth libplymouth5 plymouth-label plymouth-themes
 Pin: release o=Flint
 Pin-Priority: 500
 

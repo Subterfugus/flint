@@ -18,22 +18,46 @@
 #        --key twice (old and new key): both sign, so every stick can check.
 #
 #  Other options:
+#    --passphrase-file FILE
+#                      read the key's passphrase from FILE instead of asking
+#                      in a window (gpg's "loopback" mode). Only the name of
+#                      the file is ever given to gpg; the passphrase is never
+#                      printed or logged. FILE must be outside the Flint
+#                      folder and readable by you alone. Delete it afterwards.
 #    --debs DIR        built packages (default out/debs)
+#    --extra-deb FILE  one more package that isn't built by build-debs.sh
+#                      (the patched plymouth of tools/build-plymouth.sh); only
+#                      names on THE LIST (below) are taken. Can be repeated.
 #    --repo DIR        the repository to update (default out/repo; normally a
 #                      git clone of the hosting repository, see the design)
 #    --valid-days N    let sticks reject the repository's index N days after
 #                      signing (apt's "Valid-Until"). Off by default; the
 #                      design explains why.
+#    For tests:
+#    --pubkey FILE     check the signature with this public key instead of
+#                      tools/repo/keys/flint-archive-keyring.pgp (a throw-away
+#                      key in a temporary GNUPGHOME)
+#    --source-repo URL where Flint's source is published; the packages' commit
+#                      must be on its "main" (default
+#                      https://github.com/Subterfugus/flint.git)
 #
 #  What it refuses to publish (each is explained when it happens):
 #    - packages built from uncommitted changes, without git, from a branch
-#      other than "main", or from a commit other than the one checked out now
-#    - a package whose version is lower than the one already published
+#      other than "main", from a commit other than the one checked out now,
+#      or from a commit that isn't on GitHub's "main" (asked of GitHub itself)
+#    - a package whose version is lower than the one already published, or
+#      lower than the one on sticks of a known image (tools/release/images/)
 #    - a package with the same version as the published one but different
 #      contents
-#    - anything not named flint-*
+#    - anything not on THE LIST: the "Package:" line of
+#      packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
+#      (flint-*, and the packages of Debian's that Flint builds itself)
 #    - a signature the public key in tools/repo/keys/ can't verify (the key
 #      the sticks trust)
+#
+#  The hosting repository's README.md and .git stay as they are; a short
+#  README.md is written if there is none. A .nojekyll file tells GitHub Pages
+#  to serve the files as they are.
 #
 #  Needs: dpkg-deb, dpkg, apt-ftparchive (package apt-utils), xz, gzip,
 #  sha256sum, git; and gpg + gpgv when signing.
@@ -49,9 +73,15 @@ DEBS=$FLINT/out/debs
 REPO_DIR=$FLINT/out/repo
 VALID_DAYS=
 PUBKEY=$HERE/keys/flint-archive-keyring.pgp
+PASSFILE=
+SOURCE_REPO=https://github.com/Subterfugus/flint.git
+EXTRA=()
+# THE LIST of what Flint may supply, and what sticks have (see the header).
+PREF=$FLINT/packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
+IMAGES=$FLINT/tools/release/images
 
 # The repository's fixed identity. Sticks' apt pin matches "Origin: Flint"
-# (see tools/repo/keyring-package/), so don't change these lightly.
+# (packages/flint-archive-keyring/), so don't change these lightly.
 ORIGIN=Flint
 LABEL=Flint
 SUITE=trixie            # Debian 13; a future Debian gets its own suite
@@ -66,6 +96,10 @@ while [ $# -gt 0 ]; do
         --dry-run)    DRY_RUN=yes ;;
         --key)        KEYS+=("${2:?--key needs a fingerprint}"); shift ;;
         --debs)       DEBS=$(cd "${2:?}" && pwd); shift ;;
+        --extra-deb)  EXTRA+=("$(realpath -e -- "${2:?}")") || exit 2; shift ;;
+        --passphrase-file) PASSFILE=$(realpath -e -- "${2:?}") || exit 2; shift ;;
+        --pubkey)     PUBKEY=$(realpath -e -- "${2:?}") || exit 2; shift ;;
+        --source-repo) SOURCE_REPO=${2:?}; shift ;;
         --repo)       REPO_DIR=${2:?}; shift ;;
         --valid-days) VALID_DAYS=${2:?}; shift
                       [[ $VALID_DAYS =~ ^[0-9]+$ ]] && [ "$VALID_DAYS" -ge 7 ] \
@@ -96,6 +130,15 @@ if [ "$DRY_RUN" = no ]; then
         gpg --batch --list-secret-keys "$k" >/dev/null 2>&1 \
             || die "gpg has no secret key $k on this PC (restore it from the backup, see the design document)"
     done
+    if [ -n "$PASSFILE" ]; then
+        [ -f "$PASSFILE" ] && [ -r "$PASSFILE" ] || die "can't read the passphrase file"
+        # Never inside the Flint folder, where git could pick it up.
+        case $PASSFILE in "$FLINT"/*) die "keep the passphrase file outside the Flint folder (git could pick it up)" ;; esac
+        case $(stat -c %a "$PASSFILE") in
+            ?00) ;;
+            *) die "the passphrase file can be read by other users: chmod 600 it" ;;
+        esac
+    fi
 fi
 [ -d "$DEBS" ] || die "$DEBS doesn't exist; build first (bash packages/build-debs.sh)"
 
@@ -117,10 +160,41 @@ say "packages built from commit $COMMIT, branch $(info branch), at $(info built)
 [ "$(info branch)" = main ] || problem "the packages were built from branch '$(info branch)'; only 'main' is published"
 HEAD=$(git_ rev-parse HEAD)
 [ "$COMMIT" = "$HEAD" ] || problem "the packages were built from $COMMIT but $HEAD is checked out now; rebuild them"
-if git_ rev-parse -q --verify origin/main >/dev/null; then
-    git_ merge-base --is-ancestor "$COMMIT" origin/main \
-        || problem "commit $COMMIT isn't on GitHub's main yet (git push first, so the published packages' source is on record)"
+# Is the commit on GitHub's main? Asked of GitHub itself: this folder's own
+# "origin" may be another checkout on the same PC. (Only FETCH_HEAD changes.)
+if [ "$COMMIT" != none ]; then
+    if ! said=$(git_ fetch --quiet --no-tags "$SOURCE_REPO" main 2>&1); then
+        problem "couldn't ask $SOURCE_REPO for its main branch (no internet?): ${said##*$'\n'}"
+    elif ! git_ merge-base --is-ancestor "$COMMIT" "$(git_ rev-parse FETCH_HEAD)" 2>/dev/null; then
+        problem "commit $COMMIT isn't on the main branch of $SOURCE_REPO yet (push first, so the published packages' source is on record)"
+    else
+        say "the commit is on the main branch of $SOURCE_REPO"
+    fi
 fi
+
+# THE LIST: the names (and flint-*) on the first "Package:" line of the pin.
+[ -f "$PREF" ] || die "$PREF is missing"
+read -r -a SUPPLIED <<< "$(awk '/^Package:/ { sub(/^Package:[ \t]*/, ""); print; exit }' "$PREF")"
+on_list() {
+    local n
+    for n in "${SUPPLIED[@]}"; do
+        # shellcheck disable=SC2053   # (flint-* is a pattern, the rest are names)
+        [[ $1 == $n ]] && return 0
+    done
+    return 1
+}
+on_list flint-x || die "$PREF doesn't let Flint supply flint-*: is it damaged?"
+
+# What sticks of the known images have (tools/release/make-update.sh --facts).
+declare -A STICK_VER=() STICK_IMG=()
+for f in "$IMAGES"/*.facts.gz; do
+    [ -e "$f" ] || continue
+    while read -r name ver; do
+        if [ -z "${STICK_VER[$name]:-}" ] || dpkg --compare-versions "$ver" gt "${STICK_VER[$name]}"; then
+            STICK_VER[$name]=$ver STICK_IMG[$name]=$(basename "$f" .facts.gz)
+        fi
+    done < <(zcat "$f" | awk '$1 == "package" { print $2, $3 }')
+done
 
 # =============================================================================
 # 2. The new packages
@@ -142,19 +216,36 @@ content_id() {
 
 declare -A NEW_FILE=() NEW_VER=() OLD_VER=() OLD_FILE=() OLD_KEEP=()
 shopt -s nullglob
-for deb in "$DEBS"/*.deb; do
+for deb in "$DEBS"/*.deb ${EXTRA[@]+"${EXTRA[@]}"}; do
     name=$(dpkg-deb -f "$deb" Package)
     ver=$(dpkg-deb -f "$deb" Version)
     arch=$(dpkg-deb -f "$deb" Architecture)
     base=$(basename "$deb")
-    case "$name" in flint-*) ;; *) problem "$base isn't a Flint package (name must start with flint-)"; continue ;; esac
+    on_list "$name" || { problem "$base: Flint may not supply $name (it isn't on the list in ${PREF#"$FLINT"/})"; continue; }
     case "$arch" in all|amd64) ;; *) problem "$base is for architecture '$arch'"; continue ;; esac
     case "$ver" in *.dirty|*.nogit) problem "$base was built from uncommitted changes or without git" ;; esac
     [ "$base" = "${name}_${ver}_${arch}.deb" ] || problem "$base: file name doesn't match its contents ($name $ver $arch)"
-    # The .deb must be exactly the one build-debs.sh made.
-    want=$(awk -v n="package=$name" '$1 == n { print $4 }' "$INFO" | head -n 1)
-    have=$(sha256sum "$deb" | cut -d' ' -f1)
-    [ "$want" = "$have" ] || problem "$base differs from what flint-build-info.txt recorded; rebuild"
+    case "$name" in
+        flint-*)
+            # The .deb must be exactly the one build-debs.sh made.
+            want=$(awk -v n="package=$name" '$1 == n { print $4 }' "$INFO" | head -n 1)
+            have=$(sha256sum "$deb" | cut -d' ' -f1)
+            [ "$want" = "$have" ] || problem "$base differs from what flint-build-info.txt recorded; rebuild" ;;
+        *)
+            # One of Debian's that Flint builds itself (tools/build-plymouth.sh).
+            [[ $ver == *+0flint* ]] || problem "$base: a package of Debian's that Flint builds must have +0flint in its version" ;;
+    esac
+    # Lower than on sticks: they would never take it.
+    stick=${STICK_VER[$name]:-}
+    if [ -n "$stick" ] && dpkg --compare-versions "$ver" lt "$stick"; then
+        if [[ $ver == *.g* ]] && [ "${ver%.g*}" = "${stick%.g*}" ]; then
+            # Same commit date, other commit name: the commit numbers were
+            # changed on 2026-12-13 (docs/old-commit-numbers.txt). Same files.
+            say "note: $name $ver comes from the same commit as $stick on sticks of image ${STICK_IMG[$name]}, under its new number; those sticks keep theirs"
+        else
+            problem "$name $ver is lower than $stick on sticks of image ${STICK_IMG[$name]}; they would never take it. Make a new commit that touches packages/$name and rebuild."
+        fi
+    fi
     [ -z "${NEW_FILE[$name]:-}" ] || problem "two builds of $name in $DEBS"
     NEW_FILE[$name]=$deb
     NEW_VER[$name]=$ver
@@ -312,6 +403,21 @@ mv "$WORK/Release" "$NEW/$DIST/Release"
 
 # f) GitHub Pages: publish the files as they are (no "Jekyll" processing).
 touch "$NEW/.nojekyll"
+#    The hosting repository's README.md is the owner's and stays; if there is
+#    none, a short one says what this is.
+if [ ! -f "$REPO_DIR/README.md" ]; then
+    cat > "$NEW/README.md" <<'END'
+# flint-apt
+
+Flint's own updates are published here, as a package source. Flint sticks
+find them by themselves and show them with their other updates. Nobody needs
+to do anything with this page, or download anything from it.
+
+Everything here is signed with Flint's key. A stick installs nothing from
+here that the key didn't sign, and nothing that isn't one of Flint's own
+packages. Flint's source code: https://github.com/Subterfugus/flint
+END
+fi
 
 # g) Size limits of GitHub (see the design): 100 MB per file, 1 GB per site.
 while IFS= read -r -d '' f; do
@@ -346,13 +452,18 @@ fi
 # =============================================================================
 # gpg asks for the key's passphrase in this window.
 # With several --key options, each key adds its own signature.
+# With --passphrase-file, gpg reads it from that file ("loopback": no
+# window). Only the file's name is on gpg's command line.
 export GPG_TTY=${GPG_TTY:-$(tty 2>/dev/null || true)}
 signers=()
 for k in "${KEYS[@]}"; do signers+=(--local-user "$k"); done
+if [ -n "$PASSFILE" ]; then signers+=(--pinentry-mode loopback --passphrase-file "$PASSFILE"); fi
 gpg --batch --yes "${signers[@]}" --digest-algo SHA512 \
-    --armor --detach-sign --output "$NEW/$DIST/Release.gpg" "$NEW/$DIST/Release"
+    --armor --detach-sign --output "$NEW/$DIST/Release.gpg" "$NEW/$DIST/Release" \
+    || die "gpg couldn't sign (wrong passphrase?). Nothing was changed."
 gpg --batch --yes "${signers[@]}" --digest-algo SHA512 \
-    --clearsign --output "$NEW/$DIST/InRelease" "$NEW/$DIST/Release"
+    --clearsign --output "$NEW/$DIST/InRelease" "$NEW/$DIST/Release" \
+    || die "gpg couldn't sign (wrong passphrase?). Nothing was changed."
 
 # gpgv checks with ONLY the committed public key, exactly like a stick would.
 gpgv --keyring "$PUBKEY" "$NEW/$DIST/InRelease" >/dev/null 2>&1 \
@@ -365,7 +476,7 @@ say "signature checked with $(basename "$PUBKEY")"
 # 8. Put the result in out/repo (keeping its .git folder, if it's a clone)
 # =============================================================================
 mkdir -p "$REPO_DIR"
-find "$REPO_DIR" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+find "$REPO_DIR" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md -exec rm -rf {} +
 cp -a "$NEW/." "$REPO_DIR/"
 say "done: $REPO_DIR is ready to upload (nothing was uploaded)."
 if [ -d "$REPO_DIR/.git" ]; then
