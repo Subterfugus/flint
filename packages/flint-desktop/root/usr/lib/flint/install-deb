@@ -124,7 +124,12 @@ def main():
         sys.exit("usage (as root): install-deb /FILE.deb")
     syslog.openlog("install-deb")
     os.umask(0o022)
-    one = open("/run/flint-install-deb.lock", "w", encoding="utf-8")
+    # In a folder only root can open: a lock file in /run itself can be opened, and
+    # locked for ever, by any program, and the window would say "busy" for ever
+    # (audit C7). The same folder as Flint's other locks.
+    os.makedirs("/run/flint/locks", mode=0o700, exist_ok=True)
+    os.chmod("/run/flint/locks", 0o700)
+    one = open("/run/flint/locks/install-deb", "w", encoding="utf-8")
     try:
         fcntl.flock(one, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
