@@ -610,8 +610,10 @@ These slot into the C1 "secure first, then set up the user" redesign in
 >   that key. For a personal Microsoft account it's at
 >   `aka.ms/myrecoverykey`. On a work computer, ask IT first.
 >
-> **When you're done:** shut down from Flint's Start menu, or just pull the stick
-> out. Flint notices and shuts down safely. Then start the computer normally.
+> **When you're done:** shut down from Flint's Start menu, then take the stick out
+> and start the computer normally. Pulling the stick out while Flint runs is for
+> emergencies: Flint clears the computer's memory and switches off, but your last
+> half-minute of work can be lost.
 
 The brand keys vary by model and year, so treat this table as a first draft for the
 M6 hardware tests [S31][S32]. The "Use a device" route comes from Windows' Advanced
