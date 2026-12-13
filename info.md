@@ -111,6 +111,33 @@ of truth for what to do next, and `docs/decisions.md` for why.**
   The owner also said "it's not booting on my laptop" about this OLD image
   (set up on the desktop PC); make, model and what the screen showed were
   asked and are not yet known. Those laptop tries may be part of the count.
+- **A NEWER IMAGE WAITS, NOT ON THE STICK (2026-12-13 00:35):**
+  `out/final/flint-20261213-002036.img` (sha256 `d9c4a177…4b40e0`, checked on
+  the Windows copy; built from `da98924`, tag `image-20261213-002036`).
+  The owner reported from the trial-2 stick: "when a wrong password is typed,
+  the user is screwed", and ordered a fix by an agent with NO VMs. Cause
+  (shown stand-alone on a scratch LUKS file): setup's password-check start
+  and the password-change check start had `tries=4`
+  (`packages/flint-boot/root/usr/lib/flint/grub-entry.sh`) plus
+  `FailureAction=reboot`, so two or three wrong tries restarted the PC, which
+  on a real PC then starts Windows. Fix `15fe6d1`: `tries=0` everywhere, the
+  line under the box says "That password is not right." with Caps Lock and
+  keyboard hints; new check `tools/test/wrong-password.sh` (no VM, runs first
+  in every build). VM checks 14 and 31 were rewritten and NOT run.
+  **This image has never been started anywhere** (no VM by the owner's
+  order); its files were compared with the repository read-only. The stick
+  was not on this PC at 00:33, so it still holds `flint-20261212-231725`.
+  To write: `write-stick-keep-head.ps1` with the new image and SHA-256 (it
+  saves the stick's start first: a hardware report saved with "Save a copy
+  for Windows" is on the FAT start-up partition in that head).
+  Report: `out/wave-reports/flint-a-wrong-password-at-start-up-must-not-
+  leave-the-user-stuck-no-vms.md`. Found on the way, not fixed: power-off at
+  the password box counts as a failed start (three in a row show the menu
+  and pick the older kernel or basic graphics); several seconds of logo only
+  between Enter and the next box; SPEC.md and decisions.md still say
+  `tries=4`. `main` has the fix merged (`2c38329`). Also answered tonight:
+  there is no default admin password; the account is the administrator with
+  the start-up password; root is locked.
 - **Then trial 2** with `out/final/real-pc-card.html`. Look first at: a drawn
   password box with the orange F (not plain text); the desktop on the NVIDIA
   card; Brave opening a page; and save the hardware report with "Save a copy
