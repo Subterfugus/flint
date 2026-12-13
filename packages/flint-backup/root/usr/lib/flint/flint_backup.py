@@ -1068,6 +1068,12 @@ class Backup:
         n = self.number = max(known) + 1
         os.makedirs(pair.snaps, mode=0o700, exist_ok=True)
         job.stage("snapshot")
+        # Brave's profile is in memory while the person is signed in: the copy
+        # gets what it holds now, not its last save (up to 5 minutes old).
+        # Nothing to save, or no such service: go on.
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["systemctl", "reload", "flint-brave-profile@*.service"], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
         with packages_held_still(job):
             job.stage("snapshot")
             # What is saved from now on may miss this copy: (a little before) here
