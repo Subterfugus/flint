@@ -112,7 +112,24 @@ grep -q 'Candidate: (none)' <<< "$other" \
     || problems+=("the flint-proton-apps repo could supply other packages")
 rm -rf "$fake"
 
-# --- 5. A full upgrade holds nothing back ----------------------------------------
+# --- 5. The makers' rules come before flint-backports.pref (audit B2) --------------
+# apt uses the first rule that names a package; flint-backports.pref ("src:linux ...
+# from trixie-backports") sorts before flint-vendors.pref. installer-sources --limit
+# copies the makers' rules into 00flint-installers.pref, which sorts first, with
+# "everything else" as "Package: /./" (stand-alone proof: tools/test/b2-backports-pin.sh).
+echo "=== /etc/apt/preferences.d"
+ls /etc/apt/preferences.d
+first=$(find /etc/apt/preferences.d -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | head -n 1)
+[ "$first" = 00flint-installers.pref ] \
+    || problems+=("the first file in preferences.d is '$first', not 00flint-installers.pref")
+rules=$(grep -v '^#' /etc/apt/preferences.d/00flint-installers.pref 2>/dev/null | tr '\n' ' ')
+for host in updates.signal.org packages.element.io repo.protonvpn.com brave-browser-apt-release.s3.brave.com; do
+    grep -q "Package: /\./ Pin: origin \"$host\" Pin-Priority: -1" <<< "$rules" \
+        || problems+=("00flint-installers.pref has no \"everything else: never\" rule for $host before flint-backports.pref")
+done
+grep -q "Package: \* " <<< "$rules" && problems+=("00flint-installers.pref still has a \"Package: *\" rule, which loses to flint-backports.pref")
+
+# --- 6. A full upgrade holds nothing back ----------------------------------------
 echo "=== apt-get -s full-upgrade"
 sim=$(apt-get -s full-upgrade 2>&1)
 grep -E 'kept back|upgraded,|held|^ +[a-z0-9]' <<< "$sim" | head -n 40

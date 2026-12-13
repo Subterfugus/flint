@@ -75,7 +75,7 @@ grep -qx "done /usr/share/applications/$APP.desktop|apt.maker.invalid" <<< "$out
     || problems+=("install-deb didn't say that the app is installed and gets updates: $(tail -n 1 <<< "$out")")
 echo "--- $PREF"; cat "$PREF" 2>&1
 grep -v '^#' "$PREF" 2> /dev/null | tr '\n' ' ' \
-    | grep -q "Package: $APP Pin: origin \"apt.maker.invalid\" Pin-Priority: 500  Package: \* Pin: origin \"apt.maker.invalid\" Pin-Priority: -1" \
+    | grep -q "Package: $APP Pin: origin \"apt.maker.invalid\" Pin-Priority: 500  Package: /\./ Pin: origin \"apt.maker.invalid\" Pin-Priority: -1" \
     || problems+=("the installer's source isn't limited to its own package")
 [ -e /etc/apt/sources.list.d/$APP-2.list.sources.disabled ] \
     || problems+=("a source with Debian's address, added by an installer, stays on")
@@ -89,12 +89,12 @@ grep -i "^[EW]:" "$tmp/policy" && problems+=("apt complains about the rules")
 # only that. (Stand-alone, with more cases: tools/test/installer-sources-allow.sh.)
 echo "deb [trusted=yes] https://apt.byhand.invalid/deb stable main" > /etc/apt/sources.list.d/$APP-byhand.list
 /usr/lib/flint/installer-sources --limit 2> /dev/null
-grep -v '^#' "$PREF" | tr '\n' ' ' | grep -q "Package: [^*]* Pin: origin \"apt.byhand.invalid\"" \
+grep -v '^#' "$PREF" | tr '\n' ' ' | grep -q "Pin: origin \"apt.byhand.invalid\" Pin-Priority: [0-9]" \
     && problems+=("a source added by hand may supply something without being allowed")
 /usr/lib/flint/installer-sources --allow apt.byhand.invalid byhand-app 2> /dev/null \
     || problems+=("--allow refused a source added by hand")
 grep -v '^#' "$PREF" | tr '\n' ' ' \
-    | grep -q "Package: byhand-app Pin: origin \"apt.byhand.invalid\" Pin-Priority: 500  Package: \* Pin: origin \"apt.byhand.invalid\" Pin-Priority: -1" \
+    | grep -q "Package: byhand-app Pin: origin \"apt.byhand.invalid\" Pin-Priority: 500  Package: /\./ Pin: origin \"apt.byhand.invalid\" Pin-Priority: -1" \
     || problems+=("after --allow the source added by hand isn't limited to the allowed package")
 /usr/lib/flint/installer-sources --allow apt.byhand.invalid bash 2> /dev/null \
     && problems+=("--allow let a source added by hand supply bash, which is Debian's")
