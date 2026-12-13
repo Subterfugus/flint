@@ -12,12 +12,6 @@ ff02::1		ip6-allnodes
 ff02::2		ip6-allrouters
 HOSTS
 
-# mmdebstrap names the package source list "0000debian.sources"; use the
-# standard Debian name.
-if [ -f /etc/apt/sources.list.d/0000debian.sources ]; then
-    mv /etc/apt/sources.list.d/0000debian.sources /etc/apt/sources.list.d/debian.sources
-fi
-
 # Default language and time zone (the M4 setup wizard lets the user change them).
 sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen

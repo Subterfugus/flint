@@ -43,7 +43,7 @@ MAIN = f"{ROOT}/etc/apt/sources.list"
 FROM_SOURCES = ("/var/cache/apt/archives/", "/var/cache/flint/first-apps/", "/var/lib/flint/proton-apps/")
 # Flint's own sources: the files (config/apt; also flint.sources and flint-*.sources),
 # and the addresses. Only these files may use these addresses, or others they name.
-OWN_FILES = re.compile(r"^(debian|brave-browser-release|element-io|protonvpn-stable|signal-desktop"
+OWN_FILES = re.compile(r"^((?:0000)?debian|brave-browser-release|element-io|protonvpn-stable|signal-desktop"
                        r"|flint|flint-[a-z-]+)\.sources$")
 OWN_HOSTS = {"deb.debian.org", "security.debian.org", "ftp.debian.org", "httpredir.debian.org",
              "brave-browser-apt-release.s3.brave.com", "packages.element.io", "repo.protonvpn.com",

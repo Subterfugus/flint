@@ -495,6 +495,16 @@ check_first_apps() {
     echo "makers' apps: none in the image; each has its stand-in"
 }
 
+# Where Debian's updates come from: exactly config/apt/debian.sources, and no
+# source of Flint's switched off. Without it a stick never gets a security update.
+check_debian_sources() {
+    local dir=$ROOTFS/etc/apt/sources.list.d off
+    cmp "$CONFIG/apt/debian.sources" "$dir/debian.sources" \
+        || die "$dir/debian.sources is not config/apt/debian.sources: this system would get no Debian updates"
+    off=$(find "$dir" -name '*.disabled' -printf '%f ')
+    [ -z "$off" ] || die "a package source was switched off while building: $off"
+}
+
 # Checks for both kinds of build. In a dev build, problems that only matter
 # for a real stick are warnings; in a non-dev build they stop the build.
 check_finished_system() {
@@ -856,6 +866,12 @@ else
         "$SUITE" "$ROOTFS" "$CONFIG/apt/debian.sources"
     touch "$ROOTFS_DONE"
 fi
+# mmdebstrap names the list of Debian's sources "0000debian.sources"; use the
+# standard Debian name. Before any package of Flint's is installed: flint-desktop's
+# installer-sources switches off files that use Debian's addresses under another name.
+if [ -f "$ROOTFS/etc/apt/sources.list.d/0000debian.sources" ]; then
+    mv "$ROOTFS/etc/apt/sources.list.d/0000debian.sources" "$ROOTFS/etc/apt/sources.list.d/debian.sources"
+fi
 
 # =============================================================================
 log "2/5  Adding Flint's files and running the hooks"
@@ -1045,6 +1061,7 @@ check_pinned_apps
 check_first_apps
 check_flint_packages
 check_vendor_keys
+check_debian_sources
 check_setup_tools
 check_shim_signatures
 check_finished_system
