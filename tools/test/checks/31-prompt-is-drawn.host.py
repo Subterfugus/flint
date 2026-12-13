@@ -39,7 +39,9 @@ try:
     vm.prepare(PASSWORD)
     for number, (kind, options) in enumerate(starts, 1):
         # The one-time entry without the key file, then off and on again.
-        guest("/usr/lib/flint/boot-once flint-check", timeout=180)
+        # (The entry exists only while a password change waits for its proof.)
+        guest(f"echo '{{\"state\": \"pending-proof\"}}' > {vm.CHANGE}; chmod 0600 {vm.CHANGE}; "
+              "/usr/lib/flint/boot-once flint-check", timeout=180)
         boot = sv.boot_id()
         guest("sync; systemd-run --quiet --on-active=1 systemctl poweroff")
         sv.wait_off(180 * vm.SLOW)
