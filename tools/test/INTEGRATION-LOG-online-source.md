@@ -460,3 +460,81 @@ one, desktop in 11 s, `running`. Switched off in 9 s.
   7 notes "same commit, new number, those sticks keep theirs"; unsigned tree in
   `out/repo-dry-run/`.
 - Screenshots: `out/screenshots/online-source/` (not in git).
+
+## Build and test agent: the real file 2 against the published source (15:21 to 16:06 by `date`)
+
+The source was live at `https://subterfugus.github.io/flint-apt/` (15 packages,
+published from `e6844fc`). No build. The kept stick ("231725 + first file, lived in")
+on a fresh overlay, the real `out/final/flint-update-20261213-1413.run` (SHA-256
+checked in the virtual PC), started from the person's home folder by the test agent,
+then restart (online).
+
+### 1. Quiet from the first minute: YES
+
+File 2: exit 0, 8 packages, nothing removed; installed at the restart, desktop in 11 s.
+Right after that start (`up 0 min`, `flint-updates-daily` still 9 min away), no
+`60flint-own-source-away`:
+`apt-get update` exit 0, with `Get: https://subterfugus.github.io/flint-apt trixie
+InRelease [820 B]` and `trixie/main amd64 Packages [9,752 B]`; `pkcon refresh` exit 0.
+After `flint-updates-daily` (Result success): still no away file, `apt-get update` 0
+(`Hit` on InRelease), `pkcon refresh` 0, `apt-daily.service` success, no notice.
+
+### 2. apt's view: correct
+
+- `apt-cache policy`: flint-updates and flint-archive-keyring installed = candidate,
+  their version lines at 500 from `https://subterfugus.github.io/flint-apt` and
+  `copy:/var/lib/flint/repo`. (The source lines themselves print `-1`: apt's display
+  for a source that a pin file names by origin; the version lines carry the real 500.)
+  plymouth: Flint's `+0flint1` installed at 990, Debian's 24.004.60-5 at 500; the
+  online source offers no plymouth.
+- The seven packages that kept the stick's older-hash version (flint-backup,
+  -firstboot, -hostguard, -privacy, -theme, -unplugd, -welcome): the installed
+  version is the candidate (100, status); the online one of the same commit with a new
+  number is listed at 500 but sorts lower, so apt leaves it alone.
+- `apt-get -s dist-upgrade`: "6 upgraded, 0 newly installed, 0 to remove and 0 not
+  upgraded", all Debian-Security (gstreamer); nothing for any `flint-*` or plymouth:
+  no upgrade, reinstall, downgrade or hold.
+
+### 3. App Store: no error, source shown sensibly
+
+Opened from the Start menu, Updates, Refresh: PackageKit "uid 1000 obtained auth for
+system-sources-refresh", refresh-cache finished with success. Updates page: "System
+upgrade, 6 packages will be upgraded, 15.7 MiB"; no banner, no error dialog. Settings:
+"subterfugus.github.io/flint-apt - Trixie (main)" among the Debian sources, ticked,
+next to "copy:/var/lib/flint/repo/ - Trixie (main)". (The orange "!" beside
+"Updates (6)" marks security updates. "10.0.2.2/repo" in that list is the test
+harness's apps mirror, not on a real stick.)
+Method note: the App Store started from the root test agent (`runuser ...
+plasma-discover`) is not in the person's session, fails polkit for
+`system-sources-refresh` and shows "Update Issue". That is the test, not Flint.
+
+### 4. How a person is told, without opening the App Store
+
+Discover's notifier (`DiscoverNotifier --check-delay 20`, autostarted by
+`/etc/xdg/autostart/org.kde.discover.notifier.desktop`, user unit
+`app-org.kde.discover.notifier@autostart.service`). Flint sets none of its settings
+(`~/.config/PlasmaDiscoverUpdates`). It checks 20 s after sign-in; with updates
+waiting it shows a notification "Discover / Updates available" with a **View Updates**
+button, and the taskbar tray gets the update icon with an orange dot (security). It
+notifies again only after `RequiredNotificationInterval` (Discover's default: one day;
+not measured here). Seen twice: `LastNotificationTime` was written 20 s after the
+stick's first sign-in; with it set two days back and the notifier restarted, the
+pop-up came after 24 s (`28-p-popup-26s.png`). Flint's own notice (U-10) comes only
+after updates have waited 7 days.
+
+### 5. A new stick from `flint-20261213-140546.img`
+
+Setup through its screens (5 min from the password), desktop in 18 s. At the first
+online start (`up 1 min`, `flint-updates-daily` 9 min away), keyring
+`1.0+20261213.185848.g4df3db0`: no away file, `apt-get update` exit 0 (`Hit` on the
+online InRelease, already fetched by the first start), `pkcon refresh` exit 0, no
+notice. After `flint-updates-daily` (success): no away file, apt 0, PackageKit 0,
+`dist-upgrade` "0 upgraded", no notice, no tray icon (nothing to update).
+
+### Verdict
+
+No fault found; nothing changed in the code. With the source published, a stick that
+takes file 2, and a new stick from the image, are quiet and correct from the first
+minute. Safe to give file 2 (and the image) to the owner: yes.
+
+Screenshots: `out/screenshots/online-source/real/` (not in git).
