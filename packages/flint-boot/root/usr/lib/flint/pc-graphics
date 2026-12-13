@@ -8,14 +8,16 @@
 #                     hybrid  its graphics without the NVIDIA card
 #                             (module_blacklist=nouveau), for laptops with two
 #                   REASON: "picture" (it failed while Flint was running) or
-#                   "starts" (several starts in a row didn't work).
+#                   "chosen" (by the person). Never because several starts in a row
+#                   didn't finish: that also happens when somebody switches off at
+#                   the password box or pulls the stick.
 #                   Exit status 3: this PC doesn't say which model it is
 #   pc-graphics forget       this PC's model gets its normal graphics again
 #   pc-graphics show         prints basic, hybrid, or nothing
+#   pc-graphics reason       prints REASON, or nothing
 #   pc-graphics suggest      prints what to try first on this PC
-#   pc-graphics new-kernel   a new kernel gets a fresh try where only the picture
-#                            had failed. (Where Flint didn't start at all, a
-#                            fresh try costs the user two failed starts.)
+#   pc-graphics new-kernel   a new kernel gets a fresh try, except where the person
+#                            has chosen basic graphics
 #
 # GRUB has to know before Linux runs, so this is a file in /boot, named after
 # the PC's maker and model as its firmware gives them (SMBIOS "System
@@ -66,7 +68,7 @@ forget() {
 
 case "${1:-}" in
 remember)
-    case "${2:-}:${3:-}" in basic:picture|basic:starts|hybrid:picture|hybrid:starts) ;; *) die "usage: remember basic|hybrid picture|starts" ;; esac
+    case "${2:-}:${3:-}" in basic:picture|basic:chosen|hybrid:picture|hybrid:chosen) ;; *) die "usage: remember basic|hybrid picture|chosen" ;; esac
     boot_is_there || die "/boot is not mounted"
     [ -n "$MODEL" ] || exit 3
     forget
@@ -87,6 +89,9 @@ show)
         done
     fi
     ;;
+reason)
+    if [ -n "$MODEL" ]; then cat "$MODEL.basic" "$MODEL.hybrid" 2>/dev/null | head -n 1 || true; fi
+    ;;
 suggest)
     # Two graphics chips, one of them NVIDIA's? Then it's enough to leave that
     # one out; the other one drives the laptop's own screen.
@@ -101,9 +106,9 @@ new-kernel)
     boot_is_there || die "/boot is not mounted"
     shopt -s nullglob
     for f in "$DIR"/*/*.basic "$DIR"/*/*.hybrid; do
-        [ "$(cat "$f" 2>/dev/null)" != picture ] || rm -f "${f:?}"
+        [ "$(cat "$f" 2>/dev/null)" = chosen ] || rm -f "${f:?}"
     done
     for d in "$DIR"/*/; do rmdir "$d" 2>/dev/null || true; done
     ;;
-*) sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+*) sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

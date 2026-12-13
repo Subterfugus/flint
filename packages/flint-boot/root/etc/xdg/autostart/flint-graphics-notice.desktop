@@ -1,0 +1,9 @@
+[Desktop Entry]
+# After login: says if this start uses basic graphics or the previous version of
+# Linux, and how to get back (see /usr/lib/flint/graphics-notice).
+Type=Application
+Name=Flint graphics notice
+Exec=/usr/lib/flint/graphics-notice
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2
+NoDisplay=true

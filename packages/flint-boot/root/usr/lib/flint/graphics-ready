@@ -1,0 +1,37 @@
+#!/bin/bash
+# graphics-ready: waits until the graphics drivers are there
+# (flint-graphics-ready.service).
+#
+# The start-up files (initramfs) have no graphics drivers, so they are read from
+# the stick only after the password, which can take a while. Until then there is
+# just the plain picture from the PC's firmware. The sign-in screen and the
+# desktop can't work on that: started too early, they end, and the person gets a
+# black screen. So they wait for this.
+#
+# Finished when every graphics card has its driver, or when nothing is being
+# looked for any more (a card without a driver), or after 30 seconds.
+set -uo pipefail
+SYS=${FLINT_SYS:-/sys}                  # (others only in tests)
+QUEUE=${FLINT_UDEV_QUEUE:-/run/udev/queue}
+LIMIT=${FLINT_READY_LIMIT:-30}
+say() { echo "graphics-ready: $*"; }
+
+# The cards that have no driver yet.
+missing() {
+    local dev
+    for dev in "$SYS"/bus/pci/devices/*; do
+        case "$(cat "$dev/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+        compgen -G "$dev/drm/card*" > /dev/null || echo "${dev##*/}"
+    done
+}
+
+quiet=0
+while :; do
+    left=$(missing)
+    [ -n "$left" ] || { say "ready after $SECONDS seconds"; exit 0; }
+    # (A whole second: between two drivers there is a moment without work.)
+    if [ -e "$QUEUE" ]; then quiet=0; else quiet=$((quiet + 1)); fi
+    [ $quiet -lt 4 ] || { say "no driver for" $left; exit 0; }
+    [ $SECONDS -lt "$LIMIT" ] || { say "gave up after $SECONDS seconds, still without a driver:" $left; exit 0; }
+    sleep 0.25
+done

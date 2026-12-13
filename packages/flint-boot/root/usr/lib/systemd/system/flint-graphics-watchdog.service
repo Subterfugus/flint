@@ -1,7 +1,7 @@
 # Package flint-boot; /usr/lib/flint/graphics-watchdog explains what it does.
 [Unit]
 Description=Flint: switch to basic graphics if there is no picture
-After=display-manager.service systemd-logind.service
+After=display-manager.service flint-setup-ui.service systemd-logind.service
 WantsMountsFor=/boot
 
 [Service]
@@ -9,4 +9,4 @@ Type=exec
 ExecStart=/usr/lib/flint/graphics-watchdog
 
 [Install]
-WantedBy=graphical.target
+WantedBy=graphical.target flint-setup.target

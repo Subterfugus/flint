@@ -52,9 +52,10 @@ flint-space-reserve.service
 flint-session-marker.service
 # flint-unlock: the account follows the password typed at start-up (decision C7).
 flint-unlock-sync.service
-# flint-boot: notes after 2 minutes that this start worked; restarts with basic
-# graphics if there is no picture; checks the start-up files 4 minutes after the
-# start, once. All three then end.
+# flint-boot: waits for the graphics drivers (30 seconds at most); notes that this
+# start worked; restarts with basic graphics if there is no picture; checks the
+# start-up files 4 minutes after the start, once. All of them then end.
+flint-graphics-ready.service
 flint-boot-ok.service
 flint-graphics-watchdog.service
 # flint-boot: only with basic graphics: the desktop on X11 (Wayland can't work).

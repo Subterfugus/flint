@@ -1,0 +1,87 @@
+#!/bin/sh
+# graphics-notice: after signing in, says so if this start uses basic graphics or
+# the previous version of Linux, why, and how to get back. Started once per
+# sign-in by /etc/xdg/autostart/flint-graphics-notice.desktop; on an ordinary
+# start it ends at once. The notice stays in the list of notifications, so the way
+# back is there the whole time.
+#
+# Both can be this time only: GRUB chooses them when several starts in a row
+# didn't finish, which also happens when somebody switches off at the password box.
+# So Flint never keeps them by itself then; the person can.
+set -u
+CMDLINE=${FLINT_CMDLINE:-/proc/cmdline}         # (others only in tests)
+LIB=${FLINT_LIB:-/usr/lib/flint}
+BOOT=${FLINT_BOOT:-/boot}
+has() { grep -qw -- "$1" "$CMDLINE"; }
+has flint.safegfx=1 || has flint.fallback=1 || exit 0
+
+# URGENCY TITLE TEXT KEY=LABEL...: prints the key of the button that was clicked.
+ask() {
+    urgency=$1 title=$2 words=$3
+    shift 3
+    for button; do
+        set -- "$@" "--action=$button"
+        shift
+    done
+    notify-send --app-name=Flint --icon=video-display --wait --urgency="$urgency" \
+        --hint=string:desktop-entry:flint-help --hint=boolean:resident:true "$@" "$title" "$words"
+}
+tell() { notify-send --app-name=Flint --icon=video-display "$1" "$2"; }
+# (Plasma's own question, so nothing is closed without asking.)
+restart() {
+    dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt \
+        org.kde.LogoutPrompt.promptReboot
+}
+act() {
+    case "$1" in
+        restart) restart ;;
+        normal)
+            if pkexec "$LIB/pc-graphics" forget; then restart
+            else tell "That didn't work" "Restart Flint and try it again from this notice."; fi ;;
+        keep-basic)
+            pkexec "$LIB/pc-graphics" remember basic chosen
+            case $? in
+                0) tell "This PC keeps basic graphics" "This notice comes back after each start, with a button to change that." ;;
+                3) tell "Flint can't recognise this PC" "This PC doesn't say which model it is. Choose \"Flint with basic graphics\" in the start-up menu each time." ;;
+                *) tell "That didn't work" "Nothing was changed." ;;
+            esac ;;
+        keep-kernel)
+            if pkexec "$LIB/keep-previous-kernel"; then
+                tell "Flint keeps its previous version" "It tries the newest one again after the next update."
+            else tell "That didn't work" "Nothing was changed."; fi ;;
+    esac
+}
+
+sleep "${FLINT_NOTICE_AFTER:-6}"        # let the desktop appear first
+
+if has flint.fallback=1; then
+    # Where the newest version has never worked, Flint stays with the previous one
+    # and says so itself (boot-ok, notice U-15).
+    newest=$(for k in "$BOOT"/vmlinuz-*; do echo "${k##*/vmlinuz-}"; done | sort -V | tail -n 1)
+    ok=$(cat "${FLINT_VAR:-/var/lib/flint}/kernel-ok" 2>/dev/null) || ok=""
+    ! grep -qsx saved_entry=flint-previous "$BOOT/grub/grubenv" || exit 0
+    [ "$ok" = "$newest" ] || exit 0
+    act "$(ask normal "Flint started with its previous version this time" \
+        "The last starts didn't finish, or you chose it. The next start uses the newest version again. If that one doesn't start on this PC, keep the previous one." \
+        "restart=Restart now" "keep-kernel=Keep the previous version")"
+    exit 0
+fi
+
+limits="Everything works, but it may be slower, and only one screen can be used."
+case "$("$LIB/pc-graphics" show):$("$LIB/pc-graphics" reason)" in
+    hybrid:*)
+        act "$(ask normal "This PC's NVIDIA graphics are switched off" \
+            "They didn't work with Flint, so it uses this PC's other graphics. Games may be slower, and some screen sockets may not work." \
+            "normal=Try them again")" ;;
+    basic:chosen)
+        act "$(ask low "This PC is using basic graphics" "You chose that. $limits" \
+            "normal=Use normal graphics again")" ;;
+    basic:*)
+        act "$(ask normal "This PC is using basic graphics" \
+            "Its normal graphics didn't work with Flint. $limits Flint tries them again by itself after its next big update." \
+            "normal=Try normal graphics again")" ;;
+    *)
+        act "$(ask normal "Flint started with basic graphics this time" \
+            "The last starts didn't finish, or you chose it. $limits The next start uses normal graphics again." \
+            "restart=Restart with normal graphics" "keep-basic=Always use basic graphics on this PC")" ;;
+esac

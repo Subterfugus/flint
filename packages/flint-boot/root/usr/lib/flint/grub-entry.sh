@@ -21,22 +21,32 @@ flint_in_setup() {
     return 1
 }
 
-# The last kernel that started properly (flint-boot-ok writes it down), if it's
-# still here and isn't the newest one. Prints nothing otherwise.
+# The kernel to go back to: the last one that started properly (flint-boot-ok
+# writes it down), if it's still here and isn't the newest one. Otherwise the next
+# newest: every stick has Debian 13's own kernel beside the newer one
+# (hooks/bootstrap/fallback-kernel.sh), so a brand-new stick has a way back too on
+# a PC where the newer one doesn't start. Prints nothing if there is only one.
 flint_previous_kernel() {
-    ok=$(cat "$FLINT_VAR/kernel-ok" 2>/dev/null) || return 0
-    [ -n "$ok" ] && [ "$ok" != "$(flint_newest_kernel)" ] || return 0
-    [ -s "/boot/vmlinuz-$ok" ] && [ -s "/boot/initrd.img-$ok" ] || return 0
-    printf '%s\n' "$ok"
+    newest=$(flint_newest_kernel)
+    ok=$(cat "$FLINT_VAR/kernel-ok" 2>/dev/null) || ok=""
+    if [ -n "$ok" ] && [ "$ok" != "$newest" ] && flint_kernels | grep -qxF "$ok"; then
+        printf '%s\n' "$ok"
+    else
+        flint_kernels | grep -vxF "$newest" | tail -n 1
+    fi
 }
 
 # The newest kernel that has an initramfs (what 10_linux starts by default).
-flint_newest_kernel() {
+flint_newest_kernel() { flint_kernels | tail -n 1; }
+
+# All kernels that have an initramfs, the oldest first. (What update-grub has
+# hidden isn't an ordinary file.)
+flint_kernels() {
     for k in /boot/vmlinuz-*; do
         grub_file_is_not_garbage "$k" || continue
         [ -s "/boot/initrd.img-${k#/boot/vmlinuz-}" ] || continue
         printf '%s\n' "${k#/boot/vmlinuz-}"
-    done | version_sort | tail -n 1
+    done | version_sort
 }
 
 # The ID of the encrypted partition, from the normal kernel options.

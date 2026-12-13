@@ -7,7 +7,7 @@
 # the disk is ready.
 set -e
 
-UNITS="flint-boot-ok.service flint-graphics-watchdog.service flint-basic-session.service flint-boot-verify.timer"
+UNITS="flint-graphics-ready.service flint-boot-ok.service flint-graphics-watchdog.service flint-basic-session.service flint-boot-verify.timer"
 
 case "$1" in
     configure)

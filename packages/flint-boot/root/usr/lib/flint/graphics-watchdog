@@ -2,94 +2,135 @@
 # graphics-watchdog: is there a picture? (flint-graphics-watchdog.service;
 # decisions D5 and M3; docs/research/hardware-compatibility.md §1.5)
 #
-# If the sign-in screen can't be shown on this PC, the user sits in front of a
-# black screen and can't know what to do. Then Flint remembers that this PC needs
-# basic graphics and restarts by itself. It does so at most twice on a PC (first
-# without the NVIDIA card where there are two), and never from basic graphics.
+# If Flint's graphics driver can't show anything on this PC, the person sits in
+# front of a black screen and can't know what to do. Then Flint remembers that
+# this PC needs basic graphics and restarts by itself. It does so at most twice on
+# a PC (first without the NVIDIA card where there are two). If even basic graphics
+# show nothing, it doesn't restart again: it says so in plain text.
 #
-# "A picture" means: the same sign-in screen, or the same person's desktop, is
-# there for 10 seconds on a screen that is connected. A crashing one gets a
-# new session each time. Everything else, after 90 seconds, is a failure:
-# long enough for the sign-in screen to load from a slow stick.
+# "A picture" means that for 10 seconds there is
+#   - the same sign-in screen (or first setup's screens), on a connected screen;
+#   - or the same person's desktop. Where the desktop opens by itself after the
+#     password at start-up, nobody has seen a sign-in screen, so there the window
+#     manager has to answer as well, on a connected screen.
+# A crashing one gets a new session each time. Everything else is a failure after
+# 90 seconds; after 5 minutes if a desktop is there and only still loading (from
+# a slow stick that can take this long).
 set -uo pipefail
 
 LIMIT=${FLINT_GRAPHICS_LIMIT:-90}       # (shorter only in tests)
-GFX=/usr/lib/flint/pc-graphics
+LOADING_LIMIT=${FLINT_GRAPHICS_LOADING_LIMIT:-$((LIMIT * 10 / 3))}
+STEP=${FLINT_GRAPHICS_STEP:-10}
+LIB=${FLINT_LIB:-/usr/lib/flint}
+GFX=$LIB/pc-graphics
+. "$LIB/picture-lib.sh"
 say() { echo "graphics-watchdog: $*"; }
-has() { grep -qw -- "$1" /proc/cmdline; }
 
-if has nomodeset; then say "basic graphics already"; exit 0; fi
-
-# Is a screen connected, as far as the graphics driver knows?
-connected() { grep -qsx connected /sys/class/drm/card*-*/status; }
-
-# The graphical session in front: "ID CLASS", or nothing.
-session() {
-    local id type class
-    systemctl -q is-active display-manager.service || return 0
-    id=$(loginctl show-seat seat0 -P ActiveSession 2>/dev/null)
-    [ -n "$id" ] || return 0
-    type=$(loginctl show-session "$id" -P Type 2>/dev/null)
-    class=$(loginctl show-session "$id" -P Class 2>/dev/null)
-    case "$type:$class" in
-        x11:greeter|wayland:greeter) if connected; then echo "$id greeter"; fi ;;
-        # (Someone who signed in saw the sign-in screen, whatever the driver
-        # says about the screen now.)
-        x11:user|wayland:user) echo "$id user" ;;
-    esac
+# Is what SESSION ("ID CLASS NAME") shows a picture?
+works() {
+    local class name
+    read -r _ class name <<< "$1"
+    if [ "$class" = greeter ]; then connected; return; fi
+    # (Someone who signed in saw the sign-in screen, whatever the driver says
+    # about the screen now.)
+    signs_in_by_itself || return 0
+    # (No graphics driver that could hang.)
+    if has nomodeset; then runs "$name" 'kwin_x11|kwin_wayland|plasmashell'; return; fi
+    connected && window_manager_answers "$name"
 }
 
-end=$((SECONDS + LIMIT))
-before=""
-while [ $SECONDS -lt $end ]; do
+before="" worked=no changes=0
+while :; do
     now=$(session)
-    if [ -n "$now" ] && [ "$now" = "$before" ]; then
+    ok=no
+    if [ -n "$now" ] && works "$now"; then ok=yes; fi
+    if [ "$ok" = yes ] && [ "$worked" = yes ] && [ "$now" = "$before" ]; then
         say "there is a picture (session $now)"
         exit 0
     fi
-    before=$now
-    sleep 10
+    # A desktop that has been there since the last look and hasn't come and
+    # gone again and again is still loading.
+    loading=no
+    if [ -n "$now" ] && [ "$now" = "$before" ] && [ $changes -le 3 ]; then
+        case "$now" in *" user "*) loading=yes ;; esac
+    fi
+    [ "$now" = "$before" ] || changes=$((changes + 1))
+    before=$now worked=$ok
+    if [ $SECONDS -ge "$LIMIT" ]; then
+        if [ $loading = no ] || [ $SECONDS -ge "$LOADING_LIMIT" ]; then break; fi
+    fi
+    sleep "$STEP"
 done
 [ "$(systemctl is-system-running 2>/dev/null)" != stopping ] || exit 0
 
 # ---- No picture ------------------------------------------------------------------------------
-say "no picture after $LIMIT seconds"
-say "display manager: $(systemctl is-active display-manager.service); screens:"
-grep -s . /sys/class/drm/card*-*/status
+say "no picture after $SECONDS seconds"
+say "sign-in screen: $(systemctl is-active display-manager.service), setup's screens: $(systemctl is-active flint-setup-ui.service), session: ${before:-none}; screens:"
+grep -s . "$FLINT_SYS"/class/drm/card*-*/status
 lspci -nnk -d ::0300 2>/dev/null || true
 lspci -nnk -d ::0302 2>/dev/null || true
 loginctl list-sessions --no-legend 2>/dev/null
 
+# Plain text on the whole screen, in place of whatever is there now.
+text() {
+    systemctl stop display-manager.service flint-setup-ui.service 2>/dev/null
+    pkill -KILL -x plymouthd 2>/dev/null
+    "$LIB/basic-session" console 2>/dev/null
+    chvt 1 2>/dev/null
+    printf '\033c\n\n%s\n' "$1" > "${FLINT_CONSOLE:-/dev/tty1}" 2>/dev/null
+}
+
 # In setup there is only one start-up entry, and no one-time one.
 in_setup() { grep -q -- '--id flint-setup ' /boot/grub/grub.cfg 2>/dev/null; }
+
+if has nomodeset; then
+    files="
+   Your files are safe. They are on the stick, locked with your password."
+    ! in_setup || files=""
+    card=$(lspci -d ::0300 2>/dev/null | sed -n '1s/^[^:]*:[^:]*: //p')
+    # (The stick goes on running, and nothing restarts: the text has to stay.)
+    text "   Flint can't show its desktop on this PC.
+
+   It tried normal graphics and basic graphics.$files
+
+   What you can do:
+     - Press the power button to switch this PC off, and start it again.
+     - If this comes back, use Flint on another PC.
+     - After the next Flint update, try this PC again.
+
+   This PC's graphics: ${card:-not known}"
+    say "basic graphics don't work either; said so on the screen"
+    exit 0
+fi
+
 once() {
     # GRUB doesn't find this PC in its list (or there is nothing to write down).
     if in_setup; then
         # Counts as the second failed start, so the next one gets basic graphics.
         grub-editenv /boot/grub/grubenv set flint_tries=2
     else
-        /usr/lib/flint/boot-once flint-safe-graphics
+        "$LIB/boot-once" flint-safe-graphics
     fi
 }
 
-known=$($GFX show)
+known=$("$GFX" show)
 if has flint.safegfx=1; then
     # Without the NVIDIA card it failed too.
     say "trying basic graphics"
-    $GFX remember basic picture || once || exit 1
+    "$GFX" remember basic picture || once || exit 1
 elif [ -n "$known" ]; then
     say "this PC is already known ($known), but GRUB didn't recognise it"
     once || exit 1
 else
-    mode=$($GFX suggest)
+    mode=$("$GFX" suggest)
     say "trying $mode graphics"
-    $GFX remember "$mode" picture || once || exit 1
+    "$GFX" remember "$mode" picture || once || exit 1
 fi
 sync
 
 # If any text can be seen at all:
-printf '\n\n   Flint had a problem with the graphics of this PC.\n   It restarts now with basic graphics.\n\n' \
-    > /dev/console 2>/dev/null || true
+text "   Flint had a problem with the graphics of this PC.
+   It restarts now and uses simpler graphics."
 journalctl --sync 2>/dev/null || true
 sleep 3
 exec systemctl reboot

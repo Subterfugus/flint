@@ -1,0 +1,16 @@
+# Package flint-boot; /usr/lib/flint/graphics-ready explains what it does.
+[Unit]
+Description=Flint: wait for the graphics drivers
+ConditionKernelCommandLine=!nomodeset
+After=systemd-udev-trigger.service
+# The start-up picture stays on the screen meanwhile.
+Before=plymouth-quit.service display-manager.service flint-setup-ui.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/flint/graphics-ready
+TimeoutStartSec=60
+
+[Install]
+WantedBy=graphical.target flint-setup.target
