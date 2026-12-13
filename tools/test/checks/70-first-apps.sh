@@ -7,6 +7,7 @@
 #   - now every app is installed, the job noted it as done and ended well,
 #     nothing is left half done, and its downloads were tidied away (the
 #     packages in the download folder, Proton's .debs in its folder);
+#   - Brave came first;
 #   - each app has its stand-in, of the same name, in the folder that comes
 #     last in the desktop's search path: the real app's entry wins now, the
 #     stand-in answers when the app is missing.
@@ -53,10 +54,15 @@ done < <(sed 's/#.*//' "$LIST")
 [ "$(systemctl show -p Result --value flint-first-apps.service)" = success ] \
     || problems+=("flint-first-apps.service: $(systemctl show -p Result --value flint-first-apps.service)")
 [ ! -e /var/lib/flint/updates/dpkg-running ] || problems+=("the dpkg-running note was left behind")
+! journalctl -b -u flint-first-apps.service --no-pager | grep -q Traceback || problems+=("the job crashed (see its journal)")
+# Brave first: a person on a new stick needs a browser before anything else.
+first=$(journalctl -b -u flint-first-apps.service --no-pager -o cat | sed -n 's/^first-apps: \(.*\) is installed$/\1/p' | head -n 1)
+echo "installed first: ${first:-(at an earlier start)}"
+[ -z "$first" ] || [ "$first" = Brave ] || problems+=("$first was installed before Brave")
 audit=$(dpkg --audit 2>&1)
 [ -z "$audit" ] || problems+=("dpkg --audit: $(head -n 2 <<< "$audit")")
-left=$(find /var/cache/apt/archives -maxdepth 1 -regextype egrep \
-       -regex '.*/(brave-origin|signal-desktop|element-desktop|proton-mail|proton-pass)_.*' -printf '%f ')
+left=$(find /var/cache/apt/archives /var/cache/flint/first-apps -maxdepth 1 -regextype egrep \
+       -regex '.*/(brave-origin|signal-desktop|element-desktop|proton-mail|proton-pass)_.*' -printf '%f ' 2>/dev/null)
 [ -z "$left" ] || problems+=("downloads not tidied away: $left")
 ! ls /var/lib/flint/proton-apps/*.deb >/dev/null 2>&1 || problems+=("Proton's .debs stayed in /var/lib/flint/proton-apps")
 

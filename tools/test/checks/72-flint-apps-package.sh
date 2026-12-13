@@ -25,6 +25,7 @@ files=(
     /etc/xdg/mimeapps.list
     /etc/xdg/discoverrc
     /usr/lib/flint/app-lists-refresh
+    /usr/lib/flint/brave-profile
     /usr/lib/flint/kwallet-unlock
     /usr/lib/flint/proton-apps-update
     /usr/lib/flint/vendor-app-permissions
@@ -33,6 +34,8 @@ files=(
     /usr/lib/systemd/system/flint-vendor-app-permissions.service
     /usr/lib/systemd/system/flint-vendor-refresh.service
     /usr/lib/systemd/system/flint-vendor-refresh.timer
+    /usr/lib/systemd/system/flint-brave-profile@.service
+    /usr/lib/systemd/system/user@.service.d/50-flint-brave-profile.conf
     /usr/lib/systemd/user/flint-app-catalog.service
     /usr/lib/systemd/user/flint-app-catalog.timer
     /usr/lib/systemd/user/flint-app-lists.service
@@ -88,7 +91,8 @@ done
 for f in /usr/lib/flint/kwallet-unlock /usr/lib/flint/proton-apps-update \
          /usr/lib/flint/vendor-app-permissions /usr/lib/flint/vendor-keys-refresh \
          /usr/lib/flint/first-apps /usr/lib/flint/first-apps-wait /usr/lib/flint/first-apps-notify \
-         /usr/lib/flint/flint-web /usr/lib/NetworkManager/dispatcher.d/90-flint-first-apps; do
+         /usr/lib/flint/flint-web /usr/lib/flint/brave-profile /usr/lib/flint/app-lists-refresh \
+         /usr/lib/NetworkManager/dispatcher.d/90-flint-first-apps; do
     [ "$(stat -c %a "$f" 2>/dev/null)" = 755 ] || problems+=("$f is not 0755")
 done
 
