@@ -1,40 +1,74 @@
 #!/bin/sh
 # app-lists-refresh (flint-app-lists.service, a user service of flint-apps):
-# fresh lists of apps for the App Store, in the background, once, soon after a
-# person's first sign-in.
+# fresh lists of apps for the App Store, in the background, once, after a
+# person's first sign-in on a stick whose lists have grown old.
 #
 # The image comes with the lists of the day it was built (build.sh, "the App
 # Store's lists of apps"), so the App Store has something to show from its
-# first minute, also without a network. This brings them up to date:
-#   - Debian's: PackageKit fetches apt's lists anew, as the App Store's own
+# first minute, also without a network. Lists younger than a week are left
+# alone: fetching them again rewrites about 300 MB on the stick in the minutes
+# when the desktop is used for the first time. Older ones are fetched anew:
+#   - Debian's: PackageKit fetches apt's lists, as the App Store's own
 #     refresh does; apt's AppStream hook then renews the App Store's copy;
 #   - Flathub's: flatpak fetches the remote's app list.
-# It waits for the internet first (up to 30 minutes). If there is none, or a
-# fetch fails, nothing is marked, and the next sign-in tries again. Nothing
-# waits for this: not the sign-in, not the desktop, not the App Store.
+# Afterwards (and while the lists are young) the App Store's own regular
+# refresh is enough.
+#
+# One heavy job at a time on a slow stick: this waits for the internet, for
+# setup's own work on the stick and for the makers' apps
+# (/usr/lib/flint/first-apps, which refreshes apt's lists itself on the way).
+# If that takes over an hour, or a fetch fails, nothing is marked, and the next
+# sign-in tries again. Nothing waits for this: not the sign-in, not the
+# desktop, not the App Store.
+#
+# Tests: FLINT_APP_LISTS_WAIT (seconds), FLINT_APP_LISTS_AGE (days).
 set -u
 STAMP=${XDG_STATE_HOME:-$HOME/.local/state}/flint/app-lists-fetched
-WAIT=${FLINT_APP_LISTS_WAIT:-1800}        # seconds (shorter only in tests)
+WAIT=${FLINT_APP_LISTS_WAIT:-3600}
+DAYS=${FLINT_APP_LISTS_AGE:-7}
+APT_LISTS=/var/lib/apt/lists                 # its date: the last time apt put a list there
+FLATHUB=/var/lib/flatpak/appstream/flathub/x86_64/.timestamp   # flatpak's own note of its last fetch
+SETTLE=120                                   # the desktop comes up first
 
 say() { echo "app-lists-refresh: $*"; }
+old() {      # is this missing, or older than DAYS?
+    [ -e "$1" ] || return 0
+    [ $(($(date +%s) - $(stat -L -c %Y "$1"))) -ge $((DAYS * 86400)) ]
+}
+busy() {     # what this waits for, or nothing
+    [ "$(nmcli -t networking connectivity 2>/dev/null)" = full ] || { echo "the internet"; return; }
+    for unit in flint-handover-finish.service flint-grow.service \
+                flint-first-apps.service flint-first-apps-now.service; do
+        ! systemctl -q is-active "$unit" || { echo "$unit"; return; }
+    done
+}
 
+if ! old "$APT_LISTS" && ! old "$FLATHUB"; then
+    say "the lists on the stick are less than $DAYS days old: nothing to do"
+    exit 0
+fi
+[ "$WAIT" -lt "$SETTLE" ] || sleep "$SETTLE"
 waited=0
-until [ "$(nmcli -t networking connectivity 2>/dev/null)" = full ]; do
+while what=$(busy); [ -n "$what" ]; do
     if [ "$waited" -ge "$WAIT" ]; then
-        say "no internet after $WAIT s: the next sign-in tries again"
+        say "still waiting for $what after $WAIT s: the next sign-in tries again"
         exit 0
     fi
-    sleep 10
-    waited=$((waited + 10))
+    sleep 15
+    waited=$((waited + 15))
 done
 
 ok=yes
-if pkcon --noninteractive refresh >/dev/null 2>&1; then
+if ! old "$APT_LISTS"; then
+    say "Debian's list of apps: fresh enough"
+elif pkcon --noninteractive refresh >/dev/null 2>&1; then
     say "Debian's list of apps: fetched"
 else
     say "Debian's list of apps: PackageKit couldn't fetch it"; ok=no
 fi
-if flatpak update --system --appstream --noninteractive flathub >/dev/null 2>&1; then
+if ! old "$FLATHUB"; then
+    say "Flathub's list of apps: fresh enough"
+elif flatpak update --system --appstream --noninteractive flathub >/dev/null 2>&1; then
     say "Flathub's list of apps: fetched"
 else
     say "Flathub's list of apps: flatpak couldn't fetch it"; ok=no

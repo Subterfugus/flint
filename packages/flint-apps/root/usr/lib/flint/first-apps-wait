@@ -24,6 +24,7 @@
 # =============================================================================
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -96,6 +97,12 @@ def texts(name, desktop, status, app_state):
                 "This network wants you to sign in before it lets you on the internet. "
                 "Open its sign-in page and sign in; then Flint installs your apps by itself.",
                 None, ["signin", "ok"])
+    if phase == "unreachable":
+        return (f"{name} isn't installed yet",
+                "This stick is connected to a network, but Flint couldn't reach the internet through it. "
+                "Flint tries again by itself. If web pages don't open either, try another network: click "
+                "the network icon at the bottom right of the screen.",
+                None, ["ok"])
     if phase == "offline":
         return (f"{name} isn't installed yet",
                 f"Connect to the internet to install it. The first time this stick is online, Flint "
@@ -115,8 +122,17 @@ def texts(name, desktop, status, app_state):
                 None, ["ok"])
     if phase == "waiting-space":
         return ("Still installing…",
-                "Flint is making room on your stick first. On a new stick this can take up to an "
-                "hour. You can keep using the computer meanwhile.",
+                f"Your stick has too little free space for {name} right now "
+                f"({gb(status.get('free_bytes', 0))} free, {gb(status.get('need_bytes', 0))} needed). "
+                "Flint tries again every half hour. If you delete some files and empty the Recycle Bin, "
+                "it goes on by itself."
+                if status.get("need_bytes") else
+                "Flint is waiting for free space on your stick and tries again every half hour.",
+                None, ["ok"])
+    if phase == "waiting-setup":
+        return ("Still installing…",
+                f"Flint is finishing its setup on your stick first; then it installs {name}. "
+                "You can keep using the computer meanwhile.",
                 None, ["ok"])
     if phase == "waiting-backup":
         return ("Still installing…",
@@ -128,18 +144,34 @@ def texts(name, desktop, status, app_state):
                 None, ["ok"])
     if phase == "done":
         return (f"{name} isn't installed",
-                f"{name} was removed from this stick.", None, ["ok"])
-    # working, starting, retry (this app isn't the one that failed)
+                f"{name} was removed from this stick. To get it back, download it from its maker's "
+                "website (choose the .deb file for Debian) and open the downloaded file.", None, ["ok"])
+    if phase in ("starting", "connecting"):
+        return ("Still installing…",
+                f"Flint is connecting to the makers of your apps. {name} opens from here once it's "
+                "installed. You can keep using the computer meanwhile.", None, ["ok"])
+    # working, retry (this app isn't the one that failed)
     how_far = f"{ready} of {total} are ready. " if total else ""
+    now = {"downloading": f"{name} is being downloaded now. ",
+           "downloaded": f"{name} is being installed now. ",
+           "installing": f"{name} is being installed now. "}.get(app_state, "")
+    if phase == "working" and not now and status.get("current"):
+        now = f"{status['current']} is coming now; the others follow one at a time. "
     return ("Still installing…",
-            f"Flint is installing your apps: {how_far}{name} opens from here once it's done. "
+            f"Flint is installing your apps: {how_far}{now}{name} opens from here once it's done. "
             "You can keep using the computer meanwhile.",
             status.get("percent") if phase == "working" else None, ["ok"])
 
 
 def launch_real(path, urls):
-    """Start the real app the way the Start menu would (this only happens in
-    the moment between its arrival and the Start menu noticing it)."""
+    """Start the real app the way the Start menu does, with its "starting..."
+    sign and its window in front: KDE's own starter does that, and gets the
+    click's token (this only happens in the moment between the app's arrival
+    and the Start menu noticing it)."""
+    starter = shutil.which("kioclient")
+    if starter and not urls:
+        subprocess.Popen([starter, "exec", path], start_new_session=True)
+        return
     import gi
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio
