@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Letting a source added by hand update its own app ("Allow only this app" in
+     notice U-20, which runs /usr/lib/flint/installer-sources with its "allow" option) asks for
+     the password each time (package flint-desktop; audit C4). -->
+<policyconfig>
+  <vendor>Flint</vendor>
+  <action id="org.flint.installer-sources">
+    <description>Let a source of updates install one app</description>
+    <message>Enter your password to let this source install and update this app, and nothing else</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flint/installer-sources</annotate>
+  </action>
+</policyconfig>

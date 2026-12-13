@@ -18,6 +18,8 @@
 #       U-12b an app's maker published nothing for 120 days, or gave it up
 #       U-13  support for this version of Flint ends within 90 days
 #       U-14  a new start-up version has been waiting for a restart for a week
+#       U-20  a source added by hand may supply nothing until its owner
+#             allows its app (installer-sources --allow)
 #       U-16  the stick is nearly full, and the last undo copy can only go
 #             after a full restart
 #   - writes /var/lib/flint/update-status.json for Settings > About this
@@ -58,6 +60,7 @@ RUN = "/run/flint"
 LIB = "/usr/lib/flint"
 LISTS = "/var/lib/apt/lists"
 PROTON = "/var/lib/flint/proton-apps"
+INSTALLERS = os.environ.get("FLINT_INSTALLERS", "/var/lib/flint/installers.json")
 FLATHUB_KEY = "/var/lib/flatpak/repo/flathub.trustedkeys.gpg"
 DEBIAN_CSV = "/usr/share/distro-info/debian.csv"
 DAY = 86400
@@ -272,6 +275,29 @@ def check_half_installed():
         run("systemctl", "start", "--no-block", "flint-update-repair-online.service")
 
 
+def check_blocked_sources():
+    """U-20: a source added by hand may supply nothing until its owner says which
+    app is its own (installer-sources --allow). Until now only apt's terminal
+    output said so (audit C4). The notice names what the source offers, by apt's
+    lists, and its button allows one of them."""
+    notes = read_json(INSTALLERS)
+    hosts = notes.get("hosts") if isinstance(notes.get("hosts"), dict) else {}
+    allowed = notes.get("allowed") if isinstance(notes.get("allowed"), dict) else {}
+    blocked = {}
+    for host, own in hosts.items():
+        if own or allowed.get(host) or not re.match(r"^[a-z0-9][a-z0-9.-]*$", str(host)):
+            continue
+        offered = set()
+        for path in glob.glob(f"{LISTS}/{glob.escape(host)}_*Packages"):
+            offered |= set(re.findall(r"^Package: *([a-z0-9][a-z0-9+.-]+)$", read(path), re.M))
+        apps = sorted(n for n in offered if not n.startswith("flint-"))
+        if apps:
+            blocked[host] = apps
+    for host, apps in blocked.items():
+        notice("U-20", {"host": host, "apps": apps[:3], "more": max(0, len(apps) - 3)}, 30, host)
+    clear_others("U-20", blocked)
+
+
 def check_support_end():
     """U-13: the end of Debian's long-term support, 90 days before."""
     codename = ""
@@ -296,12 +322,31 @@ def check_support_end():
 # App sources
 # --------------------------------------------------------------------------
 
+def list_entries(text):
+    """(URIs, key files) of a one-line source file (*.list), as makers'
+    instructions write them: "deb [signed-by=/usr/share/keyrings/x.asc] URL suite main"."""
+    uris, keys = [], set()
+    for line in text.splitlines():
+        m = re.match(r"^\s*deb\s+(?:\[([^]]*)\]\s*)?(\S+)", line)
+        if not m:
+            continue
+        uris.append(m.group(2))
+        for opt in (m.group(1) or "").split():
+            name, _, value = opt.partition("=")
+            if name in ("signed-by", "signed-by+") and value.startswith("/"):
+                keys |= set(value.split(","))
+    return uris, keys
+
+
 def read_sources():
-    """[{name, file, keys, paths, uses}], one per .sources file."""
+    """[{name, file, keys, paths, uses}], one per .sources or .list file
+    (a source added by hand often comes as a .list file: audit C4)."""
     found = []
-    for path in sorted(glob.glob(f"{SOURCES}/*.sources")):
+    for path in sorted(glob.glob(f"{SOURCES}/*.sources") + glob.glob(f"{SOURCES}/*.list")):
         uris, keys, prefixes = [], set(), []
-        for part in re.split(r"\n\s*\n", read(path)):
+        if path.endswith(".list"):
+            uris, keys = list_entries(read(path))
+        for part in re.split(r"\n\s*\n", read(path)) if path.endswith(".sources") else []:
             fields, last = {}, None
             for line in part.splitlines():
                 if line.startswith("#") or not line.strip():
@@ -322,7 +367,7 @@ def read_sources():
         host = local or re.sub(r"^[a-z+]+://", "", uris[0]).split("/")[0]
         found.append({
             "file": path, "uris": uris, "keys": sorted(keys), "local": local,
-            "name": NAMES.get(host) or os.path.basename(path)[:-len(".sources")].replace("-", " ").capitalize(),
+            "name": NAMES.get(host) or os.path.basename(path).rsplit(".", 1)[0].replace("-", " ").capitalize(),
             "debian": host.endswith(".debian.org"),
         })
     return found
@@ -565,6 +610,7 @@ def main():
             check_waiting(memory)
             check_half_installed()
             check_support_end()
+            check_blocked_sources()
             write_json(MEMORY, memory)
 
         # Once a day, or sooner if the PC was offline then. (A clock that was

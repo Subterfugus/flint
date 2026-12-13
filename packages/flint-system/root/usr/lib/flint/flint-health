@@ -297,6 +297,22 @@ def notice_text(nid, f, args):
                  "Nothing is broken, and Flint works as before. They will be "
                  "tried again the next time you choose \"Install Updates and "
                  "Restart\".", [("ok", "OK")]),
+        # A source added by hand supplies nothing until its owner says which app
+        # is its own (written by flint-updates-daily; audit C4).
+        "U-20": (f"Flint is holding back the apps from {a.get('host', 'a source you added')}",
+                 "This source of updates was added by hand, so Flint doesn't know "
+                 "which app it is for and lets it install nothing. " +
+                 (f"If you added it for {a['apps'][0]}, choose \"Allow only this "
+                  f"app\". Flint then lets it install and update {a['apps'][0]}, "
+                  "and nothing else."
+                  if len(a.get("apps") or []) == 1 else
+                  f"It offers {', '.join(a.get('apps') or [])}"
+                  + (f" and {a['more']} more" if a.get("more") else "") +
+                  ". Choose the app you added it for: Flint then lets it install "
+                  "and update that app, and nothing else."),
+                 ([("allow0", "Allow only this app")] if len(a.get("apps") or []) == 1 else
+                  [(f"allow{i}", f"Allow only {n}") for i, n in enumerate((a.get("apps") or [])[:3])])
+                 + [("ok", "Not now")]),
     }
     return T[nid]
 
@@ -307,7 +323,7 @@ URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
 # (B-3 and B-5 are not in this list: they say what is going on right now,
 # so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
-         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-12",
+         "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-12",
          "U-12b", "B-1", "B-6", "B-4", "H-7", "H-6",
          "T-2", "S-1", "S-2", "L-1", "B-2"]
 
@@ -745,7 +761,8 @@ def list_all():
                 "U-9": {"date": "3 December 2026"}, "U-10": {"n": 9},
                 "U-11": {"app": "Signal"}, "U-12": {"app": "Signal", "n": 31},
                 "U-12b": {"app": "Signal"},
-                "U-13": {"date": "30 June 2030"}}
+                "U-13": {"date": "30 June 2030"},
+                "U-20": {"host": "downloads.claude.ai", "apps": ["claude-desktop"]}}
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
@@ -820,6 +837,29 @@ def spawn(*cmd):
     return False
 
 
+def allow_app(args, i):
+    """U-20's "Allow only this app": installer-sources --allow, as root, after the
+    password (org.flint.installer-sources). Says what came of it."""
+    host, apps = str(args.get("host", "")), args.get("apps") or []
+    if i >= len(apps):
+        return
+    app = str(apps[i])
+    p = subprocess.run(["pkexec", "/usr/lib/flint/installer-sources", "--allow", host, app],
+                       capture_output=True, text=True, errors="replace")
+    if p.returncode in (126, 127):          # the password window was closed
+        return
+    if p.returncode == 0:
+        title = f"{host} may now install and update {app}"
+        body = (f"Everything else from there stays held back. Install {app} the way its "
+                "maker says, or update it in the App Store.")
+    else:
+        title = f"Flint didn't allow {app}"
+        reason = (p.stderr.strip().splitlines() or [""])[-1].removeprefix("installer-sources: ")
+        body = reason[:1].upper() + reason[1:] + "." if reason else "Something went wrong."
+    subprocess.run(["notify-send", "--app-name=Flint", "--icon=flint", title, body],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def act(chosen, p):
     nid, args = p["id"], p.get("args") or {}
     if chosen == "files":
@@ -832,6 +872,8 @@ def act(chosen, p):
         spawn("kde-open", "file:///usr/share/flint/help/index.html#secure-boot")
     elif chosen == "undo":
         spawn("pkexec", "/usr/lib/flint/undo-request")
+    elif chosen in ("allow0", "allow1", "allow2") and nid == "U-20":
+        allow_app(args, int(chosen[-1]))
     elif chosen == "restart":
         spawn("dbus-send", "--session", "--type=method_call",
               "--dest=org.kde.LogoutPrompt", "/LogoutPrompt",
