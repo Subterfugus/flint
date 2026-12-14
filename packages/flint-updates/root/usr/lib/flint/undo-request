@@ -30,16 +30,17 @@ Flint will restart and go back to how its programs and settings were on $day. Yo
 Apps that were updated since then may have changed their own data. Usually they still open it; if one doesn't, install the updates again." \
     --continue-label "Undo and restart" --cancel-label "Cancel" || exit 0
 
-if ! /usr/lib/flint/boot-once flint-undo; then
+if ! /usr/lib/flint/boot-once flint-undo "$name" --check; then
     ask --sorry "Flint couldn't prepare the undo. Nothing was changed."
     exit 1
 fi
-say "undoing $name at the next start"
-
-# Waiting updates must not be installed by this restart.
-rm -f "${TRIGGER:?}" "${ACTION:?}"
-
-# Through the desktop first, so that open programs can ask about unsaved work.
-# If the user stops it there, the next start is a normal one again.
-busctl --user --machine="$user@.host" call org.kde.Shutdown /Shutdown \
-    org.kde.Shutdown logoutAndReboot >/dev/null 2>&1 || exec systemctl reboot
+# Plasma replies to logoutAndReboot before asking apps to save their work.
+# Only its shutdown hook knows that nobody cancelled. Never force a reboot
+# after an error talking to Plasma.
+python3 -I /usr/lib/flint/undo_restart.py "$user" "$uid" "$name" "$TRIGGER" "$ACTION"
+case $? in
+    0) exit 0 ;;
+    3) exit 1 ;;   # The shutdown hook already left U-23 for the next sign-in.
+    *) ask --sorry "Flint couldn't start the restart. Please try Undo again." ;;
+esac
+exit 1

@@ -373,8 +373,10 @@ In order:
 2. if the installation failed or stopped half-way, runs the repair (§6) straight
    away. If some of the updates still aren't installed, it prepares them again for
    the next "Install Updates and Restart" and posts U-19;
-3. deletes the downloaded packages after a complete run;
-4. runs `install-bootloader --self`, which does nothing if nothing changed (§5);
+3. checks the start-up files with `install-bootloader --self --check` (§5).
+   On failure it runs the repair. If that fails too, the repair marker and
+   downloads stay and the restart screen skips the success message.
+4. deletes the downloaded packages after a complete run.
 5. carries out the saved choice: power-off; or a soft restart with the splash kept
    on screen (`plymouth quit --retain-splash`, then `soft-reboot.target`); or one
    full restart if the running kernel's own files were replaced (§3.1).
@@ -412,6 +414,8 @@ prompt).
   job's notes (`/var/lib/flint/first-apps` is the one folder of Flint's own that
   comes from the copy), and it installs them again when next online. It waits while an update
   is armed for the restart (installing would drop it) or a backup runs.
+  If dpkg is left half finished, Flint writes both `dpkg-running` and
+  `repair-online` before starting the repair. Further installs wait for it.
 - **New versions of the makers' apps** (decisions E13, `/usr/lib/flint/app-updates`,
   `flint-app-updates.timer`): Brave, Signal, Element, Proton Mail and Proton Pass
   are updated in the background once a day, the same way: without a restart and
@@ -424,7 +428,10 @@ prompt).
   free. Left to the App Store and the restart: an app that is open all day
   (except Brave, which goes on with its old version until it's restarted), an
   update that needs other packages, and Proton VPN, whose update restarts its
-  service and would cut the connection.
+  service and would cut the connection. After an attempted install Flint
+  checks that each planned package is fully installed at the planned version
+  or newer. On failure it keeps the downloads and leaves the day open for
+  another try when the hourly timer next runs.
 - **Flatpak.** Discover's Flatpak backend updates online even in offline mode.
   Flatpak writes objects into its OSTree repository and switches the app's
   deployment in one rename, so a pull leaves either the old or the new version.
@@ -785,8 +792,10 @@ transactions do):
 
 Preflight (§3.5 step 8) runs `undo-copies create`. It makes a read-only snapshot of
 `/` named `/.snapshots/updates/update-<date>-<time>`, writes `<name>.info` beside it
-(the running kernel and the time), and runs `update-grub`, which adds the Undo
-entry (§7.3).
+(the running kernel, time and sequence number), and runs `update-grub`, which
+adds the Undo entry (§7.3). The sequence number puts new copies in creation
+order even when moving to a PC with an earlier clock. Older copies without
+a sequence number keep their date order. A name already in use is skipped.
 
 - `@snapshots` is already mounted at `/.snapshots` (from `build.sh`). A snapshot
   without its `.info` file is incomplete and is deleted by the tidy (§8.1).
@@ -808,8 +817,8 @@ The same script runs in two places:
 - in the initramfs, from the start-up menu (the dracut module `91flint-undo`),
   where it runs from the *old* kernel's initramfs, independent of a possibly
   broken `@`;
-- from the start menu, as `boot-once flint-undo` followed by `systemctl
-  reboot`, so it uses the same initramfs path.
+- from the Start menu, through the desktop restart in §7.5. This uses the
+  same initramfs path.
 
 In order: it refuses a copy that doesn't exist, is incomplete or was already used;
 leaves a note (`undo-started`) so a cut-off Undo is tidied later; makes a writable
@@ -978,10 +987,15 @@ into the Start menu while a usable undo copy exists, and takes it away afterward
 It runs `pkexec /usr/lib/flint/undo-request` (polkit action `org.flint.undo`,
 `auth_admin_keep`, so the user's own password is asked). The script:
 
-1. shows a `kdialog` confirmation (U-9a);
-2. runs `boot-once flint-undo` (§7.7);
-3. takes waiting updates off the next start, and restarts through the desktop, so
-   open programs can ask about unsaved work.
+1. Shows a `kdialog` confirmation (U-9a) with the date of the chosen copy.
+2. Runs `boot-once flint-undo COPY --check` (§7.7) to prepare the menu.
+3. Asks Plasma to restart. Open programs can ask about unsaved work.
+   Cancelling leaves the next start and any waiting updates alone.
+4. [Plasma runs its shutdown scripts](https://github.com/KDE/plasma-workspace/blob/v6.3.6/startkde/plasma-shutdown/shutdown.cpp#L85-L177)
+   after the last chance to cancel. The hook for this restart waits while
+   `undo_restart.py` runs `boot-once flint-undo COPY`. Only then does Flint
+   take waiting updates off the next start. If the chosen copy can no
+   longer be set, U-23 explains what happened at sign-in.
 
 ### 7.6 After an Undo: `flint-after-undo.service`
 
@@ -1020,7 +1034,10 @@ were really factory-key starts. `/usr/lib/flint/boot-once <id>` (package
 4. otherwise arms it and reads `grubenv` back to be sure (exit 0; exit 1 means the
    settings file couldn't be written).
 
-`boot-once --clear` takes an armed entry back.
+For Undo the entry must have exactly one `flint.undo=` argument naming the
+chosen copy on its Linux line. Flint rebuilds a stale menu and checks again.
+If the newest usable copy changed, it stops. With `--check` it stops before
+arming the entry. `boot-once --clear` takes an armed entry back.
 
 Callers: the handover (`flint-setup`, `flint-proof`), Change password (`flint-check`), Undo
 (`flint-undo`). Nobody calls `grub-reboot` directly; a smoke check greps the
@@ -1043,7 +1060,8 @@ touches `flint-space-reserve` or `flint-backup/` (clock-power-health §4.2,
 It deletes:
 
 - incomplete snapshots (no `.info`);
-- `update-*` snapshots older than 30 days, keeping only the newest two;
+- `update-*` snapshots older than 30 days, keeping at most two including
+  the protected copy below.
 - `undone-*` older than 7 days;
 - everything except the newest `update-*` when free space is below 3 GiB;
 - everything when free space is below 1.5 GiB.
@@ -1252,6 +1270,7 @@ gone; `flint-health` shows them and remembers what it has shown.
 |---|---|
 | `update-preflight` | U-3, U-4, U-5, U-6, U-7 |
 | `update-finish` | U-8, U-19 |
+| `undo-request` | U-23 |
 | `update-repair` (and its online run) | U-1, U-2, U-3 |
 | `after-undo` | U-9 |
 | `flint-updates-daily` | U-10 to U-14, U-12b, U-16 |

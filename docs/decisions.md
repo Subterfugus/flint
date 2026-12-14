@@ -149,7 +149,8 @@ build-and-test run has happened):
   install it", or "Still installing…" with how far it got, or (on a phone's
   hotspot) offers "Install now". An app the user removes later is never put
   back, and (since 2026-12-12) a removed Proton app isn't downloaded any more
-  either.
+  either. After a restart the stand-in reads the saved completion note so
+  it can explain how to reinstall a removed app.
 - **Without Brave.** Help, links in notices, the Wi-Fi sign-in page and the
   network's own sign-in notice open the default browser; until Brave arrives,
   Brave's stand-in hands the address to a plain page window (`flint-web`,
@@ -2540,8 +2541,10 @@ a suggested rewording:
   entry that no Debian source offers in any version (the six makers' apps,
   apps from downloaded .deb files), never `flint-*`. `/usr/lib/flint/remove-app`
   decides (`--list`), asks once, takes the password (`org.flint.remove-app`)
-  and runs `apt-get remove` of that one package only: if apt wants to take
-  anything else along, it refuses and says so. "Uninstall or Manage
+  and runs `apt-get remove` for that app. If apt also needs to remove
+  Proton VPN's own `proton-vpn-gnome-desktop` metapackage along with
+  `proton-vpn-gtk-app`, the two can go together. Any other extra removal
+  stops the operation. "Uninstall or Manage
   Add-Ons…" is gone from the Start menu for every app: Plasma shows it while
   some app opens `appstream://` links, so rename-apps drops that claim from
   Discover's URL handler. Debian's and Flathub's apps are removed in App Store

@@ -22,8 +22,8 @@
 #  source offers in any version (so not LibreOffice, not Files, not anything
 #  Flint is made of; flint-* packages never). If apt knows no Debian source at
 #  all (its lists are missing), nobody gets the entry: it can't tell.
-#  Removing never takes anything else along: if apt wants to remove a second
-#  package with it, the app stays, and the window says so. The app's settings
+#  Only the app can go, including its own metapackage for Proton VPN.
+#  If apt also needs to remove anything else, the app stays. The app's settings
 #  in the home folder and the files made with it stay.
 # =============================================================================
 import os
@@ -36,6 +36,8 @@ SELF = "/usr/lib/flint/remove-app"
 ENV = dict(os.environ, DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8",
            PATH="/usr/sbin:/usr/bin:/sbin:/bin")
 NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*")
+# Flint installs the metapackage. The launcher belongs to the GTK package.
+COMPANIONS = {"proton-vpn-gtk-app": {"proton-vpn-gnome-desktop"}}
 
 # --- Every text -------------------------------------------------------------------------
 TITLE = "Remove an app"
@@ -122,15 +124,17 @@ def root(package):
         status = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}", package],
                                 capture_output=True, text=True, check=False).stdout
         return "notyours" if status == "installed" else "gone"
-    sim = subprocess.run(["apt-get", "-s", "-q", "remove", package], capture_output=True, text=True,
+    apt = ["apt-get", "-q", "-o", "APT::Get::AutomaticRemove=false"]
+    sim = subprocess.run([*apt, "-s", "remove", package], capture_output=True, text=True,
                          env=ENV, check=False)
     if sim.returncode:
         return "busy" if "lock" in (sim.stdout + sim.stderr).lower() else "failed"
-    gone = {line.split()[1].split(":")[0] for line in sim.stdout.splitlines() if line.startswith("Remv ")}
-    if gone != {package}:
+    gone = {line.split()[1].split(":")[0] for line in sim.stdout.splitlines()
+            if line.startswith(("Remv ", "Purg "))}
+    if package not in gone or not (gone - {package}) <= COMPANIONS.get(package, set()):
         return "needs"
-    run = subprocess.run(["apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=60",
-                          "-o", "Dpkg::Use-Pty=0", "remove", package],
+    run = subprocess.run([*apt, "-y", "-o", "DPkg::Lock::Timeout=60",
+                          "-o", "Dpkg::Use-Pty=0", "remove", package, *sorted(gone - {package})],
                          stdin=subprocess.DEVNULL, capture_output=True, text=True, env=ENV, check=False)
     if run.returncode:
         print(run.stdout[-2000:] + run.stderr[-2000:], file=sys.stderr)

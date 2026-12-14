@@ -55,11 +55,21 @@ wrap_up() {
     progress_stage "Finishing the updates"
     test_point finish
 
-    # Everything is in. (If the power goes from here on, the marker makes the
-    # repair look at the start-up files again.)
+    # PackageKit is done. Keep the repair marker until the start-up files
+    # have been checked too, including when the packages report success.
     : > "$MARKER"
+    sync "$MARKER" "$UPD"
     fast_off
-    /usr/lib/flint/install-bootloader --self --quiet || say "the start-up files could not all be updated"
+    if ! /usr/lib/flint/install-bootloader --self --check --quiet; then
+        say "the start-up files are incomplete; trying the repair"
+        rm -f "${RESULTS:?}"
+        if ! /usr/lib/flint/update-repair --inline; then
+            # apt's after-dpkg hook may have removed this during the repair.
+            : > "$MARKER"
+            sync "$MARKER" "$UPD"
+            return 1
+        fi
+    fi
     rm -f "${PREPARED:?}" "${COPY:?}" "${REARM:?}" "${ONLINE:?}"
     # apt's own "don't keep downloads" doesn't work for PackageKit.
     apt-get clean || :

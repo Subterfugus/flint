@@ -781,9 +781,13 @@ replace this if test BK-12 shows the simple probe misses a case.
 - **Earlier states of Home** (audit G7, 2026-12-13). The spare keeps Home as it
   was at up to 3 backups before the newest one (`.flint-backup/home-N`, their days
   in `.flint-backup/made.json`), so a deleted file isn't gone with the next
-  update. They are read-only, and the first thing to go when room is needed: the
-  oldest is dropped while less than 1/7 of the stick is free, and all of them
-  before "too full" is said. "Open its files…" mounts them next to the newest
+  update. Only finished backups count. Before switching, Flint records the
+  dates through the current backup. After switching it adds the new date.
+  A fully received copy from an interrupted run can still be used to send
+  just the changes. It takes no place in the history. If less than 1/7 is
+  free after a backup, Flint drops the oldest of the three. When the next
+  backup needs room, §10 describes what can go. "Open its files…" mounts
+  the earlier states next to the newest
   copy, each in a folder named after its day. On a spare that is itself in use,
   the daily run lets go of them below 3 GiB free.
 - **Which disks are offered:** USB sticks and SD cards in a card slot only;
@@ -979,10 +983,14 @@ The sketches below show the intent; where they differ from §4.3, §4.3 is right
   received parents the first time it makes a backup of its own (they only
   served incrementals from the old main stick).
 - **Pre-update snapshots** (M7) and `@snapshots` are never backed up.
-- **Too full during a run**: receive fails with ENOSPC; the run rolls back; the
-  previous copy stays. Before starting, the helper compares the estimated size
-  (§8.4) with the backup stick's free space plus 1 GiB and refuses early with
-  the "too full" message.
+- **Space on the spare.** When an estimate is available, Flint looks for
+  that much space plus 1 GiB before copying. It waits for pending deletions,
+  removes unused leftovers of interrupted runs, then drops earlier states of
+  Home, oldest first. The live backup and both parents of the new copy stay.
+  If the spare fills up during a transfer, Flint discards the partial copy
+  and retries that transfer after freeing one item at a time. Once per
+  transfer, reclaiming at least 256 MiB from pending deletions also earns a
+  retry. When nothing more can go, Flint reports that the spare is too full.
 
 ---
 

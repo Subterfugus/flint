@@ -364,13 +364,18 @@ def live_copy(top):
 
 def earlier(top):
     """The earlier states of Home that a spare keeps: {number: when it was made}.
-    What isn't in its list never was a finished backup, and isn't counted."""
+    What isn't in its list never was a finished backup, and isn't counted. Nor is
+    a copy newer than the one in use: numbers only go up, so it's of a run that was
+    cut off before the switch. (Until 2026-12-14 such a run was in the list.)"""
     live, kept = live_copy(top)[0], {}
+    if not live and not os.path.isdir(os.path.join(top, "@")):
+        return {}                   # the first backup was never finished
     folder = inside(top, ".flint-backup")
     dates = (fl.read_json(os.path.join(folder, "made.json")) if folder else None) or {}
     for number, made in dates.items() if isinstance(dates, dict) else ():
         path = inside(folder, f"home-{number}") if re.fullmatch(r"\d{1,9}", str(number)) else None
-        if path and int(number) != live and epoch(made) and os.path.isdir(path) and os.lstat(path).st_ino == 256:
+        if path and (not live or int(number) < live) and epoch(made) \
+                and os.path.isdir(path) and os.lstat(path).st_ino == 256:
             kept[int(number)] = made
     return dict(sorted(kept.items(), reverse=True))
 
@@ -805,6 +810,26 @@ def parse_length(line):
     return int(found.group(1)) if found and line.startswith(b"update_extent") else 0
 
 
+class SpareFull(fl.LuksError):
+    """The spare has no room left for what is being written to it."""
+
+
+def is_full(error):
+    return getattr(error, "errno", 0) == errno.ENOSPC or "No space left" in str(error)
+
+
+@contextlib.contextmanager
+def filling_the_spare():
+    """Around what writes to the spare alone: no room is a SpareFull. (The same
+    words about Flint's own stick must never cost the spare its earlier states.)"""
+    try:
+        yield
+    except (OSError, fl.LuksError) as e:
+        if is_full(e):
+            raise SpareFull(str(e)) from e
+        raise
+
+
 class Backup:
     """One backup. Make it, then call run(); it raises Problem or Cancelled, or
     returns {"first", "bytes", "slow", "switched_off", "covers", "left_out"}.
@@ -823,6 +848,7 @@ class Backup:
         self.stick = None
         self.number = 0
         self.added_slots = []
+        self.parents = set()        # copies on the spare that this run builds on ("home-3")
         self.committed = False
         self.sent = 0
         self.seconds = 0.0
@@ -928,7 +954,7 @@ class Backup:
             return Problem("gone", "The stick was unplugged before the backup was finished.")
         if isinstance(error, Problem):
             return error
-        if getattr(error, "errno", 0) == errno.ENOSPC or "No space left" in str(error):
+        if is_full(error):
             return Problem("too-full", TOO_FULL)
         if getattr(error, "errno", 0) in (errno.EIO, errno.EROFS) or "Input/output error" in str(error):
             return Problem("spare-errors", SPARE_ERRORS)
@@ -1119,12 +1145,14 @@ class Backup:
         return {k: made for k, made in earlier(self.top).items() if k != self.number}
 
     def note_dates(self):
-        """made.json: from when each copy of Home on the spare is."""
+        """made.json: from when each copy of Home on the spare is. Only of finished
+        backups: the copy in use, and those before it. So it is written twice: just
+        before the switch (the copy in use is about to become an earlier one, and a
+        run cut off after the switch must not lose its date), and after it."""
         number, made = live_copy(self.top)
         dates = {str(k): m for k, m in earlier(self.top).items()}
         if number and made:
             dates[str(number)] = made
-        dates[str(self.number)] = self.cutoff or now_text()
         with self.job.step():
             fl.write_json(self.received + "/made.json", dates)
 
@@ -1195,15 +1223,14 @@ class Backup:
             self.stage_boot()
             point("staged")
         parents = {kind: self.parent(kind) for kind in ("root", "home")}
+        self.parents = {os.path.basename(path) for path in parents.values() if path}
         job.stage("estimate")
         expected, raw = self.estimate(parents)
         full = not any(parents.values())
         self.room_for(expected, full)
         job.stage("copy", total=expected or 0)
-        begin = time.monotonic()
         for kind in ("root", "home"):
             self.copy(kind, parents[kind], expected, full)
-        self.seconds = time.monotonic() - begin
         if raw and raw > 50 * MiB:
             pair.save(ratio=round(min(1.1, max(0.05, self.sent / raw)), 3))
         self.verify()
@@ -1219,30 +1246,51 @@ class Backup:
     def copy(self, kind, parent, expected, full):
         """Send one of the two snapshots. One unreadable file must not be the end of
         it: a failing stick is just when a backup is needed most. So the files that
-        can't be read are found and left out, and it is sent once more."""
+        can't be read are found and left out, and it is sent once more.
+
+        Nor must a wrong estimate, or none: if the spare fills up, what arrived goes,
+        the oldest earlier state makes room, and it is sent once more. Each time
+        something else must go (but for one time, see more_room), so this ends."""
         job, n, before = self.job, self.number, self.sent
-        for attempt in (1, 2, 3):
-            # "btrfs receive" calls a copy complete while the contents of its files
-            # may still be on their way to the stick. Without this note, a stick
-            # pulled out at that moment would keep a copy with empty files that
-            # looks complete, and the next backups would build on it (recover).
-            with job.step():
-                fl.write_json(self.arriving, {"name": f"{kind}-{n}"})
+        unread, full_ups, need = 0, 0, 0
+        while True:
+            free, begin, full_up = self.free(), time.monotonic(), False
             try:
+                # "btrfs receive" calls a copy complete while the contents of its files
+                # may still be on their way to the stick. Without this note, a stick
+                # pulled out at that moment would keep a copy with empty files that
+                # looks complete, and the next backups would build on it (recover).
+                with filling_the_spare(), job.step():
+                    fl.write_json(self.arriving, {"name": f"{kind}-{n}"})
                 self.send(kind, parent)
+                point(f"received-{kind}")
+                with filling_the_spare():
+                    fs.sync_fs(job, self.top)
                 break
+            except SpareFull as e:
+                log(f"backup: the spare is full: {e}")
+                full_up = True
+                full_ups += 1
             except Problem as e:
-                if e.code != "main-errors" or attempt == 3:
+                unread += 1
+                if e.code != "main-errors" or unread == 3:
                     raise
-            self.leave_out(kind, parent)
+            if not full_up:
+                self.leave_out(kind, parent)
             # What has arrived isn't complete, and its room is needed.
             fs.delete_subvolume(job, f"{self.received}/{kind}-{n}")
             fs.sync_fs(job, self.top)
-            self.sent = before
-            self.room_for(expected and max(0, expected - before), full)
+            arrived, self.sent = self.sent - before, before
+            rest = None if expected is None else max(0, expected - before)
+            if full_up:
+                need = max(need, arrived, rest or 0)
+                if rest is not None and arrived > rest:
+                    expected = None         # (the estimate was wrong: show no share of it)
+                self.more_room(need, free, full_ups == 1, full)
+            else:
+                self.room_for(rest, full)
             job.stage("copy", total=expected or 0)
-        point(f"received-{kind}")
-        fs.sync_fs(job, self.top)
+        self.seconds += time.monotonic() - begin
         fl.remove_file(self.arriving)
 
     def leave_out(self, kind, parent):
@@ -1392,32 +1440,64 @@ class Backup:
                     if p:
                         job.stop(p)
 
+    def free(self):
+        st = os.statvfs(self.top)
+        return st.f_bavail * st.f_frsize
+
+    def can_go(self):
+        """What the spare can do without, in the order in which it goes: copies that
+        interrupted runs left and nothing builds on, then the earlier states of
+        Home, the oldest first. Never the copy in use, the new one, or one that the
+        new one is made from (it may be older than the copy in use, or newer)."""
+        live, kept = live_copy(self.top)[0], self.kept()
+        stay = self.parents | {f"{kind}-{k}" for kind in ("root", "home") for k in (live, self.number)}
+        names = [f"home-{k}" for k in sorted(kept)]
+        if live or not os.path.isdir(self.top + "/@"):      # (else: which one is in use isn't known)
+            names = [f"{kind}-{k}" for k in sorted(self.numbers(self.received)) for kind in ("root", "home")
+                     if kind == "root" or k not in kept] + names
+        return [n for n in names if n not in stay and os.path.isdir(f"{self.received}/{n}")]
+
+    def let_one_go(self):
+        """Make some room on the spare. False if nothing is left that can go."""
+        names = self.can_go()
+        if not names:
+            return False
+        log(f"backup: making room on the spare: {names[0]} goes")
+        self.job.stage("tidying")
+        fs.delete_subvolume(self.job, f"{self.received}/{names[0]}")
+        fs.sync_fs(self.job, self.top)
+        fs.wait_for_space(self.job, self.top)
+        return True
+
+    def too_full(self, needed, full):
+        log(f"backup: {self.free()} bytes free on the spare, {needed} needed")
+        if full and Subvolume(self.top + "/@").exists:
+            return Problem("too-full-erase", "Your spare stick has no room for a complete new copy next to the old "
+                           "one. You can erase the spare and make a new copy, or use a bigger stick.")
+        return Problem("too-full", TOO_FULL)
+
     def room_for(self, expected, full):
-        def free():
-            st = os.statvfs(self.top)
-            return st.f_bavail * st.f_frsize
-        if expected is None or free() >= expected + GiB:
+        """Before something is sent: is there room for it, by the estimate?"""
+        if expected is None or self.free() >= expected + GiB:
             return
-        # Earlier states are only kept while there is room. The oldest goes first.
-        for k in sorted(self.kept(), key=int):
-            log(f"backup: making room on the spare: its files of backup {k} go")
-            fs.delete_subvolume(self.job, f"{self.received}/home-{k}")
-            fs.sync_fs(self.job, self.top)
-            self.job.stage("tidying")
-            fs.wait_for_space(self.job, self.top)
-            if free() >= expected + GiB:
-                return
         # What an interrupted run left was deleted a moment ago and may still count.
-        log(f"backup: {free()} bytes free on the spare, {expected} needed; waiting for deleted copies")
+        log(f"backup: {self.free()} bytes free on the spare, {expected} needed; waiting for deleted copies")
         self.job.stage("tidying")
         fs.wait_for_space(self.job, self.top)
-        if free() >= expected + GiB:
-            return
-        log(f"backup: {free()} bytes free on the spare, {expected} needed")
-        if full and Subvolume(self.top + "/@").exists:
-            raise Problem("too-full-erase", "Your spare stick has no room for a complete new copy next to the old "
-                          "one. You can erase the spare and make a new copy, or use a bigger stick.")
-        raise Problem("too-full", TOO_FULL)
+        # Earlier states are only kept while there is room. The oldest goes first.
+        while self.free() < expected + GiB:
+            if not self.let_one_go():
+                raise self.too_full(expected, full)
+
+    def more_room(self, need, before, first, full):
+        """The spare was full before everything had arrived, whatever the estimate
+        said. The byte count in the send stream doesn't tell us how much space
+        the spare actually needs. Try again after dropping just one state.
+        Once per copy, space from pending deletions alone can justify a retry."""
+        self.job.stage("tidying")
+        fs.wait_for_space(self.job, self.top)
+        if not (first and self.free() >= before + GiB // 4) and not self.let_one_go():
+            raise self.too_full(need, full)
 
     def send(self, kind, parent):
         """btrfs send | btrfs receive, with us in between to count."""
@@ -1474,7 +1554,8 @@ class Backup:
                 raise Problem("main-errors", MAIN_ERRORS)
             raise fl.LuksError(f"btrfs send failed (status {send.returncode}): {words}")
         if receive.returncode != 0:
-            raise fl.LuksError(f"btrfs receive failed (status {receive.returncode}): {other}")
+            with filling_the_spare():
+                raise fl.LuksError(f"btrfs receive failed (status {receive.returncode}): {other}")
         mine, there = Subvolume(source), Subvolume(f"{self.received}/{kind}-{self.number}")
         if not (there.exists and there.readonly and there.received == mine.sent_as):
             raise fl.LuksError(f"{kind}-{self.number} did not arrive completely")
@@ -1969,6 +2050,7 @@ class Backup:
             fs.delete_subvolume(job, f"{self.received}/root-{k}")
             if k not in stay:
                 fs.delete_subvolume(job, f"{self.received}/home-{k}")
+        self.note_dates()
         # The spare's own undo copies belong to the system that was just replaced.
         if not os.path.isdir(top + "/@snapshots") or os.listdir(top + "/@snapshots"):
             fs.delete_subvolume(job, top + "/@snapshots.new")

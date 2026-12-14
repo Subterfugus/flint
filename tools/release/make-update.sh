@@ -329,6 +329,9 @@ oldest=$oldest
 recommends=$recommends
 END
 install -m 0755 "$FLINT/packages/flint-updates/root/usr/lib/flint/update-from-file" "$P/update-from-file"
+# A failure can happen before flint-boot itself is upgraded. Older
+# boot-once versions cannot check the name of the intended Undo copy.
+install -m 0755 "$FLINT/packages/flint-boot/root/usr/lib/flint/boot-once" "$P/boot-once"
 (cd "$P" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > "$WORK/sums")
 mv "$WORK/sums" "$P/SHA256SUMS"
 

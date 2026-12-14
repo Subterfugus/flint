@@ -399,6 +399,9 @@ def settled(path=SPARE, password=PASSWORD):
             before = fb.earlier(s.top)
             if len(before) > fb.KEEP_EARLIER or any(k >= n for k in before):
                 note(f"copy {n} is in use, and these earlier states are kept: {before}")
+            listed = fl.read_json(s.top + "/.flint-backup/made.json") or {}
+            if sorted(map(int, listed)) != sorted([*before, n]):
+                note(f"copy {n} is in use after {list(before)}, but made.json lists {sorted(map(int, listed))}")
             kept = [*(f"home-{k}" for k in before), "made.json"]
             for folder, more in ((s.top + "/.flint-backup", kept), (pair.snaps, [])):
                 if sorted(os.listdir(folder)) != sorted([f"home-{n}", f"root-{n}", *more]):

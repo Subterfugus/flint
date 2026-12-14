@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated: 2026-12-13 11:50: the repo was made PUBLIC at the owner's word (this file with it); before that, an inside audit of Flint on the owner's laptop was fixed overnight (102 + about 40 commits); an UPDATE FILE for the owner's existing stick and a new release image are in `out/final/`, tested in virtual PCs, not yet applied by the owner; see "WHERE THINGS STAND"._
+_Last updated 2026-12-14. The backup, Undo, updater and app fixes are in the source on `main`. The existing images and update files predate these fixes._
 
 ---
 
@@ -87,7 +87,19 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-13 08:45 ET)
+### WHERE THINGS STAND (2026-12-14)
+
+**Source fixes since the last build.** Backup history now counts completed
+copies and retries a transfer when the spare fills up. Undo checks the chosen
+copy and waits for the desktop to finish asking about unsaved work. Updates
+verify the start-up files. A file update's preview checks space with private
+package lists. App installs wait for repairs, failed updates can retry, and
+the desktop handles removed apps and Proton VPN's metapackage.
+
+- [x] All 71 isolated tests passed on the Windows host with
+  `python -B -m unittest discover -s tools/test -p 'test_*.py'`.
+- [ ] Live behavior remains unverified, including Plasma logout, GRUB, apt
+  and a full btrfs spare. The owner requested no VMs for this work.
 
 **FLINT'S ONLINE UPDATE SOURCE IS LIVE (2026-12-13 15:21). THE OWNER'S STICK LEARNS IT FROM UPDATE FILE 2.**
 The owner applied the first update file on the laptop (fetched 11:54 over the
@@ -1898,3 +1910,6 @@ git clone <repo-url> flint && cd flint
   all commits (new commit numbers, table in `docs/old-commit-numbers.txt`).
   The coordinator pushed `main` and the four image tags and switched the repo to
   public, on the owner's "ok. publish then". No release, no announcement.
+- **2026-12-14.** Fixed the backup, Undo, update and app issues listed above
+  on `main`. The 71 isolated tests and syntax checks passed on Windows.
+  No VM was used to develop or test these changes.

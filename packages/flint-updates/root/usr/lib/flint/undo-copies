@@ -33,11 +33,17 @@ LAUNCHER=/usr/local/share/applications/org.flint.undo.desktop
 DAY=86400
 now=$(date +%s)
 
+# A different PC can set the clock back. Order new copies by creation
+# sequence. Older versions recorded only a date, so keep their old ordering.
+sequence() {
+    _seq=$(value "$1" sequence)
+    case $_seq in ''|*[!0-9]*) echo 0 ;; *) echo "$_seq" ;; esac
+}
 names() {       # names PREFIX: newest first
     for d in "$COPIES/$1"-*/; do
         d=${d%/} d=${d##*/}
-        [ -z "$(copy_time "$d")" ] || echo "$d"
-    done | sort -r
+        [ -z "$(copy_time "$d")" ] || echo "$(sequence "$d") $d"
+    done | LC_ALL=C sort -k1,1nr -k2,2r | cut -d' ' -f2
 }
 value() { sed -n "s/^$2=//p" "$COPIES/$1.info" 2>/dev/null | head -n 1; }
 # Seconds since 1970. From the .info file, else from the name.
@@ -137,11 +143,20 @@ create)
     # stays the one to keep: this copy has the untried update in it.
     needed=$(cat "$PENDING_COPY" 2>/dev/null) || needed=""
     if ! start_pending || ! usable "$needed"; then needed=""; fi
-    name=update-$(date -u +%Y%m%d-%H%M%S)
+    last=$(names update | head -n 1)
+    serial=$(( $(sequence "$last") + 1 ))
+    # Don't ask btrfs to make a snapshot *inside* an existing snapshot.
+    slot=$now
+    while :; do
+        name=update-$(date -u -d "@$slot" +%Y%m%d-%H%M%S) || exit 1
+        [ -e "$COPIES/$name" ] || [ -e "$COPIES/$name.info" ] || [ -e "$COPIES/$name.used" ] || break
+        slot=$((slot + 1))
+    done
     btrfs subvolume snapshot -r / "$COPIES/$name" >/dev/null || { say "no undo copy could be made"; exit 1; }
     test_point snapshot
     if ! write_file "$COPIES/$name.info" "kernel=$(uname -r)
-created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
+created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sequence=$serial"; then
         delete "$name"
         exit 1
     fi
@@ -180,9 +195,11 @@ tidy|surplus|daily)
     # yet (decisions E9). Whatever else happens, this one stays.
     keep=$(protected) || keep=""
 
+    # Reserve a place even if the protected copy comes last in the list.
     count=0
+    [ -z "$keep" ] || count=1
     for n in $(names update); do
-        if [ "$n" = "$keep" ]; then count=$((count + 1)); continue; fi
+        [ "$n" != "$keep" ] || continue
         if [ ! -s "$COPIES/$n.info" ] || [ -e "$COPIES/$n.used" ] || [ "$(age_days "$n")" -gt 30 ]; then
             delete "$n"
         elif ! kernel_is_there "$n"; then

@@ -134,6 +134,52 @@ def planned(text):
             [w[1] for w in lines if len(w) > 1 and w[0] in ("Remv", "Purg")])
 
 
+def planned_versions(text):
+    """{package: the version apt-get -s would install} ("Inst a [1] (2 src [amd64])")."""
+    found = {}
+    for line in text.splitlines():
+        m = re.match(r"Inst (\S+)(?: \[[^\]]*\])? \((\S+)", line)
+        if m:
+            found[m.group(1)] = m.group(2)
+    return found
+
+
+def short_of(want, env):
+    """The packages of WANT ({name: version}; "" = any) that aren't completely
+    installed at that version or a newer one."""
+    short = []
+    for name, version in sorted(want.items()):
+        have = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Version}", name],
+                              capture_output=True, text=True, env=env).stdout
+        status, _, installed = have.partition("|")
+        # "ii " (or "hi "): installed, nothing wrong; "iU ", "iF ", "..R": half done.
+        if status[1:2] != "i" or status[2:3].strip() or not installed or (version and subprocess.run(
+                ["dpkg", "--compare-versions", installed, "ge", version], env=env).returncode != 0):
+            short.append(name)
+    return short
+
+
+def repair_for_old_first_apps(fa):
+    """first-apps from before 2026-12-14 (flint-apps may be older than this
+    package) hands a half-done installation to flint-update-repair-online
+    without the note "repair-online" its service needs: write it here."""
+    if hasattr(fa, "ask_for_repair") or os.path.exists(f"{UPD}/repair-online"):
+        return
+    if not os.path.exists(fa.MARKER):
+        return                          # (it removes the note when dpkg --audit was clean)
+    audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, env=fa.ENV)
+    if audit.returncode == 0 and not (audit.stdout + audit.stderr).strip():
+        return
+    log("something is only half installed: flint-update-repair finishes it now")
+    fd = os.open(f"{UPD}/repair-online", os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.sync()
+    subprocess.run(["systemctl", "start", "--no-block", "flint-update-repair-online.service"], env=fa.ENV)
+
+
 def is_open(packages, env):
     """Is a program from these packages running, for a person? (Also one that is a
     script: then the program is python3, and the file is the first argument.)"""
@@ -232,7 +278,11 @@ def update(fa, apt, app, test):
     out = subprocess.run(["apt-get", *apt.options, "-s", "-y", "--no-remove", "install", *app.packages],
                          capture_output=True, text=True, env=fa.ENV)
     new, gone = planned(out.stdout)
-    if out.returncode != 0 or gone or set(new) - set(app.packages):
+    want = planned_versions(out.stdout)
+    if out.returncode != 0 or set(want) != set(new):
+        log(f"{app.name}: couldn't check which versions to install; trying again later")
+        return False
+    if gone or set(new) - set(app.packages):
         log(f"{app.name}: needs more than its own packages; left to the App Store ({' '.join(new + gone)})")
         return True
     if not new:
@@ -249,8 +299,20 @@ def update(fa, apt, app, test):
         log(f"{app.name}: not now: {reason or 'it was opened or connected meanwhile'}")
         return False
     log(f"{app.name}: installing {' '.join(new)}")
-    fa.install(apt, app, NoStatus(), None)
+    # True or False; None from a first-apps older than 2026-12-14.
+    worked = fa.install(apt, app, NoStatus(), None)
+    if worked is None:
+        repair_for_old_first_apps(fa)
+    # (Only what is now installed at the prepared version or newer leaves the list.)
     trim_prepared(fa.ENV)
+    short = short_of(want, fa.ENV)
+    if worked is False or short or os.path.exists(f"{UPD}/repair-online"):
+        # Not today's success: no note of the day, the download stays, and the
+        # timer comes back in an hour (nothing at all while a repair waits).
+        log(f"{app.name}: not installed completely ({' '.join(short) or 'apt or dpkg reported a problem'}); "
+            "trying again later")
+        return False
+    log(f"{app.name}: installed")
     return True
 
 
@@ -302,7 +364,7 @@ def main():
     except (OSError, subprocess.SubprocessError) as e:
         log(f"stopped by an error: {e}; trying again later")
         return 0
-    if finished:
+    if finished and not os.path.exists(f"{UPD}/repair-online"):
         # (Not first-apps' tidy_downloads: it also clears apt's own folder, where
         # the downloads of an update that waits for the restart may be.)
         for path in glob.glob(f"{fa.DOWNLOADS}/*.deb") + glob.glob(f"{fa.DOWNLOADS}/partial/*"):

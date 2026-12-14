@@ -59,6 +59,10 @@ def read_list():
 
 
 def read_status():
+    # The installer stops for good at this point. Its detailed status in
+    # /run disappears at restart, but a removed app can still have a pin.
+    if os.path.exists(DONE):
+        return {"phase": "done"}
     try:
         with open(STATUS, encoding="utf-8") as f:
             data = json.load(f)
@@ -119,6 +123,10 @@ def texts(name, desktop, status, app_state):
         return (f"{name} will be installed soon",
                 "Flint installs your apps after the restart that finishes its updates.",
                 None, ["ok"])
+    if phase == "waiting-repair":
+        return (f"{name} is waiting",
+                "Flint needs to finish an earlier installation first. Stay connected to the internet. "
+                "Flint tries again by itself.", None, ["ok"])
     if phase == "waiting-space":
         return ("Still installing…",
                 f"Your stick has too little free space for {name} right now "

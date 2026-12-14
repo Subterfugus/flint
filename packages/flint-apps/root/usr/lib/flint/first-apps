@@ -94,6 +94,15 @@ LOCKS = "/run/flint/locks"
 LOCK = f"{LOCKS}/first-apps"
 BACKUP_LOCK = f"{LOCKS}/backup"
 MARKER = "/var/lib/flint/updates/dpkg-running"   # read by flint-update-repair
+# "The repair needs the internet" (updates-lib.sh ONLINE): without it
+# flint-update-repair-online.service doesn't start (ConditionPathExists).
+# While it is there nothing more is installed here (nor by app-updates): an
+# install on top of a half-done one could hide it.
+ONLINE = "/var/lib/flint/updates/repair-online"
+REPAIR_UNIT = "flint-update-repair-online.service"
+DPKG_LOCK = "/var/lib/dpkg/lock-frontend"         # apt's own front lock
+DPKG_UPDATES = "/var/lib/dpkg/updates"            # dpkg's journal (updates-lib.sh dpkg_cut_off)
+DPKG_SETTLE = 120                                 # how long to wait for another installer before looking
 ARMED_UPDATE = "/system-update"
 SETUP_ACTIVE = "/var/lib/flint/handover/active"
 BUILD_INFO = "/etc/flint/build-info"
@@ -687,12 +696,77 @@ def fetch_proton(app, args, progress):
     return code == 0
 
 
+def dpkg_clean():
+    """As updates-lib.sh dpkg_clean: nothing in dpkg's journal, nothing from
+    dpkg --audit."""
+    try:
+        if any(name.isdigit() for name in os.listdir(DPKG_UPDATES)):
+            return False
+    except OSError:
+        pass
+    r = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, env=ENV)
+    return r.returncode == 0 and not (r.stdout + r.stderr).strip()
+
+
+def dpkg_state(settle=0):
+    """'clean', 'broken' (something is half installed: the repair's work) or
+    'busy' (another program is installing right now, for longer than SETTLE
+    seconds: its dpkg in the middle of its work would look broken). Looked at
+    under apt's front lock, as flint-updates-daily does."""
+    deadline = time.monotonic() + settle
+    while True:
+        try:
+            fd = os.open(DPKG_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o640)
+        except OSError:
+            return "busy"
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return "clean" if dpkg_clean() else "broken"
+        except OSError:
+            pass
+        finally:
+            os.close(fd)                # (lets go of the lock)
+        if time.monotonic() >= deadline:
+            return "busy"
+        time.sleep(5)
+
+
+def touch_synced(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def repair_waiting():
+    """An installation was left half done and its repair isn't finished."""
+    return os.path.exists(ONLINE)
+
+
+def start_repair():
+    subprocess.run(["systemctl", "start", "--no-block", REPAIR_UNIT], env=ENV)
+
+
+def ask_for_repair(why):
+    """Hand a half-done installation to flint-update-repair, now: its notes
+    first (on the stick, so a pull or a restart doesn't lose them), then the
+    service, which starts only if the note "repair-online" is there."""
+    log(f"{why}: flint-update-repair finishes it now; nothing else is installed until then")
+    touch_synced(MARKER)           # (apt's after-dpkg hook removed it, also when dpkg failed)
+    touch_synced(ONLINE)
+    os.sync()
+    start_repair()
+
+
 def one_round(args, apps, status, test):
     have = installed_packages()
     note_at_boot(apps, have)
     arrived = read_arrived() | {a.name for a in apps if is_installed(a, have)}
     missing = [a for a in apps if a.name not in arrived]
-    if not missing:
+    # Keep this decision for the round. The repair may finish while we
+    # check the network, even when every app already looks installed.
+    pending = repair_waiting()
+    if not missing and not pending:
         finish(status, apps, arrived, test)
         return
     if os.path.exists(SETUP_ACTIVE):
@@ -701,6 +775,12 @@ def one_round(args, apps, status, test):
         return
     net = ready_to_start(status, args, test)
     if not net:
+        return
+    if pending or repair_waiting():
+        # Its service may have given up without the internet: now there is some.
+        log("an earlier installation is still being repaired: the apps come after it")
+        start_repair()
+        status.set("waiting-repair", percent=0, current="", missing=[a.name for a in missing])
         return
 
     # --- the sources -------------------------------------------------------------
@@ -778,16 +858,21 @@ def one_round(args, apps, status, test):
         if STOPPING.is_set():
             raise Stop()
         progress.begin(app, 0.8)
-        install(apt, app, status, progress)
+        worked = install(apt, app, status, progress)
         progress.end(app)
         have = installed_packages()
-        if is_installed(app, have):
+        if worked and is_installed(app, have):
             app.state = "installed"
             arrived.add(app.name)
             write_file(ARRIVED, "".join(n + "\n" for n in sorted(arrived)))
             log(f"{app.name} is installed")
         else:
             app.state = "failed"
+        if repair_waiting():
+            # Another app on top of a half-done installation could hide it.
+            log("an installation was left half done: the other apps come after its repair")
+            status.set("waiting-repair", percent=0, current="", missing=[a.name for a in apps if a.name not in arrived])
+            return
         tidy_downloads(apps)
 
     if not test:
@@ -810,7 +895,21 @@ def one_round(args, apps, status, test):
 
 def install(apt, app, status, progress):
     """One app, under apt's lock. A cut is finished by flint-update-repair
-    (the dpkg-running note)."""
+    (the dpkg-running note); so is a dpkg that failed half-way, at once
+    (ask_for_repair). True only if apt says it worked and nothing is left half
+    done (app-updates reads this; an older app-updates ignores it). Installs
+    nothing on top of a half-done installation."""
+    if repair_waiting():
+        log(f"{app.name}: an earlier installation waits for its repair; not installing over it")
+        start_repair()
+        return False
+    state = dpkg_state(DPKG_SETTLE)
+    if state == "busy":
+        log(f"{app.name}: another installer is busy; trying again later")
+        return False
+    if state == "broken":
+        ask_for_repair("dpkg says something is only half installed")
+        return False
     INSTALLING.set()
     CURRENT[0] = app.name
     try:
@@ -824,25 +923,28 @@ def install(apt, app, status, progress):
         # part of "downloading": with --no-download it doesn't find the file,
         # "Pathname to install is not absolute".)
         offline = [] if app.proton_local else ["--no-download"]
-        apt.run(["install", "-y", *offline, "--no-remove", *app.packages], progress=progress)
-        clean = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, env=ENV).stdout.strip() == ""
-        if clean:
+        worked, _ = apt.run(["install", "-y", *offline, "--no-remove", *app.packages], progress=progress)
+        state = dpkg_state(DPKG_SETTLE)
+        if state == "clean":
             os.sync()
             # apt's own after-dpkg hook (flint-updates' 80flint-updates) may
             # have removed it already.
             remove_quietly(MARKER)
+        elif state == "broken":
+            ask_for_repair("dpkg says something is only half installed")
+            worked = False
         else:
-            log("dpkg says something is only half installed: flint-update-repair finishes it")
-            # (apt runs that after-dpkg hook when dpkg failed, too.)
-            with open(MARKER, "w"):
-                pass
-            os.sync()
-            subprocess.run(["systemctl", "start", "--no-block", "flint-update-repair-online.service"])
+            # Another program's apt holds the lock: its own after-dpkg hook
+            # looks after the note, flint-updates-daily after dpkg. Not a
+            # success until it can be told.
+            log("another program is installing now: whether all is complete is looked at later")
+            worked = False
     finally:
         INSTALLING.clear()
         CURRENT[0] = ""
     if STOPPING.is_set():
         raise Stop()
+    return worked
 
 
 def finish(status, apps, arrived, test):

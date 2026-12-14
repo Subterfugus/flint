@@ -109,14 +109,14 @@ if [ -n "$DIR" ] && [ -f "$DIR" ]; then
     exit $?
 fi
 
-STAGE="" REPO_SWAPPED=no
+STAGE="" REPO_SWAPPED=no REPO_STAGING=no
 put_back() {
     if [ "$REPO_SWAPPED" = yes ]; then
         rm -rf "${REPO:?}"
         [ ! -d "$REPO.old" ] || mv "$REPO.old" "$REPO"
         REPO_SWAPPED=no
     fi
-    rm -rf "${REPO:?}.new"
+    [ "$REPO_STAGING" = no ] || rm -rf "${REPO:?}.new"
     [ -z "$STAGE" ] || rm -rf "${STAGE:?}"
 }
 # stop TEXT: only while nothing has been installed yet.
@@ -125,7 +125,7 @@ stop() {
     put_back
     tell ""
     tell "$1"
-    tell "Nothing on your stick was changed."
+    tell "No packages were installed or removed."
     exit 1
 }
 
@@ -272,18 +272,36 @@ exec 6>&-
 # "copy:" in flint-local.sources, not "file:": apt then puts the packages with its other
 # downloads, where the repair after a power cut looks for them, and installer-sources
 # doesn't take them for something the person downloaded.
-rm -rf "${REPO:?}.new"
-mkdir -p "${REPO%/*}" && cp -r "$DIR/repo" "$REPO.new" && chmod -R u=rwX,go=rX "$REPO.new" \
-    || stop "Your Flint stick is too full for this update."
-if [ -d "$REPO" ]; then rm -rf "${REPO:?}.old"; mv "$REPO" "$REPO.old"; fi
-REPO_SWAPPED=yes
-mv "$REPO.new" "$REPO"
-
-# Until it's certain that all of it works, apt gets its sources and rules from a folder
-# in memory, with the new ones among them.
+# A check uses its own repository and lists. In particular a failed check
+# mustn't leave apt offering versions that were only in the file.
 mkdir -p "$RUN"
-STAGE=$(mktemp -d "$RUN/from-file.XXXXXX") && chmod 0755 "$STAGE" || stop "Flint couldn't prepare the update."
-mkdir "$STAGE/sources" "$STAGE/only" "$STAGE/preferences"
+base=$RUN
+[ "$CHECK" = no ] || base=/var/tmp       # same filesystem as the apt lists for reflinks
+STAGE=$(mktemp -d "$base/from-file.XXXXXX") && chmod 0755 "$STAGE" || stop "Flint couldn't prepare the update."
+mkdir "$STAGE/sources" "$STAGE/only" "$STAGE/preferences" || stop "Flint couldn't prepare the update."
+probe=()
+local_repo=$REPO
+if [ "$CHECK" = yes ]; then
+    local_repo=$STAGE/repo
+    mkdir -p "$STAGE/lists/partial" &&
+        cp -r "$DIR/repo" "$local_repo" && chmod -R u=rwX,go=rX "$local_repo" &&
+        find /var/lib/apt/lists -maxdepth 1 -type f ! -name lock \
+            -exec cp --reflink=auto -t "$STAGE/lists" -- {} + || stop "Flint couldn't prepare the check."
+    # Don't run system-wide App Store refresh hooks on the temporary lists.
+    printf '%s\n' '#clear APT::Update::Pre-Invoke;' '#clear APT::Update::Post-Invoke;' \
+        '#clear APT::Update::Post-Invoke-Success;' > "$STAGE/check.conf" || stop "Flint couldn't prepare the check."
+    probe=(-c "$STAGE/check.conf" -o "Dir::State::lists=$STAGE/lists/" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=)
+else
+    REPO_STAGING=yes
+    rm -rf "${REPO:?}.new"
+    mkdir -p "${REPO%/*}" && cp -r "$DIR/repo" "$REPO.new" && chmod -R u=rwX,go=rX "$REPO.new" \
+        || stop "Your Flint stick is too full for this update."
+    if [ -d "$REPO" ]; then
+        rm -rf "${REPO:?}.old" && mv "$REPO" "$REPO.old" || stop "Flint couldn't prepare the update."
+    fi
+    REPO_SWAPPED=yes
+    mv "$REPO.new" "$REPO" || stop "Flint couldn't prepare the update."
+fi
 cp -p /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list "$STAGE/sources/" 2>/dev/null
 cp -p /etc/apt/preferences.d/* "$STAGE/preferences/" 2>/dev/null
 for path in "${settings[@]}"; do
@@ -292,10 +310,11 @@ for path in "${settings[@]}"; do
         etc/apt/sources.list.d/*) cp "$DIR/files/$path" "$STAGE/sources/" ;;
     esac
 done
-cp "$DIR/flint-local.sources" "$STAGE/sources/${SOURCE##*/}"
-cp "$DIR/flint-local.sources" "$STAGE/only/${SOURCE##*/}"
+sed "s|^URIs: copy:/var/lib/flint/repo\$|URIs: copy:$local_repo|" "$DIR/flint-local.sources" \
+    > "$STAGE/sources/${SOURCE##*/}" && cp "$STAGE/sources/${SOURCE##*/}" "$STAGE/only/" \
+    || stop "Flint couldn't prepare the update."
 cp "$DIR/flint-local.pref" "$STAGE/preferences/${PREF##*/}"
-VIEW=(-o "Dir::Etc::SourceParts=$STAGE/sources" -o "Dir::Etc::PreferencesParts=$STAGE/preferences")
+VIEW=("${probe[@]}" -o "Dir::Etc::SourceParts=$STAGE/sources" -o "Dir::Etc::PreferencesParts=$STAGE/preferences")
 apt_get() {
     apt-get -y -q "${VIEW[@]}" -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
         -o APT::Get::AutomaticRemove=false -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 \
@@ -315,7 +334,7 @@ refresh() {
     done
     printf '%s\n' "$said" >&2
 }
-refresh -o Dir::Etc::SourceList=/dev/null -o "Dir::Etc::SourceParts=$STAGE/only" -o APT::Get::List-Cleanup=0 \
+refresh "${probe[@]}" -o Dir::Etc::SourceList=/dev/null -o "Dir::Etc::SourceParts=$STAGE/only" -o APT::Get::List-Cleanup=0 \
     || stop "The packages in this file can't be read. Copy it to the laptop again."
 if [ ${#debian[@]} -gt 0 ]; then
     tell "Looking up what Debian has now..."
@@ -352,8 +371,11 @@ coming=$(printf '%s\n' "$plan" | awk '$1 == "Inst" {print $2}')
 online=$(sed -n 's/^URIs:[[:space:]]*//p' /etc/apt/sources.list.d/flint.sources 2>/dev/null |
     awk '$1 ~ /^https:\/\/[A-Za-z0-9.\/_-]+$/ { u = $1; sub(/\/*$/, "/", u); gsub(/\./, "\\.", u); printf "|%s", u }')
 if [ ${#packages[@]} -gt 0 ]; then
-    strange=$(apt_get --print-uris install "${packages[@]}" 2>/dev/null | sed -n "s/^'\([^']*\)' .*/\1/p" |
-        grep -vE "^(copy:/var/lib/flint/repo/|https://(deb|security)\\.debian\\.org/$online)" | paste -sd' ')
+    locations=$(apt_get --print-uris install "${packages[@]}") \
+        || stop "Flint couldn't check where the packages would come from. The details are in $LOG."
+    strange=$(printf '%s\n' "$locations" | sed -n "s/^'\([^']*\)' .*/\1/p" |
+        awk -v prefix="copy:$local_repo/" 'index($0, prefix) != 1' |
+        grep -vE "^(https://(deb|security)\\.debian\\.org/$online)" | paste -sd' ')
     [ -z "$strange" ] || { echo "from elsewhere: $strange" >&2
         stop "Some programs for this update would come from somewhere else than Debian, so it wasn't installed. The details are in $LOG."; }
 fi
@@ -363,24 +385,34 @@ count=$(printf '%s\n' "$coming" | grep -c .)
 size=0
 if [ "$count" -gt 0 ]; then
     # shellcheck disable=SC2086
-    size=$(apt-cache "${VIEW[@]}" --no-all-versions show $coming 2>/dev/null |
-        awk '/^Installed-Size:/ {t += $2} END {printf "%.0f\n", t * 1024}')
+    size=$(set -o pipefail
+        apt-cache "${VIEW[@]}" --no-all-versions show $coming |
+        awk -v count="$count" '
+            /^Installed-Size:/ && $2 ~ /^[0-9]+$/ {t += $2; n++}
+            END {if (n != count) exit 1; printf "%.0f\n", t * 1024}
+        ') || stop "Flint couldn't check how much room the packages need. The details are in $LOG."
 fi
 need=$((${size:-0} + 3 * GiB))
-echo "installed size of what comes: $size; free: $(free_bytes)" >&2
+boot_room=$(df -B1 --output=avail /boot | tail -n 1 | tr -d ' ')
+[[ $boot_room =~ ^[0-9]+$ ]] && [ "$boot_room" -ge $((200 * MiB)) ] \
+    || stop "There isn't enough room in Flint's start-up area."
+room=$(free_bytes)
+[[ $room =~ ^[0-9]+$ ]] || stop "Flint couldn't check how much room is left on your stick."
+echo "installed size of what comes: $size; free: $room" >&2
+if [ "$CHECK" = no ] && [ "$room" -lt "$need" ]; then
+    /usr/lib/flint/undo-copies tidy "$need" >&2
+    room=$(free_bytes)
+    [[ $room =~ ^[0-9]+$ ]] || stop "Flint couldn't check how much room is left on your stick."
+fi
+[ "$room" -ge "$need" ] || stop "Your Flint stick is too full. Free about $(( (need - room) / 1000000000 + 1 )) GB, then start this again."
 if [ "$CHECK" = yes ]; then
     trap - EXIT
     put_back
     tell ""
-    tell "It would work: $count packages would be installed or renewed, and none removed. The list is in $LOG."
-    tell "Nothing on your stick was changed."
+    tell "The checks passed. $count packages would be installed or renewed, and none removed. The list is in $LOG."
+    tell "No packages were installed or removed. No undo copies were changed."
     exit 0
 fi
-if [ "$(free_bytes)" -lt "$need" ]; then /usr/lib/flint/undo-copies tidy "$need" >&2; fi
-room=$(free_bytes)
-[ "$room" -ge "$need" ] || stop "Your Flint stick is too full. Free about $(( (need - room) / 1000000000 + 1 )) GB, then start this again."
-boot_room=$(df -B1 --output=avail /boot | tail -n 1 | tr -d ' ')
-[ "$boot_room" -ge $((200 * MiB)) ] || stop "There isn't enough room in Flint's start-up area."
 
 # ---- 4. Everything onto the stick first ----------------------------------------------------------
 if [ "$count" -gt 0 ]; then
@@ -441,7 +473,11 @@ go_back() {
     : > "$MARKER"
     boot_back
     tell ""
-    if /usr/lib/flint/boot-once flint-undo >&2; then
+    # The checked file includes boot-once even on older sticks. The update
+    # might have stopped before the installed helper was replaced.
+    local helper="$DIR/boot-once"
+    [ -f "$helper" ] || helper=/usr/lib/flint/boot-once
+    if /bin/sh "$helper" flint-undo "$copy" >&2; then
         put_back
         tell "The update didn't work. Restart Flint now: while it starts, it goes back by itself to how it was before. That takes a few minutes."
     else
@@ -514,7 +550,7 @@ for release in $(kernels | cut -d' ' -f1 | sort -rV); do
     done
 done
 FLINT_STRICT=1 update-grub >&2 || go_back "the start-up menu could not be made"
-/usr/lib/flint/install-bootloader --self --quiet >&2 || echo "the start-up programs could not all be renewed" >&2
+/usr/lib/flint/install-bootloader --self --check --quiet >&2 || go_back "the start-up files are not complete"
 
 # ---- Done -------------------------------------------------------------------------------------------------------
 # What the App Store had waiting was worked out before this; it finds it again by itself.

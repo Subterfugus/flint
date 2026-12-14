@@ -1,0 +1,17 @@
+#!/usr/bin/python3
+# Plasma runs this only after open apps accepted the restart. On an ordinary
+# logout nobody is listening. During Undo, wait for the boot menu to be ready.
+import os
+import socket
+import struct
+
+with socket.socket(socket.AF_UNIX) as request:
+    try:
+        request.connect(f"\0flint-undo-{os.getppid()}")
+    except OSError:
+        pass
+    else:
+        # Only the root helper for Undo can hold up this logout.
+        _, uid, _ = struct.unpack("3i", request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid == 0:
+            request.recv(1)

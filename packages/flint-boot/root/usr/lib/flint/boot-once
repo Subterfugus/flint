@@ -6,6 +6,8 @@
 #                       flint-check, flint-undo...); the one after that is
 #                       normal again
 #   boot-once --clear   forget that choice again
+#   boot-once flint-undo COPY [--check]   require this exact copy. With
+#                       --check, prepare the menu but leave the next start alone.
 #
 # The only way Flint does this. grub-reboot alone accepts any name, and if the
 # entry isn't in the menu, GRUB quietly starts the normal one.
@@ -22,7 +24,14 @@ case "${1:-}" in
     ''|-*|*[!A-Za-z0-9._-]*) die "Usage: boot-once ID | --clear" ;;
     *) id=$1 ;;
 esac
-[ $# -eq 1 ] || die "Usage: boot-once ID | --clear"
+expected="" check=no
+if [ "$id" = flint-undo ] && [ $# -ge 2 ]; then
+    expected=$2
+    [ -n "$expected" ] || die "no undo copy was chosen"
+    shift
+    if [ "${2:-}" = --check ]; then check=yes; shift; fi
+fi
+[ $# -eq 1 ] || die "Usage: boot-once ID | --clear | flint-undo COPY [--check]"
 
 . /usr/lib/flint/boot-lib.sh
 ! in_chroot || die "not inside a chroot"
@@ -37,9 +46,33 @@ if [ -z "$id" ]; then
     exit 0
 fi
 
+# A menu kept after a failed refresh can have the right entry ID but name
+# yesterday's copy. Check the linux line of that entry alone, under the same
+# lock as update-grub. Never silently substitute a different copy.
+if [ "$id" = flint-undo ]; then
+    copy=$(/usr/lib/flint/undo-copies newest) || exit 3
+    [ -n "$expected" ] || expected=${copy%% *}
+    [ -n "$expected" ] && [ "${copy%% *}" = "$expected" ] || exit 3
+fi
+
 # Is the entry in the menu? (10_linux writes $menuentry_id_option 'ID', Flint's
 # own scripts --id ID.)
 in_menu() {
+    if [ "$id" = flint-undo ]; then
+        awk -v want="flint.undo=$expected" '
+            /^menuentry / { undo = / --id flint-undo \{/; entries += undo }
+            /^}/ { undo = 0 }
+            undo && $1 == "linux" {
+                lines++
+                for (i = 2; i <= NF; i++) if ($i ~ /^flint\.undo=/) {
+                    options++
+                    if ($i == want) matches++
+                }
+            }
+            END { exit !(entries == 1 && lines == 1 && options == 1 && matches == 1) }
+        ' "$CFG"
+        return
+    fi
     grep -q -F -e "--id $id {" -e "\$menuentry_id_option '$id' {" "$CFG" 2>/dev/null
 }
 # Was the menu made before the state its entries depend on was written?
@@ -58,6 +91,7 @@ if ! in_menu || outdated; then
     # (update-grub leaves an unchanged menu alone, with its old date.)
 fi
 in_menu || { echo "boot-once: start-up entry $id is missing" >&2; exit 3; }
+[ "$check" = no ] || exit 0
 
 grub-reboot "$id"
 [ "$(armed)" = "$id" ] || die "the choice was not saved in $ENVFILE"

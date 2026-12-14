@@ -463,9 +463,13 @@ doesn't take them for something the person downloaded.
 1. Check the file, the version of Flint (not older than the oldest known image), and
    the questions of `update-preflight`: the right stick, the battery, nothing half
    installed, no backup running.
-2. Work out everything with apt in a folder in memory that has the new source and
-   rules. **If apt would remove anything, or fetch anything from elsewhere than Debian
-   or this file, it stops.** Download everything. Until here nothing has changed.
+2. Work out the package changes with apt. Stop if apt would remove anything
+   or fetch a package from outside Debian, Flint's signed source or this file.
+   Check for 200 MiB free on `/boot` and space for the packages plus 3 GiB on
+   the stick. **With `--check`**, use a temporary repository and package lists,
+   leave the live lists and Undo copies alone and stop here. An actual install
+   can first make room by tidying Undo copies. It downloads everything before
+   installing.
 3. The undo copy, made by `undo-copies`: "Undo the last update" works as after any
    update. Without room for it there is no update.
 4. Install with `SYSTEMD_OFFLINE=1`, as the repair does: services are told nothing, so
@@ -473,10 +477,12 @@ doesn't take them for something the person downloaded.
    **So a postinst must not count on `systemctl start`: what has to run once must also
    be enabled for the next start.**
 5. Make the start-up files for every installed kernel (Debian's trigger only does the
-   newest), and look whether what opens the stick is in them.
+   newest), check that each can open the stick, and verify the bootloader.
 
-**A fault in the middle:** one more try, then the start-up files are put back from a
-copy and Undo is set for the next start. The log is kept in
+**A fault during installation.** Flint puts the saved start-up files back.
+The update file includes `boot-once` so it can check the exact Undo copy
+even if the installed helper is still an older version. If Flint cannot set
+that copy for the next start, it keeps the package source for repair. The log is kept in
 `/var/lib/flint/updates/from-file-failed.log`, because `/var/log` goes back too.
 **The power goes:** `update-repair` finishes what had begun at the next start; running
 the file again brings the rest, and Undo still goes back to before the first try.

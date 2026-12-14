@@ -42,7 +42,7 @@ if [ "$(cat "$UNDONE_SEEN" 2>/dev/null)" != "$name" ]; then
     rm -f "${TRIGGER:?}" "${PREPARED:?}" "${ACTION:?}" "${RESULTS:?}" "${COPY:?}" "${REARM:?}" \
           "${CHOSEN:?}" "${MARKER:?}" "${FAST:?}" "${FAST_CONF:?}" "${CHECK_LIST:?}" "${ONLINE:?}" "${NEED_START:?}"
     [ "$(cat "$PENDING_COPY" 2>/dev/null)" != "$name" ] || rm -f "${PENDING_COPY:?}"
-    notice_clear U-1 U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-15 U-16 U-19
+    notice_clear U-1 U-2 U-3 U-4 U-5 U-6 U-7 U-8 U-10 U-14 U-15 U-16 U-19 U-23
     day=$(nice_date "$(copy_time "$name")")
     notice U-9 date "${day:-before the last update}"
     sync

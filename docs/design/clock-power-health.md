@@ -459,7 +459,8 @@ together.
 
 - ⚠ = urgent: shown as soon as the cause is found, and again at every sign-in until
   it is gone. B-3 and B-5 also don't wait their turn, because they are about a stick
-  that is plugged in now.
+  that is plugged in now. U-23 reports the outcome of a requested Undo
+  once at sign-in, even if the daily notice was already shown.
 - Of all the others, **at most one a day**, no sooner than 2 minutes after a sign-in
   (until 2026-12-13: one per sign-in, so a PC that only sleeps saw one a week, and
   one that is restarted often saw them all at once; audit C7).
@@ -535,6 +536,7 @@ each; U-9a is a question, not a notice, and is there)
 | U-17 ⚠ | A start-up file isn't what Flint wrote | **Something outside Flint changed how this stick starts** — If you didn't expect this, stop using this stick on computers you don't know. Start from your spare stick and repair this one with Back up Flint. *(Without Back up Flint: Copy your important files to another drive, then get a new Flint stick.)* | OK |
 | U-18 | The shim on the stick lost Microsoft's 2011 signature. Once ever | **Flint has updated how it starts** — Some older PCs that haven't had Windows Update or a BIOS update for a while may now refuse to start Flint. If that happens, see "When a computer won't start Flint" in Help. | Open Help · OK |
 | U-19 | Part of an update wasn't installed, nothing is broken | **Updates couldn't be installed this time** — Nothing is broken, and Flint works as before. They will be tried again the next time you choose "Install Updates and Restart". | OK |
+| U-23 | Flint couldn't set the chosen Undo copy during logout | **Flint couldn't undo the update** — Flint couldn't start with the copy you chose. Try Undo again from the Start menu and check the date before restarting. | OK |
 | U-20 *(not posted since 2026-12-12: `graphics-notice` says it at once, with a way back; `updates-and-recovery.md` §7.3)* | This PC got basic graphics; right away, once for each time it happens | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. *(After starts that ended early:* Flint's last starts on this PC ended early, so it switched to them to be safe.*)* Everything works, but it may be slower, and you may not be able to change the picture's size or use a second screen. | OK · Try normal graphics next time |
 
 **Shown directly by other parts, not by `flint-health`:**

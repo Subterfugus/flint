@@ -343,6 +343,9 @@ def notice_text(nid, f, args):
                  "Flint keeps its own for now, because Debian's still briefly shows a "
                  "screen of numbers at start-up. The next version of Flint decides "
                  "between them. You don't have to do anything.", [("ok", "OK")]),
+        "U-23": ("Flint couldn't undo the update",
+                 "Flint couldn't start with the copy you chose. Try Undo again from the Start menu "
+                 "and check the date before restarting.", [("ok", "OK")]),
     }
     return T[nid]
 
@@ -350,7 +353,7 @@ def notice_text(nid, f, args):
 URGENT = {"H-1", "H-1b", "H-3", "H-5", "U-2", "U-3", "U-6", "U-11", "U-13",
           "U-17"}
 # Non-urgent notices, most important first (one a day).
-# (H-8 isn't picked from this list, and B-3 and B-5 are not in it: they say what is going on right now,
+# (H-8 isn't picked from this list, and B-3, B-5 and U-23 are not in it: they say what is going on right now,
 # so they don't wait for their turn.)
 ORDER = ["H-8", "H-2", "H-9", "H-4", "T-1", "U-16", "U-14", "U-1", "U-15",
          "U-18", "U-8", "U-9", "U-4", "U-5", "U-7", "U-19", "U-10", "U-20", "U-21", "U-22", "U-12",
@@ -796,7 +799,7 @@ def decide(f, s):
         elif f.get("stick_usb3") and kind not in s["told"].get("S-1", []):
             normal["S-1"] = {"kind": kind}
 
-    # ---- Updates (U-1 ... U-19), written by root ----
+    # ---- Updates, written by root ----
     for n in f.get("updates", []):
         i = str(n.get("id"))
         try:
@@ -804,7 +807,12 @@ def decide(f, s):
         except KeyError:
             continue
         key = f"{i}@{n.get('created', '')}"
-        if i in URGENT or n.get("urgent"):
+        if i == "U-23":
+            # The person just requested Undo and needs to know the result
+            # once, even if another notice was already shown today.
+            if key not in shown:
+                current.append((i, {"_key": key}))
+        elif i in URGENT or n.get("urgent"):
             if not shown_this_session(key):
                 urgent.append((i, dict(n.get("args") or {}, _key=key)))
         elif key not in shown and not snoozed(i):
@@ -854,7 +862,7 @@ def list_all():
     for tool in (False, True):
         print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
         f = {"backup_tool": tool}
-        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + ["B-3", "B-5"] + sorted(
+        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + ["B-3", "B-5", "U-23"] + sorted(
                 i for i in URGENT if i.startswith("U-")):
             title, body, buttons = notice_text(nid, f, examples.get(nid, {}))
             print(f"{nid}{' (urgent)' if nid in URGENT else ''}: {title}. {body} "
