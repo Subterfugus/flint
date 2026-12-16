@@ -176,8 +176,8 @@ keyboard.
 ## Which PCs can start Flint
 
 Flint aims to start on most 64-bit PCs from about the last ten years. It is
-not a promise for every PC: it hasn't been tried on real PCs yet. A list of
-the PCs it has been tried on will be added to this guide once it has.
+not a promise for every PC: it has been tried on very few real PCs so far. A
+list of the PCs it has been tried on will be added to this guide.
 
 These **can't** start Flint:
 
@@ -197,6 +197,21 @@ Not supported: Intel Macs from 2018 to 2020 (those with Apple's "T2" chip).
 ---
 
 ## Making a stick from a download
+
+You need a USB stick of 32 GB or more and about 10 GB of free space on the PC.
+**Everything on the stick is erased.**
+
+1. Download **every file** of the newest release into one empty folder:
+   [github.com/Subterfugus/flint/releases/latest](https://github.com/Subterfugus/flint/releases/latest)
+   (not the two "Source code" files).
+2. Double-click **Check.Flint.image.cmd**. If Windows says it "protected your PC",
+   click **More info**, then **Run anyway**. It checks the files, joins the parts into
+   one `.img.zst` file and ends with a green line. On a Mac or Linux PC, open a
+   terminal in that folder and run `bash check-flint-image.sh`.
+3. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) and unplug
+   every other USB drive. Choose **Use custom** and the `.img.zst` file, choose the
+   stick, and answer **No** to its customisation. Let it write and verify.
+4. If Windows then asks to format the disk, click **Cancel**.
 
 "Check Flint image", which comes with every release (`check-flint-image.sh` on a Mac
 or Linux PC), tells you whether the download is genuine.

@@ -1,12 +1,6 @@
 # The public half of the key that signs Flint's releases. Safe to publish.
 #
-# THERE IS NO KEY YET. The owner makes it once, on their own PC:
-#
-#     tools/sign-release.sh --new-key
-#
-# That writes the public half here (one line starting with "flint-release") and
-# keeps the secret half in the owner's home folder in WSL, never in this
-# repository. Then commit this file.
+# The owner made this key with:  tools/sign-release.sh --new-key
 #
 # tools/export-image.sh copies the line into "Check Flint image.cmd", which is how
 # the checker on a stranger's PC recognises a genuine release. During a change of
@@ -14,3 +8,4 @@
 #
 # Format: OpenSSH "allowed signers" (see ssh-keygen(1)). The key is RSA, because
 # that is what Windows' own tools can check on every Windows 10 and 11 PC.
+flint-release namespaces="flint-image" ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCMJTrSUGBg8AAed084MTKLdMBbbBi/r+mDyS3ibytTASzK+pe+nNsoo4YfzMPxt5tSOEGRDPFYWnuB5S61u8NfV+GOb9TIcQptd8CSkS50vr9MBoyj69H4QBWRkFiwxUXzFfvly91ALlkq4JzaSM7q7KyvfrYquFnC0AQufrGYXUU241yNo2n5LPjA/790y0tprlvAJ/6gtmsME3+3JBxzZp0ci4LaUuWvOw75FiboWW/Yo2K9ctGMnUpKA/7l5tjEmXWQk2prPJ8MEoNny2pEh2fmNcr3okpFeIccmgMkzW66QCVFcw2LJFTdbJeomjC+aZOW+FbriugVhxZoAoaIUfuWwYtiNYaQXsBVH2MFsOJfnQbXJzD3p9HtYShjA55ZoqPoVgNcRFVv37j2bhCX40t7vGDULaS+AlRPbT5QLmquxC7DZGPSbsCQwhJdLnOMjy3LsceKLltgM6evAM4UZV3MA86pYHVaKgBGsnoD2SA8OC/tYfMYh6MUllqvzS7TV5SpfSxiw3UzhPTGGhHCixbvF9ltVmgFoKrZR3upV5ji8Q/FYeif2pC1W/p4/Qu9R1TMpBuq4cDXb9ybcIeS2HA6Ujpe+q0iezAeU0ft1stf1xP2LPqjF7HwJcDs5fi6Uk4DctwWvxCgvdDdugmi5q3uE4ygZ4yN1yovSlIvUQ==

@@ -11,6 +11,18 @@ An image holds only Debian's programs and Flint's own: Brave, Signal, Element an
 Proton's apps are installed from their makers by each stick the first time it is
 online (decision O8 in [docs/decisions.md](docs/decisions.md)).
 
+## Get Flint
+
+Download the newest release from the
+[releases page](https://github.com/Subterfugus/flint/releases/latest); the steps
+are there too. You need a USB stick of 32 GB or more (**everything on it is
+erased**) and a Windows, Mac or Linux PC to make it on.
+[How to start Flint on a PC](docs/how-to-start-flint.md) says what to do next.
+
+Flint is a young personal project. It has been tried on very few real PCs so far,
+so keep a copy of anything important somewhere else too. Something wrong? Please
+[say so](https://github.com/Subterfugus/flint/issues).
+
 ## Is my download genuine?
 
 Every release comes with a checker: "Check Flint image" for Windows,
@@ -19,8 +31,10 @@ a fingerprint. Check that this is the newest release, and compare the fingerprin
 with this one:
 
 <!-- release-fingerprint -->
-**FINGERPRINT GOES HERE: there is no release key yet, and no release.**
-(`tools/sign-release.sh --new-key` fills this in.)
+```
+52D1 FF21 5271 58AE E763 191D 5607 A4BF
+BF20 D524 7F75 3AF7 12F2 2FDE 1ED0 DFAE
+```
 <!-- /release-fingerprint -->
 
 If you still have the checker from an earlier release, use that one rather than the
