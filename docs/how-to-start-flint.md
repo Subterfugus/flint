@@ -70,6 +70,9 @@ If you don't see "Use a device", use Way 2.
   While it says **"Securing your stick"**, don't unplug the stick. On a laptop,
   plug in the charger.
 - **Every time after:** the Flint logo appears and asks for your password.
+
+  <img src="images/password.png" width="480" alt="The Flint logo and a box that says: Type your password to start Flint">
+
 - **When you're done:** shut down from Flint's Start menu, and pull the stick out
   when the computer is off. Then start the computer normally. In an emergency you
   can pull the stick out while Flint runs: Flint clears the computer's memory, shows
