@@ -5,13 +5,13 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-16. The backup, Undo, updater and app fixes are published in the online update source. The existing images and update files predate them._
+_Last updated 2026-12-16. The backup, Undo, updater and app fixes are published in the online update source and in the first public release, image `20261216-020946`._
 
 ---
 
 ## About the owner (read before talking to them)
 
-- **New to Linux**, building Flint for **personal use** (not a public release).
+- **New to Linux**, building Flint for **personal use**; images are public on GitHub since 2026-12-16.
 - Wants plain-language explanations, everything automated, and no "run this in
   a terminal" chores unless unavoidable. If a command is needed, give exact
   copy-paste steps and say what it does.
@@ -76,7 +76,7 @@ _Last updated 2026-12-16. The backup, Undo, updater and app fixes are published 
 | 5. Updates and recovery | ✅ **Done in VMs** 2026-12-12: update, restart, Undo; not tried: a real shim/GRUB upgrade, a power cut inside a real update |
 | 6. Back up Flint | ✅ **Done in VMs** 2026-12-12, including the review and security fixes (spare starts alone after every cut; Repair asks for the password) |
 | 7. Real hardware testing | Not started; needs the owner, real flash drives and PCs |
-| 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); the key exists and the online source is live; no image released |
+| 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); the key exists and the online source is live; **first public release 2026-12-16** |
 
 **Two outside reviews on 2026-12-12** (`out/wave-reports/astra-review.md`,
 `security-review.md`): 19 reliability and 8 security findings, all fixed in
@@ -88,6 +88,30 @@ Flint as fit for a trial on a throwaway stick only.
 of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-16)
+
+**FIRST PUBLIC RELEASE, 2026-12-16: IMAGE `20261216-020946`**
+(https://github.com/Subterfugus/flint/releases/latest). The owner: "I want to
+make the public release now. Stick testing has been fine in the past here."
+
+- Built with `FLINT_DEV=0` from `f6dac5e` (tag `image-20261216-020946`, the
+  same commit as the online source). Export, decisions gate and
+  `test-tools.sh` all passed. Uploaded as a draft, downloaded again, checked
+  with the Windows checker (green line), then made public.
+- **The release key exists** (O3): RSA 4096, `~/.config/flint/release-key` in
+  WSL, passphrase with the owner only. Public half in
+  `config/release-signers`, fingerprint in `README.md`. This PC has the only
+  copy of the key file until the owner attaches it to Proton Pass.
+- Compared file by file with `20261213-140546` (the last image walked through
+  in a virtual PC): same kernel; changed are the six Flint packages, Debian's
+  firmware (20261019), shadow, wpasupplicant, openvpn and gstreamer-bad. No
+  private text in it.
+- [ ] **This image has never been started**, in a virtual PC or on a real one
+  (the owner wants no test VMs). The release notes say so. First job: write it
+  to a spare stick and go through first setup. If it fails, take the release
+  down or mark it as a pre-release.
+- [ ] Small: `/etc/ssl/private/ssl-cert-snakeoil.key` (pulled in by CUPS) is
+  the same on every stick. Nothing of Flint's uses it; remove it at build or
+  make a new one at first setup.
 
 **PUBLISHED 2026-12-16 02:03: THE FIRST FIXES THROUGH THE ONLINE SOURCE.**
 Six packages from `f6dac5e` (apps, backup, boot, desktop, system, updates);
@@ -1938,4 +1962,6 @@ git clone <repo-url> flint && cd flint
   No VM was used to develop or test these changes.
 - **2026-12-16.** Reviewed (two Opus 5.5 agents), signed and published those
   fixes in the online source; live copy checked. No test VM. Open points are
-  under "Where things stand".
+  under "Where things stand". Then, on the owner's word, the first public
+  release: new release key, image built, signed, uploaded, checked from the
+  download, published.
