@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: The stick doesn't start
+    url: https://github.com/Subterfugus/flint/blob/main/docs/how-to-start-flint.md
+    about: The start-up keys for each PC maker, and what the messages on the screen mean.
+  - name: A security problem
+    url: https://github.com/Subterfugus/flint/security/advisories/new
+    about: Report it privately, please, not in a public issue.

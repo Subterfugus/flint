@@ -1,0 +1,43 @@
+name: I tried Flint on a PC
+description: Tell us how it went, also when everything worked
+labels: [tried-on-a-pc]
+body:
+  - type: input
+    id: pc
+    attributes:
+      label: Which PC?
+      placeholder: "Maker, model and about how old"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - Everything I tried works
+        - It starts, but something doesn't work
+        - It doesn't start
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: Starting from the stick
+        - label: Wi-Fi
+        - label: Sound
+        - label: Touchpad or mouse
+        - label: Bluetooth
+        - label: Camera
+        - label: Sleep and waking up
+  - type: input
+    id: stick
+    attributes:
+      label: Which USB stick?
+      placeholder: "Maker, model and size"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?
+      description: Issues are public. Please leave out names, passwords and serial numbers.

@@ -142,11 +142,11 @@ esac
 # Windows or USB-stick filesystem: builds there are very slow and break,
 # because those filesystems can't store Linux file owners and permissions.
 case "$FLINT_DIR" in
-    /mnt/*) die "build from a Linux folder such as ~/flint, not from $FLINT_DIR (see README)" ;;
+    /mnt/*) die "build from a Linux folder such as ~/flint, not from $FLINT_DIR (see docs/building.md)" ;;
 esac
 case "$(findmnt -n -o FSTYPE -T "$FLINT_DIR")" in
     9p|drvfs|virtiofs|fuseblk|ntfs*|vfat|exfat|msdos)
-        die "build from a Linux folder such as ~/flint, not from a Windows/USB drive (see README)" ;;
+        die "build from a Linux folder such as ~/flint, not from a Windows/USB drive (see docs/building.md)" ;;
 esac
 # out/ and out/work must be real folders, not links that lead somewhere else,
 # so that nothing the build deletes can be outside out/.
@@ -225,7 +225,7 @@ fi
 # In that private copy, hide the Windows drives (WSL mounts them as /mnt/c
 # and so on). Nothing in the build needs them. This is a speed bump for a
 # misbehaving package script, not a wall: a program running as root can
-# still find other ways to reach Windows (see README, "How safe is building").
+# still find other ways to reach Windows (see docs/building.md, "How safe is building").
 for m in $(findmnt -rn -t 9p,drvfs,virtiofs -o TARGET || true); do
     umount -l "$m" 2>/dev/null || true
 done
@@ -267,7 +267,7 @@ for tool in mmdebstrap sgdisk losetup cryptsetup mkfs.btrfs mkfs.ext4 \
             mkfs.vfat btrfs rsync zstd uuidgen findmnt udevadm flock hostname \
             sha256sum dpkg-deb dpkg-query git gcc strip numfmt truncate \
             fstrim cmp objcopy; do
-    command -v "$tool" >/dev/null || die "missing tool: $tool (see README)"
+    command -v "$tool" >/dev/null || die "missing tool: $tool (see docs/building.md)"
 done
 [ -f /usr/share/keyrings/debian-archive-keyring.gpg ] \
     || die "missing Debian keyring: apt install debian-archive-keyring"
@@ -424,7 +424,7 @@ with_flint_hostname() {
 # and hooks run as the real root of the build PC and could, if they misbehaved,
 # change the build PC too. The fresh /sys (not the build PC's) keeps the PC's
 # firmware settings (EFI variables) out of easy reach, but a program running
-# as root could still get to them. See README, "How safe is building".
+# as root could still get to them. See docs/building.md, "How safe is building".
 in_chroot() {
     local root=$1; shift
     unshare --mount --uts --propagation private -- /bin/bash -euc '

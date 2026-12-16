@@ -12,7 +12,7 @@
 #  can already open it as root with "wsl -u root"), but not on a normal PC.
 #
 #  What it does (safe to run again):
-#    - updates Debian and installs the build and VM test tools (see README)
+#    - updates Debian and installs the build and VM test tools (see docs/building.md)
 #    - creates the default user (USER_NAME, default "owner") with sudo that
 #      needs no password, in the kvm group so test VMs can use /dev/kvm. The
 #      user has no password at all (it's locked): WSL opens the distro
@@ -25,7 +25,7 @@
 #    - lets git (as any user) read the Windows checkout at /mnt/c/Users/Owner/flint
 #    - writes /etc/flint-build-env-ready when everything is done
 #  The Windows side (memory for WSL, and keeping it running between builds)
-#  is set in C:\Users\<you>\.wslconfig; see README.
+#  is set in C:\Users\<you>\.wslconfig; see docs/building.md.
 # =============================================================================
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run me as root" >&2; exit 1; }

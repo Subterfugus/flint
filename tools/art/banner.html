@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- The banner of README.md and the picture GitHub shows when someone shares a link.
+     Made by tools/art/make-banner.sh from Flint's own wallpaper and icon. -->
+<meta charset="utf-8">
+<style>
+  /* By file: asked for by name, Edge on Windows may give the italic one. */
+  @font-face { font-family: Flint; font-weight: 400; src: url(file:///C:/Windows/Fonts/NotoSans-Regular.ttf); }
+  @font-face { font-family: Flint; font-weight: 700; src: url(file:///C:/Windows/Fonts/NotoSans-Bold.ttf); }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: Flint, "Noto Sans", sans-serif; color: #f5efe9; overflow: hidden;
+         background: #14100e url(../../packages/flint-theme/root/usr/share/wallpapers/Flint/contents/images_dark/3840x2160.jpg) 0% 30% / 112% auto; }
+  main { height: 100%; box-sizing: border-box; padding: 0 0 0 6.5vw; display: flex; flex-direction: column; justify-content: center;
+         background: linear-gradient(90deg, #14100ecc 0%, #14100e99 38%, #14100e00 64%); }
+  .name { display: flex; align-items: center; gap: 2vw; }
+  .name img { width: 7.6vw; }
+  h1 { margin: 0; font-size: 8vw; line-height: 1; font-weight: 700; letter-spacing: -.025em; }
+  p { margin: 2vw 0 0; max-width: 46vw; font-size: 2.25vw; line-height: 1.4; color: #e2d6cc; }
+</style>
+<main>
+  <div class="name"><img src="../../assets/icon.svg" alt=""><h1>Flint</h1></div>
+  <p>Your whole computer<br>on an encrypted USB stick.</p>
+</main>

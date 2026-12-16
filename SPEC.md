@@ -10,30 +10,17 @@
 >   below names the one document that owns its mechanism.
 > - **The order of building:** [`docs/build-plan.md`](docs/build-plan.md).
 
-## Where Flint stands (2026-12-12, morning)
+## Where Flint stands (2026-12-16)
 
-- **Built, and proven in virtual PCs:** everything up to a finished spare stick.
-  First setup with its power cuts, the password, start-up fallbacks, updates with
-  Undo, Back up Flint and the rescue from a spare, sleep, stick health, languages,
-  and the tools that make and sign a release. All ordinary checks pass in all
-  three start modes, and the long ones have passed too.
-  The fixes from the code review and the security review of 2026-12-12 are part of
-  that: on the image with them, the ordinary checks pass in all three modes, and
-  the long ones for first setup, updates, backups and the spare passed again, each
-  in one or two modes. The final dev and release images (`14e3451`, closing pass,
-  `tools/test/INTEGRATION-LOG-closing.md`) ship the App Store's lists of apps and mask
-  Debian's `grub-common.service`; first setup on the release image works by hand.
-- **Not yet a stick for real use:** nothing has run on a real PC or a real flash
-  drive. Until that has happened (milestone 7), no real passwords or files go on
-  a Flint stick (decision Q4).
-- **Waits for the owner:** real PCs and sticks, the release key and the update
-  source's key (O3, W4.3). The signing
-  keys of Proton VPN and Element in the image expire in March 2027; the build
-  warns about them and stops only when a key has less than 45 days left.
-- **Built, not yet run:** the makers' apps (Brave, Signal, Element, Proton) no
-  longer in any image, installed by each stick the first time it is online (O8).
-- **Not built:** Flint's own update source (W4.3), the newer kernel (W3.3), and a
-  few small items listed in `docs/build-plan.md`.
+- **Released.** The first public image and Flint's own update source are out.
+- **Built, and proven in virtual PCs:** first setup with its power cuts, the password,
+  start-up fallbacks, updates with Undo, Back up Flint and the rescue from a spare,
+  sleep, stick health, languages, the makers' apps installed by each stick, and the
+  tools that make and sign a release.
+- **Hardly proven on real PCs:** Flint has run on very few of them. Real sleep, old
+  graphics and worn sticks are mostly untested.
+- **Watch:** the signing keys of Proton VPN and Element in the image expire in March 2027;
+  the build warns about them and stops only when a key has less than 45 days left.
 
 The full table is in "Status: what is built, designed, or not started" below.
 
@@ -161,7 +148,8 @@ may still record that it was used." (decision K8)
 ## Status: what is built, designed, or not started
 
 "Built" means the code is on `m2-integration` and has passed its checks in
-virtual PCs. Nothing has run on real hardware yet. Experiments W0.2 (start-up
+virtual PCs. This table is from 2026-12-12; newer news is above and in `info.md`.
+Experiments W0.2 (start-up
 unlock), W0.3 (re-encryption) and W0.7 (Secure Boot) proved their parts of the
 design before the code was written.
 

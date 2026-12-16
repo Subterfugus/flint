@@ -1964,4 +1964,8 @@ git clone <repo-url> flint && cd flint
   fixes in the online source; live copy checked. No test VM. Open points are
   under "Where things stand". Then, on the owner's word, the first public
   release: new release key, image built, signed, uploaded, checked from the
-  download, published.
+  download, published. Then the repository's front: a new `README.md` with a
+  banner (`tools/art/make-banner.sh`) and screenshots, the build instructions
+  moved to `docs/building.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue forms,
+  `docs/README.md`. `README.md` must keep the two `release-fingerprint` marks
+  and the heading "Is my download genuine?" (tools and release notes use them).

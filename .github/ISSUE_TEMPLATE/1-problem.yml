@@ -1,0 +1,43 @@
+name: Something doesn't work
+description: A problem while making a stick, starting it or using Flint
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Issues are public. Please leave out names, passwords, recovery keys and serial numbers."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? A photo of the screen helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: when
+    attributes:
+      label: When did it happen?
+      options:
+        - Downloading or writing the stick
+        - Starting the PC from the stick
+        - During setup
+        - While using Flint
+        - During an update or Undo
+        - During a backup
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Which PC?
+      placeholder: "Maker, model and about how old"
+  - type: input
+    id: stick
+    attributes:
+      label: Which USB stick?
+      placeholder: "Maker, model and size"
+  - type: input
+    id: release
+    attributes:
+      label: Which release of Flint?
+      description: It's in the name of the file you downloaded.
+      placeholder: "20261216-020946"
