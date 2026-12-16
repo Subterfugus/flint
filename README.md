@@ -26,12 +26,12 @@ and take the stick with you. The PC starts Windows again as if nothing had happe
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/welcome.png" alt="The desktop with the Welcome window, which offers Wi-Fi, a recovery key, a backup stick and help"><br><b>Welcome.</b> The first steps, in plain words.</td>
-    <td width="50%"><img src="docs/images/app-store.png" alt="The App Store with suggested apps"><br><b>App Store.</b> Thousands of apps, and updates in one place.</td>
+    <td width="50%" valign="top"><img src="docs/images/welcome.png" alt="The desktop with the Welcome window, which offers Wi-Fi, a recovery key, a backup stick and help"><br><b>Welcome.</b> The first steps, in plain words.</td>
+    <td width="50%" valign="top"><img src="docs/images/app-store.png" alt="The App Store with suggested apps"><br><b>App Store.</b> Apps and updates in one place.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/setup.png" alt="First setup asks for a dark or light look while it secures the stick"><br><b>Setup.</b> Six short steps, while Flint encrypts the stick.</td>
-    <td><img src="docs/images/back-up.png" alt="The Back up Flint window with a spare stick selected"><br><b>Back up Flint.</b> Makes a spare stick that starts by itself.</td>
+    <td valign="top"><img src="docs/images/setup.png" alt="First setup asks for a dark or light look while it secures the stick"><br><b>Setup.</b> Six short steps, while Flint encrypts the stick.</td>
+    <td valign="top"><img src="docs/images/back-up.png" alt="The Back up Flint window with a spare stick selected"><br><b>Back up Flint.</b> Makes a spare stick that starts by itself.</td>
   </tr>
 </table>
 
@@ -126,12 +126,12 @@ Flint is a real Debian installation on the stick, not a live system.
 | Start-up | Debian's signed start-up files, for UEFI (with or without Secure Boot) and older BIOS PCs |
 | Updates | Debian's, the app makers' and [Flint's own signed ones](https://github.com/Subterfugus/flint-apt), installed at the next restart |
 
-| To read more | |
-|---|---|
-| [SPEC.md](SPEC.md) | What Flint is, and how each part works |
-| [docs/decisions.md](docs/decisions.md) | Every decision, and why |
-| [docs/building.md](docs/building.md) | Building an image yourself, and testing it |
-| [docs/design](docs/design) | The details: encryption, updates, backup, first setup, releases |
+To read more:
+
+- [SPEC.md](SPEC.md): what Flint is, and how each part works
+- [Decisions](docs/decisions.md): every question that came up, and the answer
+- [Build Flint yourself](docs/building.md)
+- [All documents](docs/README.md)
 
 ## Help and contributing
 
