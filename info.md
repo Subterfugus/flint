@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-14. The backup, Undo, updater and app fixes are in the source on `main`. The existing images and update files predate these fixes._
+_Last updated 2026-12-16. The backup, Undo, updater and app fixes are published in the online update source. The existing images and update files predate them._
 
 ---
 
@@ -76,7 +76,7 @@ _Last updated 2026-12-14. The backup, Undo, updater and app fixes are in the sou
 | 5. Updates and recovery | ✅ **Done in VMs** 2026-12-12: update, restart, Undo; not tried: a real shim/GRUB upgrade, a power cut inside a real update |
 | 6. Back up Flint | ✅ **Done in VMs** 2026-12-12, including the review and security fixes (spare starts alone after every cut; Repair asks for the password) |
 | 7. Real hardware testing | Not started; needs the owner, real flash drives and PCs |
-| 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); waits for the owner's signing keys and for publishing |
+| 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); the key exists and the online source is live; no image released |
 
 **Two outside reviews on 2026-12-12** (`out/wave-reports/astra-review.md`,
 `security-review.md`): 19 reliability and 8 security findings, all fixed in
@@ -87,7 +87,30 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-14)
+### WHERE THINGS STAND (2026-12-16)
+
+**PUBLISHED 2026-12-16 02:03: THE FIRST FIXES THROUGH THE ONLINE SOURCE.**
+Six packages from `f6dac5e` (apps, backup, boot, desktop, system, updates);
+the other nine kept their published files. Feed commit `dfe2f6d`, tag
+`published` on `f6dac5e`. The live source passed `check-repo.sh` (signature,
+15 packages). The owner allowed WSL 2 for building and signing, no test VMs.
+
+- Two Opus 5.5 reviews before signing: OK to ship, no blocker. KDE's source
+  for Plasma 6.3.6 confirms that the shutdown script runs only after the last
+  chance to cancel, and that Plasma waits for it.
+- [ ] **See it on a stick:** the update arriving by itself, then one Undo
+  from the Start menu and one Undo cancelled by an app with unsaved work.
+  Nobody has run these on a real system. Undo from the start-up menu doesn't
+  use the new code path.
+- [ ] Small faults the reviews found, for the next round:
+  - `first-apps` restarts a waiting repair every round, so a repair that
+    can't succeed shows its notice about every 30 minutes, not once a day
+    (only while the first apps are still missing).
+  - `app-updates`: an app update apt can't plan is retried every hour.
+  - `undo-copies`: the 30-day age limit still trusts the clock, so a copy
+    made with the clock set back can be dropped early.
+  - `flint-updates` depends on `flint-boot` without a version; after a
+    partial upgrade Undo refuses with a message (harmless).
 
 **Source fixes since the last build.** Backup history now counts completed
 copies and retries a transfer when the spare fills up. Undo checks the chosen
@@ -1913,3 +1936,6 @@ git clone <repo-url> flint && cd flint
 - **2026-12-14.** Fixed the backup, Undo, update and app issues listed above
   on `main`. The 71 isolated tests and syntax checks passed on Windows.
   No VM was used to develop or test these changes.
+- **2026-12-16.** Reviewed (two Opus 5.5 agents), signed and published those
+  fixes in the online source; live copy checked. No test VM. Open points are
+  under "Where things stand".

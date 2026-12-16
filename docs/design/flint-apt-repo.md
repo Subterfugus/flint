@@ -336,6 +336,14 @@ rm -f /dev/shm/flint-pass
 tools/repo/check-repo.sh "$REPO"          # as a stick sees it, with the public key alone
 ```
 
+   If the dry run refuses a package with "already published with DIFFERENT
+   contents" although nothing in it changed: each package's changelog names
+   the commit it was built at, so a later build differs in that one line.
+   Compare the two files, then copy only the changed packages and
+   `flint-build-info.txt` to a folder of their own and give it to every
+   `build-repo.sh` line with `--debs DIR`. The others stay as published
+   (done so on 2026-12-16).
+
    With a rebuilt plymouth (`tools/build-plymouth.sh`), add
    `--extra-deb FILE` for each of its four `.deb` files to both
    `build-repo.sh` lines.
