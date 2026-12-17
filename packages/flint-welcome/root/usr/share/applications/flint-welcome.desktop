@@ -1,13 +1,14 @@
 [Desktop Entry]
-# Start > Welcome to Flint: the tour of the first desktop, to look at again.
+# Start > Welcome to Flint: the tour of the first desktop, to look at again, and
+# "Is my stick ready?": apps, recovery key and spares as they stand now.
 Type=Application
 Name=Welcome to Flint
-GenericName=First steps
-Comment=First steps: Wi-Fi, Help, a recovery key and a backup stick
+GenericName=Is my stick ready?
+Comment=First steps and how far they are: Wi-Fi and your apps, a recovery key, your spare stick
 Icon=flint
 Exec=/usr/lib/flint/flint-welcome
 Terminal=false
 Categories=Utility;
-Keywords=Welcome;Tour;Start;First steps;Getting started;Tips;Wi-Fi;Recovery key;Backup;
+Keywords=Welcome;Tour;Start;First steps;Getting started;Tips;Wi-Fi;Recovery key;Backup;Ready;Is my stick ready;Status;Apps;Spare;Progress;
 StartupWMClass=flint-welcome
 StartupNotify=true

@@ -11,7 +11,8 @@
 #  The steps themselves are in setup_steps.py. This program decides which one is
 #  next (from the state file and from how this start was unlocked), runs one job
 #  at a time in a second thread, and keeps the password and the answers of
-#  "About you", in memory only.
+#  "About you", in memory only. What the screens need after a restart (the
+#  accessibility switches and the country, RememberChoices) is in the state file.
 #
 #  If the screens crash, nothing stops. If this program crashes, systemd starts
 #  it again and it carries on from the state file. The password is then taken
@@ -50,6 +51,9 @@ PHASES_FOR = {
     "SetPersonal": ("proof-ok", "factory-slot-removed", "reencrypting", "reencrypted", "grown"),
     "Finish": ("grown", "configured", "finalized"),
     "Retry": ("proof-ok", "factory-slot-removed", "reencrypting", "reencrypted"),
+    # Until the account has them (finish forgets them).
+    "RememberChoices": (*CHOOSING, "preparing", "proof-pending", "proof-failed", "proof-ok",
+                        "factory-slot-removed", "reencrypting", "reencrypted", "grown", "configured"),
 }
 
 
@@ -276,6 +280,9 @@ class Engine:
         if method == "SetPersonal":         # only remembered, so also during a job
             self.set_personal(args[0])
             return
+        if method == "RememberChoices":     # the same
+            self.remember_choices(args[0])
+            return
         if self.job:
             raise Problem("Busy", self.job)
 
@@ -327,6 +334,15 @@ class Engine:
         self.answers = dict(answers)
         self.announce()
 
+    def remember_choices(self, choices):
+        wrong = steps.check_carried(choices)
+        if wrong:
+            raise Problem("BadValue", wrong)
+        if self.job == "finish":            # it is about to forget them
+            raise Problem("Busy", self.job)
+        steps.carry(self.state, choices)
+        self.announce()
+
     # --- Properties and signals --------------------------------------------------------------------
 
     def properties(self):
@@ -349,6 +365,7 @@ class Engine:
             "Locale": ("s", s.get("locale")),
             "Keyboard": ("s", f"{chosen}:{s.get('kbd_variant')}" if chosen else ""),
             "BootKeyboard": ("s", s.get("kbd_boot") or "us:"),
+            "Choices": ("a{sv}", carried_variants(s)),
         }
 
     def get_property(self, _bus, sender, _path, _interface, name):
@@ -363,7 +380,7 @@ class Engine:
     def announce(self):
         """Tell the screens which properties changed."""
         now = self.properties()
-        changed = {k: GLib.Variant(*v) for k, v in now.items() if self.shown.get(k) != v}
+        changed = {k: GLib.Variant(*v) for k, v in now.items() if not same(self.shown.get(k), v)}
         if not changed:
             return
         phase_changed = "Phase" in changed and self.shown
@@ -380,6 +397,10 @@ class Engine:
             log(f"flint-setupd: {signal}: {e.message}")
 
 
+def carried_variants(state):
+    return {k: GLib.Variant("b" if isinstance(v, bool) else "s", v) for k, v in steps.carried(state).items()}
+
+
 def check_password(data):
     """Whether it can be a password at all; whether it's good is the screens' job."""
     password = bytearray(data)
@@ -390,6 +411,13 @@ def check_password(data):
     if not 1 <= len(password) <= 512 or any(c in password for c in b"\0\r\n"):
         raise Problem("BadValue", "password")
     return password
+
+
+def same(a, b):
+    """Two (kind, value) of properties(). Those of a{sv} hold GLib.Variants."""
+    if a is None or a[0] != b[0]:
+        return False
+    return GLib.Variant(*a).equal(GLib.Variant(*b)) if a[0] == "a{sv}" else a == b
 
 
 def wipe(secret):

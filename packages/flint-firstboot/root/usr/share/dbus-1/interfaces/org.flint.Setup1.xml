@@ -78,6 +78,9 @@
 
   ==== The order of calls ====
 
+    At any time until Finish: RememberChoices({...}) when an accessibility
+    choice or the country changes. Screens that start with nothing in memory
+    (after a restart) take property Choices over.
     1. SetLocale("de_DE.UTF-8")            wait for JobFinished("locale", ...)
     2. SetKeyboard("de", "")               wait for JobFinished("keyboard", ...)
        The screens are restarted right after it if the keyboard changed, so
@@ -168,6 +171,21 @@
       <arg name="answers" type="a{sv}" direction="in"/>
     </method>
 
+    <!-- What the screens need again after a restart (they live in memory):
+         the accessibility chosen and the country. Same keys and types as
+         SetPersonal's optional answers, plus
+           country        s  two capital letters, for example "NL"
+         Replaces what was remembered before; missing means off, "normal" or
+         not chosen. Not a job: kept at once in the state file (only what is
+         on or chosen) and shown in property Choices. Never a name or a
+         password. Until the stick is secured, the state file is readable
+         with the public key, like the language and keyboard; setup removes
+         these when it ends. Phases: factory to configured; not during job
+         "finish" (Busy). Messages: as SetPersonal's. -->
+    <method name="RememberChoices">
+      <arg name="choices" type="a{sv}" direction="in"/>
+    </method>
+
     <!-- Make the account and finish. Phases: grown (needs SetPersonal and the
          password: error NotReady), configured, finalized. Job "finish", under
          a minute, ends with a restart into the desktop. Messages when it
@@ -223,6 +241,9 @@
     <!-- The keyboard of the start-up prompt, "LAYOUT:VARIANT": the password
          must be typable on it (password_rules.check). -->
     <property name="BootKeyboard" type="s" access="read"/>
+    <!-- What RememberChoices kept, also from before a restart: the screens
+         that start take these over. -->
+    <property name="Choices" type="a{sv}" access="read"/>
 
     <!-- Also in PropertiesChanged, as for every property. Quick phases can be
          skipped: go by the newest one, not by the order. -->

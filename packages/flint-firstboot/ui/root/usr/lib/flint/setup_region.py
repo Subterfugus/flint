@@ -211,17 +211,24 @@ def countries(code):
 
 
 def guess_country(locale, keyboard):
-    """Where is this person? After a restart only the language and the keyboard
-    are known. Someone who reads English but has a German keyboard is probably
-    in Germany."""
+    """A suggestion for the country screen when there is no saved choice."""
     country = split_locale(locale)[1]
-    if country and country != home_country(language_of(locale)):
+    return sure_country(locale, keyboard) or (country if country in country_names() else "US")
+
+
+def sure_country(locale, keyboard):
+    """guess_country, but "" where it would be no more than the language's usual
+    country: English with an American keyboard is typed in the Netherlands as
+    much as in the United States. Then the country has to be asked."""
+    country = split_locale(locale)[1]
+    if country and country != home_country(language_of(locale)) and country in country_names():
         return country                  # "en_AU": that was a choice, not a default
-    for layout in keyboard.partition(":")[0].split(","):
-        # Keyboards are named after countries, but for "us" (everywhere), "latam", "ara".
-        if layout != "us" and layout.upper() in country_names():
-            return layout.upper()
-    return country if country in country_names() else "US"
+    # A second layout is often just for typing another language. Don't
+    # infer a move to Russia from adding Russian to an American keyboard.
+    layout = keyboard.partition(":")[0].partition(",")[0]
+    if layout != "us" and layout.upper() in country_names():
+        return layout.upper()
+    return ""
 
 
 # The country whose habits (numbers, dates) decide where several languages are spoken.

@@ -15,7 +15,10 @@
 #
 #  The little that has to survive a restart of the screens (the step, the
 #  accessibility choices) is in $HOME, which is in memory. Never a password, a
-#  name or anything else of the person's.
+#  name or anything else of the person's. The accessibility choices and the
+#  country must also survive a restart of the PC (the password check): the
+#  engine keeps those (RememberChoices), and screens that start with nothing in
+#  memory take them over (Choices).
 # =============================================================================
 import ctypes
 import glob
@@ -74,6 +77,8 @@ PR_SET_PDEATHSIG = 1
 # SetPersonal's optional accessibility answers (only those that are on are sent).
 ACCESS_ANSWERS = ("text_size", "high_contrast", "screen_reader", "touch_keyboard")
 TEXT_SIZES = ("normal", "large", "largest")
+# When the engine keeps choices for after a restart (RememberChoices).
+CARRY_PHASES = (*flow.CHOOSING, "preparing", "proof-pending", "proof-failed", *flow.SECURING, "grown", "configured")
 # How to choose the stick at this PC's next start (flow.start_menu).
 START_WAY, START_KEYS = flow.start_menu(*flow.pc_maker())
 
@@ -206,6 +211,12 @@ class Setup(QObject):
         self.lost_for = 0
         self.keyboard_list, self.keyboard_list_for = [], None
         self.reader = None
+        # Nothing in memory: started after a restart of the PC (or the first
+        # time). The engine's Choices are taken over, but for what the person
+        # changed here in the meantime.
+        self.adopting = not MEMORY
+        self.touched = set()
+        self.carry_asked = None             # the choices last sent with RememberChoices
         self.keyboards_ready.connect(self.have_keyboards)
         link.properties.connect(self.have_properties)
         link.progress.connect(self.have_progress)
@@ -224,18 +235,83 @@ class Setup(QObject):
         if values is None:
             self.sent = False
             self.asked = ""
+            self.carry_asked = None
         else:
             self.lost_for = 0
+            if self.adopting:
+                self.adopting = False
+                if self.adopt(dict(values.get("Choices", {}))):
+                    return                  # starting again
             if not self.language and values["Locale"]:
                 self.language = region.language_of(values["Locale"])
             if not self.country and values["Locale"]:
-                self.country = region.guess_country(values["Locale"], values["Keyboard"])
+                # Only a guess: the country chosen before was kept by the
+                # engine if it could. Past the country screen a guess is asked
+                # again when it's no more than the language's usual country.
+                self.country = (region.guess_country if values["Phase"] in flow.CHOOSING
+                                else region.sure_country)(values["Locale"], values["Keyboard"])
             if values["PersonalGiven"]:
                 self.sent = True
             else:
                 self.sent = False           # (also when the engine was restarted and forgot them)
             self.send_answers()
+            self.carry()
         self.refresh()
+
+    def adopt(self, choices):
+        """The choices from before a restart, as the engine kept them. True: the
+        screens start again (for the on-screen keyboard), with them."""
+        if choices:
+            log("taking over the choices made before the restart")
+        size = choices.get("text_size", "normal")
+        if "text" not in self.touched and size in TEXT_SIZES:
+            self.access["text"] = TEXT_SIZES.index(size)
+        if "contrast" not in self.touched:
+            self.access["contrast"] = choices.get("high_contrast") is True
+        country = choices.get("country", "")
+        if "country" not in self.touched and region.country_names().get(country):
+            self.country = country
+        reader = choices.get("screen_reader") is True
+        touch = choices.get("touch_keyboard") is True
+        again = "touch_keyboard" not in self.touched and touch != self.access["touch_keyboard"]
+        if again:
+            self.access["touch_keyboard"] = touch
+        if "reader" not in self.touched and reader and not self.access["reader"]:
+            if again:
+                self.access["reader"] = True     # started by the screens that come next
+            else:
+                self.start_reader()
+        # (Not without the memory: the screens would start again and again.)
+        if self.remember() and again:
+            self.start_again()
+            return True
+        self.access_changed.emit()
+        return False
+
+    def choices(self):
+        """What the engine keeps for after a restart: what is on, and the country."""
+        kept = {"text_size": TEXT_SIZES[self.access["text"]]} if self.access["text"] > 0 else {}
+        for key, on in (("high_contrast", self.access["contrast"]), ("screen_reader", self.access["reader"]),
+                        ("touch_keyboard", self.access["touch_keyboard"])):
+            if on:
+                kept[key] = True
+        if self.country:
+            kept["country"] = self.country
+        return kept
+
+    def carry(self):
+        """Tell the engine the choices when they changed. (An engine before
+        2026-12-16 has no Choices: then they don't survive a restart.)"""
+        p = self.p
+        if p is None or "Choices" not in p or p["Phase"] not in CARRY_PHASES or p["Job"] == "finish" \
+                or self.adopting:
+            return
+        wanted = self.choices()
+        if wanted == dict(p["Choices"]) or wanted == self.carry_asked:
+            return
+        self.carry_asked = wanted
+        kept = {k: GLib.Variant("b" if isinstance(v, bool) else "s", v) for k, v in wanted.items()}
+        self.link.ask("RememberChoices", GLib.Variant("(a{sv})", (kept,)))
 
     def have_progress(self, values):
         if self.p is not None:
@@ -245,6 +321,8 @@ class Setup(QObject):
                 self.refresh()
 
     def call_answered(self, method, error, message):
+        if method == "RememberChoices":
+            return                          # nothing to show; a refusal is in the log
         if method == self.asked:
             self.asked = ""
         if error:
@@ -318,6 +396,7 @@ class Setup(QObject):
         self.progress_changed.emit()
 
     def remember(self):
+        """Into STATE; True if that worked."""
         keep = {"step": self.ui.step, "fake_seen": self.ui.fake_seen, "language": self.language,
                 "country": self.country, **self.access}
         try:
@@ -326,6 +405,10 @@ class Setup(QObject):
             os.replace(STATE + ".new", STATE)
         except OSError as e:
             log(f"can't write {STATE}: {e}")
+            return False
+        finally:
+            self.carry()
+        return True
 
     def go(self, step=None, about=None):
         self.problem = ""
@@ -420,11 +503,13 @@ class Setup(QObject):
         if code != self.language:
             self.language = code
             self.country = region.home_country(code) or "US"
+            self.touched.add("country")
         self.go(step="country")
 
     @Slot(str)
     def chooseCountry(self, country):
         self.country = country
+        self.touched.add("country")
         locale = region.locale_for(self.language or "en", country) or "en_US.UTF-8"
         if locale == self.value("Locale"):
             self.go(step="keyboard")
@@ -579,6 +664,7 @@ class Setup(QObject):
             self.refresh()
             return
         self.country = country
+        self.touched.add("country")
         formats, formats_time = region.formats_for(self.value("Locale") or "en_US.UTF-8", country)
         for key, value in (("country", country), ("formats", formats), ("formats_time", formats_time)):
             self.answers.pop(key, None)
@@ -673,6 +759,7 @@ class Setup(QObject):
 
     def access_set(self, **values):
         self.access.update(values)
+        self.touched.update(values)
         self.remember()
         self.access_changed.emit()
         self.access_answers_changed()
@@ -689,6 +776,10 @@ class Setup(QObject):
     def setTouchKeyboard(self, on):
         """Qt looks only at its start which keyboard to use, so start again."""
         self.access_set(touch_keyboard=on)
+        self.start_again()
+
+    def start_again(self):
+        """This program again, from the start (what it needs is in STATE)."""
         self.stop_reader()
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
 
@@ -698,6 +789,7 @@ class Setup(QObject):
 
     @Slot(bool)
     def setReader(self, on):
+        self.touched.add("reader")
         if on and not self.access["reader"]:
             self.start_reader()
         elif not on:

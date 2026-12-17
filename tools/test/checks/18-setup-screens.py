@@ -63,11 +63,12 @@ def message(_kind, _context, text):
 # --- The pretend engine (in the D-Bus thread of flint-setup-ui) --------------------------------
 KINDS = {"Phase": "s", "UnlockedBy": "s", "Job": "s", "LastProgress": "(sdx)", "NeedsPassphrase": "b",
          "PersonalGiven": "b", "Error": "s", "Interruptions": "u", "TailState": "s", "DiskSize": "t",
-         "SlowPort": "b", "SlowStick": "b", "Locale": "s", "Keyboard": "s", "BootKeyboard": "s"}
+         "SlowPort": "b", "SlowStick": "b", "Locale": "s", "Keyboard": "s", "BootKeyboard": "s",
+         "Choices": "a{sv}"}
 FRESH = {"Phase": "factory", "UnlockedBy": "key", "Job": "", "LastProgress": ("", -1.0, -1),
          "NeedsPassphrase": False, "PersonalGiven": False, "Error": "", "Interruptions": 0, "TailState": "",
          "DiskSize": 64 * 10**9, "SlowPort": False, "SlowStick": False, "Locale": "", "Keyboard": "",
-         "BootKeyboard": "us:"}
+         "BootKeyboard": "us:", "Choices": {}}
 values, calls = dict(FRESH), []
 old_engine = False      # True: SetPersonal refuses answers it doesn't know, as before 2026-12-12
 bus =Gio.DBusConnection.new_for_address_sync(
@@ -79,10 +80,16 @@ if {p.name: p.signature for p in interface.properties} != KINDS:
     note("the engine's properties have changed: this check has to follow")
 
 
+def variant(name, value):
+    if KINDS[name] == "a{sv}":
+        value = {k: GLib.Variant("b" if isinstance(v, bool) else "s", v) for k, v in value.items()}
+    return GLib.Variant(KINDS[name], value)
+
+
 def change(**new):
     values.update(new)
     bus.emit_signal(None, ui.PATH, ui.PROPERTIES, "PropertiesChanged", GLib.Variant("(sa{sv}as)", (
-        ui.NAME, {k: GLib.Variant(KINDS[k], v) for k, v in new.items()}, [])))
+        ui.NAME, {k: variant(k, v) for k, v in new.items()}, [])))
 
 
 def finished(job):
@@ -107,6 +114,8 @@ def called(_bus, _sender, _path, _interface, method, arguments, invocation):
         change(Phase="preparing", Job="check")
     elif method == "SetPersonal":
         change(PersonalGiven=True)
+    elif method == "RememberChoices":
+        change(Choices=given[0])
     elif method == "Finish":
         change(Job="finish")
 
@@ -171,8 +180,7 @@ def phase(**new):
 def walk():
     """From the first screen to the last one with the keyboard alone."""
     expect("connecting", "without an engine")
-    registered = bus.register_object(ui.PATH, interface, called, lambda *a: GLib.Variant(KINDS[a[4]], values[a[4]]),
-                                     None)
+    registered = bus.register_object(ui.PATH, interface, called, lambda *a: variant(a[4], values[a[4]]), None)
     bus_call("RequestName", "(su)", (ui.NAME, 0))
     expect("language", "the engine is there")
     typed("czech")
@@ -215,8 +223,10 @@ def walk():
               ("PrepareCheck", (list(PASSWORD.encode()),)),
               ("SetPersonal", ({"full_name": "Ann Smith", "user_name": "ann", "country": "CZ",
                                 "timezone": "Europe/Prague", "look": "dark"},)), ("Finish", ())]
-    if calls != wanted:
-        note(f"the engine was asked {calls}, not {wanted}")
+    # (The choices kept for after a restart: check 18-setup-restart.py.)
+    asked = [call for call in calls if call[0] != "RememberChoices"]
+    if asked != wanted:
+        note(f"the engine was asked {asked}, not {wanted}")
     return registered
 
 

@@ -837,6 +837,20 @@ def header_opens(disk, copy, password):
     return done.returncode == 0
 
 
+RECOVERY_NOT_FOR_LOCK = ("That is a recovery key. It can open that stick to check it or copy its files, but its lock can "
+                         "only be put back with its password. Type the password of that stick.")
+
+
+def opens_recovery_slot(disk, copy, known, password):
+    """Does what was typed open the recovery key's keyslot in our copy of that
+    stick's lock (as its records said then)?"""
+    slot = (known.get("keyslots") or {}).get("recovery")
+    if not isinstance(slot, int) or isinstance(slot, bool):
+        return False
+    return fl.run(["cryptsetup", "open", "--type", "luks2", "--test-passphrase", "--header", copy, "--key-slot",
+                   str(slot), "--key-file", fl.Secret(password), disk.part(4)], timeout=300, ok=ANY).returncode == 0
+
+
 def day(known):
     """When the copy of a lock was made, in words ("10 December 2026")."""
     with contextlib.suppress(ValueError, TypeError, AttributeError):
@@ -933,7 +947,9 @@ def records_in_line(job, disk, password, known, older):
         record.update(recovery=recovery, pairing=pairing,
                       discard=[s for s in present if s not in (password_slot, recovery, *pairing)],
                       generation=generation + 1 if older else int(ks.get("generation") or generation),
-                      recovery_confirmed=bool(ks.get("recovery_confirmed", True)) if recovery is not None else True)
+                      recovery_confirmed=bool(ks.get("recovery_confirmed", True)) if recovery is not None else True,
+                      # (A recovery key this lock doesn't know is a change its spares must hear of.)
+                      recovery_generation=fb.recovery_count(ks) + (recovery != ks.get("recovery")))
         with job.step():
             if record != {k: ks.get(k) for k in record}:
                 fl.write_json(path, record)
@@ -969,6 +985,11 @@ def repair_lock(job, disk, password, older=False):
         if not header_opens(disk, copy, password):
             raise Problem("wrong-password", "That password doesn't open this stick. If you changed your password after "
                           f"{day(known)}, type the one from before.")
+        if opens_recovery_slot(disk, copy, known, password):
+            # Its records would then name the recovery key's keyslot as the
+            # password's (records_in_line), and that stick's start-up and Password
+            # app would find a lock they don't know.
+            raise Problem("wrong-password", RECOVERY_NOT_FOR_LOCK)
         if ident and fl.run(["cryptsetup", "open", "--test-passphrase", "--key-file", fl.Secret(password),
                              disk.part(4)], timeout=300, ok=ANY).returncode == 0:
             return {"needed": False}    # it opens already: nothing to repair
@@ -1233,10 +1254,27 @@ def save_notes(path, source, finished):
     os.replace(tmp, path)
 
 
+NOTES = re.compile(r"\.(.+)\.flint-rescue")
+
+
+def unfinished_of(folder, source, name):
+    """Is the folder `name` in "Rescued files" the copy of `source` that a run left
+    unfinished? Its notes must be an ordinary file and the folder a real folder:
+    a link in either place is never followed (as the person)."""
+    target, notes = os.path.join(folder, name), os.path.join(folder, f".{name}.flint-rescue")
+    if not is_file(notes) or os.path.islink(target) or not os.path.isdir(target):
+        return False
+    found = fl.read_json(notes)
+    return bool(found) and found.get("source") == source and not found.get("finished")
+
+
 def rescue_folder(who, title, source):
     """Where this run's files go: (folder, its notes, its work folder). A new
-    folder for each run; only an interrupted run of the same stick goes on in
-    its own. The notes and unfinished files are next to it, never inside."""
+    folder for each run; only an interrupted run of the same stick (`source`: its
+    lock's and its file system's IDs, not its name) goes on in its own, whatever
+    day it began, so that what it copied isn't copied, or counted, again
+    (first-use review, finding 5). The notes and unfinished files are next to it,
+    never inside."""
     folder = os.path.join(who.pw_dir, "Rescued files")
     day = datetime.date.today().isoformat()
     base = re.sub(r"[^\w .-]", "", f"{title} {day}").strip() or day
@@ -1245,24 +1283,36 @@ def rescue_folder(who, title, source):
             os.mkdir(folder, 0o700)
         if os.path.islink(folder) or not os.path.isdir(folder):
             raise Problem("failed", "The folder \"Rescued files\" can't be used.")
+        # First an unfinished copy of the same stick, of any day (the newest if
+        # there are several), then a new folder named after today.
+        def begun(name):
+            with contextlib.suppress(OSError):
+                return os.lstat(os.path.join(folder, f".{name}.flint-rescue")).st_mtime_ns
+            return 0
+        try:
+            names = [m.group(1) for m in map(NOTES.fullmatch, os.listdir(folder)) if m]
+        except OSError:
+            names = []
+        names = sorted((n for n in names if n not in (".", "..")), key=begun, reverse=True)
+        found = next((n for n in names if unfinished_of(folder, source, n)), None)
         for n in range(1, 1000):
+            if found is not None:
+                break
             name = base if n == 1 else f"{base} ({n})"
-            target, notes = os.path.join(folder, name), os.path.join(folder, f".{name}.flint-rescue")
-            work = os.path.join(folder, f".{name}.flint-unfinished")
-            found = fl.read_json(notes) if os.path.isfile(notes) and not os.path.islink(notes) else None
-            if os.path.lexists(target) or os.path.lexists(notes):
-                if not (found and found.get("source") == source and not found.get("finished")
-                        and os.path.isdir(target) and not os.path.islink(target)):
-                    continue
-            else:
-                os.mkdir(target, 0o700)
+            notes = os.path.join(folder, f".{name}.flint-rescue")
+            if not os.path.lexists(os.path.join(folder, name)) and not os.path.lexists(notes):
+                os.mkdir(os.path.join(folder, name), 0o700)
                 save_notes(notes, source, False)
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(work, 0o700)
-            if os.path.islink(work) or not os.path.isdir(work):
-                raise Problem("failed", "The folder \"Rescued files\" can't be used.")
-            return target, notes, work
-    raise Problem("failed", "The folder \"Rescued files\" can't be used.")
+                found = name
+        if found is None:
+            raise Problem("failed", "The folder \"Rescued files\" can't be used.")
+        target, notes = os.path.join(folder, found), os.path.join(folder, f".{found}.flint-rescue")
+        work = os.path.join(folder, f".{found}.flint-unfinished")
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(work, 0o700)
+        if os.path.islink(work) or not os.path.isdir(work):
+            raise Problem("failed", "The folder \"Rescued files\" can't be used.")
+        return target, notes, work
 
 
 def own_home(who, name):
@@ -1364,6 +1414,7 @@ class OpenFiles:
             if not inside or inside in fs.own_filesystems():
                 raise Problem("unreadable", "That stick's contents can't be read.")
             home_on(look_inside(self.stick, LOOKS[:2]))
+            self.made = fb.live_copy(self.stick.top)[1]
             self.show("@home", self.where)
             # (If one of these can't be shown, the stick's files are open all the same.)
             for number, made in fb.earlier(self.stick.top).items():

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bring my files from Windows
+Comment=Copy your Windows files into Flint using a separate USB drive
+Icon=folder-documents
+Exec=kde-open "file:///usr/share/flint/help/index.html#from-windows"
+Terminal=false
+Categories=Documentation;Utility;
+Keywords=Windows;Home;Documents;Copy;Transfer;Import;Migrate;Move;USB;Files;

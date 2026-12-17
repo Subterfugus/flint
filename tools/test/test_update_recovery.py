@@ -8,6 +8,7 @@ import importlib.util
 import importlib.machinery
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -61,14 +62,23 @@ class Restart(unittest.TestCase):
         self.assertEqual(self.restart(self.listener, self.listener), 0)
         self.listener.bind.assert_called_once_with("\0flint-undo-2345")
         self.assertEqual(self.m.child_of.call_args_list, [call(5432, 2345)] * 2)
-        self.m.subprocess.run.assert_called_once_with(["/usr/lib/flint/boot-once", "flint-undo", NEW])
+        # The request is on the stick before the next start can use the copy.
+        self.assertEqual(self.m.subprocess.run.call_args_list, [
+            call(["/bin/sh", "-c", self.m.REQUEST, "sh", NEW]),
+            call(["/usr/lib/flint/boot-once", "flint-undo", NEW])])
         self.assertEqual(self.m.os.unlink.call_args_list, [call("trigger"), call("action")])
 
     def test_changed_snapshot_at_logout_is_refused(self):
         self.m.subprocess.run.return_value.returncode = 3
         self.assertEqual(self.restart(self.listener), 3)
-        self.assertIn("notice U-23", self.m.subprocess.run.call_args.args[0][-1])
+        self.assertEqual(self.m.subprocess.run.call_args, call(["/bin/sh", "-c", self.m.REFUSED]))
+        self.assertIn("notice U-23", self.m.REFUSED)
         self.m.os.unlink.assert_not_called()
+
+    def test_missing_boot_helper_takes_the_request_back(self):
+        self.m.subprocess.run.side_effect = [Mock(returncode=0), OSError(), Mock(returncode=0)]
+        self.assertEqual(self.restart(self.listener), 3)
+        self.assertEqual(self.m.subprocess.run.call_args, call(["/bin/sh", "-c", self.m.REFUSED]))
 
     def test_failed_undo_is_reported_once_even_after_todays_notice(self):
         path = ROOT / "packages/flint-system/root/usr/lib/flint/flint-health"
@@ -352,6 +362,336 @@ esac""")
         self.assertEqual(self.shell(self.program, "protected").strip(), first)
         self.shell(self.program, "surplus")
         self.assertEqual({p.name for p in self.copies.iterdir() if p.is_dir()}, {first, last})
+
+
+class Lib(Shell):
+    """The real updates-lib.sh, with its folders in the scratch folder:
+    SYSTEM is the system that runs (its /), COPIES the undo copies."""
+    SYSTEM = "sys"
+    COPIES = "snapshots/updates"
+
+    def setUp(self):
+        super().setUp()
+        lib = (UPDATES / "updates-lib.sh").read_text(encoding="utf-8")
+        for old, new in (("UPD=/var/lib/flint/updates", f"UPD={self.SYSTEM}/var/lib/flint/updates"),
+                         ("RUN=/run/flint", "RUN=run"),
+                         ("TRIGGER=/system-update", f"TRIGGER={self.SYSTEM}/system-update"),
+                         ("/var/lib/PackageKit/", f"{self.SYSTEM}/var/lib/PackageKit/"),
+                         ("FAST_CONF=/etc/apt/", f"FAST_CONF={self.SYSTEM}/etc/apt/"),
+                         ("COPIES=/.snapshots/updates", f"COPIES={self.COPIES}"),
+                         ("PATH=/usr/lib/flint/dpkg-path:/usr/sbin:/usr/bin:/sbin:/bin", 'PATH="$PWD/bin:/usr/bin:/bin"'),
+                         (". /usr/lib/flint/boot-lib.sh", ". ./boot-lib.sh")):
+            self.assertIn(old, lib)
+            lib = lib.replace(old, new)
+        self.write("lib", lib)
+        self.write("boot-lib.sh", "boot_is_there() { :; }\n")
+        for name in ("sync", "sleep", "plymouth", "systemctl"):
+            self.stub(name, 'echo "' + name + ' $*" >> calls')
+        self.upd = self.work / self.SYSTEM / "var/lib/flint/updates"
+
+    def program(self, name, *more):
+        text = (UPDATES / name).read_text(encoding="utf-8").replace(
+            "/usr/lib/flint/updates-lib.sh", "./lib")
+        for old, new in more:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        return text
+
+    def notices(self):
+        return sorted(p.stem for p in (self.upd / "notices").glob("*.json"))
+
+
+class UndoOutcome(Lib):
+    """Finding 6 of docs/first-use-review.md: an Undo that didn't happen at the
+    start is explained after it (U-23), and one that did never is."""
+    def outcome(self):
+        self.shell(self.program("undo-outcome"))
+
+    def note(self, name, text):
+        self.write(f"{self.SYSTEM}/var/lib/flint/updates/{name}", text + "\n")
+
+    def test_request_without_the_undo_tells_once(self):
+        self.note("undo-requested", NEW)
+        self.outcome()
+        self.assertEqual(self.notices(), ["U-23"])
+        self.assertFalse((self.upd / "undo-requested").exists())
+        (self.upd / "notices/U-23.json").unlink()
+        self.outcome()
+        self.assertEqual(self.notices(), [])
+
+    def test_failure_noted_in_the_initramfs(self):
+        self.note("undo-failed", NEW)
+        self.outcome()
+        self.assertEqual(self.notices(), ["U-23"])
+        self.assertFalse((self.upd / "undo-failed").exists())
+
+    def test_both_notes_make_one_notice(self):
+        self.note("undo-requested", NEW)
+        self.note("undo-failed", NEW)
+        self.outcome()
+        self.assertEqual(self.notices(), ["U-23"])
+        self.assertEqual(sorted(p.name for p in self.upd.iterdir()), ["notices"])
+
+    def test_already_done_is_no_alarm(self):
+        # The power went right after the swap: this system is that copy.
+        self.note("undo-requested", NEW)
+        self.note("undone", NEW)
+        self.outcome()
+        self.assertEqual(self.notices(), [])
+        self.assertFalse((self.upd / "undo-requested").exists())
+        self.assertTrue((self.upd / "undone").exists())
+        # after-undo has finished: the copy is marked as used.
+        (self.upd / "undone").unlink()
+        self.note("undo-failed", NEW)
+        self.write(f"{self.COPIES}/{NEW}.used", "")
+        self.outcome()
+        self.assertEqual(self.notices(), [])
+
+    def test_unfinished_older_undo_doesnt_hide_a_failure(self):
+        self.note("undone", OLD)
+        self.note("undo-requested", NEW)
+        self.outcome()
+        self.assertEqual(self.notices(), ["U-23"])
+
+    def test_nothing_asked_for(self):
+        self.outcome()
+        self.assertFalse(self.upd.exists())
+
+    def test_after_undo_only_checks_when_nothing_was_undone(self):
+        self.write("undo-outcome", self.program("undo-outcome"))
+        self.note("undo-requested", NEW)
+        self.shell(self.program("after-undo", ("/usr/lib/flint/undo-outcome", "dash ./undo-outcome")))
+        self.assertEqual(self.notices(), ["U-23"])
+        self.assertNotIn("plymouth", (self.work / "calls").read_text())
+
+    def test_start_menu_request_and_refusal_scripts(self):
+        spec = importlib.util.spec_from_file_location("undo_restart", UPDATES / "undo_restart.py")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        lib = m.LIB.replace("/usr/lib/flint/updates-lib.sh", "./lib")
+        self.shell(m.REQUEST.replace(m.LIB, lib), NEW)
+        self.assertEqual((self.upd / "undo-requested").read_text().strip(), NEW)
+        self.shell(m.REFUSED.replace(m.LIB, lib))
+        self.assertFalse((self.upd / "undo-requested").exists())
+        self.assertEqual(self.notices(), ["U-23"])
+
+    def test_unit_runs_for_every_note(self):
+        unit = (UPDATES.parents[1] / "lib/systemd/system/flint-after-undo.service").read_text(encoding="utf-8")
+        for name in ("undone", "undo-requested", "undo-failed"):
+            self.assertIn(f"ConditionPathExists=|/var/lib/flint/updates/{name}\n", unit)
+        self.assertIn("UNDO_REQUEST=$UPD/undo-requested", (UPDATES / "updates-lib.sh").read_text(encoding="utf-8"))
+        self.assertIn("UNDO_FAILED=$UPD/undo-failed", (UPDATES / "updates-lib.sh").read_text(encoding="utf-8"))
+
+
+class UndoAtStart(Lib):
+    """The initramfs step with the real flint-undo-swap on a made-up stick
+    (btrfs and exch are stand-ins), then the next start's undo-outcome."""
+    SYSTEM = "top/@"
+    COPIES = "top/@snapshots/updates"
+
+    def setUp(self):
+        super().setUp()
+        start = (UPDATES.parents[1] / "lib/dracut/modules.d/91flint-undo/flint-undo-start.sh").read_text(encoding="utf-8")
+        for old, new in (("/proc/cmdline", "cmdline"), ('"/dev/mapper/luks-', '"dev/mapper/luks-'),
+                         ('"/dev/disk/by-uuid/', '"dev/disk/by-uuid/'), ('[ -b "$d" ]', '[ -e "$d" ]'),
+                         ("top=/run/flint-top", "top=top"), ("/usr/lib/flint/flint-undo-swap", "dash ./swap")):
+            self.assertIn(old, start)
+            start = start.replace(old, new)
+        self.start = start
+        self.write("swap", (UPDATES / "flint-undo-swap").read_text(encoding="utf-8"))
+        self.write("cmdline", f"BOOT_IMAGE=/vmlinuz root=UUID=abcd ro rd.luks.uuid=luks-1234 flint.undo={NEW} quiet\n")
+        self.write("dev/mapper/luks-1234", "")
+        for name in ("mount", "umount"):
+            self.stub(name, ":")
+        self.stub("btrfs", """case "$1 $2" in
+    "subvolume snapshot") [ ! -e fail-snapshot ] && cp -a "$3" "$4" ;;
+    "subvolume delete") rm -rf "$3" ;;
+    "filesystem sync") : ;;
+    *) exit 1 ;;
+esac""")
+        self.stub("exch", 'mv "$1" "$1.x" && mv "$2" "$1" && mv "$1.x" "$2"')
+        self.write("top/@/etc/passwd", "ann\n")
+        self.write("top/@/version", "updated\n")
+        self.write("top/@/var/lib/flint/updates/notices/.keep", "")
+
+    def copy(self):
+        self.write(f"{self.COPIES}/{NEW}/version", "before\n")
+        self.write(f"{self.COPIES}/{NEW}/etc/passwd", "old\n")
+        self.write(f"{self.COPIES}/{NEW}.info", "kernel=6.12\n")
+
+    def undo(self, code=0):
+        self.shell(self.start, code=code)
+        self.shell(self.program("undo-outcome"))
+        return (self.work / "top/@/version").read_text().strip()
+
+    def test_missing_copy_starts_as_it_was_and_tells(self):
+        self.write("top/@/var/lib/flint/updates/undo-requested", NEW + "\n")
+        self.assertEqual(self.undo(), "updated")
+        self.assertEqual(self.notices(), ["U-23"])
+        self.assertEqual(sorted(p.name for p in self.upd.iterdir()), ["notices"])
+
+    def test_missing_copy_from_the_start_up_menu_tells_too(self):
+        self.assertEqual(self.undo(), "updated")
+        self.assertEqual(self.notices(), ["U-23"])
+
+    def test_failed_swap_starts_as_it_was_and_tells(self):
+        self.copy()
+        self.write("fail-snapshot", "")
+        self.assertEqual(self.undo(code=1), "updated")
+        self.assertEqual(self.notices(), ["U-23"])
+        self.assertFalse((self.work / "top/@.undo").exists())
+        self.assertFalse((self.work / self.COPIES / "undo-started").exists())
+
+    def test_undo_then_the_same_entry_again_is_never_an_alarm(self):
+        self.copy()
+        self.write("top/@/var/lib/flint/updates/undo-requested", NEW + "\n")
+        self.assertEqual(self.undo(), "before")
+        self.assertEqual((self.work / "top/@/etc/passwd").read_text(), "ann\n")
+        self.assertEqual((self.upd / "undone").read_text().strip(), NEW)
+        self.assertFalse((self.upd / "undo-requested").exists())
+        self.assertTrue((self.work / self.COPIES / f"{NEW}.used").exists())
+        self.assertEqual(self.notices(), [])
+        # Chosen once more from the start-up menu: already used.
+        self.assertEqual(self.undo(), "before")
+        self.assertEqual(self.notices(), [])
+        self.assertFalse((self.upd / "undo-failed").exists())
+
+    def test_power_cut_after_the_swap_then_the_entry_again(self):
+        self.copy()
+        self.assertEqual(self.undo(), "before")
+        # As if the power went before .used was written and the undone system put away.
+        (self.work / self.COPIES / f"{NEW}.used").unlink()
+        self.write("top/@/marker", "the copy in place\n")
+        self.assertEqual(self.undo(), "before")
+        self.assertTrue((self.work / "top/@/marker").exists(), "it went back a second time")
+        self.assertFalse((self.work / self.COPIES / "undo-started").exists())
+        self.assertEqual(self.notices(), [])
+
+
+class ShutDownChoice(Lib):
+    """The review's open question: "Install Updates and Shut Down", then the
+    power goes at the password box. The next start is somebody's start for
+    work, which must not switch off afterwards. The start right after the
+    choice still does, also when the updates have to wait."""
+    def run_start(self, action, tries=None, battery="80 discharging", after=None):
+        pk = self.work / self.SYSTEM / "var/lib/PackageKit"
+        self.write(f"{self.SYSTEM}/var/lib/PackageKit/prepared-update", "[update]\nprepared_ids=a;2;all;x\n")
+        if action:
+            self.write(f"{self.SYSTEM}/var/lib/PackageKit/offline-update-action", action)
+        if after:
+            self.write(f"{self.SYSTEM}/var/lib/flint/updates/after", after + "\n")
+        if tries is not None:
+            self.write("boot/grub/grubenv", f"# GRUB Environment Block\nflint_tries={tries}\n")
+        self.write("etc/flint/test-battery", battery + "\n")
+        self.stub("own-disk", ":")
+        self.stub("grub-editenv", 'test "$2" = list && cat "$1"')
+        source = self.program("update-preflight", ("/boot/grub/grubenv", "boot/grub/grubenv"),
+                              ("/etc/flint/test-battery", "etc/flint/test-battery"),
+                              ("/var/lib/flint/handover/active", "handover-active"),
+                              ("/usr/lib/flint/own-disk", "own-disk"))
+        low = int(battery.split()[0]) < 30
+        source = source[:source.index("# ---- 5.")] + "exit 0\n"
+        self.shell(source, code=75 if low else 0)
+        self.assertFalse((pk / "offline-update-action").exists())
+        chosen = (self.upd / "after").read_text().strip()
+        self.shell(self.program("update-finish"))
+        calls = (self.work / "calls").read_text()
+        return chosen, [w for w in ("poweroff.target", "soft-reboot.target", "reboot.target")
+                        if f"start {w}" in calls]
+
+    def test_start_right_after_the_choice_switches_off(self):
+        self.assertEqual(self.run_start("power-off", tries=1), ("power-off", ["poweroff.target"]))
+
+    def test_postponed_right_after_the_choice_still_switches_off(self):
+        self.assertEqual(self.run_start("power-off", tries=1, battery="20 discharging"),
+                         ("power-off", ["poweroff.target"]))
+        self.assertEqual(self.notices(), ["U-4"])
+
+    def test_start_for_work_after_a_cut_password_box_goes_on(self):
+        self.assertEqual(self.run_start("power-off", tries=2)[0], "reboot")
+
+    def test_low_battery_start_for_work_after_a_cut_does_not_switch_off(self):
+        self.assertEqual(self.run_start("power-off", tries=2, battery="20 discharging"),
+                         ("reboot", ["soft-reboot.target"]))
+
+    def test_saved_choice_from_a_cut_start_counts_the_same(self):
+        self.assertEqual(self.run_start(None, tries=3, after="power-off")[0], "reboot")
+
+    def test_without_a_count_the_choice_stands(self):
+        self.assertEqual(self.run_start("power-off")[0], "power-off")
+        self.assertEqual(ShutDownChoice.run_start(self, "power-off", tries="")[0], "power-off")
+
+    def test_restart_choice_is_unchanged(self):
+        self.assertEqual(self.run_start("reboot", tries=4)[0], "reboot")
+
+
+class PreparedAfterAppUpdate(unittest.TestCase):
+    """Keep unrelated downloads and their dates while a maker's app updates."""
+    def setUp(self):
+        path = UPDATES / "app-updates"
+        loader = importlib.machinery.SourceFileLoader("app_updates", str(path))
+        au = importlib.util.module_from_spec(importlib.util.spec_from_loader("app_updates", loader))
+        loader.exec_module(au)
+        au.log = lambda text: None
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.au, self.work = au, Path(scratch.name)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("apt-config"), "needs Debian's apt-config")
+    def test_only_this_jobs_packagekit_hook_is_left_out_while_prepared(self):
+        au, work = self.au, self.work
+        prepared = work / "prepared-update"
+        au.PREPARED_LISTS = [str(prepared)]
+        parts = work / "parts"
+        parts.mkdir()
+        au.APT_PARTS = str(parts)
+        (parts / "20packagekit").write_text('DPkg::Post-Invoke { "notify-packagekit"; };\n'
+                                            'APT::Update::Post-Invoke-Success { "notify-packagekit"; };\n')
+        (parts / "80flint-updates").write_text('DPkg::Post-Invoke { "repair-notes"; };\n')
+        base = work / "base.conf"
+        base.write_text(f'Dir::Etc::Parts "{parts}/";\nFlint::Source "test";\n')
+        env = dict(os.environ, APT_CONFIG=str(base))
+
+        def options():
+            return subprocess.check_output(["apt-config", "dump"], env=env, text=True)
+        with au.keep_prepared(env):
+            self.assertIn("notify-packagekit", options())
+        prepared.touch()
+        with self.assertRaises(InterruptedError):
+            with au.keep_prepared(env):
+                private = Path(env["APT_CONFIG"])
+                active = options()
+                self.assertNotIn("notify-packagekit", active)
+                self.assertIn("repair-notes", active)
+                self.assertIn('Flint::Source "test"', active)
+                raise InterruptedError()
+        self.assertFalse(private.exists())
+        self.assertEqual(env["APT_CONFIG"], str(base))
+        self.assertIn("notify-packagekit", options())
+
+    def test_only_the_installed_app_leaves_the_lists(self):
+        au, work = self.au, self.work
+        both, only = work / "pk-list", work / "flint-copy"
+        both.write_text("[update]\nprepared_ids=brave-origin;1.2;amd64;x,linux-image-amd64;6.12.60;amd64;x,"
+                        "libc6;2.41-12;amd64;x\n", encoding="utf-8")
+        only.write_text("[update]\nprepared_ids=brave-origin;1.2;amd64;x\n", encoding="utf-8")
+        os.utime(both, (1_700_000_000, 1_700_000_000))
+        au.PREPARED_LISTS = (str(both), str(only))
+        installed = {"brave-origin:amd64": "ii |1.2", "linux-image-amd64:amd64": "ii |6.12.57",
+                     "libc6:amd64": "ii |2.41-11"}
+
+        def run(args, **kwargs):
+            if args[0] == "dpkg-query":
+                return Mock(stdout=installed[args[-1]])
+            have, want = args[2], args[4]
+            return Mock(returncode=0 if [int(x) for x in re.split(r"\D+", have)] >=
+                        [int(x) for x in re.split(r"\D+", want)] else 1)
+        with patch.object(au.subprocess, "run", side_effect=run):
+            au.trim_prepared({})
+        self.assertEqual(both.read_text(encoding="utf-8"),
+                         "[update]\nprepared_ids=linux-image-amd64;6.12.60;amd64;x,libc6;2.41-12;amd64;x\n")
+        self.assertEqual(both.stat().st_mtime, 1_700_000_000)
+        self.assertFalse(only.exists())
 
 
 if __name__ == "__main__":

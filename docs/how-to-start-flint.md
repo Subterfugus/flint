@@ -228,6 +228,29 @@ or Linux PC), tells you whether the download is genuine.
 
 ---
 
+## Bring my files from Windows
+
+Flint leaves your PC's drives alone. To copy documents or photos across, use
+a **separate USB drive** with enough space. The transfer drive may be readable
+by anyone who picks it up. Keep the originals on the PC.
+
+1. In Windows, plug in the transfer drive. Press **Windows + E**, find it
+   under **This PC** and check the name. Cancel any request to format a drive.
+2. Make a **From Windows** folder on that drive. Select the files you want on
+   the PC, press **Ctrl + C**, open the new folder and press **Ctrl + V**.
+   Download any online-only files first.
+3. Wait for copying to finish and check a copy. Right-click the drive, choose
+   **Eject** and wait until it is safe to remove. Start the PC from Flint.
+4. At the Flint desktop, plug in the transfer drive. Open **Files** with
+   **Windows + E**, select the drive on the left, select **From Windows** and
+   press **Ctrl + C**. Choose **Home** and press **Ctrl + V**. If the folder
+   already exists, give the new copy a different name.
+5. When copying finishes, click **⏏** by the transfer drive, wait for the
+   safe-to-remove message and unplug that drive. Leave Flint plugged in.
+   Check the copies in **Home → From Windows**.
+
+---
+
 ## Keep yourself safe
 
 - **Use Flint on computers you trust.**

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Check this PC
+Comment=Test speakers, microphone and camera, check Wi-Fi and choose a screen
+Icon=computer
+Exec=/usr/lib/flint/check-pc
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=Check;Hardware;Test;Wi-Fi;Wifi;Network;Audio;Sound;Speakers;Headphones;Microphone;Camera;Webcam;Monitor;Screen;

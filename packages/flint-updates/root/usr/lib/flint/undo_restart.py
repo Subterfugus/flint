@@ -13,6 +13,13 @@ import subprocess
 import sys
 
 HOOK = "/etc/xdg/plasma-workspace/shutdown/flint-undo"
+LIB = ". /usr/lib/flint/updates-lib.sh; "
+# Notes the copy before the next start may use it. At that start, undo-outcome
+# (after-undo) compares it with what happened and tells the person if Flint
+# started as it was. flint-undo-swap leaves it out of the copy it puts in place.
+REQUEST = LIB + 'write_file "$UNDO_REQUEST" "$1" || say "could not note the Undo that was asked for"'
+# Armed nothing: no Undo at the next start, and U-23 says so at sign-in.
+REFUSED = LIB + 'rm -f "${UNDO_REQUEST:?}"; notice U-23'
 SHUTDOWN = "org.kde.Shutdown"
 DBUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
 
@@ -45,13 +52,14 @@ def restart(user, uid, name, trigger, action):
                         continue
                     # The hook waits for us to close the connection. Check
                     # the chosen copy again in case it changed during logout.
+                    subprocess.run(["/bin/sh", "-c", REQUEST, "sh", name])
                     try:
                         armed = subprocess.run(["/usr/lib/flint/boot-once", "flint-undo", name]).returncode == 0
                     except OSError:
                         armed = False
                     if not armed:
                         # Save the result before releasing Plasma to restart.
-                        subprocess.run(["/bin/sh", "-c", ". /usr/lib/flint/updates-lib.sh; notice U-23"])
+                        subprocess.run(["/bin/sh", "-c", REFUSED])
                         return 3
                     for path in (trigger, action):
                         try:

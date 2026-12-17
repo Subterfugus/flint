@@ -97,6 +97,12 @@ QtObject {
     readonly property string windowsSurface: qsTr("Nothing is lost. Shut Windows down. Then hold the Volume Down button while you press the power button, until Flint starts.")
     readonly property string windowsMac: qsTr("Nothing is lost. Restart the Mac and hold the Option (⌥) key until you see a row of disks. Then choose your Flint stick.")
 
+    // ---- Before every restart in setup, with the screen reader or the on-screen keyboard on (SPEC, "v1 limits") ----
+    readonly property string aidsTitle: qsTr("Before you restart")
+    readonly property string aidsReader: qsTr("The start-up password screen can't speak. Wait about a minute after the restart, type your password and press Enter. Then the screen reader comes back on by itself.")
+    readonly property string aidsTouch: qsTr("The start-up password screen has no on-screen keyboard. Plug in a keyboard now, to type your password there. Then the on-screen keyboard comes back by itself.")
+    readonly property string aidsBoth: qsTr("The start-up password screen can't speak and has no on-screen keyboard. Plug in a keyboard now. Wait about a minute after the restart, type your password and press Enter. Then the screen reader and the on-screen keyboard come back by themselves.")
+
     // ---- 5 Check ----
     readonly property string checkTitle: qsTr("Let's make sure your password works")
     readonly property string checkBody: qsTr("Flint will restart. When it starts again, type your password on the start-up screen and press Enter.\n\nIf it doesn't work after 3 tries, Flint restarts and brings you back here. Nothing is lost.")
@@ -200,6 +206,7 @@ QtObject {
     readonly property string allSetTitleName: qsTr("All set, %1")
     readonly property string allSetBody: qsTr("Your stick is secured. Flint will restart into your desktop.\n\nFrom now on, type your password when Flint starts.")
     readonly property string allSetReader: qsTr("The start-up password screen can't speak. Wait about a minute after the restart, type your password and press Enter. On the desktop, Ctrl + Windows + Enter turns the screen reader on.")
+    readonly property string allSetTouch: qsTr("The start-up password screen has no on-screen keyboard. Keep a keyboard plugged in to type your password when Flint starts. The desktop has its own on-screen keyboard.")
     readonly property string allSetButton: qsTr("Restart into my desktop")
     readonly property string finishingTitle: qsTr("Setting things up…")
     readonly property string finishingBody: qsTr("This takes 1 to 5 minutes. Then Flint restarts, asks for your password, and opens your desktop.\n\nPlease leave the stick plugged in until then.")

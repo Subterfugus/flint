@@ -8,7 +8,10 @@ WantsMountsFor=/boot /.snapshots
 Before=flint-update-repair.service display-manager.service systemd-user-sessions.service packagekit.service packagekit-offline-update.service plymouth-quit.service
 Conflicts=shutdown.target
 Before=shutdown.target
-ConditionPathExists=/var/lib/flint/updates/undone
+# (Or an Undo was asked for, or failed in the initramfs: undo-outcome.)
+ConditionPathExists=|/var/lib/flint/updates/undone
+ConditionPathExists=|/var/lib/flint/updates/undo-requested
+ConditionPathExists=|/var/lib/flint/updates/undo-failed
 
 [Service]
 Type=oneshot

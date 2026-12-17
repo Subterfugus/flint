@@ -50,6 +50,7 @@ files=(
     /usr/lib/systemd/system/flint-first-apps.service
     /usr/lib/systemd/system/flint-first-apps.timer
     /usr/lib/systemd/system/flint-first-apps-now.service
+    /usr/lib/systemd/system/flint-first-apps-again@.service
     /usr/lib/systemd/user/flint-first-apps-notify.service
     /usr/lib/NetworkManager/dispatcher.d/90-flint-first-apps
     /usr/share/polkit-1/rules.d/50-flint-first-apps.rules

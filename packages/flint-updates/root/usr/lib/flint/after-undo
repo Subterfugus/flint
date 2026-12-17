@@ -4,11 +4,14 @@
 # The system went back, but /boot and the start-up files are outside of it:
 # this makes them fit again. Every step can run any number of times. The note
 # that starts it goes last, and only if everything worked: otherwise all of it
-# is tried again at the next start, and updates wait until then.
+# is tried again at the next start, and updates wait until then. (It also runs
+# at the start after an Undo that didn't happen: undo-outcome says so.)
 set -u
 umask 022
 . /usr/lib/flint/updates-lib.sh
 
+# Was an Undo asked for that didn't happen? (Then this is all there is to do.)
+/usr/lib/flint/undo-outcome || say "could not check whether the Undo that was asked for happened"
 [ -e "$UNDONE" ] || exit 0
 name=$(cat "$UNDONE")
 progress_start firmware-upgrade "Undoing the last update"

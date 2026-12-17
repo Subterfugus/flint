@@ -1,0 +1,1071 @@
+#!/usr/bin/python3
+# =============================================================================
+#  /usr/lib/flint/make-room: "Make room", for a Flint stick that is getting full
+#  (first-use review, feature 3; from the flint-desktop package).
+#
+#  Started from the Start menu (/usr/share/applications/flint-make-room.desktop)
+#  and from Flint's low-space notices. It needs no arguments.
+#
+#  One window that shows, in plain words:
+#    - how much is free, and about how much to free so the warnings stop (below
+#      3 GB, flint-health says the stick is getting full; after Flint has used
+#      its emergency space, 4 GB, so that it can set it aside again);
+#    - updates waiting for room (notice U-5), if any;
+#    - the largest files in Downloads, each with "Show in Files";
+#    - the Trash: deleted files keep their space until it is emptied;
+#    - apps that can be removed, with their size and a button that opens the
+#      usual way to remove each one (remove-app, install-download --remove, or
+#      the app's page in the App Store), and the App Store's list of installed apps;
+#    - the space Flint keeps for itself (the 1 GB emergency space, copies for
+#      Undo, files that the next backup still needs) and why;
+#    - after "Check again", or on coming back to the window: how much space was
+#      really freed since it was opened, measured, not added up.
+#
+#  It deletes NOTHING itself and never asks for a password: every button only
+#  opens a place where the person decides (Files, the Trash, the App Store, or
+#  the app's own "Remove" window, which asks its own questions).
+#
+#  Gentle on a slow flash drive: it only reads names and sizes (never the
+#  contents of a file), stays on the stick (no other drives, no symbolic links),
+#  looks at most at LOOK_AT_MOST entries for at most LOOK_FOR seconds per place,
+#  and does all of that in the background, one place after another, while the
+#  window is already there. Coming back to the window re-reads only what changed.
+#
+#  For tests:  make-room --list    what the window would show, as JSON (no window)
+#  FLINT_MAKE_ROOM_ROOT (instead of /), FLINT_MAKE_ROOM_LIB (instead of
+#  /var/lib/flint) and FLINT_MAKE_ROOM_SNAPSHOTS (instead of /.snapshots) let
+#  tools/test/test_make_room.py run it against a temporary folder.
+# =============================================================================
+import datetime
+import heapq
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+GiB = 1 << 30
+MB = 1000 * 1000
+WARN_BELOW = 3 * GiB        # flint-health's H-4 ("getting full"); also undo-copies' and backups' line
+URGENT_BELOW = 1 * GiB      # flint-health's H-3 ("almost full": programs may stop working)
+RESERVE_SIZE = 1 * GiB      # /usr/lib/flint/space-reserve
+RESERVE_FROM = 4 * GiB      # free: the emergency space comes back above this (flint-health RESERVE_FROM)
+ROOT = os.environ.get("FLINT_MAKE_ROOM_ROOT") or "/"
+LIB = os.environ.get("FLINT_MAKE_ROOM_LIB") or "/var/lib/flint"
+SNAPSHOTS = os.environ.get("FLINT_MAKE_ROOM_SNAPSHOTS") or "/.snapshots"
+TOOLS = "/usr/lib/flint"
+BACKENDS = "packagekit-backend,flatpak-backend"    # (as windows-program and install-download)
+LOOK_AT_MOST = 40000        # entries per place
+LOOK_FOR = 12               # seconds per place
+BIG = 20 * MB               # smaller downloads aren't worth listing
+SHOW_FILES = 8
+FREED_MATTERS = 50 * MB     # less than this is "nothing yet" (btrfs moves a little by itself)
+TITLE = "Make room"
+
+# --- Every text -------------------------------------------------------------------------
+FREE_HEAD = "%s free on your Flint stick"
+FREE_OF = "%s of %s used"
+NEED = "Free up about %s more so that Flint stops warning you that the stick is getting full."
+NEED_URGENT = ("Free up about %s more. When the stick is this full, programs may stop working "
+               "and your work may not save.")
+NEED_RESERVE = "Free up about %s more so that Flint can set its emergency space aside again."
+ENOUGH = "You have enough room for now."
+UPDATE_WAITS = "Updates are waiting for room. When Flint last tried (%s), it needed about %s more."
+UPDATE_WAITS_NODATE = "Updates are waiting for room. When Flint last tried, it needed about %s more."
+NOTHING_DELETED = ("Nothing here deletes anything by itself. Each button opens the place where you "
+                   "decide, and you can look first.")
+FREED = "You've made %s of room since you opened this window."
+FREED_NONE = "No space has been freed yet."
+FREED_LESS = "%s less is free than when you opened this window: other programs are using it."
+FREED_TRASH = "Files you delete go to the Trash first. Empty the Trash to get the space back."
+FREED_HELD = ("Files that were already on the stick at your last backup still take space after you "
+              "delete them, until your next backup. If less than 3 GB is free, Flint lets go of them "
+              "within a day, or soon after you restart.")
+FREED_SLOW = "Freed space can take a minute to show."
+FREED_RESERVE_BACK = "Flint has set its 1 GB emergency space aside again, so that is counted as freed too."
+LOOKING = "Looking…"
+LOOK_FAILED = "Flint couldn't look here."
+STOPPED = "Flint stopped looking after a while, so there may be more."
+
+DOWNLOADS_HEAD = "Large downloads"
+DOWNLOADS_TEXT = ("Installers, videos and other files you downloaded once are often not needed any more. "
+                  "Look at them in Files and delete the ones you don't need.")
+DOWNLOADS_NONE = "Your Downloads folder has no large files."
+DOWNLOADS_MISSING = "You don't have a Downloads folder."
+DOWNLOADS_OPEN = "Open Downloads"
+SHOW = "Show in Files"
+SHOW_NAME = "Show “%s” in Files"
+DOWNLOADED = "%s, saved %s"
+
+TRASH_HEAD = "Trash"
+TRASH_EMPTY = "The Trash is empty."
+TRASH_FULL = "The Trash holds %s (%s). Deleted files still use space until the Trash is emptied."
+TRASH_HOW = "In the Trash, choose “Empty Trash” to get the space back. Check first: emptied files are gone."
+TRASH_OPEN = "Open Trash"
+ITEM = ("1 item", "%d items")
+
+APPS_HEAD = "Apps you can remove"
+APPS_TEXT = "Removing an app you don't use frees its space. Files you made with it stay."
+APPS_NONE = "None of the apps that you or Flint added take much space."
+APPS_OTHERS = "Apps from the App Store are also in its list of installed apps."
+APPS_STORE = "Installed apps"
+REMOVE = "Remove…"
+REMOVE_NAME = "Remove “%s”"
+IN_STORE = "Show in App Store"
+IN_STORE_NAME = "Show “%s” in the App Store"
+APP_KINDS = {
+    "maker": "%s, from its maker. Asks for your password.",
+    "appimage": "%s, downloaded from a website.",
+    "flatpak": "%s, from the App Store. Remove it on its page there.",
+}
+
+FLINT_HEAD = "Space Flint keeps for itself"
+RESERVE_KEPT = ("Flint keeps 1 GB set aside as emergency space, so that updates and backups can always "
+                "run. It doesn't count as free, and it can't be deleted here.")
+RESERVE_USED = ("Flint has given back its 1 GB of emergency space so that you can keep working. Once "
+                "4 GB is free, Flint sets it aside again, so that updates and backups can always run.")
+RESERVE_WAITS = ("Flint sets 1 GB aside as emergency space, so that updates and backups can always run, "
+                 "once more than 4 GB is free.")
+RESERVE_UNKNOWN = ("Flint sets 1 GB aside as emergency space whenever it can, so that updates and backups "
+                   "can always run. It doesn't count as free.")
+UNDO_SOME = ("Flint keeps %s of the system from before recent updates, for “Undo the last update”. "
+             "When space runs short, Flint removes them itself, the oldest first.")
+UNDO_MAYBE = ("Flint may also keep up to two copies of the system from before recent updates, for “Undo "
+              "the last update”. When space runs short, Flint removes them itself, the oldest first.")
+UNDO_COPIES = ("1 copy", "%d copies")
+HELD = ("Backups keep what your files looked like at the last backup, so that the next one only "
+        "copies what changed. " + FREED_HELD)
+CHECK_AGAIN, CLOSE = "Check again", "Close"
+OPEN_FAILED = "Flint couldn't open that. Try again, or restart the computer."
+
+
+# --- Sizes and dates ----------------------------------------------------------------------
+
+def human(n):
+    """'2.8 GB', '350 MB' (decimal, as flint-health, Files and Windows say them)."""
+    n = max(0, int(n))
+    if n >= 999.5 * MB:
+        return f"{n / 1e9:.1f} GB"
+    if n >= MB:
+        return f"{round(n / MB)} MB"
+    if n >= 1000:
+        return f"{round(n / 1000)} KB"
+    return f"{n} bytes"
+
+
+def about(n):
+    """What to free: rounded UP to a tenth of a GB, so that it is enough."""
+    tenths = max(1, math.ceil(n / 1e8 - 1e-9))
+    return f"{tenths / 10:.1f} GB"
+
+
+def nice_date(epoch, now=None):
+    day = datetime.date.fromtimestamp(epoch)
+    today = datetime.date.fromtimestamp(now if now is not None else time.time())
+    if day == today:
+        return "today"
+    if day == today - datetime.timedelta(days=1):
+        return "yesterday"
+    return f"{day.day} {day.strftime('%B %Y')}"
+
+
+def count(n, words):
+    return words[0] if n == 1 else words[1] % n
+
+
+def on_disk(st):
+    """What a file really occupies (a sparse file less than its length)."""
+    blocks = getattr(st, "st_blocks", None)
+    return blocks * 512 if blocks is not None else st.st_size
+
+
+# --- The stick -------------------------------------------------------------------------------
+
+def space():
+    """(free, total) in bytes: free as programs see it (statvfs f_bavail)."""
+    st = os.statvfs(ROOT)
+    return st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def reserve_state():
+    """kept: the emergency space is set aside. used: flint-health gave it back.
+    waiting: not made yet (it needs more than 4 GiB free). unknown: can't tell."""
+    try:
+        os.lstat(os.path.join(SNAPSHOTS, "flint-space-reserve"))
+        return "kept"
+    except FileNotFoundError:
+        released = os.path.exists(os.path.join(LIB, "health", "reserve-released"))
+        return "used" if released else "waiting"
+    except OSError:
+        return "unknown"
+
+
+def need(free, reserve):
+    """(bytes to free, why): why is urgent, reserve, warn or '' (enough)."""
+    goal = RESERVE_FROM if reserve == "used" else WARN_BELOW
+    if free >= goal:
+        return 0, ""
+    if free < URGENT_BELOW:
+        return goal - free, "urgent"
+    return goal - free, "reserve" if reserve == "used" else "warn"
+
+
+def waiting_update():
+    """{'gb': '2.3 GB', 'date': '3 December 2026' or ''} when updates wait for room (U-5)."""
+    notice = read_json(os.path.join(LIB, "updates", "notices", "U-5.json"))
+    if not notice:
+        return None
+    try:
+        n = float((notice.get("args") or {}).get("n", 1))
+    except (TypeError, ValueError):
+        n = 1.0
+    date = ""
+    try:
+        when = datetime.datetime.strptime(str(notice.get("created", "")), "%Y-%m-%dT%H:%M:%SZ")
+        when = when.replace(tzinfo=datetime.timezone.utc).timestamp()
+        date = nice_date(when)
+    except ValueError:
+        pass
+    return {"gb": about(max(n, 0.1) * 1e9), "date": date}
+
+
+def backups_hold():
+    """Do snapshots kept for backups hold on to deleted files? (A spare is paired,
+    or Flint runs from a spare, which keeps earlier states of Home.)"""
+    status = read_json(os.path.join(LIB, "backup-status.json")) or {}
+    return bool(status.get("spares")) or bool(status.get("this_is_spare"))
+
+
+def undo_copies():
+    """How many copies for Undo there are, or None if that can't be seen."""
+    try:
+        names = os.listdir(os.path.join(SNAPSHOTS, "updates"))
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    return sum(1 for n in names if re.fullmatch(r"update-\d{8}-\d{6}\.info", n))
+
+
+# --- Looking through folders, gently --------------------------------------------------------
+
+class Budget:
+    """At most LOOK_AT_MOST entries and LOOK_FOR seconds for one place."""
+
+    def __init__(self, entries=LOOK_AT_MOST, seconds=LOOK_FOR, stop=None):
+        self.left, self.until, self.complete = entries, time.monotonic() + seconds, True
+        self.stop = stop or (lambda: False)
+
+    def spend(self):
+        self.left -= 1
+        if self.left < 0 or time.monotonic() > self.until or self.stop():
+            self.complete = False
+            return False
+        return True
+
+
+def files_in(top, budget):
+    """(path, lstat) of every regular file under top: no symbolic links followed,
+    no other drive entered, unreadable folders skipped."""
+    try:
+        device = os.lstat(top).st_dev
+    except OSError:
+        return
+    folders = [top]
+    while folders:
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if not budget.spend():
+                        return
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        if not st.st_ino:           # (Windows Python, for the tests: no inode here)
+                            st = os.lstat(entry.path)
+                    except OSError:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        if st.st_dev == device:
+                            folders.append(entry.path)
+                    elif stat.S_ISREG(st.st_mode):
+                        yield entry.path, st
+        except OSError:
+            continue
+
+
+def downloads_folder():
+    """The person's Downloads folder (xdg-user-dirs), or ''."""
+    home = os.path.expanduser("~")
+    where = os.path.join(home, "Downloads")
+    config = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "user-dirs.dirs")
+    try:
+        with open(config, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'\s*XDG_DOWNLOAD_DIR\s*=\s*"(.*)"\s*$', line)
+                if m:
+                    value = m.group(1).replace("$HOME", home)
+                    if os.path.isabs(value) and os.path.normpath(value) != os.path.normpath(home):
+                        where = value
+    except OSError:
+        pass
+    return where if os.path.isdir(where) else ""
+
+
+def largest_downloads(folder=None, show=SHOW_FILES, smallest=None, budget=None):
+    """{'folder', 'files': [{'path', 'name', 'size', 'mtime'}], 'complete'}."""
+    folder = downloads_folder() if folder is None else folder
+    smallest = BIG if smallest is None else smallest
+    budget = budget or Budget()
+    if not folder:
+        return {"folder": "", "files": [], "complete": True}
+    seen, found = set(), []
+    for path, st in files_in(folder, budget):
+        if (st.st_dev, st.st_ino) in seen:
+            continue
+        seen.add((st.st_dev, st.st_ino))
+        size = on_disk(st)
+        if size >= smallest:
+            found.append((size, path, st.st_mtime))
+    files = [{"path": p, "name": os.path.relpath(p, folder), "size": s, "mtime": m}
+             for s, p, m in heapq.nlargest(show, found)]
+    return {"folder": folder, "files": files, "complete": budget.complete}
+
+
+def data_home():
+    return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+
+
+def trash_folder():
+    return os.path.join(data_home(), "Trash", "files")
+
+
+def trash_items():
+    try:
+        return len(os.listdir(trash_folder()))
+    except OSError:
+        return 0
+
+
+def trash(budget=None):
+    """{'size', 'items', 'complete'} of the Trash in Home (the one on the stick)."""
+    budget = budget or Budget()
+    items = trash_items()
+    seen, size = set(), 0
+    if items:
+        for _path, st in files_in(trash_folder(), budget):
+            if (st.st_dev, st.st_ino) not in seen:
+                seen.add((st.st_dev, st.st_ino))
+                size += on_disk(st)
+    return {"size": size, "items": items, "complete": budget.complete}
+
+
+# --- Apps ------------------------------------------------------------------------------------------
+
+def run(argv, timeout=120):
+    """A command's output, or '' if it can't be run."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
+                              check=False, env=dict(os.environ, LC_ALL="C.UTF-8")).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def entry_name(path):
+    """Name= of a Start menu entry, or ''."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            section = ""
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    section = line
+                elif section == "[Desktop Entry]" and line.startswith("Name="):
+                    return line[5:].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def appimages(budget=None):
+    """Apps installed from a downloaded AppImage (install-download)."""
+    budget = budget or Budget()
+    where = os.path.join(data_home(), "flint-apps")
+    try:
+        slugs = sorted(n for n in os.listdir(where) if re.fullmatch(r"[a-z0-9][a-z0-9-]*", n))
+    except OSError:
+        return []
+    apps = []
+    for slug in slugs:
+        folder = os.path.join(where, slug)
+        size = sum(on_disk(st) for _p, st in files_in(folder, budget))
+        name = entry_name(os.path.join(data_home(), "applications", f"flint-app-{slug}.desktop")) or slug
+        apps.append({"kind": "appimage", "name": name, "size": size, "there": folder,
+                     "argv": [f"{TOOLS}/install-download", "--remove", slug]})
+    return apps
+
+
+def maker_apps():
+    """Apps from their makers' own sources and from downloaded .deb files: those
+    that get "Remove this app" (remove-app --list)."""
+    pairs = []
+    for line in run([f"{TOOLS}/remove-app", "--list"], timeout=180).splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].endswith(".desktop") and "/" not in parts[0] \
+                and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", parts[1]):
+            pairs.append(tuple(parts))
+    if not pairs:
+        return []
+    sizes = {}
+    out = run(["dpkg-query", "-W", "-f=${Package}\t${Installed-Size}\n", "--", *sorted({p for _a, p in pairs})])
+    for line in out.splitlines():
+        package, _, kib = line.partition("\t")
+        if kib.strip().isdigit():
+            sizes[package] = int(kib) * 1024
+    apps = []
+    for app, package in pairs:
+        name = next((n for n in (entry_name(os.path.join(d, app)) for d in (
+            os.path.join(data_home(), "applications"), "/usr/local/share/applications",
+            "/usr/share/applications")) if n), app.removesuffix(".desktop"))
+        apps.append({"kind": "maker", "name": name, "size": sizes.get(package, 0),
+                     "there": f"/var/lib/dpkg/info/{package}.list",
+                     "argv": [f"{TOOLS}/remove-app", app]})
+    return apps
+
+
+def parse_size(text):
+    """flatpak's '1.2 GB', '350.5 MB', '512 bytes' (GLib's decimal units) -> bytes."""
+    m = re.search(r"([\d.,]+)\s*(bytes?|[kKMGT]B)", text.replace("\u00a0", " "))
+    if not m:
+        return 0
+    try:
+        number = float(m.group(1).replace(",", "."))
+    except ValueError:
+        return 0
+    unit = m.group(2)[0].upper()
+    return int(number * {"B": 1, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[unit])
+
+
+def flatpak_apps():
+    """Apps from the App Store's Flathub part."""
+    if not shutil.which("flatpak"):
+        return []
+    apps = []
+    out = run(["flatpak", "list", "--app", "--columns=application,name,size,installation"])
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4 or not re.fullmatch(r"[A-Za-z0-9_.-]+", parts[0]):
+            continue
+        ident, name, size, where = parts[0], parts[1].strip(), parts[2], parts[3].strip()
+        base = os.path.join(data_home(), "flatpak") if where == "user" else "/var/lib/flatpak"
+        apps.append({"kind": "flatpak", "name": name or ident, "size": parse_size(size),
+                     "there": os.path.join(base, "app", ident),
+                     "argv": ["plasma-discover", "--backends", BACKENDS, "--application", f"appstream://{ident}"]})
+    return apps
+
+
+def removable_apps(budget=None):
+    apps = maker_apps() + appimages(budget) + flatpak_apps()
+    return sorted(apps, key=lambda a: (-a["size"], a["name"].casefold()))
+
+
+def gone(thing):
+    """Cheap: has this listed file or app disappeared since it was looked at?"""
+    if "path" in thing:
+        try:
+            return not stat.S_ISREG(os.lstat(thing["path"]).st_mode)
+        except OSError:
+            return True
+    there = thing.get("there", "")
+    if there.startswith("/var/lib/dpkg/info/"):
+        package = there[len("/var/lib/dpkg/info/"):-len(".list")]
+        return not (os.path.exists(there) or os.path.exists(f"/var/lib/dpkg/info/{package}:amd64.list"))
+    return bool(there) and not os.path.exists(there)
+
+
+# --- Starting what a button opens -----------------------------------------------------------------
+
+def exec_line(argv):
+    """argv as a Start menu entry's Exec= value. ValueError for what can't be written there."""
+    words = []
+    for word in argv:
+        if any(ord(c) < 32 or ord(c) == 127 for c in word):
+            raise ValueError("control character")
+        word = word.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
+        words.append(f'"{word}"')
+    return " ".join(words).replace("\\", "\\\\").replace("%", "%%")
+
+
+def launcher_folder():
+    """A private folder in memory (XDG_RUNTIME_DIR) for the short-lived Start menu
+    entries that let what a button opens come to the front; '' if there is none."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not runtime:
+        return ""
+    where = os.path.join(runtime, "flint-make-room")
+    try:
+        os.makedirs(where, mode=0o700, exist_ok=True)
+        st = os.lstat(where)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            return ""
+        now = time.time()
+        for name in os.listdir(where):
+            path = os.path.join(where, name)
+            if name.endswith(".desktop") and now - os.lstat(path).st_mtime > 300:
+                os.unlink(path)
+    except OSError:
+        return ""
+    return where
+
+
+def launcher(argv):
+    """Writes a Start menu entry that runs argv; returns its path or ''."""
+    where = launcher_folder()
+    if not where:
+        return ""
+    try:
+        line = exec_line(argv)
+        fd, path = tempfile.mkstemp(prefix="open-", suffix=".desktop", dir=where)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Make room\nNoDisplay=true\n"
+                    f"Terminal=false\nExec={line}\n")
+        return path
+    except (OSError, ValueError):
+        return ""
+
+
+def files_command(path, select=False):
+    """argv that opens Files at path (selecting it), or None without Files."""
+    if not shutil.which("dolphin"):
+        return None
+    return ["dolphin", "--select", path] if select else ["dolphin", path]
+
+
+# --- Everything, for --list -----------------------------------------------------------------------
+
+def facts():
+    free, total = space()
+    reserve = reserve_state()
+    amount, why = need(free, reserve)
+    return {"free": free, "total": total, "reserve": reserve, "need": amount, "why": why,
+            "update": waiting_update(), "backups_hold": backups_hold(), "undo_copies": undo_copies()}
+
+
+def look(section, stop=None):
+    if section == "downloads":
+        return largest_downloads(budget=Budget(stop=stop))
+    if section == "trash":
+        return trash(Budget(stop=stop))
+    if section == "apps":
+        return {"apps": removable_apps(Budget(stop=stop))}
+    raise ValueError(section)
+
+
+# --- The window -------------------------------------------------------------------------------------
+
+def ui():
+    """The window's classes. PySide6 is only imported when there is a window."""
+    from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl, Signal
+    from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon, QKeySequence, QShortcut
+    if TOOLS not in sys.path:
+        sys.path.append(TOOLS)
+    try:
+        import flint_launch                     # (brings what a button opens to the front)
+    except ImportError:
+        flint_launch = None
+    from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+                                   QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    try:
+        from PySide6.QtGui import QAccessible, QAccessibleEvent
+    except ImportError:                         # (only for telling the screen reader)
+        QAccessible = QAccessibleEvent = None   # noqa: N806
+
+    def words(text, scale=1.0, bold=False):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        font = label.font()
+        if scale != 1.0:
+            font.setPointSizeF(font.pointSizeF() * scale)
+        if bold:
+            font.setWeight(QFont.Weight.DemiBold)
+        label.setFont(font)
+        return label
+
+    def breakable(name, most=70):
+        """A file name that can wrap in a narrow window, and isn't endless."""
+        if len(name) > most:
+            name = name[:most // 2 - 1] + "…" + name[-(most // 2 - 1):]
+        name = re.sub(r"([/_.\-])", "\\1\u200b", name)
+        # (and inside long runs without such a place every 16 letters)
+        return re.sub(r"[^\s\u200b]{16}(?=[^\s\u200b])", "\\g<0>\u200b", name)
+
+    def announce(label):
+        """Tell a screen reader that this text changed."""
+        if QAccessible is None:
+            return
+        try:
+            QAccessible.updateAccessibility(QAccessibleEvent(label, QAccessible.Event.NameChanged))
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+
+    class Looking(QThread):
+        """Looks through the places in the background, one after another."""
+        found = Signal(str, object)
+
+        def __init__(self, parent, sections):
+            super().__init__(parent)
+            self.sections = sections
+
+        def run(self):
+            for section in self.sections:
+                if self.isInterruptionRequested():
+                    return
+                try:
+                    result = look(section, self.isInterruptionRequested)
+                except Exception as e:          # noqa: BLE001  (one place must not stop the others)
+                    print(f"make-room: {section}: {e}", file=sys.stderr)
+                    result = None
+                self.found.emit(section, result)
+
+    class Card(QFrame):
+        """A heading, some words, a list of things with a button each, buttons."""
+
+        def __init__(self, icon, heading):
+            super().__init__()
+            self.setFrameShape(QFrame.Shape.StyledPanel)
+            picture = QLabel()
+            picture.setPixmap(QIcon.fromTheme(icon).pixmap(40, 40))
+            picture.setFixedWidth(52)
+            picture.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+            picture.setAccessibleName("")
+            self.picture = picture
+            self.heading = words(heading, 1.15, bold=True)
+            self.text = words("")
+            self.more = words("")
+            self.more.hide()
+            self.rows = QVBoxLayout()
+            self.rows.setSpacing(6)
+            self.buttons = QHBoxLayout()
+            self.buttons.addStretch(1)
+            right = QVBoxLayout()
+            right.setSpacing(8)
+            right.addWidget(self.heading)
+            right.addWidget(self.text)
+            right.addLayout(self.rows)
+            right.addWidget(self.more)
+            right.addLayout(self.buttons)
+            whole = QHBoxLayout(self)
+            whole.setContentsMargins(14, 14, 14, 14)
+            whole.setSpacing(12)
+            whole.addWidget(picture)
+            whole.addLayout(right, 1)
+            self.things = []
+
+        def say(self, text, more=""):
+            self.text.setText(text)
+            self.text.setVisible(bool(text))
+            self.more.setText(more)
+            self.more.setVisible(bool(more))
+
+        def add_button(self, text, action, accessible=""):
+            b = QPushButton(text)
+            b.setAutoDefault(True)
+            b.clicked.connect(lambda: action())
+            if accessible:
+                b.setAccessibleName(accessible)
+            self.buttons.insertWidget(self.buttons.count() - 1, b)
+            return b
+
+        def set_rows(self, things):
+            """things: [(thing, title, detail, button text, accessible name, action)]."""
+            while self.rows.count():
+                widget = self.rows.takeAt(0).widget()
+                if widget:
+                    widget.setParent(None)
+                    widget.deleteLater()
+            self.things = [t[0] for t in things]
+            for _thing, title, detail, button_text, accessible, action in things:
+                row = QWidget()
+                name = words(breakable(title))
+                name.setToolTip(title)
+                name.setAccessibleName(title)
+                small = words(detail)
+                small.setAccessibleName(detail)
+                labels = QVBoxLayout()
+                labels.setSpacing(0)
+                labels.addWidget(name)
+                labels.addWidget(small)
+                b = QPushButton(button_text)
+                b.setAutoDefault(True)
+                b.setAccessibleName(accessible)
+                b.setAccessibleDescription(detail)
+                b.clicked.connect(lambda _=False, a=action: a())
+                line = QHBoxLayout(row)
+                line.setContentsMargins(0, 0, 0, 0)
+                line.setSpacing(12)
+                line.addLayout(labels, 1)
+                line.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+                self.rows.addWidget(row)
+
+    class Window(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.setWindowTitle(TITLE)
+            self.started = facts()
+            self.now = dict(self.started)
+            self.found = {}
+            self.looking, self.pending = None, []
+            self.checked = False            # "Check again" was used, or something changed
+            self.trash_count = trash_items()
+
+            inside = QWidget()
+            column = QVBoxLayout(inside)
+            column.setContentsMargins(24, 20, 24, 12)
+            column.setSpacing(12)
+            column.addWidget(words(TITLE, 1.6, bold=True))
+            self.free_head = words("", 1.15, bold=True)
+            self.bar = QProgressBar()
+            self.bar.setRange(0, 1000)
+            self.bar.setTextVisible(False)
+            self.bar.setMaximumHeight(max(10, self.fontMetrics().height() // 2))
+            self.bar.setAccessibleName("Space used on your Flint stick")
+            self.free_text = words("")
+            self.freed = words("")
+            self.freed.hide()
+            self.update_note = words("")
+            self.update_note.hide()
+            for w in (self.free_head, self.bar, self.free_text, self.freed, self.update_note,
+                      words(NOTHING_DELETED)):
+                column.addWidget(w)
+
+            self.downloads = Card("folder-download", DOWNLOADS_HEAD)
+            self.downloads_open = self.downloads.add_button(DOWNLOADS_OPEN, self.open_downloads)
+            self.trash = Card("user-trash-full", TRASH_HEAD)
+            self.trash.add_button(TRASH_OPEN, self.open_trash)
+            self.apps = Card("plasmadiscover", APPS_HEAD)
+            self.apps.add_button(APPS_STORE, self.open_store,
+                                 "Show the list of installed apps in the App Store")
+            self.flint = Card("dialog-information", FLINT_HEAD)
+            for card in (self.downloads, self.trash, self.apps):
+                card.say(LOOKING)
+                column.addWidget(card)
+            column.addWidget(self.flint)
+            column.addStretch(1)
+
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            scroll.setWidget(inside)
+            self.again = QPushButton(CHECK_AGAIN)
+            self.again.setAutoDefault(True)
+            self.again.clicked.connect(self.check_again)
+            self.again.setToolTip("F5")
+            close = QPushButton(CLOSE)
+            close.setAutoDefault(True)
+            close.clicked.connect(self.close)
+            bottom = QHBoxLayout()
+            bottom.setContentsMargins(24, 8, 24, 16)
+            bottom.addStretch(1)
+            bottom.addWidget(self.again)
+            bottom.addWidget(close)
+            whole = QVBoxLayout(self)
+            whole.setContentsMargins(0, 0, 0, 0)
+            whole.addWidget(scroll, 1)
+            whole.addLayout(bottom)
+            again = QShortcut(QKeySequence(QKeySequence.StandardKey.Refresh), self)
+            again.activated.connect(self.check_again)
+
+            self.later = QTimer(self, singleShot=True, interval=20000)     # (btrfs frees a little late)
+            self.later.timeout.connect(self.measure)
+            self.show_space()
+            self.show_flint()
+            # As tall as its contents, if the screen has the room.
+            width = 80 * self.fontMetrics().averageCharWidth()
+            room = self.screen().availableGeometry()
+            width = min(width, room.width() - 40)
+            self.resize(width, min(max(column.sizeHint().height(), 400) + 60, room.height() - 80))
+            close.setDefault(True)
+            close.setFocus()
+            self.look(["trash", "downloads", "apps"])
+
+        # --- What there is ---
+        def look(self, sections):
+            """One place after another, never two at once (a flash drive is slow at that)."""
+            if self.looking and self.looking.isRunning():
+                self.pending += [s for s in sections if s not in self.pending]
+                return
+            self.again.setEnabled(False)
+            self.looking = Looking(self, sections)
+            self.looking.found.connect(self.show_found)
+            self.looking.finished.connect(self.looked)
+            self.looking.start()
+
+        def looked(self):
+            self.again.setEnabled(True)
+            pending, self.pending = self.pending, []
+            if pending and self.isVisible():
+                self.look(pending)
+
+        def show_found(self, section, result):
+            self.found[section] = result
+            getattr(self, f"show_{section}")()
+
+        def show_space(self):
+            free, total = self.now["free"], self.now["total"]
+            self.free_head.setText(FREE_HEAD % human(free))
+            used = max(0, total - free)
+            self.bar.setValue(int(1000 * used / total) if total else 0)
+            self.bar.setAccessibleDescription(FREE_OF % (human(used), human(total)))
+            self.bar.setToolTip(FREE_OF % (human(used), human(total)))
+            amount, why = self.now["need"], self.now["why"]
+            words_for = {"urgent": NEED_URGENT, "reserve": NEED_RESERVE, "warn": NEED}
+            self.free_text.setText(words_for[why] % about(amount) if why in words_for else ENOUGH)
+            update = self.now.get("update")
+            if update:
+                self.update_note.setText(UPDATE_WAITS % (update["date"], update["gb"]) if update["date"]
+                                         else UPDATE_WAITS_NODATE % update["gb"])
+            self.update_note.setVisible(bool(update))
+
+        def show_freed(self):
+            before, now = self.started, self.now
+            freed = now["free"] - before["free"]
+            reserve_back = before["reserve"] != "kept" and now["reserve"] == "kept"
+            if reserve_back:
+                freed += RESERVE_SIZE
+            elif before["reserve"] == "kept" and now["reserve"] == "used":
+                freed -= RESERVE_SIZE
+            parts = []
+            if freed >= FREED_MATTERS:
+                parts.append(FREED % human(freed))
+                if reserve_back:
+                    parts.append(FREED_RESERVE_BACK)
+            elif freed <= -FREED_MATTERS:
+                parts.append(FREED_LESS % human(-freed))
+            else:
+                parts.append(FREED_NONE)
+                if trash_items() > 0:
+                    parts.append(FREED_TRASH)
+                if now.get("backups_hold"):
+                    parts.append(FREED_HELD)
+                parts.append(FREED_SLOW)
+            text = " ".join(parts)
+            if text != self.freed.text():
+                self.freed.setText(text)
+                announce(self.freed)
+            self.freed.show()
+
+        def show_downloads(self):
+            result = self.found.get("downloads")
+            card = self.downloads
+            self.downloads_open.setVisible(bool(result and result["folder"]) or result is None)
+            if result is None:
+                card.say(LOOK_FAILED)
+                card.set_rows([])
+                return
+            if not result["folder"]:
+                card.say(DOWNLOADS_MISSING)
+                card.set_rows([])
+                return
+            files = [f for f in result["files"] if not gone(f)]
+            card.say(DOWNLOADS_TEXT if files else DOWNLOADS_NONE, "" if result["complete"] else STOPPED)
+            card.set_rows([(f, f["name"], DOWNLOADED % (human(f["size"]), nice_date(f["mtime"])), SHOW,
+                            SHOW_NAME % f["name"], lambda f=f: self.show_file(f["path"])) for f in files])
+
+        def show_trash(self):
+            result = self.found.get("trash")
+            if result is None:
+                self.trash.say(LOOK_FAILED)
+                return
+            self.trash_count = result["items"]
+            if not result["items"]:
+                self.trash.say(TRASH_EMPTY)
+            else:
+                self.trash.say(TRASH_FULL % (human(result["size"]), count(result["items"], ITEM)),
+                               TRASH_HOW if result["complete"] else TRASH_HOW + " " + STOPPED)
+
+        def show_apps(self):
+            result = self.found.get("apps")
+            if result is None:
+                self.apps.say(APPS_OTHERS)
+                return
+            apps = [a for a in result["apps"] if not gone(a)]
+            self.apps.say(APPS_TEXT if apps else APPS_NONE, APPS_OTHERS)
+            rows = []
+            for a in apps:
+                store = a["kind"] == "flatpak"
+                rows.append((a, a["name"], APP_KINDS[a["kind"]] % human(a["size"]),
+                             IN_STORE if store else REMOVE,
+                             (IN_STORE_NAME if store else REMOVE_NAME) % a["name"],
+                             lambda a=a: self.start(a["argv"])))
+            self.apps.set_rows(rows)
+
+        def show_flint(self):
+            parts = [{"kept": RESERVE_KEPT, "used": RESERVE_USED, "waiting": RESERVE_WAITS}.get(
+                self.now["reserve"], RESERVE_UNKNOWN)]
+            copies = self.now["undo_copies"]
+            if copies is None:
+                parts.append(UNDO_MAYBE)
+            elif copies:
+                parts.append(UNDO_SOME % count(copies, UNDO_COPIES))
+            if self.now["backups_hold"]:
+                parts.append(HELD)
+            self.flint.say("\n\n".join(parts))
+
+        # --- Again ---
+        def measure(self):
+            """Free space now (cheap: one statvfs), and what changed with it."""
+            try:
+                self.now = facts()
+            except OSError:
+                return
+            self.show_space()
+            self.show_flint()
+            changed = abs(self.now["free"] - self.started["free"]) >= FREED_MATTERS
+            if self.checked or changed:
+                self.checked = True
+                self.show_freed()
+
+        def check_again(self):
+            self.checked = True
+            self.measure()
+            self.look(["trash", "downloads", "apps"])
+            self.later.start()
+
+        def came_back(self):
+            """The person comes back from Files or the App Store: only what is cheap,
+            and the folders again only if something changed."""
+            before = self.now["free"]
+            self.measure()
+            for section in ("downloads", "apps"):
+                if self.found.get(section) is not None:
+                    getattr(self, f"show_{section}")()
+            again = set()
+            if trash_items() != self.trash_count:
+                again.add("trash")
+            if abs(self.now["free"] - before) >= MB:
+                again |= {"trash", "downloads"}
+            if again:
+                self.look([s for s in ("trash", "downloads") if s in again])
+                self.later.start()
+
+        # --- Buttons ---
+        def start(self, argv):
+            """Start argv so its window comes to the front (flint_launch.py): through a
+            short-lived Start menu entry that /usr/lib/flint/with-token/xdg-open starts."""
+            entry = launcher(argv) if flint_launch and QGuiApplication.focusWindow() else ""
+            if entry and os.access(f"{TOOLS}/with-token/xdg-open", os.X_OK) and flint_launch.open_url(
+                    "flint-app:" + QUrl.toPercentEncoding(entry, b"/").data().decode()):
+                return True
+            try:
+                subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                return True
+            except OSError as e:
+                print(f"make-room: {argv[0]}: {e}", file=sys.stderr)
+                QMessageBox.warning(self, TITLE, OPEN_FAILED)
+                return False
+
+        def open_url(self, url):
+            if not (flint_launch.open_url(url) if flint_launch else QDesktopServices.openUrl(QUrl(url))):
+                QMessageBox.warning(self, TITLE, OPEN_FAILED)
+
+        def show_file(self, path):
+            argv = files_command(path, select=True)
+            if argv:
+                self.start(argv)
+            else:
+                self.open_url(QUrl.fromLocalFile(os.path.dirname(path)).toString())
+
+        def open_downloads(self):
+            folder = (self.found.get("downloads") or {}).get("folder") or downloads_folder()
+            if not folder:
+                return
+            argv = files_command(folder)
+            if argv:
+                self.start(argv)
+            else:
+                self.open_url(QUrl.fromLocalFile(folder).toString())
+
+        def open_trash(self):
+            argv = files_command("trash:/")
+            if argv:
+                self.start(argv)
+            else:
+                self.open_url("trash:/")
+
+        def open_store(self):
+            self.start(["plasma-discover", "--backends", BACKENDS, "--mode", "installed"])
+
+        # --- The window itself ---
+        def changeEvent(self, event):           # noqa: N802
+            if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self.found:
+                self.came_back()
+            super().changeEvent(event)
+
+        def resizeEvent(self, event):           # noqa: N802
+            # (In a narrow window, or with very large text, the words need the room more.)
+            narrow = self.width() < max(440, 60 * self.fontMetrics().averageCharWidth())
+            for card in self.findChildren(Card):
+                card.picture.setVisible(not narrow)
+            super().resizeEvent(event)
+
+        def keyPressEvent(self, event):         # noqa: N802
+            if event.key() == Qt.Key.Key_Escape:
+                self.close()
+            else:
+                super().keyPressEvent(event)
+
+        def closeEvent(self, event):            # noqa: N802
+            self.pending = []
+            if self.looking and self.looking.isRunning():
+                self.looking.requestInterruption()
+            super().closeEvent(event)
+
+    return {"Window": Window, "Card": Card, "Looking": Looking, "QApplication": QApplication}
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--list"]:
+        result = facts()
+        for section in ("downloads", "trash", "apps"):
+            result[section] = look(section)
+        print(json.dumps(result, indent=1, sort_keys=True))
+        return 0
+    if args:
+        print("usage: make-room [--list]", file=sys.stderr)
+        return 2
+    classes = ui()
+    app = classes["QApplication"](sys.argv[:1])
+    app.setApplicationName("flint-make-room")
+    app.setApplicationDisplayName(TITLE)
+    app.setDesktopFileName("flint-make-room")
+    window = classes["Window"]()
+    window.show()
+    code = app.exec()
+    if window.looking and window.looking.isRunning() and not window.looking.wait(2000):
+        # (Still waiting for apt or flatpak: nothing to save, so don't wait for them.)
+        sys.stdout.flush()
+        os._exit(code)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

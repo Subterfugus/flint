@@ -1,0 +1,15 @@
+[Desktop Entry]
+# Start > System > Make room (first-use review, feature 3): what takes space on
+# the Flint stick and where to free it: large downloads, the Trash, apps that
+# can be removed, and the space Flint keeps for itself. The low-space notices
+# open it too. /usr/lib/flint/make-room deletes nothing itself; each button
+# opens Files, the Trash, the App Store or the app's own "Remove" window.
+Type=Application
+Name=Make room
+GenericName=Free up space on your Flint stick
+Comment=See what takes space on your Flint stick and choose what to remove
+Icon=drive-removable-media-usb-pendrive
+Exec=/usr/lib/flint/make-room
+Terminal=false
+Categories=System;
+Keywords=Space;Disk space;Free space;Storage;Full;Stick full;Disk full;Clean up;Cleanup;Delete;Trash;Downloads;Remove apps;Uninstall;

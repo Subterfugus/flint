@@ -30,10 +30,19 @@
 # was shown when, the "kinds of PC" already told). It is written only when
 # something changed, to spare the stick.
 #
+# A notice counts as shown only once the desktop took it (first-use review 7):
+# each run decides, marks what it sends as "on its way" (inflight, with a token)
+# and starts the sender; the sender asks notify-send for the notice's number,
+# and only that number marks it shown (delivered()). If the sender can't be
+# started, notify-send fails, or nothing is heard within INFLIGHT_FOR, the
+# notice is tried again after RETRY, at most TRIES times per sign-in, and
+# again at the next sign-in. Nothing is sent twice while it is on its way.
+#
 # A "kind of PC" is a hash of a random salt (kept in health.json), the maker,
 # model and board names and the RAM size: no serial numbers or UUIDs are read.
 #
-# Testing: --dry-run prints the notices instead of showing them.
+# Testing: --dry-run prints the notices instead of showing them, and counts
+# them as delivered.
 # FLINT_HEALTH_STATE (state file), FLINT_HEALTH_LIB (instead of
 # /var/lib/flint) and FLINT_HEALTH_FAKE (a JSON file whose keys replace the
 # facts gathered from the system; see gather()) let tools/test/checks/
@@ -62,6 +71,14 @@ STATE = os.environ.get("FLINT_HEALTH_STATE") or os.path.expanduser(
 LIB = os.environ.get("FLINT_HEALTH_LIB", "/var/lib/flint")
 FAKE = os.environ.get("FLINT_HEALTH_FAKE", "")
 BACKUP_TOOL = "/usr/bin/flint-backup"
+# What the low-space notices open (H-3, H-4, H-5); Files if it isn't there.
+MAKE_ROOM = os.environ.get("FLINT_HEALTH_MAKE_ROOM", "/usr/lib/flint/make-room")
+# Delivery: how long a sent notice may stay unconfirmed, the waits before
+# trying again, and how many tries per sign-in (first-use review 7).
+INFLIGHT_FOR = 300
+SEND_WAIT = 60              # for notify-send to say the desktop took it
+RETRY = (120, 300, 900, 1800)
+TRIES = len(RETRY) + 1
 RESERVE = "/.snapshots/flint-space-reserve"
 RESERVE_FROM = 4 * GiB      # free: it comes back above this (stick-check, reserve())
 # Flint's own update source (package flint-archive-keyring): with it, fixes to
@@ -110,6 +127,33 @@ def clock_at(offset):
     return f"{t.hour:02d}:{t.minute:02d}"
 
 
+def spare_behind(a):
+    """B-4: a spare stick still has the password and/or the recovery key of its
+    last backup (backup-status.json "old_password" and "old_recovery", each a
+    spare's name). The key may have been made, replaced or removed since."""
+    pw, rk = a.get("old_password") or "", a.get("old_recovery") or ""
+    if not (pw or rk):
+        pw = a.get("name") or "your spare stick"    # (only a name: the password)
+    buttons = [("backup", "Open Back up Flint"), ("snooze7", "Remind me in a week")]
+    if pw and rk and pw != rk:
+        return ("Your spare sticks are out of date",
+                f"{pw} still opens with your old password, and {rk} still has the "
+                "recovery key from its last backup, if any. Plug in each one and back up "
+                "to it. Keep your previous paper key until then.", buttons)
+    if pw and rk:
+        return ("Your spare stick's password and recovery key are out of date",
+                f"Plug in {pw} and back up to give it your new ones. Until then, that "
+                "stick still opens with your old password, or the recovery key from its "
+                "last backup, so keep your previous paper key.", buttons)
+    if rk:
+        return ("Your spare stick's recovery key is out of date",
+                f"Plug in {rk} and back up to update it. Until then, that stick still "
+                "has the recovery key from its last backup, if any, so keep your "
+                "previous paper key.", buttons)
+    return ("Your spare stick still opens with your old password",
+            f"Plug in {pw} and back up to give it your new one.", buttons)
+
+
 def notice_text(nid, f, args):
     """Return (title, body, [(action, label), ...]) for notice nid."""
     tool = f["backup_tool"]
@@ -117,6 +161,7 @@ def notice_text(nid, f, args):
     backup_now = ("Back up Flint to your spare stick now." if tool else
                   "Copy your important files to another drive now.")
     a = args or {}
+    room = ("makeroom", "Make room") if f.get("make_room") else ("files", "Open Files")
     T = {
         "H-1": ("Your Flint stick is failing",
                 "Some data could not be read back correctly. " +
@@ -133,13 +178,13 @@ def notice_text(nid, f, args):
                 [backup_btn, ("snooze1", "Remind me tomorrow")]),
         "H-3": (f"Your Flint stick is almost full ({gb(a.get('free', 0))} left)",
                 "Programs may stop working. Delete files you don't need, "
-                "or move them to another drive.", [("files", "Open Files")]),
+                "or move them to another drive.", [room]),
         "H-4": (f"Your Flint stick is getting full ({gb(a.get('free', 0))} left)",
                 "Delete files you don't need, or move them to another drive.",
-                [("files", "Open Files"), ("snooze1", "Remind me later")]),
+                [room, ("snooze1", "Remind me later")]),
         "H-5": ("Flint has used its emergency space so you can keep working",
                 f"Free up about {a.get('gb', 4)} GB, and Flint will set it aside again.",
-                [("files", "Open Files")]),
+                [room]),
         "H-6": (("You don't have a backup of Flint" if tool else
                  "Keep a copy of your important files"),
                 "If this stick is lost or breaks, everything on it is gone. " +
@@ -193,10 +238,7 @@ def notice_text(nid, f, args):
                 ". If your main stick is lost or broken, keep using this one, "
                 "and back it up to a new stick when you can.",
                 [("ok", "OK"), ("backup", "Open Back up Flint")]),
-        "B-4": ("Your spare stick still opens with your old password",
-                f"Plug in {a.get('name') or 'your spare stick'} and back up to "
-                "give it your new one.",
-                [("backup", "Open Back up Flint"), ("snooze7", "Remind me in a week")]),
+        "B-4": spare_behind(a),
         "B-5": ("Your spare stick is plugged in",
                 "It has your files" + (f" from {a['date']}" if a.get("date") else "") +
                 ". Do you need back something you deleted or changed since then? "
@@ -339,13 +381,15 @@ def notice_text(nid, f, args):
                  "Until then, be careful with files and links from people you don't know.",
                  [("ok", "OK")]),
         # Flint keeps its own plymouth (written by flint-updates-daily; audit D1).
-        "U-22": ("A newer start-up screen from Debian is waiting",
-                 "Flint keeps its own for now, because Debian's still briefly shows a "
-                 "screen of numbers at start-up. The next version of Flint decides "
-                 "between them. You don't have to do anything.", [("ok", "OK")]),
+        # (Plain words: no names of other projects; first-use review 16.)
+        "U-22": ("Flint is keeping its current start-up screen",
+                 "A newer one is available, but it still briefly shows a screen of "
+                 "numbers at start-up. You don't need to do anything.", [("ok", "OK")]),
         "U-23": ("Flint couldn't undo the update",
-                 "Flint couldn't start with the copy you chose. Try Undo again from the Start menu "
-                 "and check the date before restarting.", [("ok", "OK")]),
+                 "Flint couldn't start with the copy "
+                 + (f"from {a['date']}" if a.get("date") else "you chose")
+                 + ". Try Undo again from the Start menu and check the date before "
+                 "restarting.", [("ok", "OK")]),
     }
     return T[nid]
 
@@ -524,6 +568,8 @@ def gather():
     f["backup_last_failure"] = parse_time(bs.get("last_failure"))
     f["spare_untried"] = bool(bs.get("spare_untried"))
     f["spare_old_password"] = bs.get("old_password") or ""   # the spare's name
+    # A spare backed up before the recovery key was made, replaced or removed.
+    f["spare_old_recovery"] = bs.get("old_recovery") or ""   # the spare's name
     f["spare_errors"] = bs.get("spare_errors") or ""         # the spare's name
     f["this_is_spare"] = bs.get("this_is_spare") or None     # {"made": time}
     f["spare_plugged"] = None
@@ -535,6 +581,7 @@ def gather():
             break
     f["backup_running"] = backup_running()
     f["backup_tool"] = os.path.exists(BACKUP_TOOL)
+    f["make_room"] = os.access(MAKE_ROOM, os.X_OK)
     f["unclean"] = parse_time(read(f"{LIB}/last-unclean"))
     f["usb_reset_days"] = (read_json(f"{LIB}/health/usb-resets.json", {}) or {}
                            ).get("days", [])
@@ -586,7 +633,7 @@ def lock():
 def load_state():
     s = read_json(STATE, {}) or {}
     s.setdefault("salt", secrets.token_hex(16))
-    for k in ("shown", "snooze", "told"):
+    for k in ("shown", "snooze", "told", "inflight", "fail"):
         s.setdefault(k, {})
     s.setdefault("days", [])
     return s
@@ -624,8 +671,69 @@ def other_stick(f, s):
     s["stick"] = here
 
 
-def decide(f, s):
-    """Return [(id, args)] to show now, and update the state as if shown."""
+def key_of(i, args):
+    """What a notice is remembered by: its own key (an update notice's id and
+    date, ...) or its id."""
+    return (args or {}).get("_key") or i
+
+
+def failed(s, key, token, t):
+    """A send of `key` (marked inflight with `token` at decision time `t`) was
+    not taken by the desktop: try again later, or at the next sign-in."""
+    fl = s.setdefault("inflight", {}).get(key)
+    if not fl or fl.get("token") != token:
+        return                       # an older send: what came after it counts
+    del s["inflight"][key]
+    old = s.setdefault("fail", {}).get(key) or {}
+    n = old.get("n", 0) + 1 if old.get("sess") == fl.get("sess") else 1
+    s["fail"][key] = {"n": n, "sess": fl.get("sess"),
+                      "next": t + RETRY[n - 1] if n <= len(RETRY) else None}
+
+
+def held(s, key, now, sess):
+    """Is this notice on its way already, or waiting before it's tried again?"""
+    fl = s.setdefault("inflight", {}).get(key)
+    if fl:
+        if now - fl.get("t", 0) < INFLIGHT_FOR:
+            return True
+        failed(s, key, fl.get("token"), fl.get("t", 0))  # never heard of again
+    fa = s.setdefault("fail", {}).get(key)
+    if not fa:
+        return False
+    if fa.get("sess") != sess:       # a new sign-in: from the start again
+        del s["fail"][key]
+        return False
+    return fa.get("next") is None or now < fa["next"]
+
+
+def delivered(s, i, args, t, sess, day):
+    """The desktop took notice i: remember it as shown (and what goes with it)."""
+    args = args or {}
+    rec = {"t": t, "sess": sess}
+    s["shown"][i] = rec
+    if args.get("_key"):
+        s["shown"][args["_key"]] = rec
+    if args.get("_normal"):
+        s["normal_day"] = day
+    if i == "H-8":
+        s["h8_last"] = args.get("_unclean")
+        s["h8_count"] = s.get("h8_count", 0) + 1
+    if i == "H-3":
+        s["h3_free"] = args.get("free")
+    if i == "B-5":
+        s["spare_seen"] = args.get("_uuid")
+    if i in ("L-1", "S-1", "S-2"):
+        s["told"].setdefault(i, []).append(args.get("kind"))
+    if i == "T-2":     # shown once for this PC, zone and offset
+        s["told"].setdefault(i, []).append(args.get("tzkey"))
+    for part in ("inflight", "fail"):
+        s.setdefault(part, {}).pop(key_of(i, args), None)
+
+
+def decide(f, s, commit=True):
+    """Return [(id, args)] to show now. With commit, update the state as if
+    they were shown at once (--dry-run, tests); without, delivered() does when
+    the desktop has taken each one, and what is on its way is not repeated."""
     now = f["now"]
     today = datetime.date.fromtimestamp(now).isoformat()
     sess = f["session"]
@@ -636,6 +744,13 @@ def decide(f, s):
     other_stick(f, s)
     if today not in s["days"]:
         s["days"] = (s["days"] + [today])[-10:]
+    # Sends that went wrong in an earlier sign-in, or never came back: forgotten.
+    for k, v in list(s.setdefault("fail", {}).items()):
+        if v.get("sess") != sess:
+            del s["fail"][k]
+    for k, v in list(s.setdefault("inflight", {}).items()):
+        if now - v.get("t", 0) >= DAY:
+            del s["inflight"][k]
 
     def shown_this_session(i):
         return shown.get(i, {}).get("sess") == sess
@@ -716,8 +831,7 @@ def decide(f, s):
     if free < 1 * GiB:
         last_free = s.get("h3_free")
         if not shown_this_session("H-3") or (last_free and free <= last_free / 2):
-            urgent.append(("H-3", {"free": free}))
-            s["h3_free"] = free
+            urgent.append(("H-3", {"free": free}))     # (delivered() keeps h3_free)
     elif free < 3 * GiB:
         if since("H-4") >= DAY and not snoozed("H-4"):
             normal["H-4"] = {"free": free}
@@ -741,23 +855,36 @@ def decide(f, s):
         normal["B-1"] = {"date": nice_date(last_ok) if last_ok else ""}
     if f.get("spare_untried") and since("B-2") >= 30 * DAY and not snoozed("B-2"):
         normal["B-2"] = {}
-    for i, key in (("B-4", "spare_old_password"), ("B-6", "spare_errors")):
-        if f.get(key) and since(i) >= 7 * DAY and not snoozed(i):
-            normal[i] = {"name": str(f[key])}
+    if f.get("spare_errors") and since("B-6") >= 7 * DAY and not snoozed("B-6"):
+        normal["B-6"] = {"name": str(f["spare_errors"])}
+    # B-4: a spare still has the old password, or the recovery key from before it
+    # was made, replaced or removed (first-use review 2). Each case keeps its own
+    # week, so a new key change isn't held back by last week's password notice.
+    pw, rk = str(f.get("spare_old_password") or ""), str(f.get("spare_old_recovery") or "")
+    if pw or rk:
+        what = "both" if pw and rk else "password" if pw else "key"
+        key = f"B-4@{what}"
+        # (A memory file from before 2026-12-16 knows only "B-4", the password case.)
+        last = shown.get(key) or (shown.get("B-4") if what == "password" else None) or {}
+        if now - last.get("t", 0) >= 7 * DAY and not snoozed("B-4"):
+            normal["B-4"] = {"name": pw or rk, "old_password": pw, "old_recovery": rk,
+                             "_key": key}
     # The spare was plugged in, and the backup on it is not from today.
     plugged = f.get("spare_plugged")
     if not plugged:
         s.pop("spare_seen", None)
     elif s.get("spare_seen") != plugged.get("uuid"):
-        s["spare_seen"] = plugged.get("uuid")
         if not f.get("backup_running") and now - (plugged.get("last_ok") or 0) >= DAY / 2:
-            at = plugged.get("last_ok")
-            current.append(("B-5", {"date": nice_date(at) if at else ""}))
+            at = plugged.get("last_ok")     # (delivered() keeps spare_seen)
+            current.append(("B-5", {"date": nice_date(at) if at else "",
+                                    "_uuid": plugged.get("uuid")}))
+        else:
+            s["spare_seen"] = plugged.get("uuid")
 
     # ---- Not shut down properly (H-8): first three times ever ----
     unclean = f.get("unclean")
     if unclean and unclean > s.get("h8_last", 0) and s.get("h8_count", 0) < 3:
-        current.append(("H-8", {}))
+        current.append(("H-8", {"_unclean": unclean}))
 
     # ---- USB connection keeps dropping (H-9): two days within a week ----
     recent = [d for d in f.get("usb_reset_days", [])
@@ -811,7 +938,7 @@ def decide(f, s):
             # The person just requested Undo and needs to know the result
             # once, even if another notice was already shown today.
             if key not in shown:
-                current.append((i, {"_key": key}))
+                current.append((i, dict(n.get("args") or {}, _key=key)))
         elif i in URGENT or n.get("urgent"):
             if not shown_this_session(key):
                 urgent.append((i, dict(n.get("args") or {}, _key=key)))
@@ -819,28 +946,21 @@ def decide(f, s):
             normal.setdefault(i, dict(n.get("args") or {}, _key=key))
 
     # ---- At most one non-urgent notice a day ----
+    # (The day's notice that is on its way, or waits to be tried again, keeps
+    # its place: no other one is sent instead of it.)
     picked = []
     s.pop("normal_sess", None)          # (it was one per sign-in until 2026-12-13)
     if s.get("normal_day") != today:
         for i in ORDER:
             if i in normal:
-                picked = [(i, normal[i])]
-                s["normal_day"] = today
+                if not held(s, key_of(i, normal[i]), now, sess):
+                    picked = [(i, dict(normal[i], _normal=True))]
                 break
 
-    out = urgent + current + picked
-    for i, args in out:
-        rec = {"t": now, "sess": sess}
-        shown[i] = rec
-        if args.get("_key"):
-            shown[args["_key"]] = rec
-        if i == "H-8":
-            s["h8_last"] = unclean
-            s["h8_count"] = s.get("h8_count", 0) + 1
-        if i in ("L-1", "S-1", "S-2"):
-            s["told"].setdefault(i, []).append(args["kind"])
-        if i == "T-2":     # shown once for this PC, zone and offset
-            s["told"].setdefault(i, []).append(args["tzkey"])
+    out = [(i, a) for i, a in urgent + current if not held(s, key_of(i, a), now, sess)] + picked
+    if commit:
+        for i, args in out:
+            delivered(s, i, args, now, sess, today)
     return out
 
 
@@ -859,12 +979,18 @@ def list_all():
                 "U-13": {"date": "30 June 2030"},
                 "U-20": {"host": "downloads.claude.ai", "apps": ["claude-desktop"]},
                 "U-21": {"n": 16}}
+    variants = {"B-4": [{"old_password": "SanDisk Ultra"}, {"old_recovery": "SanDisk Ultra"},
+                        {"old_password": "SanDisk Ultra", "old_recovery": "SanDisk Ultra"},
+                        {"old_password": "SanDisk Ultra", "old_recovery": "Kingston"}],
+                "U-23": [{}, {"date": "3 December 2026"}]}
     for tool in (False, True):
-        print(f"### Back up Flint {'installed' if tool else 'not installed yet'}")
-        f = {"backup_tool": tool}
-        for nid in ["H-1", "H-1b", "H-3", "H-5"] + [i for i in ORDER] + ["B-3", "B-5", "U-23"] + sorted(
-                i for i in URGENT if i.startswith("U-")):
-            title, body, buttons = notice_text(nid, f, examples.get(nid, {}))
+        # (Make room comes with Back up Flint here, only to show both buttons.)
+        print(f"### Back up Flint and Make room {'installed' if tool else 'not installed yet'}")
+        f = {"backup_tool": tool, "make_room": tool}
+        every = ["H-1", "H-1b", "H-3", "H-5"] + ORDER + ["B-3", "B-5", "U-23"] + sorted(
+            i for i in URGENT if i.startswith("U-"))
+        for nid, example in ((n, e) for n in every for e in variants.get(n, [examples.get(n, {})])):
+            title, body, buttons = notice_text(nid, f, example)
             print(f"{nid}{' (urgent)' if nid in URGENT else ''}: {title}. {body} "
                   f"[{' | '.join(b for _, b in buttons)}]".replace(". .", ".").replace(" .", ".").replace("?.", "?"))
     return 0
@@ -884,15 +1010,27 @@ def release_reserve():
 # Showing a notice, and what its buttons do
 # --------------------------------------------------------------------------
 
-def show(nid, args, f, dry):
+def clock():
+    """Now (the made-up "now" when testing with FLINT_HEALTH_FAKE)."""
+    if FAKE:
+        now = (read_json(FAKE, {}) or {}).get("now")
+        if now:
+            return float(now)
+    return time.time()
+
+
+def show(nid, args, f, dry, deliver=None):
+    """Print the notice (dry) or start its sender. `deliver` ({"key", "token",
+    "t", "sess", "day"}) lets the sender say whether the desktop took it.
+    False if the sender couldn't be started."""
     title, body, buttons = notice_text(nid, f, args)
     urgent = nid in URGENT
     if dry:
         print(f"SHOW {nid}{' urgent' if urgent else ''} | {title} | {body} | "
               + " · ".join(label for _, label in buttons))
-        return
+        return True
     payload = json.dumps({"id": nid, "args": args, "title": title, "body": body,
-                          "buttons": buttons, "urgent": urgent})
+                          "buttons": buttons, "urgent": urgent, "deliver": deliver})
     unit = "flint-notice-" + nid.replace("-", "") + "-" + secrets.token_hex(3)
     # Each notice waits for its click in its own short-lived service, so this
     # run ends at once and the next one can still post urgent notices.
@@ -900,37 +1038,97 @@ def show(nid, args, f, dry):
     # own process may go. Without it systemd ends everything the click started
     # (Back up Flint, Settings, a password question) a moment later: a button
     # that "does nothing" (trial 1, buttons.md F2).
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
-                    "--property=KillMode=process",
-                    sys.executable, os.path.abspath(__file__), "--notify", payload],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
+                               "--property=KillMode=process",
+                               sys.executable, os.path.abspath(__file__), "--notify", payload],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def report(p, ok):
+    """The sender's answer: the desktop took notice p (ok) or didn't."""
+    d = p.get("deliver")
+    if not d:
+        return
+    with lock():
+        s = load_state()
+        before = json.dumps(s, indent=1, sort_keys=True)
+        if ok:
+            delivered(s, p["id"], p.get("args"), d["t"], d["sess"], d["day"])
+        else:
+            failed(s, d["key"], d["token"], d["t"])
+        save_state(s, before)
+
+
+def still_wanted(p):
+    """Is this send still the one on its way? (One that was given up as lost
+    and sent again must not show a second copy.)"""
+    d = p.get("deliver")
+    if not d:
+        return True
+    with lock():
+        return load_state()["inflight"].get(d["key"], {}).get("token") == d["token"]
+
+
+def first_line(proc, wait):
+    """The first line notify-send writes, or "" if none comes in `wait` s."""
+    import select
+    ready, _, _ = select.select([proc.stdout], [], [], wait)
+    return proc.stdout.readline() if ready else ""
 
 
 def notify(payload):
     p = json.loads(payload)
+    if not still_wanted(p):
+        return 0
     # "resident": after the pop-up times out, the notice stays in the
     # notification list with working buttons (without it, Plasma closes it
     # and the buttons do nothing). This process waits for the click.
-    cmd = ["notify-send", "--app-name=Flint", "--icon=flint", "--wait",
+    # --print-id: notify-send writes the notice's number as soon as the desktop
+    # has taken it (before waiting for the click); no number, not shown.
+    cmd = ["notify-send", "--app-name=Flint", "--icon=flint", "--wait", "--print-id",
            "--hint=string:desktop-entry:flint-help", "--hint=boolean:resident:true",
            "--urgency=" + ("critical" if p["urgent"] else "normal")]
     for key, label in p["buttons"]:
         cmd.append(f"--action={key}={label}")
     cmd += [p["title"], p["body"]]
     try:
-        chosen = subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True)
     except OSError:
+        report(p, False)
         return 0
+    with proc.stdout:
+        number = first_line(proc, SEND_WAIT).strip()
+        if not (number.isdigit() and int(number) > 0):
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            report(p, False)
+            return 0
+        report(p, True)
+        chosen = proc.stdout.read().strip()
+    proc.wait()
     act(chosen, p)
     return 0
 
 
 def spawn(*cmd):
     if shutil.which(cmd[0]):
-        subprocess.Popen(list(cmd), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-        return True
+        try:
+            subprocess.Popen(list(cmd), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return True
+        except OSError:
+            pass
     return False
+
+
+def open_files():
+    return spawn("kde-open", os.path.expanduser("~")) or spawn("xdg-open", os.path.expanduser("~"))
 
 
 def allow_app(args, i):
@@ -959,7 +1157,10 @@ def allow_app(args, i):
 def act(chosen, p):
     nid, args = p["id"], p.get("args") or {}
     if chosen == "files":
-        spawn("kde-open", os.path.expanduser("~")) or spawn("xdg-open", os.path.expanduser("~"))
+        open_files()
+    elif chosen == "makeroom":
+        # (Files, if Make room was taken away after the notice was shown.)
+        spawn(MAKE_ROOM) or open_files()
     elif chosen == "backup":
         spawn(BACKUP_TOOL)
     elif chosen == "openspare":
@@ -985,8 +1186,13 @@ def act(chosen, p):
             if chosen == "notpc":
                 s["told"].setdefault("T-2", []).append(args.get("kind", ""))
             else:
-                s["snooze"][nid] = time.time() + DAY * {"snooze1": 1, "snooze7": 7,
-                                                         "snooze30": 30}[chosen]
+                s["snooze"][nid] = clock() + DAY * {"snooze1": 1, "snooze7": 7,
+                                                     "snooze30": 30}[chosen]
+                # "Remind me tomorrow" on a notice that is remembered by its own
+                # key (an update notice): it comes back when the snooze is over,
+                # not only when its writer dates it anew (first-use review 9).
+                if args.get("_key"):
+                    s["shown"].pop(args["_key"], None)
             save_state(s, before)
 
 
@@ -997,13 +1203,30 @@ def main(argv):
         return list_all()
     dry = "--dry-run" in argv
     f = gather()
+    sends = []
     with lock():
         s = load_state()
         before = json.dumps(s, indent=1, sort_keys=True) if os.path.exists(STATE) else ""
-        out = decide(f, s)
+        out = decide(f, s, commit=dry)
+        day = datetime.date.fromtimestamp(f["now"]).isoformat()
+        for nid, args in ([] if dry else out):
+            d = {"key": key_of(nid, args), "token": secrets.token_hex(8), "t": f["now"],
+                 "sess": f["session"], "day": day}
+            s["inflight"][d["key"]] = {"t": d["t"], "token": d["token"], "sess": d["sess"]}
+            sends.append((nid, args, d))
         save_state(s, before)
-    for nid, args in out:
-        show(nid, args, f, dry)
+    if dry:
+        for nid, args in out:
+            show(nid, args, f, True)
+        return 0
+    lost = [d for nid, args, d in sends if not show(nid, args, f, False, d)]
+    if lost:
+        with lock():
+            s = load_state()
+            before = json.dumps(s, indent=1, sort_keys=True)
+            for d in lost:
+                failed(s, d["key"], d["token"], d["t"])
+            save_state(s, before)
     return 0
 
 

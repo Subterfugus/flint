@@ -313,7 +313,12 @@ any package changes. In order:
    list of prepared packages, because PackageKit deletes its list early and the
    repair (§6) needs it. If PackageKit's file is already
    gone (a pull during an earlier attempt), it keeps the saved value, or uses
-   `reboot` if there is none. It then replaces the "chosen" note with `rearm`: if
+   `reboot` if there is none. If GRUB's `flint_tries` is at least two, an
+   earlier start never finished. In that case a saved `power-off` becomes
+   `reboot` so that switching on after an interrupted password prompt leads
+   back to work, even if the battery is too low to install updates. If the
+   count is unavailable, the saved choice stands.
+   It then replaces the "chosen" note with `rearm`. If
    this start is cut off, the next one goes to the desktop and offers the updates
    again.
 2. **Setup in progress.** If `/var/lib/flint/handover/active` exists
@@ -422,13 +427,16 @@ prompt).
   without an undo copy. "Undo the last update" stays sound: it brings back the
   versions of the day its copy was made, and this job brings the new ones again
   the same day (that also helps apps that refuse to open files of a newer version
-  of themselves). It does nothing while updates are downloaded, armed, postponed
-  or being repaired (installing would make PackageKit drop them, and they include
-  these apps), during a backup, on a metered connection, or with less than 3 GB
-  free. Left to the App Store and the restart: an app that is open all day
-  (except Brave, which goes on with its old version until it's restarted), an
-  update that needs other packages, and Proton VPN, whose update restarts its
-  service and would cut the connection. After an attempted install Flint
+  of themselves). It waits during a backup, on a metered connection, with
+  less than 3 GB free, or while an update is armed, postponed or under repair.
+  A download alone doesn't hold up the job. While PackageKit has a prepared
+  list, this job's apt reads a private view of the usual configuration
+  without Debian's `20packagekit` hook. Even refreshing a maker's list would
+  otherwise send `StateHasChanged` and clear the entire download list. All
+  other hooks still run, including the ones for repair. Flint removes installed
+  versions from both prepared lists and keeps the remaining entries' age.
+  An open app waits (except Brave), as does a connected Proton VPN or an
+  update that needs other packages. After an attempted install Flint
   checks that each planned package is fully installed at the planned version
   or newer. On failure it keeps the downloads and leaves the day open for
   another try when the hourly timer next runs.
@@ -825,6 +833,10 @@ leaves a note (`undo-started`) so a cut-off Undo is tidied later; makes a writab
 copy of the snapshot beside the current system; carries over the things below;
 swaps the two in **one** step (`exch`); keeps the undone system as
 `undone-<date>` for 7 days; and marks the copy as used.
+The swap also checks whether the running system already is that copy, so
+retrying after a cut just after the exchange leaves the kept system intact.
+If the copy is missing or the swap fails and the filesystem is writable,
+the startup helper leaves `undo-failed` on the system that will start.
 
 - **What is carried over.** Accounts and passwords, Wi-Fi networks, Bluetooth
   pairings, the keyboard layout, the time zone and clock setting, `/etc/flint` and
@@ -994,13 +1006,19 @@ It runs `pkexec /usr/lib/flint/undo-request` (polkit action `org.flint.undo`,
 4. [Plasma runs its shutdown scripts](https://github.com/KDE/plasma-workspace/blob/v6.3.6/startkde/plasma-shutdown/shutdown.cpp#L85-L177)
    after the last chance to cancel. The hook for this restart waits while
    `undo_restart.py` runs `boot-once flint-undo COPY`. Only then does Flint
-   take waiting updates off the next start. If the chosen copy can no
-   longer be set, U-23 explains what happened at sign-in.
+   take waiting updates off the next start. It saves the chosen copy's name
+   in `undo-requested` in case startup can't record its own outcome. If
+   arming fails, the note is cleared and U-23 explains what happened at sign-in.
 
 ### 7.6 After an Undo: `flint-after-undo.service`
 
-It runs at the next start, before the display manager, with
-`ConditionPathExists=/var/lib/flint/updates/undone`, and:
+Before the display manager the service runs if any of `undone`,
+`undo-requested` or `undo-failed` is present. First `undo-outcome` compares
+the requested copy with the one that started. It posts U-23 once for a
+failed attempt and clears the request and failure notes. The startup menu
+alone can't leave a note if the filesystem never mounts.
+
+When `undone` exists the service then
 
 1. moves a leftover `@.undo` to `@snapshots/updates/undone-*` and writes
    `.used`, if the swap was interrupted;

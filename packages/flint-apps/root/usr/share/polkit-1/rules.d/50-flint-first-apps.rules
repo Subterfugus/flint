@@ -1,12 +1,22 @@
-// Flint (flint-apps): the "Install now" button for the apps every stick gets
-// from their makers (docs/decisions.md O8), on a connection that may charge
-// for data. The person at the computer may start exactly this one service,
-// without a password. It installs nothing else.
+// Flint (flint-apps): the buttons for the apps every stick gets from their
+// makers (docs/decisions.md O8):
+//   - "Install now", on a connection that may charge for data
+//     (flint-first-apps-now.service);
+//   - "Install again", for one of those apps that the person removed
+//     (flint-first-apps-again@LAUNCHER.service; first-apps accepts only an
+//     app of its list).
+// The person at the computer may start exactly these services, without a
+// password. They install nothing else.
 polkit.addRule(function(action, subject) {
-    if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("unit") == "flint-first-apps-now.service" &&
-        action.lookup("verb") == "start" &&
-        subject.active == true && subject.local == true) {
+    if (action.id != "org.freedesktop.systemd1.manage-units" ||
+        action.lookup("verb") != "start" ||
+        subject.active != true || subject.local != true) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var unit = action.lookup("unit");
+    if (unit == "flint-first-apps-now.service" ||
+        /^flint-first-apps-again@[a-z0-9][a-z0-9.-]*\.service$/.test(unit)) {
         return polkit.Result.YES;
     }
+    return polkit.Result.NOT_HANDLED;
 });

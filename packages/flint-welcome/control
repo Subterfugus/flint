@@ -3,8 +3,11 @@
 # version; packages/build-debs.sh appends the date and commit.)
 #
 #   flint-desktop              Help and the Wi-Fi sign-in page, which it opens
-#   flint-unlock               Password, where the recovery key is made
-#   (flint-backup isn't needed: without it, the tour doesn't mention backups.)
+#   flint-unlock               Password, where the recovery key is made; the tour
+#                              asks its helper whether there is one (no password)
+#   (flint-backup isn't needed: without it, the tour doesn't mention backups.
+#   flint-apps neither: without it, the Wi-Fi card says nothing about apps.
+#   "Check this PC" and "Bring my files from Windows" show if they are there.)
 Package: flint-welcome
 Version: 1.0
 Architecture: all
@@ -16,4 +19,6 @@ Recommends: flint-backup
 Description: the welcome tour on the first Flint desktop
  One small window, shown once after first setup: how to join Wi-Fi, where
  Help is, and two things worth doing now: a recovery key and a backup stick.
+ It also says whether the stick is ready: the apps still coming in, whether
+ the recovery key was checked, and which spare sticks are up to date.
  It stays in the Start menu as "Welcome to Flint".

@@ -1,0 +1,24 @@
+# Flint: the "Install again" button for one of the makers' apps that the
+# person removed (/usr/lib/flint/first-apps --again). The instance is the
+# app's launcher without .desktop, e.g. flint-first-apps-again@signal-desktop.
+# first-apps accepts only an app of its list (/usr/share/flint/first-apps).
+# Removed apps never come back by themselves; this is the deliberate way.
+# It installs the app like the first time: when online, not on a connection
+# that may charge for data unless "Install now" is pressed as well. Anyone at
+# the computer may start it without a password
+# (/usr/share/polkit-1/rules.d/50-flint-first-apps.rules): it installs only
+# the apps every stick gets anyway, from their makers.
+[Unit]
+Description=Flint: install %i again from its maker
+ConditionPathExists=!/var/lib/flint/handover/active
+After=flint-update-repair.service NetworkManager.service
+
+[Service]
+Type=exec
+# %i, not %I: launcher names have dashes, which %I would turn into slashes.
+ExecStart=/usr/lib/flint/first-apps --again %i
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+KillMode=mixed
+TimeoutStopSec=15min

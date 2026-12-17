@@ -42,6 +42,7 @@
 #    app-updates --source FILE   dev images, by hand: use this .sources file only
 # =============================================================================
 import argparse
+from contextlib import contextmanager
 import glob
 import importlib.machinery
 import importlib.util
@@ -50,6 +51,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -64,6 +66,7 @@ UPDATE_GOING_ON = ("/system-update", f"{UPD}/rearm", f"{UPD}/dpkg-running", f"{U
 # A list of updates the App Store downloaded, waiting for "Install Updates and
 # Restart"; and Flint's copy of it (updates-lib.sh: PREPARED, COPY).
 PREPARED_LISTS = ("/var/lib/PackageKit/prepared-update", f"{UPD}/prepared-update")
+APT_PARTS = "/etc/apt/apt.conf.d"
 # An app's main package, where it comes from (a word in its .sources file), and
 # whether it may be replaced while it's open.
 MAKERS = {
@@ -260,6 +263,39 @@ def trim_prepared(env):
             os.utime(path, (st.st_atime, st.st_mtime))
 
 
+@contextmanager
+def keep_prepared(env):
+    """Debian's 20packagekit sends StateHasChanged after both a list refresh
+    and an install. Even just refreshing a maker's source then wipes *all*
+    prepared updates a few seconds later. While a list is waiting, give only
+    this job's apt a view without that hook. Keep every other apt option and
+    hook, including Flint's dpkg repair notes. trim_prepared handles the app.
+    """
+    if not os.path.isfile(PREPARED_LISTS[0]) or not os.path.isfile(os.path.join(APT_PARTS, "20packagekit")):
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="flint-app-apt-") as tmp:
+        parts = os.path.join(tmp, "apt.conf.d")
+        os.mkdir(parts)
+        for name in os.listdir(APT_PARTS):
+            if name != "20packagekit":
+                os.symlink(os.path.join(APT_PARTS, name), os.path.join(parts, name))
+        config = os.path.join(tmp, "apt.conf")
+        previous = env.get("APT_CONFIG")
+        with open(config, "w", encoding="utf-8") as f:
+            if previous:
+                f.write(f'#include "{previous}";\n')
+            f.write(f'Dir::Etc::Parts "{parts}/";\n')
+        env["APT_CONFIG"] = config
+        try:
+            yield
+        finally:
+            if previous is None:
+                env.pop("APT_CONFIG", None)
+            else:
+                env["APT_CONFIG"] = previous
+
+
 def update(fa, apt, app, test):
     """One app. False if it has to be tried again soon."""
     main = next(p for p in app.packages if p in MAKERS)
@@ -357,7 +393,8 @@ def main():
                 log(f"not now: {reason}")
                 finished = False
                 break
-            finished = update(fa, apt, app, test) and finished
+            with keep_prepared(fa.ENV):
+                finished = update(fa, apt, app, test) and finished
     except fa.Stop:
         log("stopped; the next start goes on")
         return 0

@@ -14,6 +14,10 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 os.environ.update(QT_QPA_PLATFORM="offscreen", HOME="/home/robin")
@@ -117,6 +121,52 @@ for b in window.currentWidget().findChildren(ui.QPushButton):
         b.click()
 if opened != ["/a", "/b"]:
     note(f"the folders of the spare's earlier backups: {opened}")
+
+# The direct search route uses the same read-only OpenFiles operation. Exercise
+# the window and its worker threads with two dates and an existing file in Home.
+import flint_restore as restore
+
+
+def until(ready):
+    end = time.monotonic() + 6
+    while not ready() and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    assert ready(), "the restore window didn't finish in time"
+
+
+with tempfile.TemporaryDirectory() as work:
+    home, recent, old = (Path(work, name) for name in ("home", "recent", "old"))
+    for folder, content in ((home, "my work now"), (recent, "recent work"), (old, "first draft")):
+        folder.mkdir()
+        (folder / "Essay.txt").write_text(content)
+        # Same size and date do not establish that these drafts are identical.
+        os.utime(folder / "Essay.txt", (1796000000, 1796000000))
+    files = {"folder": str(recent), "earlier": [{"made": "2026-12-07T13:05:00Z", "folder": str(old)}]}
+    window.state = dict(STATE, sticks=[spare])
+    window.home()
+    window.currentWidget().sticks.setCurrentRow(0)
+    sources = restore.sources_from_open
+    with patch.dict(os.environ, HOME=str(home)), \
+            patch.object(restore, "sources_from_open", lambda f, m: sources(f, m, tops=[work])), \
+            patch.object(window, "start_job", side_effect=lambda method, *a, **kw: kw["then"](files)):
+        window.currentWidget().restore_button.click()
+        dialog = window.findChild(restore.RestoreDialog)
+        assert dialog and dialog.isModal() and opened == ["/a", "/b"]
+        dialog.query.setText("essay")
+        dialog.search_button.click()
+        until(lambda: dialog.results.count() == 1 and len(dialog.found[0].versions) == 2)
+        dialog.results.setCurrentRow(0)
+        dialog.versions.setCurrentRow(1)
+        until(lambda: dialog.preview_text.toPlainText() == "first draft")
+        dialog.restore_button.click()
+        until(lambda: dialog.restored is not None)
+        assert (home / "Essay.txt").read_text() == "my work now"
+        assert Path(dialog.restored.path).read_text() == "first draft"
+        assert Path(dialog.restored.path).parent == home
+        dialog.close()
+        app.processEvents()
+
 for status, want in ((STATE["status"], "don't have a backup"),
                      ({"spares": [{"uuid": "0", "name": "Blue", "last_ok": "2026-12-08T13:05:00Z"}]}, "Blue")):
     window.state = dict(STATE, status=status)       # audit G1

@@ -11,6 +11,9 @@ stick-grow use these functions. What every function here keeps to:
     fresh Flint sticks have the same IDs.
   * Nothing personal is written before the phase is "grown": until
     "reencrypted", everything on the stick is readable with a public key.
+    The one exception is carry(): the accessibility switches that are on and
+    the country, which the screens need again after a restart, like the
+    language and keyboard. Never a name or a password; removed at the end.
 
 Steps call begin("...") first. It writes one line to the journal, and the
 checks (tools/test/checks) cut the power there.
@@ -1032,6 +1035,71 @@ def valid_timezone(zone):
         return False
 
 
+# --- What the screens need again after a restart ---------------------------------------------------------
+#
+# The screens live in memory, so a restart (the password check, a power cut,
+# moving the stick to another port) would forget the accessibility chosen and
+# the country. The engine keeps these few in the state file, as
+# carry_<name>=<value>, only while they are on or chosen. Nothing else of the
+# person's, ever; gone when setup is over (finish, housekeeping).
+CARRIED_SWITCHES = ("high_contrast", "screen_reader", "touch_keyboard")
+CARRIED = ("text_size", "country", *CARRIED_SWITCHES)
+CARRY = "carry_"
+
+
+def check_carried(choices):
+    """The message ID of the first choice that isn't acceptable, or "".
+    Choices this engine doesn't know are ignored, as in check_personal."""
+    unknown = set(choices) - set(CARRIED)
+    if unknown:
+        log(f"setup: choices ignored, not known here: {', '.join(sorted(unknown))}")
+    for field in CARRIED_SWITCHES:
+        if field in choices and not isinstance(choices[field], bool):
+            return field
+    for field in ("text_size", "country"):
+        if field in choices and not isinstance(choices[field], str):
+            return field
+    if choices.get("text_size", "normal") not in TEXT_SIZES:
+        return "text_size"
+    if not re.fullmatch(r"([A-Z]{2})?", choices.get("country", "")):
+        return "country"
+    return ""
+
+
+def carry(state, choices):
+    """Keep these choices (already checked) for after a restart, instead of the
+    ones kept before. What is off, normal or missing isn't written at all."""
+    keep = {}
+    if choices.get("text_size", "normal") != "normal":
+        keep["text_size"] = choices["text_size"]
+    if choices.get("country"):
+        keep["country"] = choices["country"]
+    for field in CARRIED_SWITCHES:
+        if choices.get(field) is True:
+            keep[field] = "yes"
+    state.set(**{CARRY + field: keep.get(field) for field in CARRIED})
+
+
+def carried(state):
+    """The choices kept by carry(), as the screens sent them."""
+    got = {}
+    for field in CARRIED:
+        value = state.get(CARRY + field)
+        if not value:
+            continue
+        if field in CARRIED_SWITCHES:
+            if value == "yes":
+                got[field] = True
+        elif not check_carried({field: value}):
+            got[field] = value
+    return got
+
+
+def forget_carried():
+    """For state.set(): the carried choices removed."""
+    return {CARRY + field: None for field in CARRIED}
+
+
 def make_account(state, answers, password, progress):
     """grown -> configured. The account of an earlier try is thrown away: until
     setup is finished there is nothing in it."""
@@ -1184,7 +1252,8 @@ def finish(state, progress):
             begin("the housekeeping at the next start")
             fl.run(["systemctl", "enable", "flint-handover-finish.service"], timeout=120)
         ordinary_menu()
-        state.set(phase="finalized")
+        # The account has the accessibility now; the screens won't come again.
+        state.set(phase="finalized", **forget_carried())
         # Last: from here on, starts go to the desktop.
         begin("setup is over")
         fl.remove_file(setup_state.ACTIVE)
@@ -1247,7 +1316,7 @@ def housekeeping(state):
     if cleaner:
         begin("look at the rest of the stick again in the background")
         fl.run(["systemctl", "enable", "flint-grow.service"], timeout=120)
-    state.set(phase="done")
+    state.set(phase="done", **forget_carried())
     if cleaner:
         fl.run(["systemctl", "start", "--no-block", "flint-grow.service"], timeout=120, ok=ANY)
     fl.run(["systemctl", "disable", "flint-handover-finish.service"], timeout=120, ok=ANY)

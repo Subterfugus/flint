@@ -23,6 +23,27 @@ echo started > "$STATE"
 after=$(cat "$ACTION" 2>/dev/null)
 case $after in reboot|power-off) ;; *) after=$(cat "$AFTER" 2>/dev/null) ;; esac
 case $after in reboot|power-off) ;; *) after=reboot ;; esac
+# Switching off is for the start right after "Install Updates and Shut Down".
+# GRUB counts the starts since the last one that reached the desktop
+# (flint_tries, flint-boot's 01_flint_tries). Two or more: an earlier start
+# after that choice never got here (the power went at the password box, say),
+# and somebody has switched the PC on again to use it. Then Flint starts after
+# the updates (or after they had to wait) instead of switching off. No count
+# (/boot missing, an older menu): the choice stands.
+starts_in_a_row() {
+    [ -r /boot/grub/grubenv ] || return 0
+    grub-editenv /boot/grub/grubenv list 2>/dev/null | sed -n 's/^flint_tries=//p' | tail -n 1
+}
+if [ "$after" = power-off ]; then
+    tries=$(starts_in_a_row)
+    case $tries in
+        ''|*[!0-9]*) ;;
+        *)  if [ "$tries" -ge 2 ]; then
+                say "an earlier start after \"Install Updates and Shut Down\" was cut off; Flint starts afterwards instead"
+                after=reboot
+            fi ;;
+    esac
+fi
 write_file "$AFTER" "$after" && rm -f "${ACTION:?}"
 test_point preflight-saved
 

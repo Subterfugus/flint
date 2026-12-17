@@ -29,6 +29,15 @@
 #  message says why; and all of it is checked again right before each step that
 #  changes anything (UDisks.still).
 #
+#  The owner must be able to tell which drive that is (first-use review 1):
+#  every question names the drive's make and model, its size and the names of
+#  all the parts on it (the whole drive is erased, also when Format drive was
+#  started from one part of it in the tray). When another drive that is plugged
+#  in would be described the same way, nothing is erased: the owner is asked to
+#  unplug the one they don't want to format. And the new name is checked the way
+#  udisks checks it before anything is changed (review 4), so it can't be
+#  refused after the old contents are gone.
+#
 #  For tests:  format-drive --list         the drives it would offer
 #              format-drive --check PATH   which drive PATH is on, and
 #                                          whether it may be formatted
@@ -230,8 +239,9 @@ class UDisks:
                 "drive": str(path), "disk": disk, "device": text(b["Device"]), "kname": kname,
                 "size": int(d["Size"]) or int(b["Size"]), "bus": bus or "?",
                 "model": " ".join(x for x in (str(d["Vendor"]).strip(), str(d["Model"]).strip()) if x),
-                "label": self.label(str(path)), "ok": True, "why": "",
+                "volumes": self.volumes(str(path)), "ok": True, "why": "",
             }
+            info["label"] = next((v for v in info["volumes"] if v), "")
             # The kernel's number for it, as udisks knew it when it gave us the
             # model and label above (from the link udev made), not as it is now.
             links = [re.fullmatch(r"/dev/disk/by-diskseq/(\d+)", text(x)) for x in b["Symlinks"]]
@@ -255,11 +265,35 @@ class UDisks:
             out.append(info)
         return out
 
-    def label(self, drive):
+    def volume_label(self, path):
+        """The name of one part (what Files shows for it): its own, or, for an
+        unlocked encrypted part, that of what is inside."""
+        ifaces = self.objects.get(path, {})
+        name = str(ifaces.get(BLOCK, {}).get("IdLabel", ""))
+        clear = str(ifaces.get(UD + ".Encrypted", {}).get("CleartextDevice", "/"))
+        if not name and clear != "/" and BLOCK in self.objects.get(clear, {}):
+            name = str(self.objects[clear][BLOCK]["IdLabel"])
+        return name.strip()
+
+    def volumes(self, drive):
+        """The names of all the parts on a drive, in order ("" for a part without
+        a name). A part is a partition (not the container of a few), or the
+        whole drive when it has a file system and no partitions."""
+        found = []
         for path, ifaces in self.blocks():
-            if str(ifaces[BLOCK]["Drive"]) == drive and str(ifaces[BLOCK]["IdLabel"]):
-                return str(ifaces[BLOCK]["IdLabel"])
-        return ""
+            b = ifaces[BLOCK]
+            if str(b["Drive"]) != drive:
+                continue
+            if PART in ifaces:
+                if bool(ifaces[PART].get("IsContainer", False)):
+                    continue
+                number = int(ifaces[PART].get("Number", 0))
+            elif TABLE in ifaces or not str(b.get("IdUsage", "")):
+                continue
+            else:
+                number = 0
+            found.append((number, path, self.volume_label(path)))
+        return [name for _, _, name in sorted(found)]
 
     def drive_of(self, where):
         """The drive a path, or a /dev node, is on (dict), or None."""
@@ -279,9 +313,23 @@ class UDisks:
         drive = str(self.objects[block][BLOCK]["Drive"])
         for info in self.drives():
             if info["drive"] == drive:
+                # Started from one part (the tray does that): the warning says
+                # that the others go too.
+                if PART in self.objects[block] and len(info["volumes"]) > 1:
+                    info["picked"] = self.volume_label(block)
                 return info
         return {"ok": False, "why": "Flint runs from this drive", "model": "", "label": "",
-                "size": 0, "device": where}
+                "volumes": [], "bus": "?", "size": 0, "device": where}
+
+    def lookalikes(self, info, fresh=False):
+        """Other drives plugged in now that the questions would describe exactly
+        like this one: the owner can't know which of them they are erasing."""
+        if fresh:
+            self.refresh()
+        mine = describe(info)[1]
+        return [d for d in self.drives()
+                if d["drive"] != info["drive"] and not info["chosen"].same(d["chosen"])
+                and describe(d)[1] == mine]
 
     def still(self, info):
         """Called right before every step that changes the drive: ask udisks
@@ -331,6 +379,9 @@ class UDisks:
         after an error, whether erasing had begun."""
         disk = info["disk"]
         info["erased"] = False
+        problem = label_problem(fstype, label)
+        if problem:                 # (before anything is changed, also unmounting)
+            raise BadLabel(problem)
         self.close_all(info)
         self.still(info)
         info["erased"] = True
@@ -384,10 +435,82 @@ class Notice:
                 pass
 
 
+def parts(volumes):
+    """“BACKUP”, “PHOTOS” and a part without a name"""
+    names = [f"“{v}”" for v in volumes if v]
+    unnamed = len(volumes) - len(names)
+    if unnamed:
+        names.append("a part without a name" if unnamed == 1 else f"{unnamed} parts without a name")
+    if not names:
+        return ""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def describe(info):
-    name = f"“{info['label']}”" if info["label"] else (info["model"] or "this drive")
-    kind = "SD card" if info["bus"] == "sdio" else "USB drive"
-    return name, f"{name} ({human_size(info['size'])} {kind})"
+    """(short name, whole description). The description has everything the owner
+    can see on the outside and in Files: the names of all its parts, the make
+    and model, the size, and the kind of drive. Two drives that are described
+    alike can't be told apart (UDisks.lookalikes)."""
+    volumes = info.get("volumes") or ([info["label"]] if info.get("label") else [])
+    named = parts([v for v in volumes if v])
+    name = named or info.get("model") or "this drive"
+    kind = "SD card" if info.get("bus") == "sdio" else "USB drive"
+    what = f"{human_size(info.get('size') or 0)} {kind}"
+    if info.get("model"):
+        what = f"{info['model']}, {what}"
+    on = parts(volumes) or "Empty"
+    return name, f"{on[0].upper()}{on[1:]} – {what}"
+
+
+def utf16_units(label):
+    return len(label.encode("utf-16-le")) // 2
+
+
+class BadLabel(Exception):
+    """The name can't be given; nothing was changed."""
+
+
+LIMIT = 11      # letters in a name, for both kinds (see label_problem)
+FAT_BAD = set('"*/:<>?\\|+,.;=[]')
+
+
+def label_problem(fstype, label):
+    """Why udisks would refuse this name, or "". Checked before anything on the
+    drive is changed: udisks (libblockdev) checks it only after the old
+    partitions are gone. FAT32 names hold 11 plain letters. exFAT's hold 15, but
+    udisks refuses more than 11 UTF-16 units ("Label for exFAT filesystem is too
+    long"), and an emoji is two of those (review 4)."""
+    if fstype == "vfat":
+        if any(c in FAT_BAD for c in label) or not label.isascii() or not label.isprintable():
+            return "FAT32 names can only use plain letters, numbers, spaces and - _ ! # $ % & ' ( ) @ ^ ` { } ~"
+        if len(label) > LIMIT:
+            return f"That name is too long. Use at most {LIMIT} letters."
+        return ""
+    if not label.isprintable():
+        return "That name has a sign in it that can't be used. Use letters, numbers and spaces."
+    try:
+        units = utf16_units(label)
+    except UnicodeEncodeError:
+        return "That name has a sign in it that can't be used. Use letters, numbers and spaces."
+    if units > LIMIT:
+        if len(label) <= LIMIT:
+            return (f"That name is too long. Emoji and some other signs count as two letters, "
+                    f"so make it shorter: at most {LIMIT} letters in all.")
+        return f"That name is too long. Use at most {LIMIT} letters."
+    return ""
+
+
+def fit(label):
+    """The name shortened until it fits (as a suggestion in the name box)."""
+    while label and (len(label) > LIMIT or utf16_units(label) > LIMIT):
+        label = label[:-1]
+    return label.strip()
+
+
+def lookalike_text(info):
+    return (f"Two drives that are plugged in look the same:\n\n{describe(info)[1]}\n\n"
+            "So that Flint erases the right one, unplug the drive you don't want to format. "
+            "Then open Format drive again. Nothing was erased.")
 
 
 def swapped_text(info):
@@ -426,7 +549,8 @@ def main(argv):
     if argv[:1] == ["--list"]:
         for d in ud.drives():
             state = "offered" if d["ok"] else f"refused ({d['why']})"
-            print(f"{d['device']}\t{d['bus']}\t{d['size']}\t{d['model'] or '-'}\t{d['label'] or '-'}\t{state}")
+            names = ", ".join(v or "-" for v in d["volumes"])
+            print(f"{d['device']}\t{d['bus']}\t{d['size']}\t{d['model'] or '-'}\t{names or '-'}\t{state}")
         return 0
     if argv[:1] == ["--check"] and len(argv) == 2:
         d = ud.drive_of(argv[1])
@@ -439,6 +563,10 @@ def main(argv):
         d = ud.drive_of(argv[1])
         if not d or not d["ok"]:
             print(f"{argv[1]}: refused: {d['why'] if d else 'not on any drive udisks knows'}")
+            return 1
+        problem = label_problem(argv[2], argv[3])
+        if problem:
+            print(f"{argv[1]}: refused, nothing was changed: {problem}")
             return 1
         ud.quiet = True
         try:
@@ -476,17 +604,30 @@ def main(argv):
         else:
             items = []
             for i, d in enumerate(offered):
-                items += [str(i), describe(d)[1], "on" if i == 0 else "off"]
-            ok, pick = kdialog("--radiolist", "Which drive do you want to format?", *items)
-            if not ok or not pick:
-                return 0
+                items += [str(i), describe(d)[1], "off"]    # (none chosen for the owner)
+            while True:
+                ok, pick = kdialog("--radiolist", "Which drive do you want to format?\n\n"
+                                   "Everything on the drive you choose will be erased.", *items)
+                if not ok:
+                    return 0
+                if pick.isdigit() and int(pick) < len(offered):
+                    break
             info = offered[int(pick)]
+
+    # Another drive plugged in that looks just the same: which one is meant?
+    if ud.lookalikes(info):
+        print(f"format-drive: stopped, another drive looks like {info['device']}", file=sys.stderr)
+        tell(lookalike_text(info), True)
+        return 1
 
     try:
         return ask_and_format(ud, info)
     except Swapped:
         print(f"format-drive: stopped, {info['device']} isn't the chosen drive any more", file=sys.stderr)
         tell(swapped_text(info), True)
+        return 1
+    except BadLabel as e:       # (ask_and_format checks it first; this is the last guard)
+        tell(f"{e}\n\nNothing was erased.", True)
         return 1
 
 
@@ -517,31 +658,39 @@ def ask_and_format(ud, info):
     if not ok or fstype not in ("exfat", "vfat"):
         return 0
 
-    # FAT32 names hold 11 letters. exFAT's hold 15, but udisks refuses more
-    # than 11 ("Label for exFAT filesystem is too long"), so 11 for both.
-    limit = 11
-    default = (info["label"] or "USB DRIVE")[:limit]
+    # The name, checked here the way udisks will check it (label_problem): a
+    # name it refuses after the old partitions are gone would leave the drive
+    # without any (review 4).
+    default = fit(info["label"] or "USB DRIVE")
     while True:
-        ok, label = kdialog("--inputbox", f"Give the drive a name (up to {limit} letters):", default, drive=drive)
+        ok, label = kdialog("--inputbox", f"Give the drive a name (up to {LIMIT} letters):", default, drive=drive)
         if not ok:
             return 0
         label = " ".join(label.split())
         if fstype == "vfat":
             label = label.upper()
-            bad = set('"*/:<>?\\|+,.;=[]')
-            if any(c in bad for c in label) or not label.isascii():
-                kdialog("--sorry", "FAT32 names can only use plain letters, numbers, spaces and - _ ! # $ % & ' ( ) @ ^ ` { } ~", drive=drive)
-                default = label[:limit]
-                continue
-        if len(label) > limit:
-            kdialog("--sorry", f"That name is too long. Use at most {limit} letters.", drive=drive)
-            default = label[:limit]
+        problem = label_problem(fstype, label)
+        if problem:
+            kdialog("--sorry", problem, drive=drive)
+            default = fit(label)
             continue
         break
 
+    # The last word: the whole drive, described in full. Looked at again now
+    # (a drive just like it may have been plugged in while the questions were open).
+    if ud.lookalikes(info, fresh=True):
+        print(f"format-drive: stopped, another drive looks like {info['device']}", file=sys.stderr)
+        tell(lookalike_text(info), True)
+        return 1
+    count = len(info.get("volumes") or [])
+    warning = f"Everything on this whole drive will be erased:\n\n{long_name}\n\n"
+    if "picked" in info and count > 1:
+        which = f"“{info['picked']}”" if info["picked"] else "the part you chose"
+        warning += f"That is all {count} parts on it, not only {which}.\n\n"
+    elif count > 1:
+        warning += f"That is all {count} parts on it.\n\n"
     ok, _ = kdialog(
-        "--warningcontinuecancel",
-        f"Everything on {long_name} will be erased.\n\nThis can't be undone.",
+        "--warningcontinuecancel", warning + "This can't be undone.",
         "--continue-label", "Erase and format", drive=drive)
     if not ok:
         return 0
@@ -550,7 +699,7 @@ def ask_and_format(ud, info):
     wait = Notice(f"Formatting {name}…", "Don't unplug it until Flint says it's done.")
     try:
         ud.format(info, fstype, label)
-    except Swapped:
+    except (Swapped, BadLabel):
         wait.close()
         raise
     except dbus.DBusException as e:

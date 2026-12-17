@@ -7,5 +7,6 @@ Question {
     nextText: Texts.restart
     onNext: setup.restart()
 
+    AidsNote { setup: page.setup }
     WindowsNote { now: page.now }
 }

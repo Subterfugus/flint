@@ -19,9 +19,14 @@
 #    - flint-first-apps.timer every 30 minutes, to retry a maker that failed;
 #    - flint-first-apps-now.service, the "Install now" button on a metered
 #      connection (--allow-metered).
+#    - flint-first-apps-again@LAUNCHER.service, the "Install again" button
+#      for an app the person removed (--again).
 #  Once every app has arrived once, /var/lib/flint/first-apps/done is
-#  written and nothing starts this again. An app the user removes later is
-#  never put back.
+#  written and nothing starts this again. An app the user removes is never
+#  put back by itself, also while other apps are still on their way: it
+#  shows as "removed" (status.json) until the person chooses "Install
+#  again", which asks for exactly that app once more (and lets the rounds
+#  run again until it is there).
 #
 #  One round:
 #    1. Waits for: a connection (not a sign-in page; NetworkManager's "limited"
@@ -64,7 +69,10 @@
 #  value "off" (any image, only QEMU can set it) means: do nothing.
 #    first-apps                  one round (what the units run)
 #    first-apps --allow-metered  ... on a metered connection too
-#    first-apps --status         print the status
+#    first-apps --again LAUNCHER install this removed app again (its launcher
+#                                without .desktop, e.g. signal-desktop)
+#    first-apps --status         print the status (any user; once done, or
+#                                after a restart, worked out from the notes)
 #    first-apps --source real|FILE   dev images, by hand: ignore the test
 #                                source / use this .sources file only
 # =============================================================================
@@ -85,6 +93,7 @@ LIST = "/usr/share/flint/first-apps"
 STATE = "/var/lib/flint/first-apps"           # on the stick
 DONE = f"{STATE}/done"                         # every app arrived once
 ARRIVED = f"{STATE}/arrived"                   # apps that arrived once, one per line
+AGAIN = f"{STATE}/again"                       # removed apps the person asked for again, one per line
 RUN = "/run/flint/first-apps"                  # memory only
 STATUS = f"{RUN}/status.json"
 AT_BOOT = f"{RUN}/at-boot"                     # makers' packages found at the first round of this start
@@ -92,6 +101,7 @@ ALLOW_METERED = f"{RUN}/allow-metered"         # "Install now" was pressed (this
 TEST_LISTS = f"{RUN}/lists"
 LOCKS = "/run/flint/locks"
 LOCK = f"{LOCKS}/first-apps"
+AGAIN_LOCK = f"{LOCKS}/first-apps-again"       # for the note AGAIN only (a round may hold LOCK for an hour)
 BACKUP_LOCK = f"{LOCKS}/backup"
 MARKER = "/var/lib/flint/updates/dpkg-running"   # read by flint-update-repair
 # "The repair needs the internet" (updates-lib.sh ONLINE): without it
@@ -150,7 +160,9 @@ def log(text):
 class App:
     def __init__(self, name, desktop, packages):
         self.name, self.desktop, self.packages = name, desktop, packages
-        self.state = "waiting"          # waiting, downloading, downloaded, installing, installed, failed
+        # waiting, downloading, downloaded, installing, installed, failed;
+        # the status adds "removed" (arrived once, then removed by the person)
+        self.state = "waiting"
         self.weight = GUESS_DOWNLOAD    # its share of the progress bar (its download size)
 
     @property
@@ -186,12 +198,44 @@ def is_installed(app, have):
     return all(p in have for p in app.packages)
 
 
-def read_arrived():
+# dpkg's second letter for a package caught half-way (unpacked, half
+# configured or installed, triggers awaited or pending): not a removed app
+# but one flint-update-repair finishes.
+HALF = set("UFhWt")
+
+
+def half_installed(packages):
+    """Those of these packages that dpkg has caught half-way."""
+    if not packages:
+        return set()
+    r = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Package}\n", *packages],
+                       capture_output=True, text=True, env=ENV)
+    return {line.split("|", 1)[1] for line in r.stdout.splitlines()
+            if "|" in line and len(line) > 1 and line[1] in HALF}
+
+
+def app_states(apps, have, arrived):
+    """{name: "installed", "removed" or None (on its way)}. Removed: it
+    arrived once and the person took it away; nothing of it is half-way."""
+    states = {a.name: "installed" if is_installed(a, have) else None for a in apps}
+    gone = [a for a in apps if a.name in arrived and not states[a.name]]
+    half = half_installed([p for a in gone for p in a.packages])
+    for a in gone:
+        if not any(p in half for p in a.packages):
+            states[a.name] = "removed"
+    return states
+
+
+def read_names(path):
     try:
-        with open(ARRIVED, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return {line.strip() for line in f if line.strip()}
     except OSError:
         return set()
+
+
+def read_arrived():
+    return read_names(ARRIVED)
 
 
 def write_file(path, text, mode=0o644):
@@ -217,11 +261,24 @@ def remove_quietly(path):
 # --------------------------------------------------------------------------
 
 class Status:
-    def __init__(self, apps):
-        self.apps = apps
-        self.data = {"version": 2, "phase": "starting", "percent": 0}
+    """status.json, version 3. Besides "phase" and "percent":
+      apps          [{name, desktop, state}]: state as App.state, or "removed"
+      ready, total  how many apps are installed, of how many in the list
+      removed       names of the apps the person removed: they don't come back
+                    by themselves ("Install again", first-apps --again, does)
+      first, first_ready   the browser, and whether it is there
+      missing       the apps a round still waits for (set by the round)
+    and while the phase is "metered", what the apps still to come would
+    download, worked out from what is on the stick only (no network):
+      download_apps   how many apps that is
+      download_bytes  their download in bytes, or null when Flint can't tell"""
+
+    def __init__(self, apps, write=True):
+        self.apps, self.write = apps, write
+        self.data = {"version": 3, "phase": "starting", "percent": 0}
         self._last = 0.0
         self._have = None
+        self._states = {}
 
     def set(self, phase=None, force=True, **extra):
         if phase:
@@ -233,16 +290,19 @@ class Status:
         self._last = now
         if force or self._have is None:
             self._have = installed_packages()
-        have = self._have
+            self._states = app_states(self.apps, self._have, read_arrived())
         self.data["apps"] = [{"name": a.name, "desktop": a.desktop,
-                              "state": "installed" if is_installed(a, have) else a.state}
+                              "state": self._states.get(a.name) or a.state}
                              for a in self.apps]
         self.data["ready"] = sum(1 for a in self.data["apps"] if a["state"] == "installed")
         self.data["total"] = len(self.apps)
+        self.data["removed"] = [a["name"] for a in self.data["apps"] if a["state"] == "removed"]
         # The browser: what app-lists-refresh and the notices wait for.
         self.data["first"] = self.apps[0].name
         self.data["first_ready"] = self.data["apps"][0]["state"] == "installed"
         self.data["updated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not self.write:
+            return
         os.makedirs(RUN, mode=0o755, exist_ok=True)
         tmp = STATUS + ".new"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -500,6 +560,38 @@ class Apt:
                                 "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="])
         return ok
 
+    def download_size(self, packages):
+        """What downloading these packages would still fetch, in bytes, with
+        everything they need: from apt's lists on the stick and the files
+        already in the download folder, without the network, without a lock.
+        None when apt can't tell (a package it doesn't know yet, such as Proton
+        Mail before its first fetch). Files apt reads from this stick (Proton's
+        checked folder) cost no data and don't count."""
+        if not packages:
+            return 0
+        cmd = ["apt-get", *self.options, "-o", "Debug::NoLocking=true",
+               "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
+               "install", "--print-uris", "-qq", "-y", "--no-remove", *packages]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL,
+                               timeout=300)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        total = 0
+        for line in r.stdout.splitlines():
+            # 'URI' file-name size hash
+            parts = line.split()
+            if len(parts) < 3 or not parts[0].startswith("'"):
+                continue
+            if parts[0].startswith(("'file:", "'copy:")):
+                continue
+            if not parts[2].isdigit():
+                return None
+            total += int(parts[2])
+        return total
+
     def show(self, packages):
         """{package: (installed size, download size)} of the versions apt would take."""
         # apt-cache takes the same -o options; only the source-related ones matter.
@@ -575,8 +667,10 @@ def note_at_boot(apps, have):
     log("makers' packages at this start: " + (", ".join(found) or "none"))
 
 
-def ready_to_start(status, args, test):
-    """Step 1. Returns 'full' or 'try' to go on, None to end this round quietly."""
+def ready_to_start(status, args, test, estimate=None):
+    """Step 1. Returns 'full' or 'try' to go on, None to end this round quietly.
+    estimate(): what the apps still to come would download (for the metered
+    notice: {"download_apps": n, "download_bytes": bytes or None})."""
     waited_backup = 0
     while True:
         net = "full"
@@ -589,7 +683,8 @@ def ready_to_start(status, args, test):
             if net == "try":
                 log("NetworkManager couldn't reach its test page; trying the makers anyway")
             if metered() and not (args.allow_metered or os.path.exists(ALLOW_METERED)):
-                status.set("metered")
+                status.set("metered", current="", **(estimate() if estimate else
+                                                     {"download_apps": None, "download_bytes": None}))
                 log("the connection is metered: waiting for another one, or for \"Install now\"")
                 return None
         if update_about_to_start():
@@ -761,7 +856,12 @@ def ask_for_repair(why):
 def one_round(args, apps, status, test):
     have = installed_packages()
     note_at_boot(apps, have)
-    arrived = read_arrived() | {a.name for a in apps if is_installed(a, have)}
+    recorded = read_arrived()
+    arrived = recorded | {a.name for a in apps if is_installed(a, have)}
+    if arrived != recorded:
+        # Installed some other way before this job got to it (the App Store, a
+        # downloaded file): if the person removes it later, that's their choice too.
+        write_file(ARRIVED, "".join(n + "\n" for n in sorted(arrived)))
     missing = [a for a in apps if a.name not in arrived]
     # Keep this decision for the round. The repair may finish while we
     # check the network, even when every app already looks installed.
@@ -773,7 +873,24 @@ def one_round(args, apps, status, test):
         status.set("setup")
         log("first setup isn't finished")
         return
-    net = ready_to_start(status, args, test)
+
+    # --- the sources -------------------------------------------------------------
+    sources = test
+    if test and test.startswith("http"):
+        sources = f"{RUN}/test.sources"
+        with open(sources, "w", encoding="utf-8") as f:
+            f.write(f"Types: deb\nURIs: {test}\nSuites: ./\nTrusted: yes\n")
+    apt = Apt(sources)
+
+    def estimate():
+        """What the apps still to come would download: only those, only from
+        what is on the stick (apt's lists, the downloads so far)."""
+        now = installed_packages()
+        left = [a for a in apps if a.name not in arrived and not is_installed(a, now)]
+        return {"download_apps": len(left),
+                "download_bytes": apt.download_size([p for a in left for p in a.packages if p not in now])}
+
+    net = ready_to_start(status, args, test, estimate)
     if not net:
         return
     if pending or repair_waiting():
@@ -783,13 +900,6 @@ def one_round(args, apps, status, test):
         status.set("waiting-repair", percent=0, current="", missing=[a.name for a in missing])
         return
 
-    # --- the sources -------------------------------------------------------------
-    sources = test
-    if test and test.startswith("http"):
-        sources = f"{RUN}/test.sources"
-        with open(sources, "w", encoding="utf-8") as f:
-            f.write(f"Types: deb\nURIs: {test}\nSuites: ./\nTrusted: yes\n")
-    apt = Apt(sources)
     reached = net == "full"          # sure that there is an internet behind this connection
     lists_fresh = False              # all of apt's lists refreshed in this round
     first = apps[0]
@@ -806,7 +916,7 @@ def one_round(args, apps, status, test):
     for app in missing:
         if STOPPING.is_set():
             raise Stop()
-        if app is not missing[0] and not ready_to_start(status, args, test):
+        if app is not missing[0] and not ready_to_start(status, args, test, estimate):
             return                   # the connection, an update or a backup came in between
         # --- the lists -----------------------------------------------------------------
         answered = True
@@ -953,10 +1063,92 @@ def finish(status, apps, arrived, test):
     if not test:
         subprocess.run([f"{LIB}/proton-apps-update", "--offline"], env=ENV)
     write_file(ARRIVED, "".join(n + "\n" for n in sorted(arrived)))
+    asked = read_names(AGAIN)
+    if asked:
+        # "Install again" was pressed during this round: no "done", or
+        # nothing would start the round that brings the app back.
+        status.set("retry", percent=0, current="", missing=sorted(asked))
+        log("asked for again meanwhile: " + ", ".join(sorted(asked)))
+        return
     write_file(DONE, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
     remove_quietly(ALLOW_METERED)
     status.set("done", percent=100, current="", missing=[])
     log("every app is there")
+
+
+# --------------------------------------------------------------------------
+# "Install again": an app the person removed, back on purpose
+# --------------------------------------------------------------------------
+
+def again_lock():
+    os.makedirs(LOCKS, mode=0o700, exist_ok=True)
+    fd = os.open(AGAIN_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)        # held for moments only
+    return fd
+
+
+def app_for_launcher(apps, launcher):
+    """The listed app whose launcher is LAUNCHER (with or without .desktop)."""
+    desktop = launcher if launcher.endswith(".desktop") else f"{launcher}.desktop"
+    return next((a for a in apps if a.desktop == desktop), None)
+
+
+def ask_again(app):
+    """Note the person's wish (on the stick), and take away "done" so the
+    rounds run again. A round that is running doesn't write "done" while the
+    wish is there (finish); the next one fulfils it (take_again)."""
+    fd = again_lock()
+    try:
+        write_file(AGAIN, "".join(n + "\n" for n in sorted(read_names(AGAIN) | {app.name})))
+        remove_quietly(DONE)
+    finally:
+        os.close(fd)
+    log(f"{app.name}: asked for again")
+
+
+def take_again():
+    """Under the round's lock: the apps asked for again no longer count as
+    arrived, so this round brings them. Returns their names."""
+    fd = again_lock()
+    try:
+        asked = read_names(AGAIN)
+        if asked:
+            write_file(ARRIVED, "".join(n + "\n" for n in sorted(read_arrived() - asked)))
+            remove_quietly(DONE)
+            remove_quietly(AGAIN)          # (after ARRIVED: a cut in between asks once more)
+    finally:
+        os.close(fd)
+    return asked
+
+
+def current_status(apps):
+    """The status for --status: the root job's file brought up to date with
+    what is installed and removed now (the file may be from before a removal),
+    or, without the file (after a restart, or once done), worked out from
+    the notes alone. Writes nothing; any user may ask."""
+    data = {}
+    if not os.path.exists(DONE):
+        try:
+            with open(STATUS, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        data = data if isinstance(data, dict) else {}
+    listed = data.get("apps") if isinstance(data.get("apps"), list) else []
+    states = {a.get("name"): a.get("state") for a in listed if isinstance(a, dict)}
+    for a in apps:
+        # What the round said about an app on its way (downloading...); the
+        # rest is looked at afresh.
+        if states.get(a.name) not in (None, "installed", "removed"):
+            a.state = states[a.name]
+    status = Status(apps, write=False)
+    status.data.update(data)
+    status.data["version"] = 3
+    if os.path.exists(DONE):
+        status.set("done", percent=100, current="", missing=[])
+    else:
+        status.set(data.get("phase") or "starting")
+    return status.data
 
 
 # --------------------------------------------------------------------------
@@ -965,6 +1157,9 @@ def main():
     parser = argparse.ArgumentParser(prog="first-apps")
     parser.add_argument("--allow-metered", action="store_true",
                         help="download on a metered connection too (the user pressed \"Install now\")")
+    parser.add_argument("--again", metavar="LAUNCHER",
+                        help="install this app again, which the person removed (\"Install again\"); "
+                             "LAUNCHER is its .desktop file's name, with or without .desktop")
     parser.add_argument("--status", action="store_true", help="print the status and end")
     parser.add_argument("--source", help="dev images only: 'real' (ignore QEMU's test source) "
                                          "or a .sources file to use instead of every other")
@@ -972,8 +1167,8 @@ def main():
 
     if args.status:
         try:
-            print(open(STATUS, encoding="utf-8").read())
-        except OSError:
+            print(json.dumps(current_status(read_list()), indent=1))
+        except (OSError, SystemExit):
             print("{}")
         return 0
     if os.geteuid() != 0:
@@ -984,14 +1179,26 @@ def main():
     if args.allow_metered:
         open(ALLOW_METERED, "w").close()        # for a round that is already running
 
+    apps = read_list()
+    if args.again:
+        app = app_for_launcher(apps, args.again)
+        if not app:
+            sys.exit(f"first-apps: no app of Flint's list starts with {args.again}")
+        ask_again(app)
+
     lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # "Install again" waits for a round that is running (it may be at
+        # its last app, which would end with "done" otherwise); the others
+        # leave it be.
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if args.again else fcntl.LOCK_NB))
     except OSError:
         log("already running")
         return 0
 
-    apps = read_list()
+    asked = take_again()
+    if asked:
+        log("installing again, as the person asked: " + ", ".join(sorted(asked)))
     status = Status(apps)
     if os.path.exists(DONE):
         status.set("done", percent=100)

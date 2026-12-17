@@ -102,6 +102,19 @@ with `--keep`, log in, and run `hooks/50-dev-user.sh` with sudo inside it
 disk: `smoke.py --image out/vm/MODE.qcow2` (move the file first, because the
 next run of that mode replaces it).
 
+## Checks without a VM
+
+From the repository root on Debian or Debian in WSL, run
+`python3 -B -m unittest discover -s tools/test -p 'test_*.py'`.
+This uses scratch data and simulated devices or services. The window tests
+use Qt offscreen when PySide6 and, for Welcome, PyGObject are present.
+On Windows the Linux-only tests are skipped.
+
+The [first-use review](../../docs/first-use-review.md) maps the work to its
+tests. They cover drive and app choices, backup dates and keys, file
+restoration, notifications, updates, Welcome, storage and hardware checks.
+The setup checks below also need the packaged language and keyboard data.
+
 ## The checks
 
 Each check is one small file in `checks/`, run in name order:
@@ -118,6 +131,7 @@ Each check is one small file in `checks/`, run in name order:
 | `16-setup-flow.py` | the right setup screen in every state setup can be in, also after a crash or a power cut |
 | `17-setup-region.py` | languages, countries, keyboards, time zones in setup: good first guesses, and nothing the engine refuses |
 | `18-setup-screens.py` | every setup screen loads (pretend engine, no display); setup can be done with the keyboard alone |
+| `18-setup-restart.py` | new setup processes keep accessibility and country choices across the password restart, warn about the startup keyboard, and forget temporary choices after setup |
 | `19-setup-kiosk.host.py` | (about 30 minutes, its own VM, `uefi-sb`) setup through the real screens; no shortcut opens anything else; killed screens come back. Look at `kiosk-*.png` |
 | `20-failed-units.sh` | no system or user services failed |
 | `21-startup-keyboard.sh` | the start-up keyboard, the password box's own sentence, the hints and "restart after a failed check start" are in the initramfs; what is typed reaches systemd, and systemd's box takes over if Flint's can't work; Num Lock; Debian's `console-setup` is not; the menu names the keyboard |

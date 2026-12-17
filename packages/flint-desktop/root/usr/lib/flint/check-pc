@@ -1,0 +1,262 @@
+#!/usr/bin/python3
+"""Local checks for a PC that Flint hasn't been used on before.
+
+Only the person can start the sound, microphone or camera. pacat carries raw
+samples through a pipe, never through a file. The camera opens in Flint's
+existing Camera app, which supports both USB and built-in laptop cameras.
+"""
+import array
+import math
+import os
+import sys
+
+TITLE = "Check this PC"
+RATE = 16000
+MIC_SECONDS = 8
+SOUND = ("kcm_pulseaudio.desktop", "Sound in Settings")
+
+
+def chime():
+    """Two quiet notes with soft edges, signed 16-bit mono in native order."""
+    samples = array.array("h")
+    for pitch in (523, 659):
+        count = RATE // 3
+        for n in range(count):
+            volume = min(1, n / 200, (count - n) / 1200)
+            samples.append(round(5200 * volume * math.sin(2 * math.pi * pitch * n / RATE)))
+    return samples.tobytes()
+
+
+def level(data):
+    """A quiet voice should move the bar too. Keep no sound between readings."""
+    samples = memoryview(data)[:len(data) // 2 * 2].cast("h")
+    peak = max(map(abs, samples), default=0)
+    return min(100, round(100 * math.sqrt(peak / 32768)))
+
+
+def wifi_status(output):
+    # nmcli device status, with LC_ALL=C. No network names, scans or web requests.
+    states = [row.partition(":")[2] for row in output.splitlines() if row.startswith("wifi:")]
+    if not states:
+        return "No Wi-Fi adapter found. A network cable may still work."
+    if any(state.split(" ", 1)[0] == "connected" for state in states):
+        return "Connected to Wi-Fi. If a page won't open, try the Wi-Fi sign-in page."
+    if "disconnected" in states:
+        return "Wi-Fi is available. Choose a network at the bottom right of the screen."
+    if "unavailable" in states:
+        return "Wi-Fi is unavailable. Check the Wi-Fi switch and airplane mode."
+    return "Wi-Fi is here. Check the network icon at the bottom right of the screen."
+
+
+def main():
+    from gi.repository import Gio, GLib
+    from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import (
+        QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton,
+        QScrollArea, QVBoxLayout, QWidget)
+    import flint_launch
+
+    app = QApplication(sys.argv)
+    app.setDesktopFileName("flint-check-pc")
+    app.setApplicationDisplayName(TITLE)
+    window = QWidget()
+    window.setWindowTitle(TITLE)
+    window.setWindowIcon(QIcon.fromTheme("computer"))
+    outer = QVBoxLayout(window)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    outer.addWidget(scroll)
+    panel = QWidget()
+    scroll.setWidget(panel)
+    cards = QVBoxLayout(panel)
+
+    def words(text, bold=False):
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        if bold:
+            font = label.font()
+            font.setBold(True)
+            label.setFont(font)
+        return label
+
+    def open_app(entry, fallback):
+        try:
+            info = Gio.DesktopAppInfo.new(entry)
+            if info and flint_launch.launch(info):
+                return
+        except (TypeError, GLib.Error, OSError):
+            pass
+        QMessageBox.information(window, TITLE, f"That didn't open. Look for {fallback} in the Start menu.")
+
+    def button(row, text, action):
+        b = QPushButton(text)
+        if isinstance(action, tuple):
+            b.clicked.connect(lambda: open_app(*action))
+        else:
+            b.clicked.connect(action)
+        row.addWidget(b)
+        return b
+
+    def card(icon, title, description):
+        frame = QFrame()
+        frame.setFrameShape(QFrame.Shape.StyledPanel)
+        cards.addWidget(frame)
+        line = QHBoxLayout(frame)
+        picture = QLabel()
+        picture.setPixmap(QIcon.fromTheme(icon).pixmap(32, 32))
+        line.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
+        column = QVBoxLayout()
+        line.addLayout(column, 1)
+        column.addWidget(words(title, True))
+        status = words(description)
+        column.addWidget(status)
+        actions = QHBoxLayout()
+        column.addLayout(actions)
+        return status, actions, column
+
+    # Each process has a deadline, including a sound server that never replies.
+    def job(done):
+        process = QProcess(window)
+        timer = QTimer(process)
+        timer.setSingleShot(True)
+        timer.timeout.connect(process.kill)
+
+        def finished(code, how):
+            timer.stop()
+            done(code == 0 and how == QProcess.ExitStatus.NormalExit, process)
+
+        process.finished.connect(finished)
+
+        def error(kind):
+            if kind == QProcess.ProcessError.FailedToStart:
+                timer.stop()
+                done(False, process)
+
+        process.errorOccurred.connect(error)
+        return process, timer
+
+    def start_audio(recording):
+        process, timer = microphone if recording else speaker
+        timer.start((MIC_SECONDS + 2) * 1000 if recording else 5000)
+        play.setEnabled(False)
+        listen.setEnabled(recording)
+        process.start("pacat", ["--record" if recording else "--playback", "--raw", "--channels=1",
+                                "--format=s16ne", f"--rate={RATE}", "--latency-msec=60",
+                                f"--client-name={TITLE}"])
+
+    def play_sound():
+        sound_text.setText("Playing two notes…")
+        start_audio(False)
+
+    def send_sound():
+        speaker[0].write(chime())
+        speaker[0].closeWriteChannel()
+
+    def sound_done(ok, process):
+        play.setEnabled(True)
+        listen.setEnabled(True)
+        sound_text.setText("Did you hear both notes? If you didn't, check the volume and output in Sound."
+                           if ok else "Couldn't play the sound. Check the output in Sound.")
+
+    def toggle_mic():
+        if microphone[0].state() != QProcess.ProcessState.NotRunning:
+            listen.setEnabled(False)
+            microphone[0].terminate()
+            return
+        meter.reset()
+        meter.show()
+        listen.setText("Stop microphone test")
+        mic_text.setText(f"Speak for a moment. The bar should move. The test stops after {MIC_SECONDS} seconds.")
+        start_audio(True)
+
+    def read_mic():
+        meter.setValue(level(bytes(microphone[0].readAllStandardOutput())))
+
+    def mic_done(ok, process):
+        # Normal completion and the Stop button both terminate pacat.
+        stop_mic.stop()
+        process.readAllStandardOutput()
+        heard = meter.value() >= 0
+        meter.hide()
+        mic_text.setText("Test ended. If the bar stayed still, choose another input or unmute it in Sound."
+                         if heard else "No sound reached the test. Check the microphone in Sound.")
+        play.setEnabled(True)
+        listen.setEnabled(True)
+        listen.setText("Test microphone")
+
+    def check_wifi():
+        refresh.setEnabled(False)
+        wifi_text.setText("Checking Wi-Fi…")
+        wifi[1].start(5000)
+        wifi[0].start("nmcli", ["-t", "-f", "TYPE,STATE", "device", "status"])
+
+    def wifi_done(ok, process):
+        output = bytes(process.readAllStandardOutput()).decode("utf-8", "replace")
+        wifi_text.setText(wifi_status(output) if ok else "Couldn't check Wi-Fi. See the network icon by the clock.")
+        refresh.setEnabled(True)
+
+    speaker = job(sound_done)
+    speaker[0].started.connect(send_sound)
+    microphone = job(mic_done)
+    microphone[0].readyReadStandardOutput.connect(read_mic)
+    stop_mic = QTimer(window)
+    stop_mic.setSingleShot(True)
+    stop_mic.timeout.connect(microphone[0].terminate)
+    microphone[0].started.connect(lambda: stop_mic.start(MIC_SECONDS * 1000))
+    wifi = job(wifi_done)
+    env = QProcessEnvironment.systemEnvironment()
+    env.insert("LC_ALL", "C")
+    wifi[0].setProcessEnvironment(env)
+
+    cards.addWidget(words("Try the things you need on this computer. These checks work offline."))
+    sound_text, row, _ = card("audio-volume-high", "Speakers or headphones",
+                              "Start with the volume low. Listen for two notes.")
+    play = button(row, "Play sound", play_sound)
+    button(row, "Sound settings", SOUND)
+    mic_text, row, column = card("audio-input-microphone", "Microphone",
+                                 "The microphone only listens during the test. Nothing is saved.")
+    listen = button(row, "Test microphone", toggle_mic)
+    button(row, "Input settings", SOUND)
+    meter = QProgressBar()
+    meter.setAccessibleName("Microphone level")
+    meter.setTextVisible(False)
+    meter.hide()
+    column.insertWidget(2, meter)
+    _, row, _ = card("camera-web", "Camera",
+                     "Open the preview in Camera. If it's dark, check the privacy shutter. "
+                     "Close Camera when you're done. The test takes no photos or videos.")
+    button(row, "Open camera preview", ("org.kde.kamoso.desktop", "Camera"))
+    wifi_text, row, _ = card("network-wireless", "Wi-Fi", "")
+    refresh = button(row, "Check again", check_wifi)
+    button(row, "Network settings", ("kcm_networkmanagement.desktop", "Connections in Settings"))
+    _, row, _ = card("preferences-desktop-display", "Screens",
+                     "Choose the main screen, arrange displays or make everything bigger.")
+    button(row, "Choose screens", ("flint-screens.desktop", "Screens"))
+    cards.addStretch()
+    row = QHBoxLayout()
+    if os.path.isfile("/usr/share/applications/flint-hw-report.desktop"):
+        button(row, "Save a hardware report…", ("flint-hw-report.desktop", "Save a hardware report"))
+    row.addStretch()
+    button(row, "Close", window.close)
+    outer.addLayout(row)
+
+    def stop_jobs():
+        for process, timer in (microphone, speaker, wifi):
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+                process.waitForFinished(500)
+
+    app.aboutToQuit.connect(stop_jobs)
+    room = window.screen().availableGeometry()
+    window.resize(min(78 * window.fontMetrics().averageCharWidth(), int(room.width() * .94)),
+                  min(42 * window.fontMetrics().height(), int(room.height() * .86)))
+    window.show()
+    check_wifi()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

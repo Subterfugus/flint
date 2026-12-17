@@ -27,12 +27,17 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QProgressBar, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
+sys.path.insert(0, "/usr/lib/flint")
+
 NAME, PATH = "org.flint.Backup1", "/org/flint/Backup1"
 SIGNATURES = {"Inspect": "sayb", "Start": "ssay", "Forget": "s", "Dismiss": "i",
               **dict.fromkeys(("CheckStick", "RepairStick", "RepairLock", "RepairLockOlder", "CopyFiles", "OpenFiles"),
                               "say")}
 # Flint asks for the password first (a window of its own), and waits for it.
 WITH_PASSWORD = ("RepairStick", "RepairLock", "RepairLockOlder", "Forget")
+# Another stick's lock is put back only with that stick's password, never with its
+# recovery key (flint_rescue.repair_lock).
+WITH_PASSWORD_ONLY = ("RepairLock", "RepairLockOlder")
 KEYPAD = "Use the number keys above the letters, as when Flint starts."
 APART = "Keep your spare somewhere else than your main stick, not in the same bag."
 STICK_ICON = "drive-removable-media-usb"
@@ -106,6 +111,62 @@ def covered(value, today=None):
         return "the moment it began"
     days = ((today or datetime.date.today()) - t.date()).days
     return f"{t:%H:%M} " + ("today" if days <= 0 else "yesterday" if days == 1 else f"on {day(value)}")
+
+
+def recovery_key_text(typed):
+    """A recovery key as Flint makes it ("cbde fghi …", 24 letters in 6 groups),
+    from what was typed with any spaces, dashes and capitals, as the Password app
+    takes it (password_change.prove_recovery_key). None if it can't be one. Only
+    for the box where someone chose to type a recovery key: a password is always
+    used exactly as it was typed."""
+    letters = re.sub(r"[\s-]", "", typed or "").lower()
+    if len(letters) != 24 or not re.fullmatch(r"[a-z]{24}", letters):
+        return None
+    return " ".join(letters[i:i + 4] for i in range(0, 24, 4))
+
+
+def spare_of(stick, status):
+    """This stick's record of a spare that is plugged in, or None."""
+    return next((s for s in (status or {}).get("spares") or []
+                 if stick.get("spare") and s.get("uuid") == stick["spare"]), None)
+
+
+def paper_key_words(stick, state):
+    """Which recovery key opens that stick, and from when (first-use review,
+    feature 4). Never the key itself: Flint doesn't show it here."""
+    state = state or {}
+    spare, here = spare_of(stick, state.get("status")), state.get("here")
+    if stick.get("kind") == "spare" and spare:
+        words = (f"It is your spare stick. It opens with the recovery key this stick had at its last backup to it, "
+                 f"on {day(spare.get('last_ok'))}.")
+        if spare.get("old_recovery"):
+            words += " You changed or removed your recovery key after that backup, so use the paper from before."
+    elif here:
+        words = (f"If it's the stick this spare was copied from, it opens with the recovery key it had on "
+                 f"{day(here.get('made'))}, or with one you made on that stick after that day.")
+    else:
+        words = ("Use the recovery key that was made for that stick. A spare stick opens with the recovery key its main "
+                 "stick had at the spare's last backup.")
+    return words + " Small or capital letters, and spaces or dashes between the groups, don't matter."
+
+
+def spare_notes(s):
+    """What a spare in the list still has from before (backup-status.json)."""
+    notes = []
+    if s.get("old_password"):
+        notes.append("It opens with your old password until its next backup.")
+    if s.get("old_recovery"):
+        notes.append("It has the recovery key you had at its last backup (or none), not your current one, until its "
+                     "next backup.")
+    return " ".join(notes)
+
+
+def tried_words(s):
+    """Has that spare started on its own? Flint learns it when it looks at the spare
+    (at a backup, or when it's chosen), so "not yet" is only as of then."""
+    if s.get("proven"):
+        return f"Started OK on {day(s['proven'])}."
+    return "Last checked at backup: not yet tried."
 
 
 def newest(status):
@@ -307,8 +368,7 @@ class StickList(QListWidget):
             return s["note"]
         also = " It's open in Files: Flint closes it there first." if s.get("closable") else ""
         if s["kind"] == "spare":
-            tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
-                     else "Not yet tried: see \"My spare\" below.")
+            tried = tried_words(s) + ("" if s.get("proven") else " See \"My spare\" below.")
             return f"Your spare stick. Last backup {ago(s['last_ok'])}. {tried}{also}"
         return {"flint": "It has a Flint system on it.", "lock": "A Flint stick whose lock is damaged."
                 }.get(s["kind"], "It can become your spare stick. Everything on it will be erased.") + also
@@ -362,9 +422,10 @@ class HomePage(Page):
         self.hint = text("")
         self.go_button = button("Back up", self.go, default=True)
         self.files_button = button("Open its files…", self.files)
+        self.restore_button = button("Get a file back…", lambda: self.files(search=True))
         self.add(text("Back up Flint", big=True), self.status, self.here, line(),
                  text("Plug in a USB stick to back up to:"), self.sticks, self.hint,
-                 row(self.files_button, self.go_button), line(),
+                 row(self.restore_button, self.files_button, self.go_button), line(),
                  row(button("Check or repair another Flint stick…", window.show_rescue),
                      button("My spare…", window.show_spares), right=False))
 
@@ -383,6 +444,11 @@ class HomePage(Page):
                 "Plug in the stick and try again.")
         if status.get("old_password"):
             words += " Your spare still opens with your old password until the next backup."
+        if status.get("old_recovery"):
+            # (First-use review, finding 2: the paper key that opens it isn't today's.)
+            words += (f" Your recovery key changed after the last backup to {status['old_recovery']}: until you back "
+                      "up to it again, your current recovery key doesn't open it. Keep any earlier recovery key until "
+                      "then.")
         self.status.setText(words)
         note = state.get("problem") or ""
         if here:
@@ -395,9 +461,10 @@ class HomePage(Page):
         s = self.sticks.chosen()
         self.go_button.setEnabled(bool(s))
         self.files_button.setVisible(bool(s) and s["kind"] == "spare")
+        self.restore_button.setVisible(bool(s) and s["kind"] == "spare")
         if s and s["kind"] == "spare":
-            self.hint.setText("Only what changed since the last backup is copied. You can keep working meanwhile. Do you "
-                              "need back something that you deleted or changed here? Open its files first.")
+            self.hint.setText("Only changes since your last backup are copied. Need an older version of a file? "
+                              "Choose “Get a file back” before making another backup.")
         else:
             self.hint.setText("The first backup copies everything. On an ordinary USB stick that can take an hour or "
                               "more. You can keep working meanwhile, but programs may open more slowly. Later backups are much quicker. " + APART)
@@ -407,16 +474,18 @@ class HomePage(Page):
         if s:
             self.main.inspect(s)
 
-    def files(self):
+    def files(self, search=False):
         s = self.sticks.chosen()
         if s:
+            self.main.search_on_open = search
             self.main.rescue("OpenFiles", s)
 
 
 class PasswordPage(Page):
     """Asks for a password, then calls `then(password)`."""
 
-    def __init__(self, window, headline, words, then, wrong=""):
+    def __init__(self, window, headline, words, then, wrong="", *extra):
+        """extra: more buttons, between Cancel and Continue."""
         super().__init__(window)
         self.then = then
         self.field = PasswordField()
@@ -427,7 +496,7 @@ class PasswordPage(Page):
         self.field.edit.textEdited.connect(lambda _: self.warn())
         self.add(text(headline, big=True), text(words), self.field, self.note)
         self.box.addStretch(1)
-        self.add(row(button("Cancel", window.home), button("Continue", self.go, default=True)))
+        self.add(row(button("Cancel", window.home), *extra, button("Continue", self.go, default=True)))
         QTimer.singleShot(0, self.field.setFocus)
 
     def warn(self):
@@ -438,6 +507,33 @@ class PasswordPage(Page):
         if typed:
             self.field.edit.clear()
             self.then(typed.encode("utf-8"))
+
+
+NOT_A_KEY = "A recovery key has 24 letters, in 6 groups of 4. Check what you typed against your paper."
+
+
+class PaperKeyPage(PasswordPage):
+    """The recovery key of another stick, from its paper, instead of its password
+    (first-use review, feature 4). Calls `then(key)` with the key as Flint made it."""
+
+    def __init__(self, window, words, then, wrong="", *extra):
+        super().__init__(window, "Type the recovery key of that stick", words, then, wrong, *extra)
+        self.field.edit.setAccessibleName("Recovery key")
+        self.field.edit.setMaxLength(80)
+
+    def warn(self):
+        pass                # (capitals don't matter in a recovery key)
+
+    def go(self):
+        typed = self.field.edit.text()
+        if not typed:
+            return
+        key = recovery_key_text(typed)
+        if key is None:
+            self.note.setText(NOT_A_KEY)
+            return
+        self.field.edit.clear()
+        self.then(key.encode("ascii"))
 
 
 class ConfirmPage(Page):
@@ -622,9 +718,10 @@ class SparesPage(Page):
         if not spares:
             self.add(text("This stick doesn't have a spare yet."))
         for s in spares:
-            tried = (f"Started OK on {day(s['proven'])}." if s["proven"]
-                     else "Not yet tried. " + TRY_IT)
-            self.add(text(s["name"]), text(f"Last backup {ago(s['last_ok'])} ({day(s['last_ok'])}). {tried}"),
+            tried = tried_words(s) + ("" if s.get("proven") else " " + TRY_IT)
+            notes = spare_notes(s)
+            self.add(text(s["name"]), text(f"Last backup {ago(s['last_ok'])} ({day(s['last_ok'])}). {tried}"
+                                           + (f" {notes}" if notes else "")),
                      row(button("I don't have this spare any more…", lambda s=s: self.forget(s)), right=False), line())
         self.add(text("Is your spare damaged, or too full? Plug it in and erase it: you get a new, complete copy."),
                  row(button("Erase a spare and start again…", window.erase_spare), right=False))
@@ -659,11 +756,12 @@ class Window(QStackedWidget):
         self.state, self.asking = None, False
         self.waiting = None             # (job number, then, failed)
         self.missed = 0                 # answers in a row that didn't know that job
-        self.password, self.erase = b"", False
+        self.password, self.erase, self.paper = b"", False, False
         self.stick = None               # the stick this is about
         self.kind = ""                  # kind of the job on screen
         self.leave = None
         self.open_spare = False         # asked for by the notice: "Open its files"
+        self.search_on_open = False
         self.show_page(WaitPage(self, "One moment…"))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -683,7 +781,8 @@ class Window(QStackedWidget):
             page.update_state(dict(self.state, job=None))
 
     def home(self):
-        self.password, self.stick, self.waiting = b"", None, None
+        self.search_on_open = False
+        self.password, self.paper, self.stick, self.waiting = b"", False, None, None
         self.show_page(HomePage(self))
 
     def show_rescue(self):
@@ -905,13 +1004,29 @@ class Window(QStackedWidget):
                        page=WaitPage(self, "Opening the stick…"))
 
     def files_open(self, result):
+        # Keep the service's read-only mounts open while searching or copying.
+        # QDialog.open blocks interaction with this window, including "I'm done".
+        made = (self.stick or {}).get("last_ok")
+        search, self.search_on_open = self.search_on_open, False
+        self.password, self.paper = b"", False
+
+        def find_file():
+            from flint_restore import RestoreDialog, sources_from_open
+            dialog = RestoreDialog(sources_from_open(result, made), parent=self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.open()
+
+        def browse():
+            run_quietly("xdg-open", result["folder"])
+
         def done():
             self.ask("CloseFiles", then=lambda _: self.home())
-        run_quietly("xdg-open", result["folder"])
+
         page = MessagePage(
-            self, "That stick's files are open in Files",
-            "You can look at them and copy what you need to this stick, or to another drive. Nothing can be changed or "
-            "deleted there.\n\nWhen you are done, close those windows and come back here.",
+            self, "That stick's files are open",
+            "Look for a file by name across backup dates, or browse the folders in Files. You can copy what you need "
+            "without changing anything on the other stick.\n\nClose the files you opened before choosing “I'm done”.",
+            button("Get a file back…", find_file), button("Open in Files", browse),
             button("I'm done", done, default=True))
         if result.get("earlier"):
             at = page.box.count() - 2       # above the empty space and the button
@@ -921,6 +1036,10 @@ class Window(QStackedWidget):
                     f"Open the files from {covered(old['made'])}",
                     lambda folder=old["folder"]: run_quietly("xdg-open", folder)), right=False))
         self.show_page(page)
+        if search:
+            find_file()
+        else:
+            browse()
 
     def backup_done(self, result):
         # What it covers is what was saved when the copy began, not when it ended
@@ -1007,36 +1126,52 @@ class Window(QStackedWidget):
 
     # Another Flint stick
 
-    def rescue(self, method, stick, password=b""):
+    def rescue(self, method, stick, password=b"", paper=False):
+        """paper: `password` is a recovery key, typed in the box for one."""
         then, kind = {"CheckStick": (self.checked, "check"), "RepairStick": (self.repaired, "repair"),
                       "RepairLock": (self.lock_repaired, "lock"), "RepairLockOlder": (self.lock_repaired, "lock"),
                       "CopyFiles": (self.copied, "copy"), "OpenFiles": (self.files_open, "open")}[method]
 
+        def ask_password(wrong=""):
+            # A recovery key opens a stick, but only its password can put its lock
+            # back (flint_rescue.repair_lock).
+            other = [] if method in WITH_PASSWORD_ONLY else [
+                button("Use a recovery key instead…", lambda: ask_paper_key())]
+            self.show_page(PasswordPage(self, "Type the password of that stick",
+                                        f"{stick['title']}. Usually that's your Flint password.",
+                                        lambda typed: self.rescue(method, stick, typed), wrong, *other))
+
+        def ask_paper_key(wrong=""):
+            self.show_page(PaperKeyPage(self, f"{stick['title']}. " + paper_key_words(stick, self.state),
+                                        lambda key: self.rescue(method, stick, key, paper=True), wrong,
+                                        button("Use its password instead", lambda: ask_password())))
+
         def failed(code, words):
             if code in ("need-password", "wrong-password"):
-                self.password = b""
-                self.show_page(PasswordPage(self, "Type the password of that stick",
-                                            f"{stick['title']}. Usually that's your Flint password.",
-                                            lambda typed: self.rescue(method, stick, typed),
-                                            words if code == "wrong-password" else ""))
+                self.password, self.paper = b"", False
+                if paper and method not in WITH_PASSWORD_ONLY:
+                    ask_paper_key("That recovery key doesn't open this stick. Check it against your paper, or try the "
+                                  "recovery key you had before." if code == "wrong-password" else "")
+                else:
+                    ask_password(words if code == "wrong-password" else "")
             elif code == "older-password":
                 found = re.search(r"after (\d{1,2} \w+ \d{4})", words)
                 self.show_older(words, found.group(1) if found else "")
             elif code == "no-room" and method == "CopyFiles":
                 self.show_page(MessagePage(
                     self, "There isn't enough room", words, button("OK", self.home),
-                    button("Open its files", lambda: self.rescue("OpenFiles", stick, password), default=True)))
+                    button("Open its files", lambda: self.rescue("OpenFiles", stick, password, paper), default=True)))
                 self.tell("There isn't enough room", words)
             else:
                 self.job_failed(code, words)
-        self.stick, self.password, self.kind = stick, password, kind
+        self.stick, self.password, self.paper, self.kind = stick, password, paper, kind
         self.start_job(method, stick["id"], dbus.ByteArray(password), then=then, failed=failed,
                        page=ProgressPage(self, kind))
 
     def next_step(self, method):
-        """With the password that just worked."""
-        stick, password = self.stick, self.password
-        return lambda: self.rescue(method, stick, password)
+        """With the password (or recovery key) that just worked."""
+        stick, password, paper = self.stick, self.password, self.paper
+        return lambda: self.rescue(method, stick, password, paper)
 
     def checked(self, report):
         if self.stick is None:          # started from an earlier window

@@ -1,6 +1,11 @@
 # flint-apps: how to check it
 
-All of these run automatically in the VM smoke test (`tools/test/smoke.py`,
+Without a VM, run `python3 -B tools/test/test_first_apps_choices.py` from
+the repository root. This covers metered connections, estimates for the
+remaining downloads, preserving removals and explicitly installing one
+app again. `test_app_retries.py` covers interrupted installations.
+
+The checks below run automatically in the VM smoke test (`tools/test/smoke.py`,
 see `tools/test/README.md`). The number is the check file in
 `tools/test/checks/`.
 

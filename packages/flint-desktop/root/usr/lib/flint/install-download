@@ -118,6 +118,47 @@ class AppImage:
         self.has = "yes" if os.path.exists(self.target()) else ""
         self.already = False
 
+    @staticmethod
+    def whole(path):
+        """Is the file a whole AppImage, not one that stopped downloading part way?
+        (first-use review 8: such a file was copied and put in the Start menu.)
+        An AppImage is a small program (an ELF file) with the app's files after
+        it: a squashfs image that says how long it is (type 2, nearly all), or an
+        ISO 9660 image (type 1, the old kind). Raises Bad("damaged") if what the
+        file says isn't there, or the file is shorter than it says."""
+        try:
+            with open(path, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                head = f.read(64)
+                if len(head) < 64 or head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1:
+                    raise Bad("damaged")
+                shoff, = struct.unpack_from("<Q", head, 40)
+                shentsize, shnum = struct.unpack_from("<HH", head, 58)
+                if head[8:11] == b"AI\x01":
+                    f.seek(32769)
+                    if f.read(5) != b"CD001":
+                        raise Bad("damaged")
+                    return
+                # The app's files start where the program ends, found the way the
+                # AppImage's own program finds them: after its table of sections or
+                # after its last section, whichever is later.
+                if not shoff or not shnum or shentsize < 64 or shoff + shentsize * shnum > size:
+                    raise Bad("damaged")
+                f.seek(shoff + shentsize * (shnum - 1) + 24)
+                last_offset, last_size = struct.unpack("<QQ", f.read(16))
+                start = max(shoff + shentsize * shnum, last_offset + last_size)
+                if start + 96 > size:
+                    raise Bad("damaged")
+                f.seek(start)
+                block = f.read(96)
+        except (OSError, struct.error) as e:
+            raise Bad("damaged") from e
+        if len(block) < 96 or block[:4] != b"hsqs":
+            raise Bad("damaged")
+        used, = struct.unpack_from("<Q", block, 40)     # (bytes_used: how long the image is)
+        if used < 96 or start + used > size:
+            raise Bad("damaged")
+
     def target(self):
         return os.path.join(APPS, self.slug, f"{self.slug}.AppImage")
 
@@ -138,6 +179,7 @@ class AppImage:
             if subprocess.run(["cp", "--reflink=auto", "--", self.path, new], check=False).returncode:
                 raise Bad("failed")
             os.chmod(new, 0o700)
+            self.whole(new)                     # (the copy: that is what goes into the menu)
             entry, picture, ident = self.inside(new, stage)
             self.name = entry.get("Name") or self.name
             self.slug = self.place(ident)
@@ -171,13 +213,20 @@ class AppImage:
     def place(self, ident):
         """The name of its folder and Start menu entry: the one this app had before, or
         the first free one. An entry Flint made before it noted the app's identity
-        counts as the same app if it has the same name."""
+        counts as the same app if it has the same name.
+
+        All the names are looked at before a free one is taken (first-use review 14):
+        with "tool" removed, an update of the app in "tool-2" goes to "tool-2" again,
+        not to the free "tool", which would leave two entries in the Start menu. An
+        entry with the same identity wins over an old one with only the same name."""
         base = self.slug
-        for n in range(1, 100):
-            slug = base if n == 1 else f"{base}-{n}"
+        slugs = [base if n == 1 else f"{base}-{n}" for n in range(1, 100)]
+        free, by_name = None, None
+        for slug in slugs:
             launcher = os.path.join(MENU, f"flint-app-{slug}.desktop")
             if not os.path.exists(launcher) and not os.path.exists(os.path.join(APPS, slug)):
-                return slug
+                free = free or slug
+                continue
             old = {}
             try:
                 with open(launcher, encoding="utf-8", errors="replace") as f:
@@ -188,24 +237,32 @@ class AppImage:
             except OSError:
                 pass
             if old.get("X-Flint-App-Id"):
-                if old["X-Flint-App-Id"] == ident:
+                if ident and old["X-Flint-App-Id"] == ident:
                     return slug
-            elif old.get("Name", "").casefold() == self.name.casefold():
-                return slug
-        return f"{base}-{os.getpid()}"
+            elif by_name is None and old.get("Name", "").casefold() == self.name.casefold():
+                by_name = slug
+        return by_name or free or f"{base}-{os.getpid()}"
 
     def inside(self, path, folder):
         """Its own Start menu entry, its picture, and which app it is (the name of that
-        entry's file, else its name), if it has them."""
+        entry's file, else its name), if it has them. An app without them is fine (it
+        gets a plain picture); one that can't be started, or can't read its own files,
+        is damaged (review 8): Bad("damaged"), before anything is replaced."""
         entry, picture, ident = {}, "", ""
         with tempfile.TemporaryDirectory(dir=folder) as place:
-            for what in ("*.desktop", ".DirIcon", "*.svg", "*.png", "usr/share/icons/hicolor/*/apps/*"):
+            for n, what in enumerate(("*.desktop", ".DirIcon", "*.svg", "*.png", "usr/share/icons/hicolor/*/apps/*")):
                 try:
-                    subprocess.run([path, "--appimage-extract", what], cwd=place, check=False,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=120)
-                except (OSError, subprocess.TimeoutExpired):
-                    return entry, picture, ident
+                    done = subprocess.run([path, "--appimage-extract", what], cwd=place, check=False,
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, timeout=120)
+                except subprocess.TimeoutExpired:
+                    return entry, picture, ident        # (slow, not broken: no picture then)
+                except OSError as e:                    # "Exec format error" and the like
+                    raise Bad("damaged") from e
+                # Asked for files it doesn't have, it still ends well; it fails when it
+                # can't read itself. (Only the first time counts: it is the same file.)
+                if n == 0 and done.returncode:
+                    raise Bad("damaged")
             root = os.path.join(place, "squashfs-root")
             for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
                 if name.endswith(".desktop"):
@@ -334,6 +391,11 @@ def window(path, remove=""):
             except OSError:
                 return self.error("damaged")
             app = self.app
+            if isinstance(app, AppImage):
+                try:
+                    app.whole(path)             # (and again, on the copy, when installing)
+                except Bad as e:
+                    return self.error(str(e))
             # What install-deb installs must be this very file (audit B15).
             if not isinstance(app, AppImage):
                 try:

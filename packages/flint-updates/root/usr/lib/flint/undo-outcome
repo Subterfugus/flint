@@ -1,0 +1,38 @@
+#!/bin/sh
+# undo-outcome: did the Undo that was asked for happen? Runs at the start after
+# it, from after-undo (flint-after-undo.service), before the sign-in screen
+# (docs/design/updates-and-recovery.md §7.5, §7.6).
+#
+# Two notes say that an Undo was asked for:
+#   undo-requested  undo_restart.py, just before Flint restarts for an Undo
+#                   from the Start menu
+#   undo-failed     the initramfs (flint-undo-start), when flint-undo-swap
+#                   didn't do it
+# flint-undo-swap doesn't carry either into the copy it puts in place. So if
+# one is here and this system is not that copy, Flint started as it was and
+# nothing was changed: U-23 says so, once. An Undo that was already done (the
+# power went just after the swap) never counts as failed.
+set -u
+umask 022
+. /usr/lib/flint/updates-lib.sh
+
+[ -e "$UNDO_REQUEST" ] || [ -e "$UNDO_FAILED" ] || exit 0
+
+went_back() {   # went_back NAME: this system is that copy, or Undo already used it
+    case $1 in ''|*[!a-z0-9-]*) return 1 ;; esac
+    [ "$(cat "$UNDONE" 2>/dev/null)" = "$1" ] || [ -e "$COPIES/$1.used" ]
+}
+failed=""
+for note in "$UNDO_REQUEST" "$UNDO_FAILED"; do
+    [ -e "$note" ] || continue
+    name=$(cat "$note" 2>/dev/null) || name=""
+    went_back "$name" || failed=${name:-unknown}
+done
+if [ -n "$failed" ]; then
+    say "the Undo to $failed did not happen; Flint started as it was"
+    notice U-23
+fi
+# (Only once the notice is on the stick: a cut before this tells again.)
+rm -f "${UNDO_REQUEST:?}" "${UNDO_FAILED:?}"
+sync
+exit 0

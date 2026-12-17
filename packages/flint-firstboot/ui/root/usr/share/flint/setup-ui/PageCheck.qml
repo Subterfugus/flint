@@ -7,6 +7,7 @@ Question {
     nextText: Texts.checkButton
     onNext: setup.restartNow()
 
+    AidsNote { setup: page.setup }
     Notice {
         visible: page.now.slowPort && !page.now.slowStick
         title: Texts.slowPortTitle

@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 
 sys.dont_write_bytecode = True
@@ -88,12 +89,12 @@ if problems:
     sys.exit(1)
 if not repo.startswith("http") or not os.path.exists(DONE):
     skip("its decisions are right; no test source of the makers' apps here for the rest (smoke.py --apps off?)")
-if [p for p in au.UPDATE_GOING_ON if os.path.lexists(p)]:
+if any(os.path.lexists(p) for p in (*au.UPDATE_GOING_ON, *au.PREPARED_LISTS)):
     skip("an update is waiting on this stick")
 sh("systemctl", "stop", "flint-app-updates.timer", "flint-app-updates.service")
 old, waiting = version(), f"{UPD}/rearm"
 had_note = os.path.exists(au.LAST)
-prepared = None
+prepared = []
 try:
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
@@ -128,18 +129,27 @@ try:
     if version() != old or "not now" not in said:
         note("it installed something while updates wait for the restart")
 
-    # B6: a prepared update (Flint's copy of the list) doesn't stop it, and loses PKG.
-    prepared = None if os.path.exists(au.PREPARED_LISTS[1]) else au.PREPARED_LISTS[1]
-    if prepared:
-        with open(prepared, "w", encoding="utf-8") as f:
+    # B6: exercise the real daemon too. Its apt hook used to discard *all*
+    # downloaded updates a few seconds after the maker's update finished.
+    sh("systemctl", "start", "packagekit.service")
+    last_week = int(time.time()) - 7 * 86400
+    for path in au.PREPARED_LISTS:
+        with open(path, "x", encoding="utf-8") as f:
+            prepared.append(path)
             f.write(f"[update]\nprepared_ids={PKG};{new};amd64;test,zz-flint-check;1;amd64;test\n")
+        os.utime(path, (last_week, last_week))
     run("--now", "--source", f"{WORK}/test.sources")
-    if prepared:
-        with open(prepared, encoding="utf-8") as f:
+    time.sleep(10)       # PackageKit batches StateHasChanged calls.
+    for path in prepared:
+        if not os.path.isfile(path):
+            note(f"the unrelated downloaded update disappeared from {path}")
+            continue
+        with open(path, encoding="utf-8") as f:
             ids = f.read()
         if f"{PKG};" in ids or "zz-flint-check;1" not in ids:
             note(f"the prepared list wasn't trimmed to what is still missing: {ids.strip()}")
-        os.unlink(prepared)
+        if os.stat(path).st_mtime != last_week:
+            note(f"the age of the waiting update changed in {path}")
     if version() != new:
         note(f"{PKG} is still {version()}, not {new}")
     if set(glob.glob("/.snapshots/updates/*")) != copies:
@@ -153,8 +163,11 @@ try:
     elif run("--source", f"{WORK}/test.sources"):
         note("it did something again on the same day")
 finally:
-    if prepared and os.path.exists(prepared):
-        os.unlink(prepared)
+    for path in prepared:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                if "zz-flint-check;1" in f.read():
+                    os.unlink(path)
     if os.path.lexists(waiting):
         os.unlink(waiting)
     if version() != old:

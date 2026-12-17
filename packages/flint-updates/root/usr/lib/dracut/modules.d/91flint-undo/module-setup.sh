@@ -15,7 +15,7 @@ depends() {
 
 # called by dracut
 install() {
-    inst_multiple btrfs exch cp mv rm mkdir date sed tr tail sleep mount umount
+    inst_multiple btrfs exch cat cp mv rm mkdir date sed tr tail sleep mount umount
     inst_simple /usr/lib/flint/flint-undo-swap
     inst_script "$moddir/flint-undo-start.sh" /usr/lib/flint/flint-undo-start
     inst_simple "$moddir/flint-undo.service" "$systemdsystemunitdir/flint-undo.service"

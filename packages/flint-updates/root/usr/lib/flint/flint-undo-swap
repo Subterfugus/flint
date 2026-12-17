@@ -10,7 +10,8 @@
 # power goes before it, nothing has happened; after it, the Undo is done, and
 # flint-after-undo tidies up.
 #
-# Exit status: 0 = done, 3 = nothing to do (no such copy, or already used),
+# Exit status: 0 = done, 3 = nothing to do (no such copy, already used, or
+# this system already is that copy),
 # anything else = it didn't work and the system is as before.
 set -eu
 umask 022
@@ -29,6 +30,8 @@ case $name in
 esac
 if [ ! -d "$copies/$name" ] || [ ! -s "$copies/$name.info" ]; then say "no copy $name"; exit 3; fi
 if [ -e "$copies/$name.used" ]; then say "$name was already used"; exit 3; fi
+# (The power went after the swap, before .used: this system already is that copy.)
+if [ "$(cat "$old/var/lib/flint/updates/undone" 2>/dev/null)" = "$name" ]; then say "Flint is already back at $name"; exit 3; fi
 
 : > "$copies/undo-started"          # (undo-copies cleans up if this stops half-way)
 swapped=no
@@ -82,7 +85,10 @@ rm -f "${new:?}/system-update" \
       "${new:?}/var/lib/PackageKit/offline-update-action" \
       "${new:?}/var/lib/PackageKit/offline-update-competed" \
       "${new:?}/etc/apt/apt.conf.d/95flint-fast"
-for f in prepared-update after rearm dpkg-running fast check-list repair-online need-start undone-seen app-updates; do
+# (undo-requested, undo-failed: that this Undo was asked for, or failed. It
+# didn't fail, and in this system nobody has asked for it yet.)
+for f in prepared-update after rearm dpkg-running fast check-list repair-online need-start undone-seen app-updates \
+         undo-requested undo-failed; do
     rm -f "${new:?}/var/lib/flint/updates/${f:?}"
 done
 mkdir -p "$new/var/lib/flint/updates"

@@ -27,7 +27,8 @@ loader.exec_module(health)
 # notice, its arguments, the button's name in the code, and what must appear:
 # words in the window's app, class or title, or a program that must run.
 BUTTONS = [
-    ("H-3", {"free": 0.9e9}, "files", ("dolphin",), ""),
+    ("H-3", {"free": 0.9e9}, "makeroom", ("make room", "make-room"), ""),
+    ("U-5", {"n": 2}, "files", ("dolphin",), ""),
     ("H-2", {}, "backup", ("flint-backup", "back up flint"), ""),
     ("B-5", {}, "openspare", ("flint-backup", "back up flint"), ""),
     ("T-1", {}, "tz", ("systemsettings",), ""),
@@ -53,7 +54,8 @@ def has_button(text, action):
 
 def find(action):
     """A notice that has this button (the table above may be out of date)."""
-    facts = {"backup_tool": os.path.exists(getattr(health, "BACKUP_TOOL", "/usr/bin/flint-backup"))}
+    facts = {"backup_tool": os.path.exists(getattr(health, "BACKUP_TOOL", "/usr/bin/flint-backup")),
+             "make_room": os.access(getattr(health, "MAKE_ROOM", "/usr/lib/flint/make-room"), os.X_OK)}
     numbers = {"date": "3 December 2026", "free": 0.9e9, "days": 15, "n": 2, "app": "Signal", "gb": 4,
                "name": "SanDisk Ultra", "pc": 3600, "flint": "New York", "kind": "check", "tzkey": "check"}
     for nid in [*health.ORDER, *sorted(health.URGENT)]:

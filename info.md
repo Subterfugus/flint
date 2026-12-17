@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-16. The backup, Undo, updater and app fixes are published in the online update source and in the first public release, image `20261216-020946`._
+_Last updated 2026-12-16. The first public release is image `20261216-020946`. The later [first-use fixes and six features](docs/first-use-review.md) are committed on local `main`. They have not been pushed or published._
 
 ---
 
@@ -77,6 +77,7 @@ _Last updated 2026-12-16. The backup, Undo, updater and app fixes are published 
 | 6. Back up Flint | ✅ **Done in VMs** 2026-12-12, including the review and security fixes (spare starts alone after every cut; Repair asks for the password) |
 | 7. Real hardware testing | Not started; needs the owner, real flash drives and PCs |
 | 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); the key exists and the online source is live; **first public release 2026-12-16** |
+| First-use review | [16 findings, two additional update issues and six features](docs/first-use-review.md) committed on local `main`. All 15 packages built, 302 Debian unit tests and seven packaged checks passed. |
 
 **Two outside reviews on 2026-12-12** (`out/wave-reports/astra-review.md`,
 `security-review.md`): 19 reliability and 8 security findings, all fixed in
@@ -88,6 +89,12 @@ Flint as fit for a trial on a throwaway stick only.
 of truth for what to do next, and `docs/decisions.md` for why.**
 
 ### WHERE THINGS STAND (2026-12-16)
+
+- [x] Address the [first-use review](docs/first-use-review.md#what-changed),
+  including similar drives, recovery key changes and accessibility through setup.
+- [x] Commit the changes locally so new worktrees can start from this version of `main`.
+- [ ] Before release, check the restart and Undo paths, speech, real drives,
+  camera and sound, and Plasma's update offers and notice buttons on hardware.
 
 **FIRST PUBLIC RELEASE, 2026-12-16: IMAGE `20261216-020946`**
 (https://github.com/Subterfugus/flint/releases/latest). The owner: "I want to
@@ -1969,3 +1976,19 @@ git clone <repo-url> flint && cd flint
   moved to `docs/building.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue forms,
   `docs/README.md`. `README.md` must keep the two `release-fingerprint` marks
   and the heading "Is my download genuine?" (tools and release notes use them).
+- **2026-12-16.** Reviewed first use at `174a891`. The [report](docs/first-use-review.md)
+  includes reproduction steps, potential fixes and two update scenarios that
+  still need a running desktop. All 71 unit tests and five of six selected
+  standalone checks passed in WSL. The notice wording check failed on U-22.
+  Documentation only. No image boot, USB writes, package changes or publication.
+- **2026-12-16.** Implemented the first-use review with nine Opus 5.5 agents.
+  Welcome shows readiness and opens Check this PC and the Windows transfer
+  guide. Back up Flint can search across dates and restore a copy, or open another
+  stick with its paper key. Low-space notices open Make room. Setup carries
+  accessibility and country choices through the password restart. Also fixed
+  the interrupted update shutdown and reproduced the lost prepared list with
+  a private Debian PackageKit daemon. The unrelated download survived the fix.
+  All 302 unit tests passed under WSL Debian with Qt offscreen, all 15 packages
+  built and seven selected checks passed against them. No VM, physical stick
+  or live desktop was used. Committed on local `main` at the owner's request.
+  The remote repository and published release are unchanged.

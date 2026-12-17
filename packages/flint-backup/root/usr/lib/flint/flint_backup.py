@@ -218,23 +218,64 @@ def nested_subvolumes(home):
     return sorted(found)
 
 
+def recovery_count(ks):
+    """keyslots.json's count of recovery key changes (0: none since it was counted)."""
+    count = (ks or {}).get("recovery_generation", 0)
+    return count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else 0
+
+
+def old_password(pair, ks):
+    """Does that spare still open with a password from before the last change?"""
+    return bool(ks) and pair["password_generation"] != ks["generation"]
+
+
+def old_recovery(pair, ks):
+    """Hasn't that spare got this stick's recovery key as it is now? (Created,
+    replaced or removed since its last whole backup: it still takes the one it had
+    then, or none.) Nothing here holds any part of a key (first-use review,
+    finding 2)."""
+    if not ks:
+        return False                # (test images: no list of keys to compare)
+    if pair["recovery_stale"]:
+        return True                 # changed since; only a whole backup clears it
+    synced = pair["recovery_synced"]
+    if isinstance(synced, int) and not isinstance(synced, bool):
+        return synced != recovery_count(ks)
+    # A record from before Flint counted them (December 2026). A change counted
+    # since then hasn't reached that spare (or the record would say so).
+    if recovery_count(ks):
+        return True
+    if ks.get("recovery") is None:
+        return False    # (a key removed before that may still open it; it can't lock anyone out)
+    # The key file is written when the key is made: older than the start of the
+    # last backup, and that backup gave it to the spare.
+    try:
+        made = os.stat(getattr(pc, "RECOVERY_FILE", state_file("recovery-key"))).st_mtime
+    except (OSError, TypeError):
+        return True
+    return not pair.last_ok or made >= epoch(pair.last_ok)
+
+
 def write_status(**changes):
     """/var/lib/flint/backup-status.json: for flint-health and the window. Anyone
-    may read it, so it holds no secrets."""
+    may read it, so it holds no secrets: about the keys only whether each spare
+    still has older ones ("old_password", "old_recovery": the name of the first
+    such spare, or ""; per spare true or false)."""
     path = state_file("backup-status.json")
     status = fl.read_json(path) or {}
     before = json.dumps(status, sort_keys=True)
     ks = fl.read_keyslots() or {}
     pairs = [p for p in Pair.all() if p["state"] == "ready"]
     status.update(changes)
-    status["spares"] = [{"uuid": p.id, "name": p.name, "last_ok": p.last_ok,
-                         "proven": p["proven"] or ""} for p in pairs]
+    status["spares"] = [{"uuid": p.id, "name": p.name, "last_ok": p.last_ok, "proven": p["proven"] or "",
+                         "old_password": old_password(p, ks), "old_recovery": old_recovery(p, ks)} for p in pairs]
     # The last backup that there still is: of the spares that have a whole copy,
     # and no others. (Not kept from the run that made it: that spare may have been
     # erased or forgotten since, and "your backup is still there" would be a lie.)
     status["last_success"] = max((p.last_ok for p in pairs), key=epoch, default="") or None
     status["spare_untried"] = any(not p["proven"] for p in pairs)
-    status["old_password"] = next((p.name for p in pairs if ks and p["password_generation"] != ks["generation"]), "")
+    status["old_password"] = next((s["name"] for s in status["spares"] if s["old_password"]), "")
+    status["old_recovery"] = next((s["name"] for s in status["spares"] if s["old_recovery"]), "")
     status["spare_errors"] = next((p.name for p in pairs if p["errors"]), "")
     here = origin()
     status["this_is_spare"] = {"made": here.get("made", "")} if here else None
@@ -417,6 +458,27 @@ def proven_on(top):
     return read_text(top + "/@/var/lib/flint/spare-proven").removeprefix("proven=")
 
 
+def note_proven(pair, proven):
+    """The spare says it started well (read while looking at it): this stick's
+    record and status say so now, not only after the next backup, which may never
+    come (first-use review, finding 15). Nothing is written to the spare. Skipped
+    while a backup runs: that one notes it itself (recover)."""
+    proven = (proven or "").strip()
+    if not proven or not epoch(proven) or proven == pair["proven"]:
+        return
+    try:
+        with fl.no_backup_running():
+            fresh = Pair.load(pair.id)         # (what changed meanwhile stays)
+            if fresh and fresh["state"] == "ready" and fresh["proven"] != proven:
+                fresh.save(proven=proven)
+                write_status()
+            pair.values["proven"] = proven
+    except fl.Busy:
+        pass
+    except (OSError, fl.LuksError) as e:
+        log(f"backup: can't note that {pair.name} started: {e}")
+
+
 def inspect(job, disk, password=None):
     """What is this stick, and what would backing up to it do? Changes nothing.
 
@@ -448,6 +510,7 @@ def inspect(job, disk, password=None):
                     facts["made"] = live_copy(top)[1] or pair.last_ok
                     facts["earlier"] = list(earlier(top).values())
                     facts["proven"] = proven_on(top) or pair["proven"] or ""
+                    note_proven(pair, proven_on(top))
                     if used_since(pair, top):
                         facts["used"] = boots(top + "/@")[-5:]
                         # What was done on it would be gone: the password, always.
@@ -848,7 +911,8 @@ class Backup:
         self.stick = None
         self.number = 0
         self.added_slots = []
-        self.parents = set()        # copies on the spare that this run builds on ("home-3")
+        self.recovery_count = None  # this stick's recovery key, as sync_keys() gave it to the spare
+        self.parents = set()       # copies on the spare that this run builds on ("home-3")
         self.committed = False
         self.sent = 0
         self.seconds = 0.0
@@ -1860,12 +1924,19 @@ class Backup:
         recovery, text = None, pc.recovery_key(here) if here else None
         if text:
             recovery = settle(text, there.get("recovery"), RECOVERY_SLOTS)
+        # Which of this stick's recovery keys (by its count, never the key) the
+        # spare has once this run is complete; tidy() notes it. None: not today's,
+        # because Flint has lost its copy of the key's text.
+        self.recovery_count = recovery_count(here) if here and (here["recovery"] is None or text) else None
+        if here and here["recovery"] is not None and not text:
+            log("backup: no copy of the recovery key here, so the spare can't get it")
         keep = {slot, recovery, PAIRING_SLOT}
         self.old_slots = [s for s in fl.slots(fl.header(dev)) if s not in keep]
         record = fl.new_keyslots(self.pair.id, slot)
         record.update(recovery=recovery, pairing=[PAIRING_SLOT], discard=list(self.old_slots),
                       generation=here["generation"] if here else 1,
-                      recovery_confirmed=here["recovery_confirmed"] if here else True)
+                      recovery_confirmed=here["recovery_confirmed"] if here else True,
+                      recovery_generation=recovery_count(here))
         self.keyslots = record
         with job.step():
             fl.write_json(new + "/var/lib/flint/keyslots.json", record)
@@ -2069,7 +2140,8 @@ class Backup:
                   last_ok={"gen": n, "at": self.cutoff or now_text(), "bytes": self.sent},
                   password_generation=ks["generation"] if ks else None,
                   generations={"n": n, "root": Subvolume(top + "/@").generation,
-                               "home": Subvolume(top + "/@home").generation})
+                               "home": Subvolume(top + "/@home").generation},
+                  **self.recovery_record(ks))
         fs.sync_fs(job, Places.store)
         point("recorded")
         for path in glob.glob(pair.snaps + "/*"):
@@ -2082,6 +2154,18 @@ class Backup:
         except (fl.LuksError, OSError) as e:
             log(f"backup: no copy of the spare's lock this time: {e}")      # the backup itself is complete
             pair.save(header_stale=True)
+
+    def recovery_record(self, ks):
+        """For the spare's record, once its new copy and keys are in place (the
+        keys were tested as they were added, and the old ones are gone): the
+        count of this stick's recovery key that the spare has now. Only a run
+        that got here clears the warning; one cut off before keeps it."""
+        synced = getattr(self, "recovery_count", None)
+        if not ks:
+            return {}
+        if synced is not None and synced == recovery_count(ks):
+            return {"recovery_synced": synced, "recovery_stale": False}
+        return {"recovery_stale": True}
 
     def become_a_main_stick(self):
         """Flint runs from a spare and just made a spare of its own: from now on it's
@@ -2191,11 +2275,19 @@ def daily():
         pass
 
 
-def keys_changed():
-    """The password or recovery key changed (keyslots-changed.d). The copies of
-    the lock on the spares are old now, and so is the spares' password."""
+def keys_changed(event=None):
+    """The password or recovery key changed (keyslots-changed.d; event as there,
+    None: not known). The copies of the lock on the spares are old now, and so
+    are the spares' keys. A changed recovery key is noted for each spare until a
+    whole backup gives it the new one (first-use review, finding 2)."""
+    recovery = event in (None, "recovery-key")
     for pair in Pair.all():
+        changes = {}
         if not pair["header_stale"]:
-            pair.save(header_stale=True)
+            changes["header_stale"] = True
+        if recovery and not pair["recovery_stale"]:
+            changes["recovery_stale"] = True
+        if changes:
+            pair.save(**changes)
     if Pair.all():
         write_status()

@@ -348,14 +348,18 @@ def run_hooks(event):
 #
 # { "device": "<LUKS UUID>", "password": 1, "recovery": null or 2,
 #   "pairing": [], "pending": null or {"old": 1, "new": 3}, "generation": 3,
-#   "recovery_confirmed": true, "discard": [] }
+#   "recovery_confirmed": true, "discard": [], "recovery_generation": 2 }
 #
 # "discard": keyslots being made or removed. If power fails in between, they
 # are removed at the next start (unlock-sync).
+# "generation" counts password changes, "recovery_generation" recovery keys made,
+# replaced or removed (0 in a list from before they were counted). Back up Flint
+# compares it with what each spare got at its last backup.
 
 def new_keyslots(uuid, password_slot):
     return {"device": uuid, "password": password_slot, "recovery": None, "pairing": [],
-            "pending": None, "generation": 1, "recovery_confirmed": True, "discard": []}
+            "pending": None, "generation": 1, "recovery_confirmed": True, "discard": [],
+            "recovery_generation": 0}
 
 
 def read_keyslots():
@@ -364,8 +368,12 @@ def read_keyslots():
     if ks is None or not isinstance(ks.get("password"), int):
         return None
     for name, default in (("device", ""), ("recovery", None), ("pairing", []), ("pending", None),
-                          ("generation", 1), ("recovery_confirmed", True), ("discard", [])):
+                          ("generation", 1), ("recovery_confirmed", True), ("discard", []),
+                          ("recovery_generation", 0)):
         ks.setdefault(name, default)
+    count = ks["recovery_generation"]
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        ks["recovery_generation"] = 0
     return ks
 
 

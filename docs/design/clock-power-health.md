@@ -427,10 +427,13 @@ correctly.
 2. **`flint-health`** (per user, systemd user timer every 2 minutes, first run
    2 minutes after login). It reads the files above, the sysfs counters, `df /`,
    the backup state, RAM size and the USB speed (§7). It also runs the time-zone
-   hint (§1.4). It notifies with `notify-send --app-name=Flint --action=…`
-   (package `libnotify-bin`). Its own memory goes in
-   `~/.local/state/flint/health.json`: the counter baseline, snoozes, and the
-   PC kinds already told.
+   hint (§1.4). It uses `notify-send --print-id` from `libnotify-bin`.
+   Only a returned notification ID counts as delivery. It keeps sends in
+   progress and retry counts alongside the counter baseline and snoozes in
+   `~/.local/state/flint/health.json`. Failed sends retry after 2, 5, 15 and
+   30 minutes, then at the next sign-in. A waiting reminder keeps its place.
+   **Remind me tomorrow** makes a dated reminder eligible again tomorrow
+   if the problem still exists.
 3. **Emergency space (decision 7):** `/.snapshots/flint-space-reserve`, 1 GiB,
    created with `fallocate` (no data written). It lives in the `@snapshots`
    subvolume because snapshots of `@` and `@home` don't include it, so
@@ -467,6 +470,7 @@ together.
   If several are waiting, the first in this order wins: H-8, H-2, H-9, H-4, T-1,
   U-16, U-14, U-1, U-15, U-18, U-8, U-9, U-4, U-5, U-7, U-19, U-10, U-12,
   U-12b, B-1, B-6, B-4, H-7, H-6, T-2, S-1, S-2, L-1, B-2.
+- Low-space notices open **Make room** if installed, otherwise **Open Files**.
 - {Braces} are filled in.
 - **If Back up Flint isn't installed**, *Back up now* becomes *Open Files* and the
   text says to copy important files to another drive instead.
@@ -481,9 +485,9 @@ together.
 | H-1 ⚠ | Data couldn't be read back, or the monthly check found damage it couldn't repair | **Your Flint stick is failing** — Some data could not be read back correctly. Back up Flint to another stick now, then stop using this one. | Back up now |
 | H-1b ⚠ | The same, once there is a backup newer than the first alert | **Your Flint stick is failing** — Your backup from {date} is safe. Start using your spare stick. | OK |
 | H-2 | Write errors in two separate sessions, or the monthly check repaired something. Once a day until there is a newer backup | **Your Flint stick is showing signs of wear** — Back it up soon. | Back up now · Remind me tomorrow |
-| H-3 ⚠ | Less than 1 GiB free; again when that has halved | **Your Flint stick is almost full ({free} left)** — Programs may stop working. Delete files you don't need, or move them to another drive. | Open Files |
-| H-4 | Less than 3 GiB free. Once a day at most | **Your Flint stick is getting full ({free} left)** — Delete files you don't need, or move them to another drive. | Open Files · Remind me later |
-| H-5 ⚠ | Less than 512 MiB was free, and the emergency space was given up | **Flint has used its emergency space so you can keep working** — Free up about {gb} GB, and Flint will set it aside again. *(What is missing to 4 GiB free, where it does.)* | Open Files |
+| H-3 ⚠ | Less than 1 GiB free, again when that has halved | **Your Flint stick is almost full ({free} left)** — Programs may stop working. Delete files you don't need, or move them to another drive. | Make room |
+| H-4 | Less than 3 GiB free. Once a day at most | **Your Flint stick is getting full ({free} left)** — Delete files you don't need, or move them to another drive. | Make room · Remind me later |
+| H-5 ⚠ | Less than 512 MiB was free, and the emergency space was given up | **Flint has used its emergency space so you can keep working** — Free up about {gb} GB, and Flint will set it aside again. *(What is missing to 4 GiB free, where it does.)* | Make room |
 | H-6 | No backup yet after 3 days of use. Weekly; never on a spare | **You don't have a backup of Flint** — If this stick is lost or breaks, everything on it is gone. Back up to a second USB stick? *(Without Back up Flint: title **Keep a copy of your important files**.)* | Back up now · Remind me in a week |
 | H-7 | Last backup 14 or more days old. Weekly | **Your last backup was {days} days ago** — Back up Flint to your spare stick? | Back up now · Remind me in a week |
 | H-8 | The last session ended without a shutdown. The first 3 times only | **Flint wasn't shut down properly last time** — The stick was removed or the power went off. Anything unsaved, or saved in the last half minute or so, may be lost. Next time, choose Shut Down in the Start menu first. | OK |
@@ -508,6 +512,8 @@ them)
 | B-2 | The spare has never been started from | **Your spare stick hasn't been tried yet** — Start your PC from it once, so you know it works when you need it. Shut down, unplug this stick, plug in the spare and switch on. If Windows starts instead, see Help. | OK · Remind me next month |
 | B-3 | Running from the spare | **You're using your spare stick** — It has a copy of your Flint from {date}. If your main stick is lost or broken, keep using this one, and back it up to a new stick when you can. | OK · Open Back up Flint |
 | B-4 | The password was changed after the last backup | **Your spare stick still opens with your old password** — Plug in {name} and back up to give it your new one. | Open Back up Flint · Remind me in a week |
+| B-4 | Key made, replaced or removed | **Your spare stick's recovery key is out of date** — Plug in {name} and back up to update it. Until then, that stick still has the recovery key from its last backup, if any, so keep your previous paper key. | Open Back up Flint · Remind me in a week |
+| B-4 | Both changed | **Your spare stick's password and recovery key are out of date** for one stick, or **Your spare sticks are out of date** with each stick named separately. Keep the old paper key until both are updated. | Open Back up Flint · Remind me in a week |
 | B-5 | The spare is plugged in and its backup is over 12 hours old | **Your spare stick is plugged in** — It has your files from {date}. Do you need back something you deleted or changed since then? Open its files first. A new backup replaces them. | Open its files · Update my backup · Not now |
 | B-6 | The spare gave wrong data back when checked | **Your spare stick has errors** — {name} made mistakes the last time Flint checked it. It may be worn out. Please back up to a different stick. | Open Back up Flint · Remind me in a week |
 
@@ -536,7 +542,8 @@ each; U-9a is a question, not a notice, and is there)
 | U-17 ⚠ | A start-up file isn't what Flint wrote | **Something outside Flint changed how this stick starts** — If you didn't expect this, stop using this stick on computers you don't know. Start from your spare stick and repair this one with Back up Flint. *(Without Back up Flint: Copy your important files to another drive, then get a new Flint stick.)* | OK |
 | U-18 | The shim on the stick lost Microsoft's 2011 signature. Once ever | **Flint has updated how it starts** — Some older PCs that haven't had Windows Update or a BIOS update for a while may now refuse to start Flint. If that happens, see "When a computer won't start Flint" in Help. | Open Help · OK |
 | U-19 | Part of an update wasn't installed, nothing is broken | **Updates couldn't be installed this time** — Nothing is broken, and Flint works as before. They will be tried again the next time you choose "Install Updates and Restart". | OK |
-| U-23 | Flint couldn't set the chosen Undo copy during logout | **Flint couldn't undo the update** — Flint couldn't start with the copy you chose. Try Undo again from the Start menu and check the date before restarting. | OK |
+| U-22 | Start-up screen update held back | **Flint is keeping its current start-up screen** — A newer one is available, but it still briefly shows a screen of numbers at start-up. You don't need to do anything. | OK |
+| U-23 | Undo failed at logout or startup | **Flint couldn't undo the update** — Flint couldn't start with the copy you chose. Try Undo again from the Start menu and check the date before restarting. *(When known, “the copy from {date}” identifies it.)* | OK |
 | U-20 *(not posted since 2026-12-12: `graphics-notice` says it at once, with a way back; `updates-and-recovery.md` §7.3)* | This PC got basic graphics; right away, once for each time it happens | **This PC is using basic graphics** — Its normal graphics didn't work with Flint. *(After starts that ended early:* Flint's last starts on this PC ended early, so it switched to them to be safe.*)* Everything works, but it may be slower, and you may not be able to change the picture's size or use a second screen. | OK · Try normal graphics next time |
 
 **Shown directly by other parts, not by `flint-health`:**

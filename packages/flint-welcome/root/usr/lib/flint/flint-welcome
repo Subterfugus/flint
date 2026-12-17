@@ -1,11 +1,20 @@
 #!/usr/bin/python3
 # =============================================================================
-#  Welcome to Flint: the short tour on the first desktop (decisions B2, C8, K6).
+#  Welcome to Flint: the short tour on the first desktop (decisions B2, C8, K6),
+#  and "Is my stick ready?" (docs/first-use-review.md, feature 1).
 #
 #  One window with a card for each thing worth knowing or doing first. Each
-#  card's button opens an app that's also in the Start menu; nothing is done here.
+#  card's button opens an app that's also in the Start menu. Three cards also
+#  say, live, how that step stands, and their button becomes its next step:
+#    Wi-Fi           the connection, and the apps from their makers coming in
+#                    (on a connection that may charge for data: "Install now")
+#    recovery key    there is one, and it was checked when it was written down
+#    backup          each spare: up to date, or why not
+#  A line above the cards sums it up. Nothing is changed by opening the window:
+#  it only reads (welcome_ready.py says what), and asks for no password.
 #  A card whose app isn't installed is left out, and so is the one about the main
-#  screen when there is only one screen.
+#  screen when there is only one screen. Below the cards, if they are installed:
+#  "Check this PC" and "Bring my files from Windows".
 #
 #    flint-welcome          shows it (Start > Welcome to Flint)
 #    flint-welcome --once   at login: only if it was never closed before. It's
@@ -27,8 +36,9 @@ LOOK_APPLIED = os.path.join(STATE, "first-login")
 
 # --- Every text of the tour ---------------------------------------------------------------
 TITLE = "Welcome to Flint"
-INTRO = ("Your stick is ready. Here are a few first steps. You can do them now or later: "
-         "this window stays in the Start menu as “Welcome to Flint”.")
+INTRO = ("Here are a few first steps. You can do them now or later: this window stays in the "
+         "Start menu as “Welcome to Flint”, and shows how far each one is.")
+READY_HEADING = "Is my stick ready?"
 # (the app it opens, icon, heading, text, button)
 CARDS = (
     ("flint-wifi-signin.desktop", "network-wireless", "Connect to Wi-Fi",
@@ -52,11 +62,38 @@ CARDS = (
      "works without the internet.",
      "Open Help"),
 )
-SCREENS = "flint-screens.desktop"   # this card only with more than one screen
+WIFI, SCREENS, PASSWORD, BACKUP = ("flint-wifi-signin.desktop", "flint-screens.desktop",
+                                   "flint-password.desktop", "flint-backup.desktop")
+APPS_TOO = " The first time this stick is online, Flint installs your apps from their makers by itself."
+# Small buttons below the cards, each only if its app is installed (flint-desktop).
+MORE_HEADING = "More first steps"
+MORE = (
+    ("flint-check-pc.desktop", "computer", "Check this PC"),
+    ("flint-from-windows.desktop", "folder-documents", "Bring my files from Windows"),
+)
 DONE = "Close"
 OPENING = "Opening…"
 OPENING_LONGEST = 20        # seconds; then the button can be pressed again
 FAILED = "That didn't open. Please look for “%s” in the Start menu."
+INSTALL_FAILED = "Flint couldn't start installing your apps. They install by themselves on your next Wi-Fi."
+INSTALL_UNIT = "flint-first-apps-now.service"
+WAITING = "/usr/share/flint/xdg-waiting/applications"
+INSTALL_ASKED_LONGEST = 120  # seconds "Flint is starting to download" may show without the installer starting
+
+NARROW = 440               # px: below this the cards drop their big icon, the margins shrink
+LOOK_EVERY = 3              # seconds between looks at the files and the connection
+RECOVERY_AGAIN = 5          # seconds: asked again when the window comes back to the front, at most this often
+UNLOCK = ("org.flint.Unlock1", "/org/flint/Unlock1", "org.flint.Unlock1")
+NM = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager")
+
+# Icons for how a step stands; the first one the theme has. The words are shown too.
+STATE_ICONS = {
+    "done": ("emblem-success", "emblem-ok-symbolic", "dialog-ok"),
+    "todo": ("emblem-important", "emblem-warning", "dialog-warning"),
+    "busy": ("emblem-synchronizing", "view-refresh", "process-working"),
+    "unknown": ("emblem-question", "dialog-question", "help-about"),
+    "note": ("emblem-information", "dialog-information", "help-about"),
+}
 
 
 def log(text):
@@ -85,17 +122,23 @@ if "--once" in sys.argv[1:]:
             break
         time.sleep(0.25)
 
+import html                                                 # noqa: E402
+import subprocess                                           # noqa: E402
+import threading                                            # noqa: E402
+
 import gi                                                   # noqa: E402
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib                         # noqa: E402
-from PySide6.QtCore import QEvent, Qt, QTimer                # noqa: E402
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal   # noqa: E402
 from PySide6.QtGui import QFont, QIcon                      # noqa: E402
 from PySide6.QtWidgets import (                             # noqa: E402
-    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-    QVBoxLayout, QWidget)
+    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton,
+    QMenu, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 sys.path.insert(0, "/usr/lib/flint")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))   # welcome_ready, beside this file
 import flint_launch                                         # noqa: E402  (flint-desktop)
+import welcome_ready as ready                               # noqa: E402
 
 
 def app_info(desktop_file):
@@ -128,39 +171,81 @@ def words(text, scale=1.0, bold=False):
     return label
 
 
-class Card(QFrame):
-    def __init__(self, info, icon, heading, text, button):
-        super().__init__()
-        self.info = info
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        picture = QLabel()
-        picture.setPixmap(QIcon.fromTheme(icon).pixmap(40, 40))
-        picture.setFixedWidth(52)
-        picture.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
-        self.button = QPushButton(button)
-        self.says = button
+def state_icon(state):
+    for name in STATE_ICONS.get(state, ()):
+        if QIcon.hasThemeIcon(name):
+            return QIcon.fromTheme(name)
+    return QIcon()
+
+
+# --- Asking the system, away from the window ------------------------------------------------
+
+def system_call(names, method, args, timeout_ms, start=False):
+    """One D-Bus call on the system bus; its answer's first value as Python, or None.
+    Never interactive: nothing here may ask for a password."""
+    flags = Gio.DBusCallFlags.NONE if start else Gio.DBusCallFlags.NO_AUTO_START
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        answer = bus.call_sync(*names, method, args, GLib.VariantType("(a{sv})"), flags, timeout_ms, None)
+        return answer.unpack()[0]
+    except GLib.Error as e:
+        log(f"{names[0]} {method}: {e.message}")
+        return None
+
+
+def network_now():
+    props = system_call((*NM, "org.freedesktop.DBus.Properties"), "GetAll",
+                        GLib.Variant("(s)", ("org.freedesktop.NetworkManager",)), 3000)
+    return ready.network_from_nm(props)
+
+
+def recovery_now():
+    """unlock-helper's Status(): no password, no secrets. (It is started for this,
+    as at every login for the password notices, and stops by itself.)"""
+    return system_call(UNLOCK, "Status", None, 30000, start=True)
+
+
+class Asker(QObject):
+    """Runs one question at a time in a thread; its answer comes back in the window's."""
+    answered = Signal(object)
+
+    def __init__(self, parent, question):
+        super().__init__(parent)
+        self.question, self.running = question, False
+
+    def ask(self):
+        if self.running:
+            return
+        self.running = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        try:
+            answer = self.question()
+        except Exception as e:      # never a crashed window over a status line
+            log(f"looking failed: {e}")
+            answer = None
+        self.running = False
+        try:
+            self.answered.emit(answer)
+        except RuntimeError:        # the window was closed meanwhile
+            pass
+
+
+# --- The window ------------------------------------------------------------------------------
+
+class Opener(QObject):
+    """A button that opens an app: it says "Opening…" until the app is there."""
+
+    def __init__(self, button, info):
+        super().__init__(button)
+        self.button, self.info, self.says = button, info, button.text()
         self.waits = QTimer(self, singleShot=True, interval=OPENING_LONGEST * 1000)
         self.waits.timeout.connect(self.opened)
-        # So that a screen reader says what the button is about.
-        self.button.setAccessibleDescription(f"{heading}. {text}")
-        self.button.clicked.connect(self.open)
-        self.button.setAutoDefault(True)
-        line = QHBoxLayout()
-        line.addWidget(self.button)
-        line.addStretch(1)
-        right = QVBoxLayout()
-        right.setSpacing(6)
-        right.addWidget(words(heading, 1.15, bold=True))
-        right.addWidget(words(text))
-        right.addLayout(line)
-        whole = QHBoxLayout(self)
-        whole.setContentsMargins(14, 14, 14, 14)
-        whole.setSpacing(12)
-        whole.addWidget(picture)
-        whole.addLayout(right, 1)
 
     def open(self):
         # From a slow stick the window may take a while: the button says so at once.
+        self.says = self.button.text()
         self.button.setText(OPENING)
         self.button.setEnabled(False)
         self.waits.start()
@@ -172,34 +257,223 @@ class Card(QFrame):
             why = e.message
         self.opened()
         log(f"{self.info.get_id()}: {why}")
-        QMessageBox.warning(self, TITLE, FAILED % self.info.get_name())
+        QMessageBox.warning(self.button.window(), TITLE, FAILED % self.info.get_name())
+
+    def opening(self):
+        return self.waits.isActive() or not self.button.isEnabled()
 
     def opened(self):
         """Its window is there, or it has been long enough."""
-        if self.waits.isActive() or not self.button.isEnabled():
+        if self.opening():
             self.waits.stop()
             self.button.setText(self.says)
             self.button.setEnabled(True)
+
+
+class StatusLine(QWidget):
+    """How a step stands: an icon, and the same in words ("Done: …"; the summary
+    says it in its own words)."""
+
+    def __init__(self, say_state=True):
+        super().__init__()
+        self.say_state = say_state
+        self.picture = QLabel()
+        self.picture.setFixedWidth(20)
+        self.picture.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self.text = QLabel()
+        self.text.setTextFormat(Qt.TextFormat.RichText)
+        self.text.setWordWrap(True)
+        self.text.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.shown = None
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(6)
+        line.addWidget(self.picture)
+        line.addWidget(self.text, 1)
+
+    def show_state(self, state, text):
+        if self.shown == (state, text):
+            return              # (no screen reader announcement for nothing new)
+        self.shown = (state, text)
+        said = ready.STATE_WORDS.get(state, "") if self.say_state else ""
+        self.picture.setPixmap(state_icon(state).pixmap(16, 16))
+        shown = html.escape(text, quote=False)
+        self.text.setText(f"<b>{html.escape(said, quote=False)}:</b> {shown}" if said else shown)
+        self.text.setAccessibleName(f"{said}: {text}" if said else text)
+
+
+class Card(QFrame):
+    def __init__(self, info, icon, heading, text, button):
+        super().__init__()
+        self.info = info
+        self.heading, self.text, self.item = heading, text, None
+        self.on_install_now = None
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.picture = picture = QLabel()
+        picture.setPixmap(QIcon.fromTheme(icon).pixmap(40, 40))
+        picture.setFixedWidth(52)
+        picture.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self.button = QPushButton(button)
+        self.opener = Opener(self.button, info)
+        # So that a screen reader says what the button is about.
+        self.button.setAccessibleDescription(f"{heading}. {text}")
+        self.button.clicked.connect(self.pressed)
+        self.button.setAutoDefault(True)
+        self.lines = QVBoxLayout()
+        self.lines.setSpacing(4)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setAccessibleName("Installing your apps")
+        self.bar.setVisible(False)
+        line = QHBoxLayout()
+        line.addWidget(self.button)
+        line.addStretch(1)
+        self.details = right = QVBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(words(heading, 1.15, bold=True))
+        right.addWidget(words(text))
+        right.addLayout(self.lines)
+        right.addWidget(self.bar)
+        right.addLayout(line)
+        self.whole = whole = QHBoxLayout(self)
+        whole.setContentsMargins(14, 14, 14, 14)
+        whole.setSpacing(12)
+        whole.addWidget(picture)
+        whole.addLayout(right, 1)
+
+    def resizeEvent(self, event):
+        # On a small screen (or with large text) the words get the room.
+        wide = event.size().width() >= NARROW
+        if self.picture.isVisibleTo(self) != wide:
+            self.picture.setVisible(wide)
+            m = 14 if wide else 10
+            self.whole.setContentsMargins(m, m, m, m)
+        super().resizeEvent(event)
+
+    def show_item(self, item):
+        """How this step stands, and its one next step on the button."""
+        if item == self.item:
+            return
+        self.item = item
+        while self.lines.count() < len(item.lines):
+            self.lines.addWidget(StatusLine())
+        for i in range(self.lines.count()):
+            widget = self.lines.itemAt(i).widget()
+            if i < len(item.lines):
+                widget.show_state(*item.lines[i])
+                widget.setVisible(True)
+            else:
+                widget.setVisible(False)
+        self.bar.setVisible(item.percent is not None)
+        self.bar.setValue(item.percent or 0)
+        if self.opener.opening():
+            self.opener.says = item.button        # (it comes back as this)
+        else:
+            self.button.setText(item.button)
+        main = item.lines[0] if item.lines else None
+        state = f" {ready.STATE_WORDS.get(main[0], '')}: {main[1]}" if main else ""
+        self.button.setAccessibleDescription(f"{self.heading}.{state} {self.text}")
+
+    def pressed(self):
+        if self.item is not None and self.item.action == ready.INSTALL_NOW and self.on_install_now:
+            self.on_install_now()
+        else:
+            self.opener.open()
+
+    def open(self):
+        self.opener.open()
+
+    def opened(self):
+        self.opener.opened()
+
+
+class Flow(QWidget):
+    """Buttons side by side, or one below the other when the window is narrow."""
+
+    def __init__(self, buttons):
+        super().__init__()
+        self.buttons = buttons
+        self.row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(8)
+        for b in buttons:
+            self.row.addWidget(b)
+        self.row.addStretch(1)
+
+    def resizeEvent(self, event):
+        need = sum(b.sizeHint().width() for b in self.buttons) + 8 * len(self.buttons)
+        direction = (QBoxLayout.Direction.LeftToRight if need <= event.size().width()
+                     else QBoxLayout.Direction.TopToBottom)
+        if direction != self.row.direction():
+            self.row.setDirection(direction)
+        super().resizeEvent(event)
 
 
 class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(TITLE)
+        self.cards = {}
+        self.apps_names = ready.app_names()
+        self.install_asked = 0.0
+        self.network = {"state": "unknown", "metered": False}
+        self.network_known = False
+        self.recovery = ready.CHECKING
+        self.recovery_asked = 0.0
         inside = QWidget()
-        column = QVBoxLayout(inside)
+        self.column = column = QVBoxLayout(inside)
         column.setContentsMargins(24, 20, 24, 12)
         column.setSpacing(12)
         column.addWidget(words(TITLE, 1.6, bold=True))
         column.addWidget(words(INTRO))
-        for desktop_file, *rest in CARDS:
+        self.summary = StatusLine(say_state=False)
+        self.summary_box = QFrame()
+        box = QVBoxLayout(self.summary_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        box.addWidget(words(READY_HEADING, 1.15, bold=True))
+        box.addWidget(self.summary)
+        column.addWidget(self.summary_box)
+        for desktop_file, icon, heading, text, button in CARDS:
             info = app_info(desktop_file)
             if info is None:
                 log(f"{desktop_file} isn't installed: no card for it")
             elif desktop_file == SCREENS and len(QApplication.screens()) < 2:
                 continue
             else:
-                column.addWidget(Card(info, *rest))
+                if desktop_file == WIFI and self.apps_names:
+                    text += APPS_TOO
+                card = Card(info, icon, heading, text, button)
+                self.cards[desktop_file] = card
+                column.addWidget(card)
+        if WIFI in self.cards:
+            self.cards[WIFI].on_install_now = self.install_now
+            # Once every app has arrived the stand-ins leave Start. Keep a
+            # route to each removed app's own confirmation window here.
+            self.again = QPushButton("Get an app back…")
+            self.again.setMenu(QMenu(self.again))
+            self.again.hide()
+            self.cards[WIFI].details.addWidget(self.again)
+            self.removed = []
+            self.app_stamp, self.installed = None, None
+            self.apps_asker = Asker(self, ready.installed_now)
+            self.apps_asker.answered.connect(self.got_apps)
+        more = []
+        for desktop_file, icon, label in MORE:
+            info = app_info(desktop_file)
+            if info is None:
+                continue
+            own = info.get_icon()
+            if isinstance(own, Gio.ThemedIcon) and own.get_names():
+                icon = own.get_names()[0]        # (its Start menu icon)
+            b = QPushButton(QIcon.fromTheme(icon), label)
+            b.setAutoDefault(True)
+            b.setAccessibleDescription(info.get_description() or label)
+            b.clicked.connect(Opener(b, info).open)
+            more.append(b)
+        if more:
+            column.addWidget(words(MORE_HEADING, 1.0, bold=True))
+            column.addWidget(Flow(more))
         column.addStretch(1)
         # With large text or on a small screen it scrolls.
         scroll = QScrollArea()
@@ -211,7 +485,7 @@ class Window(QWidget):
         done = QPushButton(DONE)
         done.clicked.connect(self.close)
         done.setDefault(True)
-        bottom = QHBoxLayout()
+        self.bottom = bottom = QHBoxLayout()
         bottom.setContentsMargins(24, 8, 24, 16)
         bottom.addStretch(1)
         bottom.addWidget(done)
@@ -219,6 +493,20 @@ class Window(QWidget):
         whole.setContentsMargins(0, 0, 0, 0)
         whole.addWidget(scroll, 1)
         whole.addLayout(bottom)
+
+        # What can be seen at once, before anything is asked.
+        self.net_asker = Asker(self, network_now)
+        self.net_asker.answered.connect(self.got_network)
+        self.recovery_asker = Asker(self, recovery_now)
+        self.recovery_asker.answered.connect(self.got_recovery)
+        self.show_state()
+        self.looks = QTimer(self, interval=LOOK_EVERY * 1000)
+        self.looks.timeout.connect(self.look)
+        self.looks.start()
+        QTimer.singleShot(0, self.look)
+        if PASSWORD in self.cards:
+            QTimer.singleShot(0, self.ask_recovery)
+
         # As tall as its contents, if the screen has the room.
         width = 40 * self.fontMetrics().averageCharWidth() * 2
         room = self.screen().availableGeometry()
@@ -227,6 +515,123 @@ class Window(QWidget):
         self.resize(width, min(need, room.height() - 80))
         done.setFocus()
 
+    # --- Looking -----------------------------------------------------------------------------
+
+    def look(self):
+        if WIFI in self.cards:
+            self.net_asker.ask()
+            if self.apps_names and os.path.exists(ready.APPS_DONE):
+                # Don't run dpkg-query on a timer. Check once, then only if
+                # the installed applications or the completion note changed.
+                try:
+                    stamp = tuple(os.stat(p).st_mtime_ns for p in (ready.APPS_DONE, "/var/lib/dpkg/status"))
+                except OSError:
+                    stamp = ()
+                if self.app_stamp != stamp and not self.apps_asker.running:
+                    self.app_stamp = stamp
+                    self.apps_asker.ask()
+            else:
+                self.app_stamp, self.installed = None, None
+        self.show_state()
+
+    def got_apps(self, data):
+        self.installed = data
+        self.show_state()
+
+    def removed_apps(self, apps):
+        progress = ready.apps_progress(apps, self.apps_names)
+        removed = progress[1] if progress else []
+        if self.removed == removed:
+            return
+        self.removed = removed
+        menu = self.again.menu()
+        menu.clear()
+        for desktop, name in self.apps_names.items():
+            if name not in removed or os.path.basename(desktop) != desktop:
+                continue
+            path = os.path.join(WAITING, desktop)
+            try:
+                info = Gio.DesktopAppInfo.new_from_filename(path)
+            except TypeError:
+                continue
+            if info:
+                action = menu.addAction(name + "…")
+                action.triggered.connect(lambda _checked=False, app=info: self.open_removed(app))
+        self.again.setVisible(not menu.isEmpty())
+
+    def open_removed(self, info):
+        try:
+            if flint_launch.launch(info):
+                return
+        except GLib.Error:
+            pass
+        QMessageBox.warning(self, TITLE, "That app's install window couldn't open. Please try again.")
+
+    def ask_recovery(self):
+        self.recovery_asked = time.monotonic()
+        self.recovery_asker.ask()
+
+    def got_network(self, network):
+        self.network, self.network_known = network, True
+        self.show_state()
+
+    def got_recovery(self, status):
+        self.recovery = dict(status) if isinstance(status, dict) else None
+        self.show_state()
+
+    def items(self):
+        """{card: Item} of the steps whose state is shown."""
+        found = {}
+        if WIFI in self.cards:
+            apps = ready.read_apps() if self.apps_names else None
+            if apps:
+                if apps["all_arrived"] and self.installed is not None:
+                    apps["status"] = self.installed
+                self.removed_apps(apps)
+            if self.install_asked and (time.monotonic() - self.install_asked > INSTALL_ASKED_LONGEST or (
+                    isinstance(apps["status"], dict) and apps["status"].get("phase") != "metered")):
+                self.install_asked = 0.0
+            net = self.network if self.network_known else {"state": "unknown", "metered": False}
+            found[WIFI] = ready.internet_item(net, apps, self.apps_names, bool(self.install_asked))
+            if not self.network_known:
+                found[WIFI].lines[0] = (ready.BUSY, "Looking at the connection…")
+        if PASSWORD in self.cards:
+            found[PASSWORD] = ready.recovery_item(self.recovery)
+        if BACKUP in self.cards:
+            found[BACKUP] = ready.backup_item(ready.read_json(ready.BACKUP_STATUS))
+        return found
+
+    def show_state(self):
+        found = self.items()
+        for desktop_file, item in found.items():
+            self.cards[desktop_file].show_item(item)
+        said = ready.summary(list(found.values()))
+        self.summary_box.setVisible(said is not None)
+        if said:
+            self.summary.show_state(*said)
+
+    def install_now(self):
+        """On a connection that may charge for data: the person says "download them now"."""
+        try:
+            # Allowed without a password for the person at the computer
+            # (flint-apps: /usr/share/polkit-1/rules.d/50-flint-first-apps.rules).
+            subprocess.Popen(["systemctl", "start", "--no-block", INSTALL_UNIT],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            log(f"{INSTALL_UNIT}: {e}")
+            QMessageBox.warning(self, TITLE, INSTALL_FAILED)
+            return
+        self.install_asked = time.monotonic()
+        self.show_state()
+
+    # --- The window's own events ------------------------------------------------------------
+
+    def resizeEvent(self, event):
+        side = 24 if event.size().width() >= NARROW else 12
+        self.column.setContentsMargins(side, 20, side, 12)
+        self.bottom.setContentsMargins(side, 8, side, 16)
+        super().resizeEvent(event)
+
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.close()
@@ -234,10 +639,16 @@ class Window(QWidget):
             super().keyPressEvent(event)
 
     def changeEvent(self, event):
-        # Another window came to the front: what was opened is there.
-        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
-            for card in self.findChildren(Card):
-                card.opened()
+        if event.type() == QEvent.Type.ActivationChange:
+            if not self.isActiveWindow():
+                # Another window came to the front: what was opened is there.
+                for opener in self.findChildren(Opener):
+                    opener.opened()
+            else:
+                # Back from Password or Back up Flint, perhaps: how do things stand now?
+                if PASSWORD in self.cards and time.monotonic() - self.recovery_asked >= RECOVERY_AGAIN:
+                    self.ask_recovery()
+                self.look()
         super().changeEvent(event)
 
     def closeEvent(self, event):

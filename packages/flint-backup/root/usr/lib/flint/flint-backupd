@@ -389,7 +389,7 @@ class Service(dbus.service.Object):
         return json.dumps({"sticks": self.sticks, "problem": self.sticks_problem, "job": job, "here": here,
                            "looked": self.sticks_for is not None, "needed": fb.space_needed(),
                            "status": {k: status.get(k) for k in ("last_success", "last_failure", "spares",
-                                                                 "old_password", "spare_errors")},
+                                                                 "old_password", "old_recovery", "spare_errors")},
                            "files": self.files.folder() if self.files else ""})
 
     @dbus.service.method(NAME, in_signature="sayb", out_signature="i", sender_keyword="sender")
@@ -459,7 +459,7 @@ class Service(dbus.service.Object):
     def OpenFiles(self, ident, password, sender):
         def work(job, disk, key):
             self.files = rescue.OpenFiles(job, disk, key)
-            return {"folder": self.files.folder(), "earlier": self.files.earlier()}
+            return {"folder": self.files.folder(), "made": self.files.made, "earlier": self.files.earlier()}
         return self.rescue(sender, "open", work, ident, password)
 
     def rescue(self, sender, kind, what, ident, password):

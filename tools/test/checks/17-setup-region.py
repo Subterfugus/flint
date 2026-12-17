@@ -32,6 +32,15 @@ for language, country, locale, keyboard, boot in (
     expect(f"the keyboard for {language} in {country}", region.keyboard_for(language, country), keyboard)
     expect(f"the start-up keyboard for {keyboard}", region.boot_keyboard(keyboard), boot)
 
+# After the password restart with no country kept (an older engine): a guess
+# only where the language or the keyboard says something; English with the
+# American keyboard is asked again (first-use review, finding 13).
+for locale, keyboard, sure in (("en_US.UTF-8", "us:intl", ""), ("en_US.UTF-8", "us:", ""),
+                               ("en_AU.UTF-8", "us:", "AU"), ("en_US.UTF-8", "de:", "DE"),
+                               ("cs_CZ.UTF-8", "cz:", "CZ"), ("en_US.UTF-8", "us,ru:,", "")):
+    expect(f"the sure country for {locale} and {keyboard}", region.sure_country(locale, keyboard), sure)
+    expect(f"the guessed country for {locale} and {keyboard}", region.guess_country(locale, keyboard), sure or "US")
+
 languages = region.languages()
 if len(languages) < 60:
     problems.append(f"only {len(languages)} languages")

@@ -7,7 +7,8 @@
 # changes. Also: every notice text is plain words, with no Linux terms.
 import json, os, subprocess, sys, tempfile
 
-HEALTH = "/usr/lib/flint/flint-health"
+# (FLINT_HEALTH_BIN: the copy in the repository, to run this outside the VM.)
+HEALTH = os.environ.get("FLINT_HEALTH_BIN", "/usr/lib/flint/flint-health")
 GiB = 1 << 30
 DAY = 86400
 T0 = 1797000000.0          # a fixed "now"
@@ -26,8 +27,8 @@ BASE = {
     "stick_usb3": True, "host_usb3": True, "zone": "America/New_York",
     "zone_offset": -18000, "ntp_synced": True, "rtc_offset": -18000,
     "updates": [], "pc": "pcA", "this_is_spare": None,
-    "spare_old_password": "", "spare_errors": "", "spare_plugged": None,
-    "backup_running": False,
+    "spare_old_password": "", "spare_old_recovery": "", "spare_errors": "",
+    "spare_plugged": None, "backup_running": False, "make_room": False,
 }
 
 
@@ -38,7 +39,7 @@ def run(**facts):
         json.dump(f, fh)
     env = dict(os.environ, FLINT_HEALTH_STATE=state, FLINT_HEALTH_FAKE=fake,
                FLINT_HEALTH_LIB=tmp)
-    out = subprocess.run([HEALTH, "--dry-run"], env=env, capture_output=True,
+    out = subprocess.run([sys.executable, HEALTH, "--dry-run"], env=env, capture_output=True,
                          text=True, check=True).stdout
     return [l for l in out.splitlines() if l.startswith(("SHOW", "RELEASE"))]
 
@@ -176,6 +177,46 @@ for nid, key in (("B-4", "spare_old_password"), ("B-6", "spare_errors")):
 fresh(); run()
 expect("B-6 before B-4", run(spare_errors="A", spare_old_password="A", session="s2"), ["B-6"])
 
+# B-4 also for a recovery key made, replaced or removed after a spare's last
+# backup (first-use review 2): by name, weekly, and a new case isn't held back
+# by last week's password notice. The password case keeps its own words.
+fresh(); run()
+got = run(spare_old_recovery="Kingston", session="s2")
+expect("B-4 recovery key", got, ["B-4"])
+if not (got and "Kingston" in got[0] and "recovery key" in got[0] and "paper key" in got[0]):
+    failures.append(f"B-4 doesn't say which spare has the old recovery key: {got}")
+expect("B-4 recovery key 6 days later", run(spare_old_recovery="Kingston", session="s3", now=T0 + 6 * DAY), [])
+got = run(spare_old_recovery="Kingston", spare_old_password="SanDisk Ultra", session="s4", now=T0 + 6 * DAY + 60)
+expect("B-4 then the password too, without waiting a week", got, ["B-4"])
+if not (got and "Kingston" in got[0] and "SanDisk Ultra" in got[0]):
+    failures.append(f"B-4 for two spares doesn't name both: {got}")
+expect("B-4 both, the day after", run(spare_old_recovery="Kingston", spare_old_password="SanDisk Ultra",
+       session="s5", now=T0 + 7 * DAY + 60), [])
+fresh(); run()
+got = run(spare_old_password="SanDisk Ultra", session="s2")
+if not (got and "old password" in got[0] and "recovery" not in got[0]):
+    failures.append(f"B-4 password case changed its words: {got}")
+# A memory file from before the recovery key case: last week's password notice counts.
+fresh(); run()
+with open(state) as fh:
+    old = json.load(fh)
+old["shown"]["B-4"] = {"t": T0 - DAY, "sess": "old"}
+with open(state, "w") as fh:
+    json.dump(old, fh)
+expect("B-4 shown yesterday by an older Flint", run(spare_old_password="A", session="s2"), [])
+
+# Low space opens Make room when it is there (first-use review, idea 3), Files if not.
+fresh(); run()
+for room, want in ((True, "Make room"), (False, "Open Files")):
+    for name, facts in (("H-3", dict(free=400 << 20, reserve_exists=False)),
+                        ("H-4", dict(free=int(2.5 * GiB))),
+                        ("H-5", dict(free=int(1.3 * GiB), reserve_exists=False, reserve_released=T0 + 10))):
+        fresh(); run()
+        got = run(make_room=room, session=f"room{room}", now=T0 + 20, **facts)
+        line = next((l for l in got if l.split()[:2] == ["SHOW", name]), "")
+        if not (line.endswith(f"| {want}") or f"| {want} ·" in line):
+            failures.append(f"{name} with Make room {'there' if room else 'missing'}: {got}")
+
 # B-5: a known spare was plugged in. Once per plugging in, not when its backup
 # is from the last 12 hours, not while a backup runs; doesn't wait for its turn.
 fresh(); run()
@@ -279,6 +320,15 @@ ups = [{"id": "U-3", "urgent": True, "created": "2026-12-10T10:00:00", "args": {
        {"id": "U-5", "urgent": False, "created": "2026-12-10T10:00:00", "args": {"n": 2}}]
 expect("update notices", run(updates=ups, session="s2"), ["U-3", "U-5"])
 expect("update notices again", run(updates=ups, session="s3"), ["U-3"])
+
+# U-23: a failed Undo is told once, with its date when the writer gives one.
+fresh(); run()
+u23 = [{"id": "U-23", "created": "2026-12-16T08:00:00Z", "args": {"date": "3 December 2026"}}]
+got = run(updates=u23, session="s2", free=int(2.5 * GiB))
+expect("U-23 beside the day's notice", got, ["U-23", "H-4"])
+if not (got and "3 December 2026" in got[0]):
+    failures.append(f"U-23 doesn't give the copy's date: {got}")
+expect("U-23 next sign-in", run(updates=u23, session="s3"), [])
 
 # Plain words: no notice text uses Linux or technical terms.
 texts = subprocess.run([HEALTH, "--list"], capture_output=True, text=True, check=True).stdout

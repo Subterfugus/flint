@@ -425,21 +425,25 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    - light or dark look;
    - a one-screen privacy summary.
 
-   Larger text, high contrast and the screen reader, if chosen during setup,
-   carry over to the new account. (Setup's on-screen keyboard doesn't: the
-   desktop has its own, see "Accessibility".)
+   Setup keeps the country and accessibility choices across the password
+   restart, then clears them from its state file when setup finishes. If the
+   country is uncertain after a restart, it asks again. The name and password
+   never go into those saved choices. Larger text, high contrast and the screen
+   reader carry over to the new account. The desktop has its own on-screen
+   keyboard. Setup warns anyone using speech or the on-screen keyboard that
+   the startup password needs a physical keyboard and has no speech.
 5. **Finishing.** After a click on **Restart into my desktop**, and only now,
    setup writes the account, settings, autologin
    and a new machine ID. It deletes the factory key, the setup user and their
    permissions, rebuilds the initramfs without the key, and restarts.
-6. **First desktop.** The welcome window (`flint-welcome`) has four cards:
-   - joining Wi-Fi (setup never asks for it);
-   - **Create a recovery key** (optional; opens Password);
-   - "Back up Flint" (if it is installed);
-   - the Help page.
-
-   It appears at each sign-in until it has been closed once, and stays in the
-   Start menu.
+6. **First desktop.** **Welcome to Flint** answers **Is my stick ready?**
+   It shows the connection and app progress, the optional recovery key and
+   the state of each spare. Each suggests what to do next. Help is available
+   offline. The main screen choice appears only with several screens.
+   **Check this PC** tests sound, microphone level, camera, Wi-Fi and displays
+   on request. **Bring my files from Windows** explains how to use a separate
+   transfer drive without opening the PC's internal disk. Welcome appears
+   at each sign-in until closed once, and stays in the Start menu.
 
 **The whole stick from the first desktop** (decisions B8, 2026-12-12). Setup itself
 gives Flint all of the stick's space, in seconds. Before that it looks at samples
@@ -512,7 +516,9 @@ C1–C14.
 
   KDE's Users page is hidden, and its password action is refused by polkit.
 - **Recovery key** (optional): 24 letters in six groups. Back up Flint adds the
-  same recovery key to every spare. After a start with it, setting a new password
+  same recovery key to each spare at its next successful backup. Creating,
+  replacing or removing a key warns about each spare still behind, independently
+  of password changes. After a start with it, setting a new password
   asks for the key's last group once more; after three wrong tries, for the whole
   key.
 - **Saved app logins.**
@@ -616,6 +622,10 @@ first login.
   offered; never Flint's own stick or the PC's disks. It unmounts and locks
   the drive itself, then calls udisks' plain `Format` (decision K5). If the
   drive is unplugged or swapped meanwhile, it stops and erases nothing.
+  No drive is preselected. The question identifies the whole drive by model,
+  size and volume names. Indistinguishable drives must be unplugged until
+  only the intended one is left. The name is checked before erasure,
+  including exFAT's limit of 11 UTF-16 units.
 - **Windows programs.** Opening a `.exe` or `.msi` shows: "“SpotifySetup.exe”
   is a Windows program. Windows programs don't run on Flint, but most popular
   apps have a Flint version in the App Store. Search the App Store for
@@ -732,7 +742,9 @@ first login.
   - A root job, `/usr/lib/flint/first-apps` (at each start, every 30 minutes,
     and when the network comes up), installs them the way updates are
     installed (apt's lock, the "dpkg-running" note, no undo copy, like an App
-    Store install); then it never runs again.
+    Store install). Once all have arrived, only an explicit **Install again**
+    brings a removed app back. **Get an app back** in Welcome still works
+    after the temporary Start menu entries have gone.
   - Brave comes first, alone and at once. The others follow one at a time,
     each downloaded and installed before the next, and only once setup's own
     work on the stick is finished.
@@ -740,6 +752,9 @@ first login.
     connection (not a sign-in page), a connection that isn't metered (unless
     the user pressed "Install now" in the notice), no update about to be
     installed, no backup running, enough room.
+    On a metered connection the prompt estimates only what's left to fetch,
+    including dependencies. It warns when the amount is unknown. Background
+    App Store list refreshes wait for an unmetered connection.
   - Notices: "Installing your apps (Brave, Signal, Element, Proton)…", "Your
     web browser is ready", then "Your apps are ready". Until then each app's Start-menu entry and pin is a
     stand-in of the same name (`/usr/share/flint/xdg-waiting`, last in the
@@ -983,12 +998,17 @@ smoke-tested). Decisions G1–G11.
   - A monthly scrub runs on mains power only, with limited speed.
   - Error counters are watched.
   - A 1 GiB space reserve is kept.
+  - Low-space notices open **Make room**. It shows large downloads, Trash,
+    apps, reserved space and space freed since opening. Deletion stays with
+    the person in Files or the usual app removal window.
   - If the stick's USB connection keeps resetting (more than 5 times in 10
     minutes, on two days within a week), a notice suggests another USB port.
 - **One notifier, `flint-health`.** Urgent notices come at once, the others one a
-  day. It shows every recurring Flint notice, for:
+  day. A notice counts as shown when the desktop returns its ID. Failed sends
+  are retried. **Remind me tomorrow** overrides a longer repeat interval.
+  The notices cover
   - stick errors, low space and a stale backup;
-  - the spare stick (running from it, old password, plugged in, errors);
+  - the spare stick (running from it, old password or recovery key, plugged in, errors);
   - interrupted or postponed updates, expired keys and quiet app makers;
   - start-up problems (previous kernel, basic graphics, changed start-up files);
   - low memory, a slow port, the time zone, and the support end date.
@@ -1081,6 +1101,8 @@ Owner: `docs/design/updates-and-recovery.md`. Packages: `flint-boot` and
     for when the desktop won't start.
   - It swaps the system back atomically in the initramfs. Your files, accounts,
     passwords, Wi-Fi and Flint's own state are kept.
+  - A failed request is reported at the next sign-in when Flint can record
+    the attempt. Starting again after the swap never repeats the same Undo.
 - **Previous kernel.** If a new kernel doesn't start on a PC, the third start
   uses the previous one, and Flint stays on it until the next kernel update.
 - **Old sticks.**
@@ -1123,7 +1145,10 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
     still starts one whole backup, the last one or the new one, never a mixture.
   - Later runs send only what changed.
   - While there is room, the spare also keeps Home as it was at up to 3 earlier
-    backups. "Open its files" gets a deleted file back.
+    backups. **Get a file back** searches these dates by file name, previews
+    versions and restores a separate copy without overwriting the current file.
+    **Open its files** still opens the folders. An interrupted whole-folder
+    rescue can resume on a later day when the same stick is attached.
   - Files that the main stick can't give any more are left out and named.
   - The spare's start-up code is written by `install-bootloader --disk`.
 - **What's in it.** Everything saved up to the moment the copy **began**; the result
@@ -1137,14 +1162,16 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
 - **Passwords.** The password is asked the first time, after a password change,
   before a spare that was used on its own is replaced, and before a spare is
   forgotten. Otherwise a pairing key opens the spare. Until the next backup, a
-  spare opens with the old password, and the app says so.
+  spare opens with the old password, and the app says so. When opening files,
+  **Use a recovery key instead** accepts the other stick's paper key with or
+  without spaces, dashes or capitals. Repairing its lock needs its password.
 - **Reminders.**
   - A reminder after 14 days without a backup, then weekly.
   - Plugging in a known spare offers its files and "Update my backup". Nothing
     starts on its own.
   - The guide suggests two spares used in turn.
   - After the first backup to a stick: "Try starting from your spare once."
-    Until it has started once, the app shows the spare as not yet proven.
+    Inspecting the spare records a successful start even if no backup follows.
   - Keep the spare apart from the main stick, so one loss doesn't take both.
 - **Header copy.** Each run stores a copy of each stick's LUKS header inside
   the *other* stick's encrypted space. If a header is ever damaged, Back up

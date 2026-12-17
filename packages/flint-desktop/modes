@@ -1,0 +1,3 @@
+# Keep entry points executable on a new Windows checkout too.
+usr/lib/flint/check-pc 0755
+usr/lib/flint/make-room 0755

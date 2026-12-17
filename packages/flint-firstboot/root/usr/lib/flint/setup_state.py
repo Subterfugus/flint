@@ -66,8 +66,9 @@ class State:
 
     def set(self, **changes):
         """Change fields and write the file. Everything written before, by any
-        program, reaches the stick first."""
-        changes = {key: str(value) for key, value in changes.items()}
+        program, reaches the stick first. A field set to None is removed."""
+        gone = {key for key, value in changes.items() if value is None}
+        changes = {key: str(value) for key, value in changes.items() if value is not None}
         for key, value in changes.items():
             if "\n" in value:
                 raise ValueError(f"{key}: a line break in the state file")
@@ -76,7 +77,7 @@ class State:
         try:
             fl.take_flock(lock, 900)        # (only root can open this folder)
             now = self.read()
-            new = {**now, **changes}
+            new = {key: value for key, value in {**now, **changes}.items() if key not in gone}
             if new != now:
                 os.sync()
                 fl.write_file(self.path, "".join(f"{k}={v}\n" for k, v in new.items()), 0o600)

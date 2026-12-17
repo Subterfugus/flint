@@ -460,6 +460,10 @@ def create_recovery_key(current):
     ks["discard"] = [n for n in ks["discard"] if n != slot]
     if older is not None:
         ks["discard"].append(older)
+    # Counted in the same write that makes it this stick's key: the spares have
+    # another one (or none) from now on, even if the power goes before the
+    # hooks below tell Back up Flint (first-use review, finding 2).
+    count_recovery_change(ks)
     fl.write_keyslots(ks)
     fl.rename_file(RECOVERY_FILE + ".new", RECOVERY_FILE)
     fl.remove_file(RECOVERY_TRIES)
@@ -487,12 +491,21 @@ def remove_recovery_key(current):
     need_password(dev, ks, current)
     ks["discard"] = sorted({*ks["discard"], ks["recovery"]})
     ks["recovery"], ks["recovery_confirmed"] = None, True
+    count_recovery_change(ks)
     fl.write_keyslots(ks)
     fl.remove_file(RECOVERY_FILE)
     fl.remove_file(RECOVERY_TRIES)
     empty_discard(dev, ks, current)
     refresh_hints()
     fl.run_hooks("recovery-key")
+
+
+def count_recovery_change(ks):
+    """One more recovery key made, replaced or removed (keyslots.json's
+    "recovery_generation"). Holds no part of any key."""
+    count = ks.get("recovery_generation")
+    ok = isinstance(count, int) and not isinstance(count, bool) and count >= 0
+    ks["recovery_generation"] = (count if ok else 0) + 1
 
 
 def empty_discard(dev, ks, current):

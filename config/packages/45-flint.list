@@ -59,6 +59,8 @@ udisks2
 exfatprogs
 dosfstools
 kde-cli-tools
+# Check this PC plays a short sound and meters the microphone through PipeWire.
+pulseaudio-utils
 
 # flint-system (packages/flint-system): notices (notify-send), closing the
 # biggest app before memory runs out, compressed swap, the stick check.

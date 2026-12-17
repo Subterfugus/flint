@@ -9,4 +9,4 @@ sys.path.insert(0, "/usr/lib/flint")
 import flint_backup
 
 if len(sys.argv) > 1 and sys.argv[1] in ("password", "recovery-key"):
-    flint_backup.keys_changed()
+    flint_backup.keys_changed(sys.argv[1])

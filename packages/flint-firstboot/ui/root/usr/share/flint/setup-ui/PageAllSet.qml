@@ -14,4 +14,8 @@ Question {
         visible: page.setup.accessibility.reader
         text: Texts.allSetReader
     }
+    Words {
+        visible: page.setup.accessibility.touchKeyboard
+        text: Texts.allSetTouch
+    }
 }
