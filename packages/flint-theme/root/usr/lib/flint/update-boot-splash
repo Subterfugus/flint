@@ -63,7 +63,10 @@ done
 
 # Fingerprint of everything that ends up in the initramfs for the splash.
 new=$( (cd /usr/share/plymouth/themes/$THEME && find . -type f -print0 | sort -z \
-        | xargs -0 sha256sum; cat /etc/plymouth/plymouthd.conf 2>/dev/null) | sha256sum | cut -d' ' -f1)
+        | xargs -0 sha256sum
+        sha256sum /usr/share/flint/startup/*.png /usr/lib/dracut/modules.d/92flint-startup/module-setup.sh \
+          /usr/lib/*/plymouth/two-step.so
+        cat /etc/plymouth/plymouthd.conf 2>/dev/null) | sha256sum | cut -d' ' -f1)
 old=$(cat "$STAMP" 2>/dev/null || true)
 [ "$new" = "$old" ] && exit 0
 

@@ -1,0 +1,4 @@
+usr/lib/dracut/modules.d/92flint-startup/module-setup.sh 0755
+usr/share/flint/startup/obsidian.png 0644
+usr/share/flint/startup/afterglow.png 0644
+usr/lib/dracut/dracut.conf.d/92-flint-startup.conf 0644

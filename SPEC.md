@@ -332,17 +332,25 @@ layout; `first-boot-handover.md` §4.5 owns the grow step.
   - A notice says at once when a start uses basic graphics or the previous kernel,
     and why, with a button back to normal and, where it was for this start only, one
     to keep it (`graphics-notice`).
-- **Boot splash.** Plymouth with the Flint theme. The password box is part of
-  the splash, with the start-up keyboard's short code (for example "fr") and
-  the sentence "Type your password to start Flint". Num Lock is on, except on
-  laptops.
+- **Boot splash.** Plymouth with the Flint theme. **Unlock Flint** uses
+  Obsidian (the default) or Afterglow. Choose one in setup or open **Startup
+  screen** in Settings. Only the selected picture goes into the start-up
+  files. This choice is independent of the light or dark desktop.
+  - The keyboard layout and a Caps Lock warning are on the screen. Type
+    immediately, press F2 to show or hide the password, and Enter to unlock.
+    Each attempt starts masked. The text hides after five seconds without
+    typing and on leaving the prompt. Anyone looking can see it while shown.
+    The eye and arrow are keyboard hints. No mouse is needed at start-up.
+  - The original masked prompt ("Type your password to start Flint") stays
+    available for multiple active displays, small displays, or when the
+    graphics, fonts or artwork are unavailable. Num Lock is on, except on laptops.
   - The sign-in screen waits until the splash has quit
     (`After=plymouth-quit.service`, and a leftover frozen `plymouthd` is
     killed). Without that, a splash that crashed or froze while closing made
     the desktop log itself out about 100 s after start-up (decision D9).
-  - Debian's `plymouthd` crashes by itself in about 1 in 6 VM starts, before
-    the splash closes; the splash just ends early. It looks like a Plymouth
-    bug fixed upstream but not in Debian 13.
+  - Flint builds Debian's Plymouth with three upstream fixes for a crash
+    when the graphics driver arrives late. Its two-step plugin draws the
+    password screen locally using Cairo and the fonts in the startup files.
   - Plymouth used to show a plain text prompt in some starts, because of a race
     with the graphics drivers inside it. There are none in the start-up files any
     more, and Plymouth waits 3 seconds for one instead of 8 (decision D9). If it
@@ -422,7 +430,7 @@ committed in `config/factory.key`. First setup replaces it, in this order:
    - your name (and the folder name made from it);
    - the country confirmed again, and your time zone, pre-selected from it; a
      city is asked only for countries with several zones;
-   - light or dark look;
+   - a light or dark desktop and a separate choice of Obsidian or Afterglow for startup
    - a one-screen privacy summary.
 
    Setup keeps the country and accessibility choices across the password
@@ -681,8 +689,8 @@ first login.
 - **Wallpaper.** "Strata", original generated artwork (`tools/art/make-art.py`),
   with light and dark versions. The lock and sign-in screens always use the
   dark picture.
-- **Boot to desktop.** Everything uses the Flint mark in the same spot, so boot,
-  unlock and login feel like one screen:
+- **Boot to desktop.** The start-up password screen has its own artwork.
+  The loading screens continue to use the Flint mark:
   - Plymouth theme `flint`;
   - KSplash;
   - the SDDM theme `flint`: name, password box, time and date, restart and shut
@@ -691,8 +699,8 @@ first login.
     font, and the layout works with either.
 
   Fixes from the languages research:
-  - the sign-in screen's field border and the Plymouth password box get a
-    `#8a7f77` outline (3:1 contrast);
+  - the sign-in screen's field border and the fallback Plymouth box get a
+    `#8a7f77` outline. Obsidian uses amber and Afterglow uses white;
   - "Caps Lock is on", the date format and right-to-left mirroring are
     translated and localised.
 - **Small tidy-ups.**

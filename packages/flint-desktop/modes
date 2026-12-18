@@ -1,3 +1,9 @@
 # Keep entry points executable on a new Windows checkout too.
 usr/lib/flint/check-pc 0755
 usr/lib/flint/make-room 0755
+usr/lib/flint/startup-screen 0755
+usr/lib/flint/set-startup-look 0755
+usr/lib/flint/startup_look.py 0644
+usr/share/applications/flint-startup-screen.desktop 0644
+usr/share/plasma/systemsettings/externalmodules/flint-startup-screen.desktop 0644
+usr/share/polkit-1/actions/org.flint.startup-look.policy 0644

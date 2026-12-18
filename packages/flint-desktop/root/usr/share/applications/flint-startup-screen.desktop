@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Startup screen
+Comment=Choose how the password screen looks when you start Flint
+Icon=preferences-desktop-wallpaper
+Exec=/usr/lib/flint/startup-screen
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=Startup;Password;Unlock;Wallpaper;Picture;Background;Login;Sign in;Boot;Theme;Obsidian;Afterglow;
+StartupWMClass=flint-startup-screen

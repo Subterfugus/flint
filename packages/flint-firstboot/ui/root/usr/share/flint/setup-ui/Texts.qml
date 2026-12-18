@@ -160,8 +160,12 @@ QtObject {
     readonly property string placeExample: qsTr("Dates and numbers will look like this:  %1")
 
     // ---- 6 About you: look ----
-    readonly property string lookTitle: qsTr("Dark or light?")
-    readonly property string lookBody: qsTr("Choose how Flint looks. You can change this later in Settings.")
+    readonly property string lookTitle: qsTr("Choose how Flint looks")
+    readonly property string lookBody: qsTr("You can change both choices later in Settings.")
+    readonly property string lookDesktop: qsTr("Desktop")
+    readonly property string lookStartup: qsTr("Start-up password screen")
+    readonly property string lookObsidian: qsTr("Obsidian")
+    readonly property string lookAfterglow: qsTr("Afterglow")
     readonly property string lookDark: qsTr("Dark")
     readonly property string lookLight: qsTr("Light")
 
@@ -232,6 +236,7 @@ QtObject {
         case "user_name": return qsTr("The folder's name must start with a letter and have only small letters a to z and numbers.")
         case "user_name_taken": return qsTr("Flint already uses that folder name itself. Choose another one.")
         case "timezone": return qsTr("Choose a place from the list.")
+        case "startup_look": return qsTr("Choose a start-up password screen.")
         case "account": return qsTr("Your account couldn't be made. Nothing is lost. Try again.")
         case "finish": return qsTr("The last step didn't work. Nothing is lost. Try again.")
         default: return qsTr("That didn't work. Try again, and if that doesn't help, restart. Nothing is lost.")

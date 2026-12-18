@@ -20,6 +20,9 @@ Results: ~/w18loop/LABEL/results.tsv.
 import os, subprocess, sys, threading, time
 from PIL import Image
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../test/lib"))
+from startup_picture import unlock_field
+
 CLONE = os.path.expanduser(os.environ.get("CLONE", "~/flint-w18"))
 OUT = os.path.expanduser(os.environ.get("OUT", "~/w18loop"))
 PROMPT_TIMEOUT = int(os.environ.get("PROMPT_TIMEOUT", "150"))
@@ -39,6 +42,8 @@ def classify(png):
     password box (theme) or a line of text on the grey screen is visible."""
     im = Image.open(png).convert("RGB")
     w, h = im.size
+    if unlock_field(im.tobytes(), w, h):
+        return "flint", True
     small = im.resize((w // 4, h // 4), Image.NEAREST)
     px = list(small.getdata())
     n = len(px)

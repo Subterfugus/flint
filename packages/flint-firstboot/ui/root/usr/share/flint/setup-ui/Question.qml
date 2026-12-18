@@ -12,6 +12,7 @@ FocusScope {
     required property var setup
     readonly property var now: setup.state
     property string title: ""
+    property bool showTitle: true       // still announced when the section headings suffice
     property string body: ""
     property string nextText: Texts.next        // "": no such button
     property bool nextEnabled: true
@@ -55,6 +56,7 @@ FocusScope {
 
         Words {
             Layout.leftMargin: 6
+            visible: page.showTitle
             text: page.title
             font.pixelSize: Theme.title
             font.weight: Font.DemiBold
@@ -83,7 +85,7 @@ FocusScope {
                     return
                 const y = busyItem.mapToItem(middle, 0, 0).y
                 if (y < contentY)
-                    contentY = Math.max(0, y - 30)
+                    contentY = Math.max(0, y - (page.showTitle ? 30 : Theme.control))
                 else if (y + busyItem.height > contentY + height)
                     contentY = Math.min(contentHeight - height, y + busyItem.height + 30 - height)
             }

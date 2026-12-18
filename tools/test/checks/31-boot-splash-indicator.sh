@@ -25,6 +25,20 @@ done
 [ "$(plymouth-set-default-theme)" = flint ] || fail "the active boot splash is $(plymouth-set-default-theme), not flint"
 
 contents=$(lsinitrd "$img" 2>/dev/null) || fail "lsinitrd could not read $img"
+look=obsidian
+if [ -r /etc/flint/startup-look ]; then look=$(cat /etc/flint/startup-look); fi
+case $look in
+    obsidian|afterglow) ;;
+    *) fail "unknown startup screen" ;;
+esac
+grep -qx 'FlintPrompt=true' "$flint/flint.plymouth" || fail "the Flint startup screen is disabled"
+pictures=$(awk '$NF ~ /^usr\/share\/flint\/startup\/.*\.png$/ {print $NF}' <<< "$contents")
+[ "$pictures" = "usr/share/flint/startup/$look.png" ] || fail "expected only $look in $img, found $pictures"
+for font in NotoSans-Regular NotoSans-Bold NotoSansMono-Regular; do
+    grep -q "usr/share/fonts/truetype/noto/$font\.ttf$" <<< "$contents" || fail "$img lacks $font"
+done
+grep -q 'plymouth/two-step\.so$' <<< "$contents" || fail "$img lacks the password screen plugin"
+echo "$look and its fonts are in the initramfs"
 for f in keyboard.png keymap-render.png capslock.png entry.png flint.plymouth; do
     grep -q "usr/share/plymouth/themes/flint/$f\$" <<< "$contents" \
         || fail "the initramfs lacks the splash's $f"

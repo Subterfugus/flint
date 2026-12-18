@@ -202,7 +202,7 @@ class Setup(QObject):
         self.suggested = ""
         self.answers = {}                   # of "About you"
         self.sent = False                   # ...and they were sent to this engine
-        self.plain_answers = False          # the engine refused the accessibility answers
+        self.plain_answers = False          # the engine refused the newer optional answers
         self.problem = ""                   # a message ID; Texts.qml has the words
         self.asked = ""                     # the method that wasn't answered yet
         self.page = "connecting"
@@ -330,14 +330,13 @@ class Setup(QObject):
                 self.sent = False
                 if error == "BadValue" and (message == "unknown_field" or message in ACCESS_ANSWERS) \
                         and not self.plain_answers:
-                    # An engine that doesn't take the accessibility answers:
-                    # setup goes on without them (the desktop starts as usual).
-                    log(f"SetPersonal: {message}; sending the answers without accessibility")
+                    # Older engines reject optional answers they don't know.
+                    log(f"SetPersonal: {message}; sending the original set of answers")
                     self.plain_answers = True
                     self.send_answers()
                 elif error == "BadValue":
                     self.ui.about = "place" if message in ("timezone", "country", "formats", "formats_time") \
-                        else "look" if message == "look" else "name"
+                        else "look" if message in ("look", "startup_look") else "name"
                     self.problem = message
                 # Otherwise the phase is wrong (it's sent again when that changes).
             elif error == "Busy":
@@ -464,6 +463,7 @@ class Setup(QObject):
             "userName": self.answers.get("user_name", ""),
             "timezone": self.answers.get("timezone", ""),
             "look": self.answers.get("look", "dark"),
+            "startupLook": self.answers.get("startup_look", "obsidian"),
             "haveAnswers": len(self.answers) >= 4,
         }
 
@@ -673,9 +673,9 @@ class Setup(QObject):
         self.answers["timezone"] = zone
         self.go(about="look")
 
-    @Slot(str)
-    def setLook(self, look):
-        self.answers["look"] = look
+    @Slot(str, str)
+    def setLook(self, look, startup_look):
+        self.answers.update(look=look, startup_look=startup_look)
         self.go(about="privacy")
 
     @Slot()
@@ -700,7 +700,9 @@ class Setup(QObject):
         # The screens go on at once; a refusal leads back to the question.
         self.p["PersonalGiven"] = True
         answers = {k: GLib.Variant("s", v) for k, v in self.answers.items()}
-        if not self.plain_answers:
+        if self.plain_answers:
+            answers.pop("startup_look", None)
+        else:
             # Carried over to the new account. Left out when off, which is
             # also what an engine that doesn't know them does.
             if self.access["text"] > 0:

@@ -107,6 +107,13 @@ def taken(name):
     return steps.check_personal({"full_name": "x", "user_name": name, "timezone": "Etc/UTC", "look": "dark"}) != ""
 
 
+personal = {"full_name": "Ann", "user_name": flow.user_name("Ann", taken), "timezone": "Etc/UTC", "look": "dark"}
+expect("no start-up choice from older screens", steps.check_personal(personal), "")
+for choice in ("obsidian", "afterglow", "unknown", "obsidian\n", "", True):
+    expect(f"start-up choice {choice!r}", steps.check_personal({**personal, "startup_look": choice}),
+           "" if choice in ("obsidian", "afterglow") else "startup_look")
+
+
 for full, wanted in (("Zoë Müller", "zoe"), ("O'Brien", "obrien"), ("Łukasz", "lukasz"), ("Иван", "person"),
                      ("李", "person"), ("Anna-Lena K.", "anna"), ("123 Bob", "bob"), ("", "person")):
     expect(f"the folder of {full!r}", flow.user_name(full, taken), wanted)

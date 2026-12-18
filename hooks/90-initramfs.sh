@@ -33,7 +33,8 @@ for img in /boot/initrd.img-*; do
     fi
     # Without Flint's start-up picture every start asks for the password in one
     # line of plain text (flint-theme's update-boot-splash).
-    for part in 'plymouth/themes/flint/flint\.plymouth' 'plymouth/themes/flint/entry\.png' 'plymouth/two-step\.so'; do
+    for part in 'plymouth/themes/flint/flint\.plymouth' 'plymouth/themes/flint/entry\.png' 'plymouth/two-step\.so' \
+                'flint/startup/obsidian\.png' 'noto/NotoSans-Regular\.ttf' 'noto/NotoSans-Bold\.ttf' 'noto/NotoSansMono-Regular\.ttf'; do
         if ! grep -q "$part" <<<"$contents"; then
             echo "ERROR: $img lacks the start-up picture ($part)" >&2
             exit 1

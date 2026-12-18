@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-16. The first public release is image `20261216-020946`. The later [first-use fixes and six features](docs/first-use-review.md) are committed on local `main`. They have not been pushed or published._
+_Last updated 2026-12-18. The public download is image `20261216-020946`. The combined update includes the [first-use fixes and six features](docs/first-use-review.md), Obsidian, Afterglow and F2 to show the password._
 
 ---
 
@@ -77,7 +77,8 @@ _Last updated 2026-12-16. The first public release is image `20261216-020946`. T
 | 6. Back up Flint | ✅ **Done in VMs** 2026-12-12, including the review and security fixes (spare starts alone after every cut; Repair asks for the password) |
 | 7. Real hardware testing | Not started; needs the owner, real flash drives and PCs |
 | 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); the key exists and the online source is live; **first public release 2026-12-16** |
-| First-use review | [16 findings, two additional update issues and six features](docs/first-use-review.md) committed on local `main`. All 15 packages built, 302 Debian unit tests and seven packaged checks passed. |
+| First-use review | [16 findings, two additional update issues and six features](docs/first-use-review.md) included in the combined update. All 15 packages built, 305 Debian unit tests and seven packaged checks passed. |
+| Startup password screen | [Obsidian](docs/images/obsidian.jpg) and [Afterglow](docs/images/afterglow.jpg) built and tested offscreen. Choose during setup or in Settings. Physical boot and unlock still need testing. |
 
 **Two outside reviews on 2026-12-12** (`out/wave-reports/astra-review.md`,
 `security-review.md`): 19 reliability and 8 security findings, all fixed in
@@ -88,13 +89,17 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-16)
+### WHERE THINGS STAND (2026-12-18)
 
+- [x] Add both startup designs, F2 to show or hide the password and a five-second inactivity timeout. Keep Plymouth's masked fallback.
+- [x] Test both screens with the packaged plugin and the files extracted from two dracut images. Check setup, restart and the Settings chooser offscreen.
+- [x] Build the combined system and check the package upgrade plan from the public image. The owner asked to stop the VM during setup and publish the update.
+- [ ] Hardware follow-up when convenient. Check F2, wrong-password retries and a successful unlock. Switch looks in Settings and restart. Check the masked fallback on multiple active displays.
 - [x] Address the [first-use review](docs/first-use-review.md#what-changed),
   including similar drives, recovery key changes and accessibility through setup.
 - [x] Commit the changes locally so new worktrees can start from this version of `main`.
-- [ ] Before release, check the restart and Undo paths, speech, real drives,
-  camera and sound, and Plasma's update offers and notice buttons on hardware.
+- [ ] On hardware, check the restart and Undo paths, speech, real drives,
+  camera and sound, and Plasma's update offers and notice buttons.
 
 **FIRST PUBLIC RELEASE, 2026-12-16: IMAGE `20261216-020946`**
 (https://github.com/Subterfugus/flint/releases/latest). The owner: "I want to
@@ -1992,3 +1997,25 @@ git clone <repo-url> flint && cd flint
   built and seven selected checks passed against them. No VM, physical stick
   or live desktop was used. Committed on local `main` at the owner's request.
   The remote repository and published release are unchanged.
+- **2026-12-17, startup password screen.** The owner chose both Obsidian
+  and Afterglow. Obsidian is the default. First setup and the new Startup
+  screen in Settings write the built-in name to `/etc/flint/startup-look`.
+  The dracut module includes only the selected wallpaper and the three
+  Noto fonts. The desktop appearance remains independent. The original
+  wallpapers were generated for the mockups. Plymouth draws the controls
+  and live field locally. F2 reveals the current entry only on Flint's
+  single-display graphical disk prompt. F2, Enter, leaving the prompt or
+  five seconds of inactivity hide it. No changes to password verification.
+  Built the 15 Flint packages and four Debian Plymouth packages
+  (`24.004.60-5+0flint2`, see [building](docs/building.md)). Use these
+  four together for the next image and update. 305 Debian unit tests
+  and the packaged setup flow, restart and screen checks passed. Both
+  themes rendered with the packaged code in isolated, unpacked dracut
+  images from 640×480 to 2560×1440. No full image, VM, physical stick,
+  live desktop or publication. Changes left uncommitted.
+- **2026-12-18, combined update.** Built the complete system with both
+  startup looks, all 15 Flint packages and four Plymouth packages. 305
+  Debian tests passed. APT planned 14 upgrades from the public image with
+  no removals. The Secure Boot VM reached the password confirmation step
+  in first setup. The owner asked to stop there and publish the update.
+  End-to-end unlock and a desktop restart remain unverified on this build.

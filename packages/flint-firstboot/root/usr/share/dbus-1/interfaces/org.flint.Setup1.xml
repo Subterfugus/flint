@@ -151,6 +151,7 @@
            timezone      s  for example "Europe/Berlin"
            look          s  "light" or "dark"
          Optional:
+           startup_look  s  "obsidian" (the default) or "afterglow"
            country       s  two letters, for example "DE": the paper size
            formats       s  a locale as in SetLocale: numbers, money, dates
                             (if it differs from the language's)
@@ -165,7 +166,7 @@
                              keyboard yet
          Answers the engine doesn't know are ignored. (Engines before
          2026-12-12 refuse them with BadValue "unknown_field"; screens then
-         send the answers again without the optional accessibility ones.)
+         send the answers again without startup_look and accessibility.)
     -->
     <method name="SetPersonal">
       <arg name="answers" type="a{sv}" direction="in"/>

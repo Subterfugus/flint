@@ -48,6 +48,7 @@ WORK = "/run/flint/setup-mnt"            # own partitions are mounted here priva
 USER_FILE = "/var/lib/flint/user"
 TAIL_FILE = "/var/lib/flint/tail-state"  # as in the state file, but readable for everyone
 FIRST_LOGIN = "/var/lib/flint/first-login"
+STARTUP_LOOK = "/etc/flint/startup-look"
 AUTOLOGIN = "/etc/sddm.conf.d/20-flint-autologin.conf"
 SETUP_DROPINS = ("/etc/systemd/journald.conf.d/60-flint-setup.conf",
                  "/etc/systemd/coredump.conf.d/60-flint-setup.conf")
@@ -974,7 +975,7 @@ def recorded_user():
     return sysfs(USER_FILE)
 
 
-PERSONAL_TEXTS = {"full_name", "user_name", "timezone", "look", "country", "formats", "formats_time",
+PERSONAL_TEXTS = {"full_name", "user_name", "timezone", "look", "startup_look", "country", "formats", "formats_time",
                   "text_size"}
 PERSONAL_SWITCHES = {"high_contrast", "screen_reader", "touch_keyboard"}
 # Setup's three text sizes as font sizes on the desktop, in points. 10 is the
@@ -1016,6 +1017,8 @@ def check_personal(answers):
         return "timezone"
     if answers.get("look") not in ("light", "dark"):
         return "look"
+    if answers.get("startup_look", "obsidian") not in ("obsidian", "afterglow"):
+        return "startup_look"
     if not re.fullmatch(r"([A-Za-z]{2})?", answers.get("country", "")):
         return "country"
     for field in ("formats", "formats_time"):
@@ -1204,6 +1207,9 @@ def write_user_settings(state, answers):
     if answers.get("high_contrast") is True:
         chosen += "high_contrast=yes\n"
     fl.write_file(f"{FIRST_LOGIN}/{who.pw_name}.conf", chosen)
+    # The normal rebuild in clean_start_files picks this up before the next
+    # restart. Only this checked name belongs on the unencrypted part.
+    fl.write_file(STARTUP_LOOK, answers.get("startup_look", "obsidian") + "\n", 0o644)
 
 
 def larger_fonts(points):

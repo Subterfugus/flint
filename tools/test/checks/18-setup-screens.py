@@ -211,6 +211,9 @@ def walk():
     expect("place", "after the name")
     press(ENTER)
     expect("look", "after the place")
+    # The desktop and the start-up picture are separate radio groups. Tab and
+    # Up/Down must keep each choice while moving between groups.
+    press(TAB, (Qt.Key.Key_Right, ""), (Qt.Key.Key_Up, ""), (Qt.Key.Key_Down, ""))
     press(ENTER)
     expect("privacy", "after the look")
     press(ENTER)
@@ -222,7 +225,8 @@ def walk():
     wanted = [("SetLocale", ("cs_CZ.UTF-8",)), ("SetKeyboard", ("cz", "")),
               ("PrepareCheck", (list(PASSWORD.encode()),)),
               ("SetPersonal", ({"full_name": "Ann Smith", "user_name": "ann", "country": "CZ",
-                                "timezone": "Europe/Prague", "look": "dark"},)), ("Finish", ())]
+                                "timezone": "Europe/Prague", "look": "dark", "startup_look": "afterglow"},)),
+              ("Finish", ())]
     # (The choices kept for after a restart: check 18-setup-restart.py.)
     asked = [call for call in calls if call[0] != "RememberChoices"]
     if asked != wanted:
@@ -283,7 +287,8 @@ def accessibility():
     also when changed afterwards; an engine that doesn't know them (older than
     2026-12-12) still gets the answers, without them."""
     global old_engine
-    answers = {"full_name": "Ann Smith", "user_name": "ann", "timezone": "Europe/Prague", "look": "dark"}
+    answers = {"full_name": "Ann Smith", "user_name": "ann", "timezone": "Europe/Prague", "look": "dark",
+               "startup_look": "afterglow"}
 
     def last_answers():
         sent = [given[0] for method, given in calls if method == "SetPersonal"]
@@ -299,7 +304,8 @@ def accessibility():
         setup.send_answers()
         pump(0.5)
         got = last_answers()
-        wanted = dict(answers) if old else {**answers, "text_size": "largest", "high_contrast": True}
+        wanted = {k: v for k, v in answers.items() if k != "startup_look"} if old else {
+            **answers, "text_size": "largest", "high_contrast": True}
         if got != wanted:
             note(f"{'an old' if old else 'this'} engine was last given {got}, not {wanted}")
         if not old:

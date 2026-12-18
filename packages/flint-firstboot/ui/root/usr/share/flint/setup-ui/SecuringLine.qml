@@ -6,6 +6,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: line
     required property var setup
+    // Leave room for a whole choice at large text sizes on short screens.
+    property bool compact: false
     readonly property var now: setup.state
     readonly property var progress: setup.progress
 
@@ -35,6 +37,7 @@ ColumnLayout {
 
     Words {
         text: line.words
+        font.pixelSize: line.compact ? Theme.small : Theme.normal
         font.weight: Font.DemiBold
         Accessible.ignored: true
     }
@@ -69,7 +72,7 @@ ColumnLayout {
         }
     }
     Words {
-        visible: line.progress.id !== "secured"
+        visible: line.progress.id !== "secured" && !line.compact
         text: Texts.pullIsSafe
         color: Theme.dim
         font.pixelSize: Theme.small

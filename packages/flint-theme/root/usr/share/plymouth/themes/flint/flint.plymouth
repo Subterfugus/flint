@@ -1,12 +1,13 @@
 # Flint's boot splash (Plymouth). Shown from the moment Linux starts until
 # the desktop appears, and when shutting down. It's also where the disk
 # password is typed at every boot once the stick has its own password
-# (milestone 4): Plymouth draws the password box itself (entry.png, with
+# (tools/plymouth/flint-prompt.c). If needed, Plymouth still has its
+# standard masked password box (entry.png, with
 # bullet.png for each typed character, lock.png beside it and capslock.png
 # when Caps Lock is on).
 #
 # It uses Plymouth's built-in "two-step" engine, the same one as Debian's own
-# themes, so it needs no scripting and is well tested. The pictures here are
+# themes, plus Flint's keyboard-only password screen. The fallback images are
 # made by tools/art/make-art.py; colours are from tools/art/palette.py.
 #
 # Positions are fractions of the screen: 0.5 = centred. The Flint mark sits
@@ -18,6 +19,7 @@ Description=Flint boot splash with the disk password prompt
 ModuleName=two-step
 
 [two-step]
+FlintPrompt=true
 Font=Noto Sans 12
 TitleFont=Noto Sans Light 24
 MonospaceFont=Noto Sans Mono 11

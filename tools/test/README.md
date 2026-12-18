@@ -110,6 +110,12 @@ This uses scratch data and simulated devices or services. The window tests
 use Qt offscreen when PySide6 and, for Welcome, PyGObject are present.
 On Windows the Linux-only tests are skipped.
 
+`bash tools/build-plymouth.sh` also runs `tools/test/plymouth-prompt.c` in
+its temporary Debian build environment. It drives the packaged plugin on
+a memory display with dummy input. It checks both designs, masked retries,
+Caps Lock, F2, Enter, inactivity, and fallback when artwork is missing.
+The VM checks still cover real boot timing, keyboard input and disk unlock.
+
 The [first-use review](../../docs/first-use-review.md) maps the work to its
 tests. They cover drive and app choices, backup dates and keys, file
 restoration, notifications, updates, Welcome, storage and hardware checks.

@@ -69,6 +69,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.leftMargin: 6
             Layout.rightMargin: 6
+            compact: window.page === "look" && window.height < 490 * Theme.scale
             visible: window.now.securing && window.page !== "trouble"
             setup: window.setup
         }

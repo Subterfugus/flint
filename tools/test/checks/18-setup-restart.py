@@ -421,6 +421,7 @@ if after:
     if after.get("place_country") != "NL":
         note(f"after the restart the place offered is {after.get('place_country')!r}, not the Netherlands")
     wanted = {"text_size": "largest", "high_contrast": True, "screen_reader": True, "country": "NL",
+              "startup_look": "obsidian",
               "timezone": "Europe/Amsterdam"}
     if not answers or any(answers.get(k) != v for k, v in wanted.items()):
         note(f"after the restart the engine was given {answers}, not {wanted} for the new account")
@@ -433,6 +434,7 @@ if steps is not None and answers:
         account = f"{work}/account"
         os.makedirs(account)
         steps.FIRST_LOGIN = f"{work}/first-login"
+        steps.STARTUP_LOOK = f"{work}/startup-look"
         steps.make_locales = lambda names: None
         steps.pwd = types.SimpleNamespace(getpwnam=lambda name: types.SimpleNamespace(
             pw_dir=account, pw_uid=os.getuid(), pw_gid=os.getgid(), pw_name=name))
@@ -441,15 +443,22 @@ if steps is not None and answers:
         state = types.SimpleNamespace(get=lambda key, default="": {
             "locale": locale, "kbd_layout": keyboard.partition(":")[0],
             "kbd_variant": keyboard.partition(":")[2]}.get(key, default))
-        steps.write_user_settings(state, answers)
-        steps.fl.write_file = real_write
-
         def read(name):
             try:
                 with open(name, encoding="utf-8") as f:
                     return f.read()
             except OSError:
                 return ""
+
+        try:
+            steps.write_user_settings(state, answers)
+            if read(steps.STARTUP_LOOK) != "obsidian\n":
+                note("the default start-up picture was not saved")
+            steps.write_user_settings(state, {**answers, "startup_look": "afterglow"})
+            if read(steps.STARTUP_LOOK) != "afterglow\n":
+                note("the chosen start-up picture was not saved")
+        finally:
+            steps.fl.write_file = real_write
         if "Noto Sans,16," not in read(f"{account}/.config/kdeglobals"):
             note("the new account doesn't have the largest text")
         if "Enabled=true" not in read(f"{account}/.config/kaccessrc"):

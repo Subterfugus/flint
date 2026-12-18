@@ -12,9 +12,18 @@ connection):
 sudo apt install git mmdebstrap debian-archive-keyring gdisk cryptsetup btrfs-progs \
     dosfstools rsync zstd uuid-runtime grub-pc-bin grub-efi-amd64-bin \
     qemu-system-x86 qemu-system-gui qemu-utils ovmf \
-    gcc libc6-dev apt-utils python3-virt-firmware sbsigntool openssh-client
+    gcc libc6-dev apt-utils python3-virt-firmware sbsigntool openssh-client curl
+bash tools/build-plymouth.sh
+mkdir -p out/plymouth
+cp /tmp/flint-plymouth/out/*.deb /tmp/flint-plymouth/out/SHA256SUMS out/plymouth/
 sudo ./build.sh
 ```
+
+The Plymouth build makes four packages for the startup screen and tests
+both looks on an offscreen display. It runs inside a temporary Debian 13
+environment. You can reuse the four packages until the build script or
+the files in `tools/plymouth/` change. The image builder checks the version
+and checksums before installing them.
 
 Put Flint in a folder whose path has only letters, digits and `/ . _ -`
 (for example `~/flint`). `build.sh` refuses other paths, and it refuses to
@@ -136,6 +145,9 @@ one apt download cache:
 cd ~
 git clone -b main /mnt/c/Users/<you>/flint flint && cd flint
 mkdir -p out/cache && ln -s /var/cache/flint-apt out/cache/apt
+bash tools/build-plymouth.sh
+mkdir -p out/plymouth
+cp /tmp/flint-plymouth/out/*.deb /tmp/flint-plymouth/out/SHA256SUMS out/plymouth/
 sudo SKIP_COMPRESS=1 ./build.sh
 ```
 

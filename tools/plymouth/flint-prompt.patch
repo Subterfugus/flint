@@ -1,0 +1,185 @@
+--- a/src/plugins/splash/two-step/meson.build
++++ b/src/plugins/splash/two-step/meson.build
+@@ -3,6 +3,9 @@
+   dependencies: [
+     libply_splash_core_dep,
+     libply_splash_graphics_dep,
++    libcairo_dep,
++    libfreetype_dep,
++    meson.get_compiler('c').find_library('m'),
+   ],
+   c_args: [
+     '-DPLYMOUTH_BACKGROUND_START_COLOR=@0@'.format(get_option('background-start-color-stop')),
+--- a/src/libply-splash-core/ply-input-device.c
++++ b/src/libply-splash-core/ply-input-device.c
+@@ -128,6 +128,10 @@
+                 return;
+
+         switch (symbol) {
++        case XKB_KEY_F2:
++                /* Match the Linux virtual console for renderer keyboards. */
++                ply_buffer_append_bytes (input_buffer, "\033[[B", 4);
++                break;
+         case XKB_KEY_Escape:
+                 ply_buffer_append_bytes (input_buffer, "\033", 1);
+                 break;
+--- a/src/plugins/splash/two-step/plugin.c
++++ b/src/plugins/splash/two-step/plugin.c
+@@ -201,6 +201,9 @@
+         uint32_t                            should_show_console_messages : 1;
+         ply_buffer_t                       *boot_buffer;
+         uint32_t                            console_text_color;
++        bool                                flint_enabled;
++        struct flint_panel                 *flint;
++        char                               *flint_hint;
+ };
+
+ ply_boot_splash_plugin_interface_t *ply_boot_splash_plugin_get_interface (void);
+@@ -223,6 +226,8 @@
+ static void display_console_messages (ply_boot_splash_plugin_t *plugin);
+ static void hide_console_messages (ply_boot_splash_plugin_t *plugin);
+ static void unhide_console_messages (ply_boot_splash_plugin_t *plugin);
++
++#include "flint-prompt.c"
+
+ static view_t *
+ view_new (ply_boot_splash_plugin_t *plugin,
+@@ -1160,6 +1165,7 @@
+         char *show_animation_fraction;
+
+         plugin = calloc (1, sizeof(ply_boot_splash_plugin_t));
++        plugin->flint_enabled = ply_key_file_get_bool (key_file, "two-step", "FlintPrompt");
+
+         image_dir = ply_key_file_get_value (key_file, "two-step", "ImageDir");
+
+@@ -1407,6 +1413,8 @@
+                 return;
+
+         ply_trace ("destroying plugin");
++        flint_stop (plugin);
++        free (plugin->flint_hint);
+
+         if (plugin->loop != NULL) {
+                 stop_animation (plugin);
+@@ -1576,6 +1584,7 @@
+ static void
+ detach_from_event_loop (ply_boot_splash_plugin_t *plugin)
+ {
++        flint_stop (plugin);
+         plugin->loop = NULL;
+ }
+
+@@ -1664,6 +1673,10 @@
+
+         plugin = view->plugin;
+
++        if (plugin->flint && !plugin->should_show_console_messages && plugin->flint->display == view->display) {
++                ply_pixel_buffer_fill_with_buffer (pixel_buffer, plugin->flint->pixels, 0, 0);
++                return;
++        }
+         draw_background (view, pixel_buffer, x, y, width, height);
+
+         ply_pixel_buffer_get_size (pixel_buffer, &screen_area);
+@@ -1771,6 +1784,7 @@
+         view_t *view;
+
+         ply_trace ("adding pixel display to plugin");
++        flint_stop (plugin);
+         view = view_new (plugin, display);
+
+         ply_pixel_display_set_draw_handler (view->display,
+@@ -1805,6 +1819,7 @@
+                 next_node = ply_list_get_next_node (plugin->views, node);
+
+                 if (view->display == display) {
++                        flint_stop (plugin);
+                         ply_pixel_display_set_draw_handler (view->display, NULL, NULL);
+                         view_free (view);
+                         ply_list_remove_node (plugin->views, node);
+@@ -2085,6 +2100,7 @@
+              ply_trigger_t            *idle_trigger)
+ {
+         ply_trace ("deactivation requested");
++        flint_stop (plugin);
+         if (plugin->is_idle) {
+                 ply_trace ("plugin is already idle");
+                 ply_trigger_pull (idle_trigger, NULL);
+@@ -2161,6 +2177,14 @@
+                 ply_trace ("Suppressing message '%s'", message);
+                 return;
+         }
++        if (plugin->flint_enabled) {
++                free (plugin->flint_hint);
++                plugin->flint_hint = strdup (message);
++                if (plugin->flint) {
++                        flint_paint (plugin, FLINT_STATUS, NULL);
++                        return;
++                }
++        }
+         ply_trace ("Showing message '%s'", message);
+         node = ply_list_get_first_node (plugin->views);
+         while (node != NULL) {
+@@ -2186,6 +2210,7 @@
+ static void
+ display_normal (ply_boot_splash_plugin_t *plugin)
+ {
++        flint_stop (plugin);
+         pause_views (plugin);
+         if (plugin->state != PLY_BOOT_SPLASH_DISPLAY_NORMAL)
+                 hide_prompt (plugin);
+@@ -2209,6 +2234,8 @@
+                   const char               *prompt,
+                   int                       bullets)
+ {
++        if (flint_begin (plugin, prompt, bullets))
++                return;
+         pause_views (plugin);
+         if (plugin->state == PLY_BOOT_SPLASH_DISPLAY_NORMAL)
+                 stop_animation (plugin);
+@@ -2229,6 +2256,7 @@
+                   const char               *prompt,
+                   const char               *entry_text)
+ {
++        flint_stop (plugin);
+         pause_views (plugin);
+         if (plugin->state == PLY_BOOT_SPLASH_DISPLAY_NORMAL)
+                 stop_animation (plugin);
+@@ -2256,6 +2284,8 @@
+                 const char               *entry_text,
+                 const char               *add_text)
+ {
++        if (flint_keypress (plugin, entry_text, add_text))
++                return false;
+         if (!ply_console_viewer_preferred ())
+                 return true;
+
+@@ -2374,6 +2404,7 @@
+                 .become_idle          = become_idle,
+                 .display_normal       = display_normal,
+                 .display_password     = display_password,
++                .display_prompt       = flint_edit,
+                 .display_question     = display_question,
+                 .display_message      = display_message,
+                 .system_update        = system_update,
+--- a/src/plugins/controls/label-freetype/plugin.c
++++ b/src/plugins/controls/label-freetype/plugin.c
+@@ -127,6 +127,9 @@
+         FILE *fp;
+         static char fc_match_out[PATH_MAX];
+
++        if (!ply_file_exists ("/usr/bin/fc-match"))
++                return FONT_FALLBACK;
++
+         fp = popen ("/usr/bin/fc-match -f %{file}", "r");
+         if (!fp)
+                 return FONT_FALLBACK;
+@@ -146,6 +149,9 @@
+ {
+         FILE *fp;
+         static char fc_match_out[PATH_MAX];
++
++        if (!ply_file_exists ("/usr/bin/fc-match"))
++                return MONOSPACE_FONT_FALLBACK;
+
+         fp = popen ("/usr/bin/fc-match -f %{file} monospace", "r");
+         if (!fp)

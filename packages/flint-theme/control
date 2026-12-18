@@ -4,12 +4,12 @@
 # Raise the base version only for big changes; normal commits bump it anyway.
 # "Architecture: all" = no compiled programs (packages/README.md).
 Package: flint-theme
-Version: 1.0
+Version: 1.1
 Architecture: all
 Section: x11
 Priority: optional
 Maintainer: Flint <maintainer@flint.invalid>
-Depends: plymouth, plymouth-themes, sddm, qml6-module-qtquick, plasma-workspace, libkf6config-bin, breeze, breeze-icon-theme, fonts-noto-core, fontconfig
+Depends: plymouth, plymouth-themes (>= 24.004.60-5+0flint2), dracut, sddm, qml6-module-qtquick, plasma-workspace, libkf6config-bin, breeze, breeze-icon-theme, fonts-noto-core, fonts-noto-mono, fontconfig
 Description: Flint's look: colours, wallpapers, boot splash and sign-in screen
  Flint's visual identity: warm charcoal neutrals with an ember accent.
  .

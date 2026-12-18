@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -I
+"""pkexec helper. Only a built-in name may be written to the startup files."""
+import os
+import sys
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_luks as fl
+import startup_look as look
+
+LOCK = "/run/flint/locks/startup-look"
+REBUILD = "/usr/lib/flint/rebuild-initramfs"
+
+
+def apply(args):
+    if os.geteuid() != 0 or len(args) != 1 or args[0] not in look.LOOKS:
+        return 2
+    name = args[0]
+    images = {n: look.ART / (n + ".png") for n in look.LOOKS}
+    if not images[name].is_file():
+        return 1
+    lock = fl.open_lock(LOCK)
+    try:
+        # dracut locks each kernel. Keep the same choice across all of them.
+        fl.take_flock(lock, 0)
+        if look.current() == name and not look.PENDING.exists():
+            return 0
+        # After a power cut some kernels may still have the previous picture.
+        # Leave Apply available until every kernel passes the read-back check.
+        fl.write_file(look.PENDING, "")
+        fl.write_file(look.CHOICE, name + "\n")
+        command = [REBUILD]
+        for key, image in images.items():
+            command.extend(["--want" if key == name else "--refuse", str(image.relative_to("/"))])
+        fl.run(command)
+        fl.remove_file(look.PENDING)
+        return 0
+    except fl.Busy:
+        return 3
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(apply(sys.argv[1:]))
+    except (OSError, fl.LuksError) as error:
+        fl.log(str(error))
+        sys.exit(1)

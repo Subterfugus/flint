@@ -69,9 +69,20 @@ If you don't see "Use a device", use Way 2.
 - **The first time:** Flint starts by itself and opens its setup. Follow it.
   While it says **"Securing your stick"**, don't unplug the stick. On a laptop,
   plug in the charger.
-- **Every time after:** the Flint logo appears and asks for your password.
+- **On later starts**, type your password and press **Enter**. On **Unlock Flint**,
+  press **F2** to show or hide what you type. Anyone looking can read it while
+  it's visible. Flint hides it again when you press **Enter** or pause for five
+  seconds. On some laptops, hold **Fn** while pressing **F2**.
 
-  <img src="images/password.png" width="480" alt="The Flint logo and a box that says: Type your password to start Flint">
+  Choose **Obsidian** (the default) or **Afterglow** during setup. To switch
+  later, open **Startup screen** in Settings and click **Apply**.
+
+  <img src="images/obsidian.jpg" width="420" alt="Obsidian with an orange-edged password field to the left of a black stone">
+  <img src="images/afterglow.jpg" width="420" alt="Afterglow with a centered password field over a lake at sunset">
+
+  Earlier releases and computers using the fallback screen may show the
+  [orange Flint logo and password box](images/password.png) or a text prompt.
+  Type your password and press **Enter** as usual. The password stays hidden.
 
 - **When you're done:** shut down from Flint's Start menu, and pull the stick out
   when the computer is off. Then start the computer normally. In an emergency you

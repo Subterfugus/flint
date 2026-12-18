@@ -1,0 +1,205 @@
+#!/usr/bin/python3
+"""Choose the password screen shown before Flint unlocks the stick."""
+import sys
+
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar,
+    QPushButton, QRadioButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+
+import startup_look as look
+
+TITLE = "Startup screen"
+PKEXEC = "/usr/bin/pkexec"
+HELPER = "/usr/lib/flint/set-startup-look"
+DESCRIPTIONS = {
+    "obsidian": "Black stone with orange edges. Password box on the left.",
+    "afterglow": "A mountain lake at sunset. Password box in the middle.",
+}
+
+
+class Picture(QLabel):
+    """Let both pictures shrink as the window narrows, without stretching."""
+    def __init__(self, image):
+        super().__init__()
+        self.setPixmap(image)
+        self.setScaledContents(True)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def heightForWidth(self, width):
+        return round(width * 9 / 16)
+
+
+class Card(QFrame):
+    def __init__(self, name):
+        super().__init__()
+        self.setObjectName("card")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        column = QVBoxLayout(self)
+        image = QPixmap(str(look.ART / (name + ".png")))
+        if image.isNull():
+            column.addWidget(QLabel("Picture unavailable"))
+            self.setEnabled(False)
+        else:
+            column.addWidget(Picture(image))
+        self.choice = QRadioButton(name.capitalize())
+        self.choice.setAccessibleDescription(DESCRIPTIONS[name])
+        column.addWidget(self.choice)
+        self.choice.toggled.connect(self.border)
+        self.border(False)
+
+    def border(self, checked):
+        color = "highlight" if checked else "mid"
+        self.setStyleSheet(f"QFrame#card {{ border: 2px solid palette({color}); border-radius: 8px; }}")
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.choice.setFocus()
+            self.choice.click()
+        else:
+            super().mouseReleaseEvent(event)
+
+
+class Window(QDialog):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(TITLE)
+        self.setWindowIcon(QIcon.fromTheme("preferences-desktop-wallpaper"))
+        self.work = QProcess(self)
+        self.work.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedErrorChannel)
+        self.work.finished.connect(self.finished_change)
+        self.work.errorOccurred.connect(self.failed_start)
+
+        room = self.screen().availableGeometry()
+        width = max(160, min(296, (int(room.width() * .94) - 112) // 2))
+        layout = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        layout.addWidget(scroll)
+        content = QWidget()
+        scroll.setWidget(content)
+        body = QVBoxLayout(content)
+        body.setSpacing(14)
+        title = QLabel("Choose a startup screen")
+        font = title.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.25)
+        title.setFont(font)
+        title.setWordWrap(True)
+        body.addWidget(title)
+        intro = QLabel("On either screen, press F2 to show or hide your password as you type.")
+        intro.setWordWrap(True)
+        body.addWidget(intro)
+
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.group = QButtonGroup(self)
+        self.cards = {}
+        current = look.current()
+        for name in look.LOOKS:
+            card = Card(name)
+            self.cards[name] = card
+            self.group.addButton(card.choice)
+            card.choice.setChecked(name == current)
+            row.addWidget(card, 1)
+        body.addLayout(row)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        body.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("Preparing the startup screen")
+        self.progress.setRange(0, 0)
+        self.progress.hide()
+        body.addWidget(self.progress)
+        body.addStretch()
+
+        controls = QHBoxLayout()
+        controls.addStretch()
+        self.close_button = QPushButton("Close")
+        self.close_button.clicked.connect(self.reject)
+        controls.addWidget(self.close_button)
+        self.apply = QPushButton("Apply")
+        self.apply.setDefault(True)
+        self.apply.clicked.connect(self.change)
+        controls.addWidget(self.apply)
+        layout.addLayout(controls)
+        self.group.buttonToggled.connect(self.refresh)
+        self.refresh()
+        if self.group.checkedButton():
+            self.group.checkedButton().setFocus()
+        self.resize(2 * width + 112, min(int(room.height() * .9),
+                                         width * 9 // 16 + 10 * self.fontMetrics().height() + 96))
+
+    def selected(self):
+        return next((name for name, card in self.cards.items()
+                     if card.choice.isChecked() and card.choice.isEnabled()), None)
+
+    def refresh(self):
+        current = look.current()
+        selected = self.selected()
+        pending = look.PENDING.exists()
+        self.apply.setEnabled(bool(selected) and (pending or current != selected))
+        if pending:
+            text = "Flint hasn't finished preparing the startup screen. Choose a picture and click Apply again."
+        elif not current:
+            text = "Choose a picture and click Apply to set the startup screen."
+        elif selected and selected != current:
+            text = "Flint will ask for your password. The change takes a few minutes."
+        else:
+            text = f"Flint currently uses {current.capitalize()}."
+        self.status.setText(text)
+
+    def change(self):
+        chosen = self.selected()
+        if not chosen:
+            return
+        self.status.setText("Preparing the startup screen. Keep the stick plugged in. "
+                            "This may take a few minutes.")
+        self.progress.show()
+        self.close_button.setEnabled(False)
+        self.apply.setEnabled(False)
+        for card in self.cards.values():
+            card.choice.setEnabled(False)
+        self.work.start(PKEXEC, ["--disable-internal-agent", HELPER, chosen])
+
+    def reject(self):
+        if not self.progress.isVisible():
+            super().reject()
+
+    def failed_start(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.finished_change(1, QProcess.ExitStatus.CrashExit)
+
+    def finished_change(self, status, how):
+        self.progress.hide()
+        self.close_button.setEnabled(True)
+        for card in self.cards.values():
+            card.choice.setEnabled(True)
+        self.refresh()
+        chosen = self.selected()
+        if how == QProcess.ExitStatus.CrashExit:
+            status = 1
+        if status == 0 and chosen and not self.apply.isEnabled():
+            self.status.setText(f"You'll see {chosen.capitalize()} the next time you start Flint.")
+        elif status == 3:
+            self.status.setText("Flint is already changing the startup screen. Wait for it to finish.")
+        elif status == 127:
+            self.status.setText("Flint couldn't confirm your password. Click Apply to try again.")
+        elif status != 126:      # 126 means the password question was cancelled.
+            self.status.setText("Flint couldn't prepare the startup screen. Check the space on your stick "
+                                "and try again.")
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    app.setDesktopFileName("flint-startup-screen")
+    app.setApplicationDisplayName(TITLE)
+    window = Window()
+    window.show()
+    sys.exit(app.exec())

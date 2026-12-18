@@ -11,6 +11,8 @@ import os
 import sys
 import time
 
+from startup_picture import unlock_field
+
 FLINT_DIR = os.environ["FLINT_DIR"]
 MODE = os.environ["FLINT_MODE"]
 RESULTS = os.environ["FLINT_RESULTS"]
@@ -97,9 +99,7 @@ def wait_up(old_boot, seconds):
 
 
 def prompt_shown():
-    """Is the start-up picture's password box on the screen? Looked for in the
-    middle of the picture: the box's light edge above and below its dark inside
-    (the colours of flint-theme's start-up picture; check 31 looks at those)."""
+    """Recognize Obsidian, Afterglow and Plymouth's masked fallback."""
     picture = os.path.join(RESULTS, "prompt-now.ppm")
     try:
         vmctl.qmp(MODE, "screendump", {"filename": picture, "format": "ppm"})
@@ -114,6 +114,8 @@ def prompt_shown():
     width, height = int(width), int(height)
     if magic != b"P6" or len(data) < width * height * 3:
         return False
+    if unlock_field(data, width, height):
+        return True
 
     def like(y, colour):
         at = (y * width + width // 2) * 3
