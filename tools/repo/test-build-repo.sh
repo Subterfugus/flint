@@ -42,6 +42,7 @@ gpg --export "$FPR" > "$T/pub.pgp"
 F=$T/flint
 mkdir -p "$F/tools/repo" "$F/tools/release/images" "$F/packages/flint-archive-keyring/root/etc/apt/preferences.d" "$F/out"
 cp "$HERE/build-repo.sh" "$F/tools/repo/"
+touch "$F/tools/repo/plymouth-20261216.sha256"
 PREF_REL=packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
 cp "$FLINT_REAL/$PREF_REL" "$F/$PREF_REL"
 printf 'package flint-demo 1.0+20261213.080000.gaaaaaaa manual\npackage flint-same 1.0+20261213.080000.g9999999 manual\n' |
@@ -74,6 +75,9 @@ write_info() {
 make_deb flint-demo 1.0+20261213.120000.gbbbbbbb all
 make_deb flint-same 1.0+20261213.080000.g1111111 all    # same date as on sticks, new number
 make_deb plymouth 24.004.60-5+0flint2 amd64 "$T/extra"
+make_deb plymouth 24.004.60-5+0flint1 amd64 "$T/extra"
+oldply=plymouth_24.004.60-5+0flint1_amd64.deb
+(cd "$T/extra" && sha256sum "$oldply") > "$F/tools/repo/plymouth-20261216.sha256"
 make_deb libc6 9.99-1 amd64 "$T/extra"
 write_info
 
@@ -82,7 +86,7 @@ REAL=(--key "$FPR" --pubkey "$T/pub.pgp" --passphrase-file "$T/pass")
 run() { "${BR[@]}" "$@" > "$T/said" 2>&1 && return 0; local s=$?; return "$s"; }
 
 # 1. Dry run, with no key at all.
-s=0; GNUPGHOME=$T/empty-gnupg run --dry-run --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb" || s=$?
+s=0; GNUPGHOME=$T/empty-gnupg run --dry-run --plymouth-20261216 "$T/extra" --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb" || s=$?
 check "dry run works without a key" test "$s" = 0
 check "dry run: .nojekyll and a README" test -f "$F/out/repo-dry-run/.nojekyll" -a -f "$F/out/repo-dry-run/README.md"
 check "dry run: nothing in the real place" test ! -e "$T/repo"
@@ -93,7 +97,14 @@ if run --dry-run --extra-deb "$T/extra/libc6_9.99-1_amd64.deb"; then fail "libc6
     check "libc6 refused (not on the list)" grep -q 'Flint may not supply libc6' "$T/said"; fi
 
 # 3. The real thing, with the throw-away key and a passphrase file.
-s=0; run "${REAL[@]}" --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb" || s=$?
+mkdir "$T/corrupt"
+echo changed > "$T/corrupt/$oldply"
+if run --dry-run --plymouth-20261216 "$T/corrupt" --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb"; then
+    fail "wrong original Plymouth accepted"
+else
+    check "wrong original Plymouth refused" grep -q 'wrong checksum for original' "$T/said"
+fi
+s=0; run "${REAL[@]}" --plymouth-20261216 "$T/extra" --extra-deb "$T/extra/plymouth_24.004.60-5+0flint2_amd64.deb" || s=$?
 check "signed run works" test "$s" = 0
 check "InRelease verifies with the public key alone" gpgv --keyring "$T/pub.pgp" "$T/repo/dists/trixie/InRelease"
 check "Release.gpg verifies too" gpgv --keyring "$T/pub.pgp" "$T/repo/dists/trixie/Release.gpg" "$T/repo/dists/trixie/Release"
@@ -115,6 +126,15 @@ check "apt-get update accepts the signature" apt-get -q "${APT[@]}" update
 apt-cache "${APT[@]}" policy flint-demo plymouth > "$T/policy" 2>&1 || :
 check "flint-demo at 500 (pin)" grep -q '^ *1.0+20261213.120000.gbbbbbbb 500$' "$T/policy"
 check "plymouth at 500 (on the list)" grep -q '^ *24.004.60-5+0flint2 500$' "$T/policy"
+# Reproduce the priority order of the first public image. Let APT choose
+# what to upgrade, with no explicit request for a package or version.
+dpkg-deb -f "$T/extra/$oldply" | sed '/^Package:/a Status: install ok installed' > "$A/status"
+printf 'Package: plymouth\nPin: version 24.004.60-5+0flint*\nPin-Priority: 990\n' > "$A/prefs/flint-plymouth.pref"
+apt-get "${APT[@]}" -o "Dir::State::status=$A/status" -s --no-remove upgrade > "$T/upgrade"
+check "first image gets new Plymouth automatically" grep -q '^Inst plymouth .*0flint2' "$T/upgrade"
+cp "$FLINT_REAL/packages/flint-boot/root/etc/apt/preferences.d/10flint-plymouth.pref" "$A/prefs/"
+apt-cache "${APT[@]}" -o "Dir::State::status=$A/status" policy plymouth > "$T/next"
+check "new pin takes precedence over archive" grep -q '^ *24.004.60-5+0flint2 990$' "$T/next"
 check ".gitattributes keeps line endings" grep -qx '\* -text' "$T/repo/.gitattributes"
 check "check-repo.sh: OK with the public key alone" bash "$HERE/check-repo.sh" --pubkey "$T/pub.pgp" "$T/repo"
 cp -a "$T/repo" "$T/bad1"; echo >> "$T/bad1/dists/trixie/InRelease"
@@ -130,6 +150,8 @@ echo "the owner's own text" > "$T/repo/README.md"
 make_deb flint-demo 1.0+20261213.130000.gccccccc all; rm -f "$T"/debs/flint-demo_1.0+20261213.120000*; write_info
 s=0; run "${REAL[@]}" || s=$?
 check "second run works" test "$s" = 0
+check "original Plymouth stays indexed" grep -qx 'Version: 24.004.60-5+0flint1' "$T/repo/dists/trixie/main/binary-amd64/Packages"
+check "newer Plymouth stays indexed" grep -qx 'Version: 24.004.60-5+0flint2' "$T/repo/dists/trixie/main/binary-amd64/Packages"
 check "the hosting README stays" grep -qx "the owner's own text" "$T/repo/README.md"
 check "the previous flint-demo stays downloadable" test -f "$T/repo/pool/main/f/flint-demo/flint-demo_1.0+20261213.120000.gbbbbbbb_all.deb"
 

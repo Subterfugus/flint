@@ -3,6 +3,9 @@
 # Gives dracut and update-grub their names back, and Debian's menu scripts their place.
 set -e
 
+dpkg-maintscript-helper mv_conffile /etc/apt/preferences.d/flint-plymouth.pref \
+    /etc/apt/preferences.d/10flint-plymouth.pref 1.0+20261218.051200~ flint-boot -- "$@"
+
 case "$1" in
     remove|abort-install|disappear)
         dpkg-divert --package flint-boot --remove --rename \

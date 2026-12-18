@@ -23,7 +23,7 @@
 #       U-21  Debian fixed its own kernel 14 days ago and the backports kernel
 #             Flint uses has no newer version since (weekly)
 #       U-22  Debian has a newer start-up screen (plymouth) than Flint's own
-#             build, which flint-plymouth.pref keeps
+#             build, which 10flint-plymouth.pref keeps
 #       U-16  the stick is nearly full, and the last undo copy can only go
 #             after a full restart
 #   - Flint's own update source (flint.sources, package flint-archive-keyring):
@@ -368,11 +368,12 @@ def check_backports_kernel(memory):
 
 def check_start_screen():
     """U-22: Flint keeps its own build of the start-up screen (plymouth, see
-    /etc/apt/preferences.d/flint-plymouth.pref). Debian's newer one isn't
+    /etc/apt/preferences.d/10flint-plymouth.pref). Debian's newer one isn't
     installed by itself then, and that must not go unnoticed."""
     _, have = run("dpkg-query", "-W", "-f", "${Version}", "plymouth")
     newer = [v for v in madison("plymouth").values()
-             if "flint" in have and run("dpkg", "--compare-versions", v, "gt", have)[0] == 0]
+             if "flint" in have and "flint" not in v
+             and run("dpkg", "--compare-versions", v, "gt", have)[0] == 0]
     if newer:
         notice("U-22", {}, 90)
     else:

@@ -28,6 +28,9 @@
 #    --extra-deb FILE  one more package that isn't built by build-debs.sh
 #                      (the patched plymouth of tools/build-plymouth.sh); only
 #                      names on THE LIST (below) are taken. Can be repeated.
+#    --plymouth-20261216 DIR
+#                      initial import of the four original Plymouth files
+#                      from the first public image. Later runs use the pool.
 #    --repo DIR        the repository to update (default out/repo; normally a
 #                      git clone of the hosting repository, see the design)
 #    --valid-days N    let sticks reject the repository's index N days after
@@ -76,6 +79,7 @@ PUBKEY=$HERE/keys/flint-archive-keyring.pgp
 PASSFILE=
 SOURCE_REPO=https://github.com/Subterfugus/flint.git
 EXTRA=()
+PLYMOUTH_ORIGINAL=
 # THE LIST of what Flint may supply, and what sticks have (see the header).
 PREF=$FLINT/packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
 IMAGES=$FLINT/tools/release/images
@@ -97,6 +101,7 @@ while [ $# -gt 0 ]; do
         --key)        KEYS+=("${2:?--key needs a fingerprint}"); shift ;;
         --debs)       DEBS=$(cd "${2:?}" && pwd); shift ;;
         --extra-deb)  EXTRA+=("$(realpath -e -- "${2:?}")") || exit 2; shift ;;
+        --plymouth-20261216) PLYMOUTH_ORIGINAL=$(realpath -e -- "${2:?}") || exit 2; shift ;;
         --passphrase-file) PASSFILE=$(realpath -e -- "${2:?}") || exit 2; shift ;;
         --pubkey)     PUBKEY=$(realpath -e -- "${2:?}") || exit 2; shift ;;
         --source-repo) SOURCE_REPO=${2:?}; shift ;;
@@ -261,6 +266,11 @@ OLD_INDEX=$REPO_DIR/$INDEX_DIR/Packages
 if [ -f "$OLD_INDEX" ]; then
     while read -r name ver file; do
         [ -n "$name" ] || continue
+        # The original Plymouth build is also indexed for older sticks.
+        # Always compare against the newest version, regardless of order.
+        if [ -n "${OLD_VER[$name]:-}" ] && dpkg --compare-versions "$ver" lt "${OLD_VER[$name]}"; then
+            continue
+        fi
         OLD_VER[$name]=$ver
         OLD_FILE[$name]=$file
     done < <(awk -v RS= '{
@@ -329,8 +339,7 @@ fi
 NEW=$WORK/repo
 pool_path() { echo "pool/$COMPONENT/f/$1/$(basename "$2")"; }
 
-# a) The index lists only the current version of each package. Make a tree
-#    with just those, so apt-ftparchive sees nothing else.
+# a) The index lists current packages and the compatibility files below.
 CUR=$WORK/current
 for name in "${!KEEP[@]}"; do
     rel=$(pool_path "$name" "${KEEP[$name]}")
@@ -338,6 +347,25 @@ for name in "${!KEEP[@]}"; do
     cp "${KEEP[$name]}" "$CUR/$rel"
     cp "${KEEP[$name]}" "$NEW/$rel"
 done
+
+# Image 20261216 looks at the archive pin (500) before the version pin
+# (990). Listing its installed Plymouth in the same index gives both builds
+# the same priority, so the newer one is eligible on the very first update.
+# Only the exact, original files may be added this way.
+while read -r digest base; do
+    name=${base%%_*}
+    on_list "$name" && [[ "$base" == "${name}_24.004.60-5+0flint1_amd64.deb" ]] \
+        || die "unexpected compatibility package: $base"
+    [ -n "${KEEP[$name]:-}" ] || continue
+    rel=$(pool_path "$name" "$base")
+    src=$REPO_DIR/$rel
+    if [ ! -f "$src" ] && [ -n "$PLYMOUTH_ORIGINAL" ]; then src=$PLYMOUTH_ORIGINAL/$base; fi
+    [ -f "$src" ] || die "missing original $base (use --plymouth-20261216 DIR)"
+    cp "$src" "$CUR/$rel"
+    [ "$(sha256sum "$CUR/$rel" | cut -d' ' -f1)" = "$digest" ] || die "wrong checksum for original $base"
+    cp "$CUR/$rel" "$NEW/$rel"
+done < "$HERE/plymouth-20261216.sha256"
+
 # b) The previous version of each package stays downloadable for one more
 #    round, for sticks that fetched the old index a moment before this
 #    upload went live (web caches keep files for a few minutes).

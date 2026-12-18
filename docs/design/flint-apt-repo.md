@@ -216,11 +216,14 @@ on 2026-12-13):
 anything else; the update file's `flint-local.pref` gets the same line. To add
 a package: add its name there, and nowhere else.
 
-A later fix to the patched plymouth (`+0flint2`) travels online like any
-other, **once** `flint-boot`'s `flint-plymouth.pref` no longer holds the
-installed `+0flint1` at 990 (a pin on that exact version keeps it above any
-500 candidate); `Pin: version 24.004.60-5+0flint*` holds every Flint build of
-that Debian version instead.
+On the December 16 image, APT reads the archive rule before the Plymouth
+rule. An installed build absent from the index gets priority 990 while
+a newer build in the archive gets 500. To deliver the first upgrade, the
+index also lists the four original `+0flint1` files, so both builds get 500.
+The new `10flint-plymouth.pref` sorts first and gives both builds 990.
+This keeps Debian's unpatched build at 500 and allows future Flint upgrades.
+Test an ordinary `apt-get -s upgrade` with the old preferences and package
+status. Requesting exact versions hides this problem.
 
 **The first trusted key comes from the image or from an update file**, never
 from the network: the image build installs `flint-archive-keyring` from the
@@ -347,6 +350,10 @@ tools/repo/check-repo.sh "$REPO"          # as a stick sees it, with the public 
    With a rebuilt plymouth (`tools/build-plymouth.sh`), add
    `--extra-deb FILE` for each of its four `.deb` files to both
    `build-repo.sh` lines.
+   The first time, also pass `--plymouth-20261216 DIR` with the original
+   four packages. The builder checks their hashes against
+   `tools/repo/plymouth-20261216.sha256` and keeps them in the index on
+   subsequent releases so sticks can skip updates.
 
 3. **PowerShell:** look, then upload:
 

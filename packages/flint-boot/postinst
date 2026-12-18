@@ -7,6 +7,9 @@
 # the disk is ready.
 set -e
 
+dpkg-maintscript-helper mv_conffile /etc/apt/preferences.d/flint-plymouth.pref \
+    /etc/apt/preferences.d/10flint-plymouth.pref 1.0+20261218.051200~ flint-boot -- "$@"
+
 UNITS="flint-graphics-ready.service flint-boot-ok.service flint-graphics-watchdog.service flint-basic-session.service flint-boot-verify.timer"
 
 case "$1" in

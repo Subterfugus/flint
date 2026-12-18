@@ -5,6 +5,9 @@
 # arrives after the password, and shows a screen of numbers for a moment
 # (audit 2026-12-13, D1).
 #
+# Read this before flint-archive.pref. APT uses the first matching specific
+# rule. Otherwise a new build from Flint gets 500 while the installed one
+# can have 990 and prevent the update.
 # Priority 990: higher than any Debian version (500), so a Debian update
 # without the fixes doesn't replace it silently; lower than 1000, so apt never
 # goes back to it from something newer. Only Flint's builds of this Debian

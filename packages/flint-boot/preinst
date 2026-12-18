@@ -8,6 +8,9 @@
 # the stick could put that file there (security review, finding 3).
 set -e
 
+dpkg-maintscript-helper mv_conffile /etc/apt/preferences.d/flint-plymouth.pref \
+    /etc/apt/preferences.d/10flint-plymouth.pref 1.0+20261218.051200~ flint-boot -- "$@"
+
 case "$1" in
     install|upgrade)
         dpkg-divert --package flint-boot --add --rename \

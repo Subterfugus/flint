@@ -25,7 +25,7 @@
 # below any next Debian version (24.004.60-5+deb13u1, -5+b1, -6...). So on its
 # own a Debian update would replace it and bring the crash back: that is why
 # Flint holds Debian's plymouth back with an apt pin once its own is installed
-# (packages/flint-boot: /etc/apt/preferences.d/flint-plymouth.pref; it
+# (packages/flint-boot: /etc/apt/preferences.d/10flint-plymouth.pref; it
 # holds only this exact version, so it does nothing on a stick without it).
 # Whether it ships is decided by a test start in a VM (the build agent).
 #
