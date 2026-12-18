@@ -74,8 +74,13 @@ If you don't see "Use a device", use Way 2.
   it's visible. Flint hides it again when you press **Enter** or pause for five
   seconds. On some laptops, hold **Fn** while pressing **F2**.
 
-  Choose **Obsidian** (the default) or **Afterglow** during setup. To switch
-  later, open **Startup screen** in Settings and click **Apply**.
+  **Using the December 16 download?** Finish setup, connect to the internet
+  and install the updates offered in the App Store. Restart when prompted.
+  You can keep using the same stick.
+
+  **Obsidian** is the default. To switch to **Afterglow**, open **Startup
+  screen** in Settings and click **Apply**. If setup offers both designs,
+  you can choose one there too.
 
   <img src="images/obsidian.jpg" width="420" alt="Obsidian with an orange-edged password field to the left of a black stone">
   <img src="images/afterglow.jpg" width="420" alt="Afterglow with a centered password field over a lake at sunset">

@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-18. The public download is image `20261216-020946`. The combined update includes the [first-use fixes and six features](docs/first-use-review.md), Obsidian, Afterglow and F2 to show the password._
+_Last updated 2026-12-18. The [signed update](https://github.com/Subterfugus/flint-apt/commit/792ce1adc3a2c89ea4bf33cbb467646953ce7bce) is live. It includes the [first-use fixes and six features](docs/first-use-review.md), Obsidian, Afterglow and F2 to show the password. The public download remains image `20261216-020946`. Install updates after first setup._
 
 ---
 
@@ -76,7 +76,7 @@ _Last updated 2026-12-18. The public download is image `20261216-020946`. The co
 | 5. Updates and recovery | ✅ **Done in VMs** 2026-12-12: update, restart, Undo; not tried: a real shim/GRUB upgrade, a power cut inside a real update |
 | 6. Back up Flint | ✅ **Done in VMs** 2026-12-12, including the review and security fixes (spare starts alone after every cut; Repair asks for the password) |
 | 7. Real hardware testing | Not started; needs the owner, real flash drives and PCs |
-| 8. Release tooling (writing sticks, signing) | ✅ Tools and Windows checker built and tested (43 cases); the key exists and the online source is live; **first public release 2026-12-16** |
+| 8. Release tooling (writing sticks, signing) | ✅ First public download 2026-12-16. Signed update published and checked online 2026-12-18. |
 | First-use review | [16 findings, two additional update issues and six features](docs/first-use-review.md) included in the combined update. All 15 packages built, 305 Debian unit tests and seven packaged checks passed. |
 | Startup password screen | [Obsidian](docs/images/obsidian.jpg) and [Afterglow](docs/images/afterglow.jpg) built and tested offscreen. Choose during setup or in Settings. Physical boot and unlock still need testing. |
 
@@ -94,6 +94,7 @@ of truth for what to do next, and `docs/decisions.md` for why.**
 - [x] Add both startup designs, F2 to show or hide the password and a five-second inactivity timeout. Keep Plymouth's masked fallback.
 - [x] Test both screens with the packaged plugin and the files extracted from two dracut images. Check setup, restart and the Settings chooser offscreen.
 - [x] Build the combined system and check the package upgrade plan from the public image. The owner asked to stop the VM during setup and publish the update.
+- [x] Publish from `ba26751` (tag `published`) and verify the live feed at `792ce1a`. A normal upgrade from the December 16 image selects all 14 changed packages with none held back.
 - [ ] Hardware follow-up when convenient. Check F2, wrong-password retries and a successful unlock. Switch looks in Settings and restart. Check the masked fallback on multiple active displays.
 - [x] Address the [first-use review](docs/first-use-review.md#what-changed),
   including similar drives, recovery key changes and accessibility through setup.
@@ -2019,3 +2020,14 @@ git clone <repo-url> flint && cd flint
   no removals. The Secure Boot VM reached the password confirmation step
   in first setup. The owner asked to stop there and publish the update.
   End-to-end unlock and a desktop restart remain unverified on this build.
+- **2026-12-18, published.** The first upgrade simulation requested
+  particular versions. Running an ordinary upgrade caught the old image's
+  APT priority order, which held back the startup changes. The signed index
+  now includes the four checksum-verified original Plymouth builds alongside
+  their replacements. Updated sticks read the Plymouth rule first. Keep
+  both versions in the index for people coming from the first image.
+  Built from clean `main` at `ba26751`. All 305 unit tests and 35 publisher
+  checks passed. Verified the public signature, all 23 indexed package
+  files and a normal simulated upgrade using the public image's installed
+  versions and preferences. APT selected ten Flint and four Plymouth
+  upgrades with no removals or holds. No new disk image was published.
