@@ -52,6 +52,12 @@ the design, section 5. In short: both public keys go into
 new version), the repository is signed with both for as long as old sticks may
 be around, and only then is the old key dropped.
 
+The one exception so far: on 2026-12-20 the first key (2026-12-13) was
+replaced by a new one without overlap, because its secret half was lost and
+nothing could sign with it any more. A stick with the old key alone gets the
+new one only from a fresh image or an unsigned update file
+(`tools/repo/keys/README.md`, "The old key").
+
 ## Changing the address
 
 Change `URIs:` in `root/etc/apt/sources.list.d/flint.sources` and publish the

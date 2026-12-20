@@ -2,10 +2,12 @@
 
 `flint-archive-keyring.pgp` is the **public** half of the key that signs
 Flint's own updates: the online source (`https://subterfugus.github.io/flint-apt/`)
-and, from now on, update files (`flint-update-*.run.sig`). It is safe to
-publish. Made on 2026-12-13: ed25519, no expiry, fingerprint
+and update files (`flint-update-*.run.sig`). It is safe to publish. Made on
+2026-12-20 on a GitHub Actions runner, by the one-time workflow
+`.github/workflows/make-signing-key.yml`: ed25519, sign-only, no expiry, user
+ID "Flint archive signing key", fingerprint
 
-    4F23 6062 7DA8 8D0D 2B55  D8EF C2FB 6C56 F1D9 9F81
+    D557 0559 CF3B 61AC C5E0  6F11 5662 C3D3 6B79 8002
 
 It is used in three places, all from this one file:
 
@@ -17,14 +19,38 @@ It is used in three places, all from this one file:
 - `tools/repo/check-repo.sh` checks the published source with it and nothing
   else.
 
-Check the file against the fingerprint above (in WSL):
+Check the file against the fingerprint above (on any Linux with GnuPG):
 
     gpg --show-keys --with-fingerprint tools/repo/keys/flint-archive-keyring.pgp
 
-The **secret** half never comes into this repository, GitHub, or any cloud
-folder (including OneDrive). It is in GnuPG in WSL on the owner's PC, with a
-passphrase only the owner has. How it was made, kept and backed up:
-`docs/design/flint-apt-repo.md`, section 1.
+## Where the secret half lives
+
+Not in this repository. The **secret** half, protected by a long random
+passphrase, is in two places only:
+
+- **GitHub Actions secrets** of this repository: `FLINT_SIGNING_KEY` (the
+  passphrase-protected secret key, armored) and `FLINT_SIGNING_PASSPHRASE`
+  (its passphrase). Only a workflow of this repository can use them; nobody
+  can read them back out of GitHub.
+- **The owner's password manager**: the same secret key file, its revocation
+  certificate, the passphrase and the fingerprint, in one entry.
+
+`make-signing-key.yml` refuses to run again now that this file holds the new
+key, so no push can make another key by mistake.
+
+## The old key (lost)
+
+Until 2026-12-20 this file held the key made on 2026-12-13, fingerprint
+`4F23 6062 7DA8 8D0D 2B55  D8EF C2FB 6C56 F1D9 9F81`. Its secret half was
+in GnuPG in WSL on the owner's PC and was deleted with that WSL, with no
+backup (lost, not stolen). Nobody can sign with it any more, so it was
+dropped from this file, and the "overlap" change below was impossible this
+once. Sticks that trust only the old key can't learn the new one by
+themselves: each needs a new `flint-archive-keyring` from a fresh image, or
+from an unsigned update file whose SHA-256 the owner checks by hand and starts
+with `--without-signature` (a `.sig` made with the new key doesn't fit the old
+key, and is always refused). Design, section 5, "Key lost, no backup", and
+section 10.5.
 
 ## Changing the key
 

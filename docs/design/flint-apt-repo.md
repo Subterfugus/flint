@@ -2,11 +2,13 @@
 
 **Status (2026-12-13):** switched on, waiting for the first publish.
 
-- **The key exists** (made 2026-12-13): ed25519, no expiry, fingerprint
-  `4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81`. Public half:
-  `tools/repo/keys/flint-archive-keyring.pgp`. The secret half is in GnuPG in
-  WSL (the distro is **Debian**) on the owner's PC, with a passphrase only the
-  owner has.
+- **The key exists** (made 2026-12-20, replacing the lost key of 2026-12-13):
+  ed25519, no expiry, fingerprint
+  `D5570559CF3B61ACC5E06F115662C3D36B798002`. Public half:
+  `tools/repo/keys/flint-archive-keyring.pgp`. The secret half, with its
+  passphrase, is a GitHub Actions secret of the Flint repository, with a copy
+  in the owner's password manager (`tools/repo/keys/README.md`; this replaces
+  section 1's "where it lives" and "never in GitHub").
 - **The hosting exists:** `https://github.com/Subterfugus/flint-apt` (public),
   served at `https://subterfugus.github.io/flint-apt/` (HTTPS enforced).
 - **`flint-archive-keyring` is switched on** with that address: images built
@@ -80,6 +82,15 @@ it helps little: a malicious new version of `flint-theme` is already root.
 **Kind:** one OpenPGP key, ed25519, no expiry, that signs by itself (no
 subkeys: simpler, and trixie's apt, which checks signatures with `sqv`,
 accepts it). Signatures use SHA-512.
+
+**Changed 2026-12-20:** the key of 2026-12-13 was lost with the owner's WSL
+(no backup). The owner no longer has a local Linux, and decided that the new
+key lives as a GitHub Actions secret (`FLINT_SIGNING_KEY`, with
+`FLINT_SIGNING_PASSPHRASE`), with a copy of the key file, its revocation
+certificate and the passphrase in their password manager. It was made once by
+`.github/workflows/make-signing-key.yml`. Where it lives now:
+`tools/repo/keys/README.md`. The rest of this section describes the original
+plan, kept for the record.
 
 **Where it lives:** in GnuPG inside the owner's WSL Debian, the same Linux
 that builds Flint (`~/.gnupg`). That disk is a file in the Windows user's
@@ -266,7 +277,8 @@ signing need the one-time manual fix above.
 
 **Key lost, no backup:** sticks can't learn a new key automatically, because
 nothing they trust can vouch for it. Each needs the one-time manual fix, or a
-fresh image. This is why the backups matter.
+fresh image. This is why the backups matter. (It happened in December 2026 to
+the first key: `tools/repo/keys/README.md`, "The old key".)
 
 ## 6. Valid-Until, rollback and "freeze" attacks
 
@@ -333,7 +345,7 @@ bash packages/build-debs.sh
 REPO=/mnt/c/Users/Owner/flint/out/flint-apt
 tools/repo/build-repo.sh --dry-run --repo "$REPO"     # explains anything it refuses
 ( umask 077; read -rsp 'Passphrase of the Flint key: ' p; echo; printf '%s\n' "$p" > /dev/shm/flint-pass )
-tools/repo/build-repo.sh --key 4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81 \
+tools/repo/build-repo.sh --key D5570559CF3B61ACC5E06F115662C3D36B798002 \
     --passphrase-file /dev/shm/flint-pass --repo "$REPO"
 rm -f /dev/shm/flint-pass
 tools/repo/check-repo.sh "$REPO"          # as a stick sees it, with the public key alone
@@ -552,7 +564,7 @@ it all rights.
 bash packages/build-debs.sh          # (build.sh does this)
 sudo FLINT_DEV=0 ./build.sh
 sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img \
-    --sign 4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81 [--passphrase-file /dev/shm/flint-pass]
+    --sign D5570559CF3B61ACC5E06F115662C3D36B798002 [--passphrase-file /dev/shm/flint-pass]
 sudo tools/test/update-from-file.sh out/flint-20261212-231725.img out/flint-update-20261213.run out/flint-update-DATE-TIME.run
 ```
 
