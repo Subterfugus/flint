@@ -110,6 +110,16 @@ This uses scratch data and simulated devices or services. The window tests
 use Qt offscreen when PySide6 and, for Welcome, PyGObject are present.
 On Windows the Linux-only tests are skipped.
 
+`sudo tools/test/upgrade-from-public.sh IMAGE [LOGS]` takes a copy of a
+public release image, in its factory state, to today's update from Flint's
+live source: Flint's source fails with the lost key, the one-time command of
+`tools/repo/trust-new-key.sh` makes it trust the new one, and a normal
+`apt-get dist-upgrade` (the stand-in for PackageKit's offline update) takes
+every `flint-*` and Plymouth package to the newest version. It needs the
+internet and LUKS, so GitHub runs it: `.github/workflows/upgrade-test.yml`
+(Actions, "Upgrade test from the public image", Run workflow), with the
+image of the release `image-20261216-020946`.
+
 `bash tools/build-plymouth.sh` also runs `tools/test/plymouth-prompt.c` in
 its temporary Debian build environment. It drives the packaged plugin on
 a memory display with dummy input. It checks both designs, masked retries,

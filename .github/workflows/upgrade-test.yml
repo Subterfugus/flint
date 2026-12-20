@@ -1,0 +1,163 @@
+# A stick made from the PUBLIC image gets today's update from Flint's live
+# source: first it doesn't trust the source (the lost key), then the one-time
+# command of tools/repo/trust-new-key.sh, then a normal upgrade
+# (tools/test/upgrade-from-public.sh says what is checked).
+#
+# The image comes from the GitHub release, checked as a person's PC checks it
+# (the manifest's signature against config/release-signers, every part's and
+# the whole file's SHA-256), and is kept in the cache. No secrets: nothing
+# here can publish anything.
+name: Upgrade test from the public image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/upgrade-test.yml', 'tools/test/upgrade-from-public.sh']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: image-20261216-020946
+  NAME: flint-20261216-020946
+
+jobs:
+  upgrade:
+    name: Public image, one-time command, upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Room for the image
+        # About 35 GB: the compressed image (4.5 GB, and its parts while they
+        # are joined), the image (9.2 GB) and the stick made from it (16 GB,
+        # only what is written takes room). On the big second disk if there
+        # is one.
+        run: |
+          df -h / /mnt || true
+          avail=$(df --output=avail -B1G /mnt 2>/dev/null | tail -n 1 | tr -d ' ' || echo 0)
+          if mountpoint -q /mnt && [ "${avail:-0}" -ge 35 ]; then
+              sudo mkdir -p /mnt/flint-upgrade
+              sudo chown "$(id -u):$(id -g)" /mnt/flint-upgrade
+              work=/mnt/flint-upgrade
+          else
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                  /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+                  /usr/local/share/powershell /usr/local/julia* /opt/microsoft /opt/google \
+                  /usr/local/share/chromium /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy
+              work=$RUNNER_TEMP/flint-upgrade
+              mkdir -p "$work"
+          fi
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          df -h / "$work"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cryptsetup gdisk btrfs-progs zstd
+
+      - name: Restore the image
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: release/${{ env.NAME }}.img.zst
+          key: release-image-${{ env.TAG }}
+
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release
+          cd release
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+              -p "$NAME.manifest" -p "$NAME.manifest.sig"
+          if [ ! -f "$NAME.img.zst" ]; then
+              gh release download "$TAG" -R "$GITHUB_REPOSITORY" --clobber -p "$NAME.img.zst.*"
+          fi
+          ls -l
+
+      - name: Check and join the image
+        run: |
+          cd release
+          ssh-keygen -Y verify -f ../config/release-signers -I flint-release -n flint-image \
+              -s "$NAME.manifest.sig" < "$NAME.manifest"
+          cat "$NAME.manifest"
+          value() { sed -n "s/^$1=//p" "$NAME.manifest"; }
+          [ "$(value file)" = "$NAME.img.zst" ] && [ "$(value channel)" = release ] \
+              || { echo "::error::not the release this workflow expects"; exit 1; }
+          if [ ! -f "$NAME.img.zst" ]; then
+              parts=()
+              while read -r part bytes sum; do
+                  [ "$(stat -c %s "$part")" = "$bytes" ] || { echo "::error::$part: wrong size"; exit 1; }
+                  echo "$sum  $part" | sha256sum -c
+                  parts+=("$part")
+              done < <(value part)
+              cat "${parts[@]}" > "$NAME.img.zst"
+              rm -f "${parts[@]}"
+          fi
+          [ "$(stat -c %s "$NAME.img.zst")" = "$(value zst_bytes)" ] || { echo "::error::wrong size"; exit 1; }
+          echo "$(value zst_sha256)  $NAME.img.zst" | sha256sum -c
+          zstd -d -q -f "$NAME.img.zst" -o "$WORK/$NAME.img"
+          [ "$(stat -c %s "$WORK/$NAME.img")" = "$(value img_bytes)" ] || { echo "::error::wrong image size"; exit 1; }
+          echo "$(value img_sha256)  $WORK/$NAME.img" | sha256sum -c
+          df -h / "$WORK"
+
+      - name: Keep the image in the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: release/${{ env.NAME }}.img.zst
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: The test
+        run: |
+          mkdir -p out/upgrade-test
+          set +e
+          sudo FLINT_TEST_WORK="$WORK" tools/test/upgrade-from-public.sh "$WORK/$NAME.img" out/upgrade-test \
+              2>&1 | tee out/upgrade-test/upgrade-test.log
+          status=${PIPESTATUS[0]}
+          sudo chown -R "$(id -u):$(id -g)" out/upgrade-test
+          exit "$status"
+
+      - name: Summary
+        if: always()
+        run: |
+          log=out/upgrade-test/upgrade-test.log
+          [ -f "$log" ] || exit 0
+          echo "---- summary ----"
+          grep -E '^(PASS|FAIL|INFO|RESULT)' "$log" || true
+          {
+              echo '## Upgrade test from the public image'
+              echo '```'
+              grep -E '^(PASS|FAIL|INFO|RESULT)' "$log" || true
+              echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        # The test closes everything itself; this is for a run cut short.
+        if: always()
+        run: |
+          for m in /dev/mapper/flint-upgrade-test-*; do
+              [ -e "$m" ] || continue
+              grep -F "$m " /proc/mounts | cut -d' ' -f2 | sort -r | xargs -r -n1 sudo umount -l || true
+              sudo cryptsetup close "$m" || true
+          done
+          sudo losetup -j "$WORK/$NAME.img" | cut -d: -f1 | xargs -r -n1 sudo losetup -d || true
+          for f in "$WORK"/flint-upgrade-test.*/stick.img; do
+              [ -e "$f" ] && sudo losetup -j "$f" | cut -d: -f1 | xargs -r -n1 sudo losetup -d || true
+          done
+          sudo losetup -a || true
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-test-logs
+          path: out/upgrade-test/
+          if-no-files-found: ignore
