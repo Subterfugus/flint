@@ -302,6 +302,42 @@ the first key: `tools/repo/keys/README.md`, "The old key".)
 
 ## 7. Publishing an update: the owner's procedure
 
+### Since 2026-12-20: one button on GitHub
+
+There is no build PC any more (WSL was removed, and the first key with it).
+Publishing runs on a GitHub machine, from the workflow
+`.github/workflows/publish.yml` in `flint-apt`; the key is that repository's
+secrets `FLINT_SIGNING_KEY` and `FLINT_SIGNING_PASSPHRASE`
+(`tools/repo/keys/README.md`).
+
+1. The change is on Flint's `main` (pushed).
+2. In `flint-apt` on GitHub: **Actions > Publish Flint's updates > Run
+   workflow**, branch `main`, Flint branch `main`.
+3. It clones Flint's `main` in Debian 13, runs `test-build-debs.sh` and
+   `test-build-repo.sh`, `bash packages/build-debs.sh`, a dry run of
+   `build-repo.sh` (any refusal stops it), signs with the key from the
+   secrets (`--key` = the one fingerprint in
+   `tools/repo/keys/flint-archive-keyring.pgp`, `--passphrase-file` in
+   `/dev/shm`), checks the result with `check-repo.sh`, commits it as
+   `github-actions[bot]`, pushes `main`, waits for GitHub Pages and runs
+   `check-repo.sh` against the live address. The key's files are wiped at the
+   end.
+4. Optional, from any clone of Flint: `git tag -f published <commit>` and
+   `git push -f origin published` (the workflow can't push to Flint).
+
+A push to a `claude/**` branch of `flint-apt` that changes the workflow runs
+it as a test: everything but commit and push, with a throw-away key while
+the secrets are missing (the workflow's header explains).
+
+Unchanged packages need no special care any more: since 2026-12-20 a
+package's changelog names the commit its version comes from, so a rebuild is
+identical and `build-repo.sh` keeps the published file ("unchanged"). For a
+package published before then, whose rebuild differs only in the commit its
+changelog names, `build-repo.sh` keeps the published file too ("published
+file kept"); any other difference is refused.
+
+### Until 2026-12-19: by hand in WSL (kept for the record)
+
 On this PC: the build clone is `~/flint-final` in WSL (its `origin` is the
 Windows checkout `C:\Users\Owner\flint`, not GitHub); the hosting clone is on
 the Windows side, `C:\Users\Owner\flint\out\flint-apt`
@@ -351,13 +387,14 @@ rm -f /dev/shm/flint-pass
 tools/repo/check-repo.sh "$REPO"          # as a stick sees it, with the public key alone
 ```
 
-   If the dry run refuses a package with "already published with DIFFERENT
-   contents" although nothing in it changed: each package's changelog names
-   the commit it was built at, so a later build differs in that one line.
-   Compare the two files, then copy only the changed packages and
+   If the dry run refused a package with "already published with DIFFERENT
+   contents" although nothing in it changed: each package's changelog named
+   the commit it was built at, so a later build differed in that one line.
+   The way round was to copy only the changed packages and
    `flint-build-info.txt` to a folder of their own and give it to every
-   `build-repo.sh` line with `--debs DIR`. The others stay as published
-   (done so on 2026-12-16).
+   `build-repo.sh` line with `--debs DIR`; the others stayed as published
+   (done so on 2026-12-16). Not needed since 2026-12-20 (see
+   above).
 
    With a rebuilt plymouth (`tools/build-plymouth.sh`), add
    `--extra-deb FILE` for each of its four `.deb` files to both

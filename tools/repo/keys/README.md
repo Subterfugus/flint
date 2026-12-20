@@ -46,11 +46,13 @@ in GnuPG in WSL on the owner's PC and was deleted with that WSL, with no
 backup (lost, not stolen). Nobody can sign with it any more, so it was
 dropped from this file, and the "overlap" change below was impossible this
 once. Sticks that trust only the old key can't learn the new one by
-themselves: each needs a new `flint-archive-keyring` from a fresh image, or
-from an unsigned update file whose SHA-256 the owner checks by hand and starts
-with `--without-signature` (a `.sig` made with the new key doesn't fit the old
-key, and is always refused). Design, section 5, "Key lost, no backup", and
-section 10.5.
+themselves. Each needs one manual step: the command in the main
+`README.md` ("Flint's update key changed"), printed by
+`tools/repo/trust-new-key.sh`, which carries the new public key, checks its
+SHA-256 and puts it at `/usr/share/keyrings/flint-archive-keyring.pgp`; the
+next `flint-archive-keyring` update then writes the same file. (A fresh
+image, or an unsigned update file started with `--without-signature`, would
+also do, but are far heavier.) Design, section 5, "Key lost, no backup".
 
 ## Changing the key
 

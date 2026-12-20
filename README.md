@@ -100,6 +100,36 @@ BF20 D524 7F75 3AF7 12F2 2FDE 1ED0 DFAE
 If you still have the checker from an earlier release, use that one rather than the
 new one: whoever changed a download could also have changed the checker next to it.
 
+## Flint's update key changed (December 2026)
+
+On 20 December 2026 the key that signs Flint's own updates was lost, and a new one
+replaced it. Nothing was stolen, and nothing on your stick is at risk. But a stick made
+before then knows only the old key, so it can no longer check Flint's own updates and
+stops getting them. Debian's and the apps' updates carry on as normal.
+
+**Who needs to do this:** anyone with a Flint stick made from the release of
+16 December 2026 (or from an earlier test version). Sticks made from a later release
+already know the new key. Do it once on each such stick.
+
+**What to do:** start Flint from the stick and connect to the internet. Open **Konsole**
+(open the Start menu and type `Konsole`). Copy the line below **from this page on
+github.com** and paste it into Konsole with **Ctrl+Shift+V**. Press **Enter**, and type your
+password when asked (nothing shows while you type).
+
+```
+k=$(mktemp) && echo 'mDMEaygl5RYJKwYBBAHaRw8BAQdA9NfAHI7RuK03E0EJLsQUIpmvhV6DU+ujxx0WmTMqcsi0GUZsaW50IGFyY2hpdmUgc2lnbmluZyBrZXmIkwQTFgoAOxYhBNVXBVnPO2GsxeBvEVZiw9NreYACBQJrKCXlAhsDBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4HAheAAAoJEFZiw9NreYACJ70A/2bTqQyMtm2uo0Uk9OUwKFAfr821uB5ncW7ooK0T/kQpAQDKZaGMkzVJQ8U4a25y9Ztbti+xWV/PujPgFZtCYL0QDg==' | base64 -d > "$k" && echo 'a863d38e5edb418451771d2fa73c8c22bff09af25c3a73709a1f167e76daecdb  '"$k" | sha256sum -c --quiet && sudo install -m 0644 "$k" /usr/share/keyrings/flint-archive-keyring.pgp && rm -f "$k" && sudo rm -f /etc/apt/apt.conf.d/60flint-own-source-away && echo 'Done: this stick now trusts the new Flint update key. Checking for updates:' && sudo apt-get update
+```
+
+You should see `Done: this stick now trusts the new Flint update key.`, followed by the
+usual list of update sources being checked. Flint's updates then arrive as before.
+
+**What it does:** the line holds the new key's public half, which isn't secret. It
+checks that the key arrived whole (if a character went missing while copying, it stops
+and changes nothing), and puts it where Flint keeps its update key
+(`/usr/share/keyrings/flint-archive-keyring.pgp`). Then it looks for updates. It changes
+nothing else, and the next Flint update writes the same key there again. The new key's
+fingerprint is `D557 0559 CF3B 61AC C5E0  6F11 5662 C3D3 6B79 8002`.
+
 ## What Flint can't do
 
 - **Protect you on a PC you don't trust.** An infected or tampered PC can record your

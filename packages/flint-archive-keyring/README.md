@@ -55,8 +55,8 @@ be around, and only then is the old key dropped.
 The one exception so far: on 2026-12-20 the first key (2026-12-13) was
 replaced by a new one without overlap, because its secret half was lost and
 nothing could sign with it any more. A stick with the old key alone gets the
-new one only from a fresh image or an unsigned update file
-(`tools/repo/keys/README.md`, "The old key").
+new one from the one-time command in the main `README.md`
+(`tools/repo/trust-new-key.sh`; `tools/repo/keys/README.md`, "The old key").
 
 ## Changing the address
 

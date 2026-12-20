@@ -149,6 +149,10 @@ bash packages/build-debs.sh            # -> out/debs/flint-*_VERSION_ARCH.deb
 It needs `dpkg-deb` (on every Debian/Ubuntu system) and `git` (`sudo apt
 install git` if missing). It also writes `out/debs/flint-build-info.txt`: the
 commit it was built from and whether the checkout had uncommitted changes.
+Each package's `changelog.gz` names the commit its version comes from (below),
+not the commit being built, so a package whose inputs didn't change comes out
+the same from any later commit (`tools/repo/test-build-debs.sh`; until
+2026-12-20 it named the commit being built).
 
 ### Version numbers
 
