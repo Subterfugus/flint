@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-20. **The update signing key is lost** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
+_Last updated 2026-12-20. **The update signing key was lost and a new one made; nothing is signed with it yet** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
 
 ---
 
@@ -107,23 +107,32 @@ rebuild; the code is all in this repo.
   2026-12-20 (most likely the owner and the post-upload check). In practice,
   only the owner's sticks.
 
-**Plan (not started):**
-- [ ] Find a cloud place that can build: `build.sh` needs root, loop devices
-  and LUKS. A Claude cloud sandbox probably cannot. A GitHub Actions runner
-  can (sudo, loop devices; disk is tight for a 9 GB image). The owner has
-  not chosen yet, and has not asked for a workflow.
-- [ ] Make a **new** update signing key. Replace
-  `tools/repo/keys/flint-archive-keyring.pgp`, re-sign `flint-apt`, and put
-  the new key into the next image.
-- [ ] Store the new key file, its revocation certificate and its passphrase
-  in the owner's password manager, and wherever the build runs (for example
-  GitHub repository secrets). The scripts read `FLINT_SIGNING_KEY`
-  (`tools/repo/build-repo.sh`) and `FLINT_RELEASE_KEY`
-  (`tools/release/common.sh`).
+**Plan (in progress, 2026-12-20):**
+- [x] Find a cloud place that can build. **GitHub Actions**:
+  `.github/workflows/build.yml` runs the quick tests, builds the packages and
+  a dev image (about 12 minutes) and boots it in VMs (`uefi-sb`, `bios`).
+  A Claude cloud sandbox builds packages but not the image (its kernel has
+  no device-mapper, so no LUKS, and no KVM).
+- [x] Make a **new** update signing key. Made on a GitHub runner by
+  `.github/workflows/make-signing-key.yml` (one-time; it refuses to run
+  again). Fingerprint `D557 0559 CF3B 61AC C5E0  6F11 5662 C3D3 6B79 8002`.
+  `tools/repo/keys/flint-archive-keyring.pgp` now holds the new key only.
+- [ ] The owner stores the key file, its revocation certificate and its
+  passphrase in their password manager, and as the repository secrets
+  `FLINT_SIGNING_KEY` and `FLINT_SIGNING_PASSPHRASE` in **flint-apt**
+  (owner's choice: the key lives as a GitHub Actions secret).
+- [ ] A publishing workflow in `flint-apt` that builds from flint's `main`,
+  signs with the new key and commits the result there.
+- [ ] Known snag: `packages/build-debs.sh` writes the commit being built
+  into every package's changelog, so an unchanged package rebuilt from a
+  later commit keeps its version but differs in content, and
+  `build-repo.sh` refuses it.
 - [ ] Existing sticks trust only the lost key, and no signed update can
   change that. Each one needs a single manual step to trust the new key.
-  Write that step (one command or a small file) and explain it in the
-  README for anyone with the 2026-12-16 image.
+  Write that step and explain it in the README for anyone with the
+  2026-12-16 image.
+- [ ] `docs/building.md` and the usage notes of the release and repository
+  scripts still describe WSL.
 
 ### Before WSL was lost (2026-12-18)
 
@@ -1917,6 +1926,9 @@ git clone <repo-url> flint && cd flint
 | `out/` | Build output, cache, VM files, screenshots (git-ignored) |
 
 ## Session log
+- **2026-12-20 (cloud):** Mapped both repositories. Builds and VM boot tests
+  moved to GitHub Actions (`build.yml`, green). New update signing key made
+  on a runner; public half committed. Signing and publishing with it: next.
 - **2026-12-10:** Q&A with the owner → SPEC.md. Milestone 1 built and verified
   in QEMU (all 3 boot modes) on the old HDD box. Decided to move work to the
   owner's Windows PC. Proposed (unanswered): Flint update source; theme mockups.
