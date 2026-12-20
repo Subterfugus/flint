@@ -147,12 +147,14 @@ if bash "$HERE/check-repo.sh" --pubkey "$T/other.pgp" "$T/repo" >/dev/null 2>&1;
 
 # 5. The hosting repository's own README stays.
 echo "the owner's own text" > "$T/repo/README.md"
+mkdir -p "$T/repo/.github/workflows"; echo "on: push" > "$T/repo/.github/workflows/publish.yml"
 make_deb flint-demo 1.0+20261213.130000.gccccccc all; rm -f "$T"/debs/flint-demo_1.0+20261213.120000*; write_info
 s=0; run "${REAL[@]}" || s=$?
 check "second run works" test "$s" = 0
 check "original Plymouth stays indexed" grep -qx 'Version: 24.004.60-5+0flint1' "$T/repo/dists/trixie/main/binary-amd64/Packages"
 check "newer Plymouth stays indexed" grep -qx 'Version: 24.004.60-5+0flint2' "$T/repo/dists/trixie/main/binary-amd64/Packages"
 check "the hosting README stays" grep -qx "the owner's own text" "$T/repo/README.md"
+check "the hosting repository's workflow stays" grep -qx "on: push" "$T/repo/.github/workflows/publish.yml"
 check "the previous flint-demo stays downloadable" test -f "$T/repo/pool/main/f/flint-demo/flint-demo_1.0+20261213.120000.gbbbbbbb_all.deb"
 
 # 6. Wrong passphrase: refused, nothing changed.
@@ -184,6 +186,54 @@ mkdir -p "$T/repo2"
 write_info "$(git -C "$F" rev-parse HEAD)"
 if "${BR[@]/$T\/repo/$T/repo2}" --dry-run > "$T/said" 2>&1; then fail "lower than on sticks refused"; else
     check "lower than on sticks refused" grep -q 'lower than 1.0+20261213.080000.gaaaaaaa on sticks' "$T/said"; fi
+
+# 10. Same version, only the commit in the changelog differs (packages built
+#     before 2026-12-20 named the commit being built): the published file is
+#     kept. Any other difference is still refused.
+# make_cl_deb NAME VERSION CHANGELOG-COMMIT-LINE [PAYLOAD]: like build-debs.sh's
+# packages, with changelog.gz and md5sums.
+make_cl_deb() {
+    local d=$T/build/$1
+    rm -rf "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/$1"
+    printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: test <test@example.invalid>\nDescription: test\n' \
+        "$1" "$2" > "$d/DEBIAN/control"
+    echo "${4:-the same payload}" > "$d/usr/share/doc/$1/test"
+    printf '%s (%s) trixie; urgency=medium\n\n%s\n    The full history is in the Flint git repository.\n\n -- test  Sun, 13 Dec 2026 07:51:50 +0000\n' \
+        "$1" "$2" "$3" | gzip -9n > "$d/usr/share/doc/$1/changelog.gz"
+    (cd "$d" && find . -path ./DEBIAN -prune -o -type f -print0 | LC_ALL=C sort -z \
+        | xargs -0 md5sum | sed 's#  \./#  #') > "$d/DEBIAN/md5sums"
+    find "$d" -exec touch -h -d @1765612310 {} +
+    dpkg-deb --root-owner-group -Zxz -b "$d" "$T/debs/${1}_${2}_all.deb" >/dev/null
+}
+CL=1.0+20261213.075150.gf1d71e6
+line() { echo "  * Built from Flint commit $1."; }
+OLDC=e6844fcb9a30374a3490b3c42add889deaad7414
+NEWC=f1d71e6000000000000000000000000000000000
+rm -f "$T"/debs/*.deb
+make_cl_deb flint-cl "$CL" "$(line $OLDC)"
+write_info "$(git -C "$F" rev-parse HEAD)"
+s=0; run "${REAL[@]}" || s=$?
+check "flint-cl published" test "$s" = 0
+pub=$T/repo/pool/main/f/flint-cl/flint-cl_${CL}_all.deb
+pubsum=$(sha256sum "$pub" | cut -d' ' -f1)
+indexsum=$(sha256sum "$T/repo/dists/trixie/main/binary-amd64/Packages" | cut -d' ' -f1)
+make_cl_deb flint-cl "$CL" "$(line $NEWC)"; write_info "$(git -C "$F" rev-parse HEAD)"
+check "rebuild differs in its bytes (test is meaningful)" bash -c "[ \"\$(sha256sum '$T/debs/flint-cl_${CL}_all.deb' | cut -d' ' -f1)\" != '$pubsum' ]"
+s=0; run "${REAL[@]}" || s=$?
+check "only the changelog's commit differs: accepted" test "$s" = 0
+check "...says the published file is kept" grep -q 'flint-cl .*published file kept; only the commit named in its changelog differs' "$T/said"
+check "...and the published file is unchanged" test "$(sha256sum "$pub" | cut -d' ' -f1)" = "$pubsum"
+check "...and so is the index" test "$(sha256sum "$T/repo/dists/trixie/main/binary-amd64/Packages" | cut -d' ' -f1)" = "$indexsum"
+make_cl_deb flint-cl "$CL" "$(line $NEWC)" "another payload"; write_info "$(git -C "$F" rev-parse HEAD)"
+if run --dry-run; then fail "same version, other payload refused"; else
+    check "same version, other payload (and other commit) refused" grep -q 'flint-cl .*already published with DIFFERENT contents' "$T/said"; fi
+make_cl_deb flint-cl "$CL" "$(line $NEWC) Also something else."; write_info "$(git -C "$F" rev-parse HEAD)"
+if run --dry-run; then fail "other changelog text refused"; else
+    check "other changelog text refused" grep -q 'flint-cl .*already published with DIFFERENT contents' "$T/said"; fi
+make_cl_deb flint-cl "$CL" "  * Built from Flint commit $NEWC (with uncommitted changes)."; write_info "$(git -C "$F" rev-parse HEAD)"
+if run --dry-run; then fail "uncommitted-changes changelog refused"; else
+    check "uncommitted-changes changelog refused" grep -q 'flint-cl .*already published with DIFFERENT contents' "$T/said"; fi
+check "the published file is still unchanged" test "$(sha256sum "$pub" | cut -d' ' -f1)" = "$pubsum"
 
 echo
 if [ "$FAILS" = 0 ]; then echo "test-build-repo: all OK"; else echo "test-build-repo: $FAILS FAILED"; exit 1; fi

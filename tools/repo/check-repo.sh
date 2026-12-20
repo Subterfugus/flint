@@ -35,7 +35,8 @@ echo "deb [signed-by=$PUBKEY] $WHERE trixie main" > "$T/sources.list"
 APT=(-o "Dir::Etc::SourceList=$T/sources.list" -o Dir::Etc::SourceParts=/dev/null
      -o Dir::Etc::Preferences=/dev/null -o Dir::Etc::PreferencesParts=/dev/null
      -o "Dir::State::Lists=$T/lists" -o "Dir::Cache=$T/cache" -o Dir::State::status=/dev/null
-     -o Debug::NoLocking=1 -o APT::Architecture=amd64 -o Acquire::Languages=none)
+     -o Debug::NoLocking=1 -o APT::Architecture=amd64 -o Acquire::Languages=none
+     -o Acquire::GzipIndexes=false)   # (Docker images keep lists compressed; read below as text)
 bad=0
 # 1. The signed index. apt refuses anything the key didn't sign, and any index
 #    whose hash doesn't match the signed Release file.

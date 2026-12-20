@@ -30,7 +30,10 @@
 #  of the newest git commit that changed anything going into the package
 #  (its directory, its "sources" and this script). Uncommitted changes, or no
 #  git at all, use the current time and are marked ".dirty" / ".nogit" so
-#  they can never be published. packages/README.md explains why.
+#  they can never be published. packages/README.md explains why. The
+#  package's changelog names that same commit (in full), not the commit being
+#  built, so a package whose inputs didn't change comes out the same, byte for
+#  byte inside, whichever later commit it is rebuilt from.
 #
 #  It also writes OUTPUT_DIR/flint-build-info.txt: which commit the packages
 #  were built from and whether it had uncommitted changes. The repository
@@ -73,7 +76,9 @@ NOW=$(date -u +%s)
 stamp() { date -u -d "@$1" +%Y%m%d.%H%M%S; }
 
 # --- Version and timestamp of one package --------------------------------------
-# Prints two words: "VERSION SOURCE_DATE_EPOCH".
+# Prints three words: "VERSION SOURCE_DATE_EPOCH COMMIT", where COMMIT is the
+# full name of the commit the version comes from ("none" without git, and the
+# checked-out commit for uncommitted changes).
 #
 # The inputs of a package are: its directory, the paths in its "sources" file,
 # and this script (which decides permissions, conffiles and so on). The
@@ -93,13 +98,13 @@ version_for() {
     fi
 
     if [ "$HAVE_GIT" = no ]; then
-        echo "$base+$(stamp "$NOW").nogit $NOW"
+        echo "$base+$(stamp "$NOW").nogit $NOW none"
         return
     fi
 
     # Any uncommitted change (edited, new or deleted file) in the inputs?
     if [ -n "$(git_ status --porcelain --untracked-files=all -- "${paths[@]}")" ]; then
-        echo "$base+$(stamp "$NOW").dirty $NOW"
+        echo "$base+$(stamp "$NOW").dirty $NOW $COMMIT"
         return
     fi
 
@@ -107,9 +112,10 @@ version_for() {
     # largest date, not just the first commit listed, keeps this right even
     # when merges list commits out of date order.
     local newest
-    newest=$(git_ log --format='%ct %h' -- "${paths[@]}" | sort -n | tail -n 1)
-    [ -n "$newest" ] || { echo "$base+$(stamp "$NOW").dirty $NOW"; return; }
-    local when=${newest% *} hash=${newest#* }
+    newest=$(git_ log --format='%ct %h %H' -- "${paths[@]}" | sort -n | tail -n 1)
+    [ -n "$newest" ] || { echo "$base+$(stamp "$NOW").dirty $NOW $COMMIT"; return; }
+    local when hash full
+    read -r when hash full <<< "$newest"
     # Safety check: the files must be exactly as they were in that newest-
     # dated commit. If not, a later change carries an *older* date (a PC
     # clock that was wrong, or a rebase that kept old dates), and the
@@ -120,7 +126,7 @@ version_for() {
             "package (any small edit) with the PC clock right, then build again." \
             "(If the culprit is the last commit: git commit --amend --no-edit --date=now)"
     fi
-    echo "$base+$(stamp "$when").g$hash $when"
+    echo "$base+$(stamp "$when").g$hash $when $full"
 }
 
 # --- Copy root/ into the staging directory --------------------------------------
@@ -354,8 +360,12 @@ for src in "$HERE"/flint-*/; do
     esac
 
     vinfo=$(version_for "$src" "$base")
-    read -r version epoch <<< "$vinfo"
-    commit=$COMMIT
+    # The changelog names the commit the version comes from (the newest one
+    # that changed the package's inputs), not HEAD: the files are exactly
+    # those of that commit (version_for checks), and a rebuild from a later
+    # commit then gives the same package. tools/repo/build-repo.sh refuses a
+    # published version whose contents differ.
+    read -r version epoch commit <<< "$vinfo"
     case "$version" in *.dirty|*.nogit) commit="$COMMIT (with uncommitted changes)" ;; esac
 
     stage=$(mktemp -d)

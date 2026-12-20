@@ -51,14 +51,17 @@
 #    - a package whose version is lower than the one already published, or
 #      lower than the one on sticks of a known image (tools/release/images/)
 #    - a package with the same version as the published one but different
-#      contents
+#      contents (one difference is let through, and the published file kept:
+#      the commit named in the changelog of a package built before
+#      2026-12-20, when build-debs.sh still wrote the commit being built)
 #    - anything not on THE LIST: the "Package:" line of
 #      packages/flint-archive-keyring/root/etc/apt/preferences.d/flint-archive.pref
 #      (flint-*, and the packages of Debian's that Flint builds itself)
 #    - a signature the public key in tools/repo/keys/ can't verify (the key
 #      the sticks trust)
 #
-#  The hosting repository's README.md and .git stay as they are; a short
+#  The hosting repository's README.md, .git and .github (its publishing
+#  workflow) stay as they are; a short
 #  README.md is written if there is none. A .nojekyll file tells GitHub Pages
 #  to serve the files as they are.
 #
@@ -219,6 +222,32 @@ content_id() {
     rm -rf "$t"
 }
 
+# The same, except for the commit named in the changelog. Until 2026-12-20
+# packages/build-debs.sh wrote the commit being BUILT there, so a package
+# whose files didn't change, rebuilt from a later commit, kept its version but
+# not its changelog. Now the changelog names the commit the version comes
+# from. This lets such an old published package be recognised: its
+# changelog.gz (and that file's line in DEBIAN/md5sums) are left out, and the
+# changelog's text is compared instead, with the 40-character commit name on
+# its "Built from Flint commit" line replaced. Anything else that differs,
+# even elsewhere in the changelog, still counts. Prints "none" if the package
+# has no changelog.
+content_id_any_build_commit() {
+    local t cl=usr/share/doc/$2/changelog.gz
+    t=$(mktemp -d "$WORK/x.XXXXXX")
+    dpkg-deb -R "$1" "$t"
+    if [ ! -f "$t/$cl" ]; then rm -rf "$t"; echo none; return; fi
+    {
+        dpkg-deb -c "$1" | awk '{ $3 = $4 = $5 = ""; print }'
+        (cd "$t" && find . -type f ! -path "./$cl" ! -path ./DEBIAN/md5sums -print0 \
+            | LC_ALL=C sort -z | xargs -0 -r sha256sum)
+        if [ -f "$t/DEBIAN/md5sums" ]; then awk -v cl="$cl" '$2 != cl' "$t/DEBIAN/md5sums"; fi
+        echo "--- changelog"
+        zcat "$t/$cl" | sed -E 's/^(  \* Built from Flint commit )[0-9a-f]{40}\.$/\1(commit)./'
+    } | sha256sum | cut -c1-64
+    rm -rf "$t"
+}
+
 declare -A NEW_FILE=() NEW_VER=() OLD_VER=() OLD_FILE=() OLD_KEEP=()
 shopt -s nullglob
 for deb in "$DEBS"/*.deb ${EXTRA[@]+"${EXTRA[@]}"}; do
@@ -306,6 +335,11 @@ for name in "${!NEW_FILE[@]}"; do
         [ -f "$oldfile" ] || die "the published index lists $oldfile, which is missing; the repository in $REPO_DIR is damaged"
         if [ "$(content_id "${NEW_FILE[$name]}")" = "$(content_id "$oldfile")" ]; then
             KEEP[$name]=$oldfile; STATUS[$name]="unchanged: $old"
+        elif loose=$(content_id_any_build_commit "$oldfile" "$name") && [ "$loose" != none ] \
+                && [ "$loose" = "$(content_id_any_build_commit "${NEW_FILE[$name]}" "$name")" ]; then
+            # Only the commit in the changelog differs (see above): the
+            # published file stays exactly as it is, never replaced.
+            KEEP[$name]=$oldfile; STATUS[$name]="unchanged: $old (published file kept; only the commit named in its changelog differs)"
         else
             problem "$name $new is already published with DIFFERENT contents. Something that goes into it changed without a new commit to it (a file missing from its 'sources'?). Make a commit that touches packages/$name and rebuild."
             KEEP[$name]=$oldfile; STATUS[$name]="REFUSED (same version, different contents)"
@@ -507,7 +541,8 @@ say "signature checked with $(basename "$PUBKEY")"
 # 8. Put the result in out/repo (keeping its .git folder, if it's a clone)
 # =============================================================================
 mkdir -p "$REPO_DIR"
-find "$REPO_DIR" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md -exec rm -rf {} +
+# (.github: the hosting repository's own publishing workflow, which runs this.)
+find "$REPO_DIR" -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name README.md -exec rm -rf {} +
 # (Not "cp -a": the folder may be on a Windows drive, which keeps no owners.)
 cp -R --preserve=timestamps "$NEW/." "$REPO_DIR/"
 say "done: $REPO_DIR is ready to upload (nothing was uploaded)."
