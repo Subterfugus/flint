@@ -155,14 +155,17 @@ echo "host=$HOST"
 echo "factory=$([ -e /etc/flint/factory.key ] && echo yes || echo no)"
 echo "build=$(sed -n 's/^FLINT_BUILD=//p' /etc/flint/build-info 2>/dev/null)"
 echo "oldlists=$(ls /var/lib/apt/lists | grep -c "^$HOST" || :)"
+(cd /var/lib/apt/lists && sha256sum "$HOST"_* > /var/tmp/in/lists-before.txt 2>/dev/null)
+echo "listdate=$(sed -n 's/^Date: //p' /var/lib/apt/lists/"$HOST"_*InRelease 2>/dev/null | head -n 1)"
 echo "away=$([ -e $AWAY ] && echo 1 || echo 0)"
 echo "sources=$(ls /etc/apt/sources.list.d | tr '\n' ' ')"
 echo "prefs=$(ls /etc/apt/preferences.d | tr '\n' ' ')"
 command -v sudo >/dev/null && echo "has_sudo=1" || echo "has_sudo=0"
 df -h / /boot /boot/efi > df-before.txt
 EOF
+oldlists=$(g oldlists) listdate=$(g listdate)
 info "image build $(g build), factory state: $(g factory) (config/factory.key still on it)"
-info "Flint's source on the stick: https://$(g host)/ ; its lists from before: $(g oldlists)"
+info "Flint's source on the stick: https://$(g host)/ ; the image has its index from the build: $oldlists files, published $listdate"
 info "sources: $(g sources)"
 info "preferences: $(g prefs)"
 echo "      installed before:"; show "$W/in/versions-before.txt"
@@ -175,10 +178,12 @@ show "$W/in/df-before.txt"
 echo "== 2  apt-get update with the old key; flint-updates-daily"
 inside <<'EOF'
 upd update-1
+(cd /var/lib/apt/lists && sha256sum "$HOST"_* > /var/tmp/in/lists-after.txt 2>/dev/null)
 apt-get -s -q dist-upgrade > sim-before.log 2>&1; echo "sim_before=$?"
 echo "sim_flint=$(grep -cE '^Inst (flint-|plymouth|libplymouth5)' sim-before.log || :)"
 # Is anything of Flint's offered from the source? (policy lines name the host)
-echo "policy_host=$(apt-cache policy $(versions | cut -d' ' -f1) 2>/dev/null | grep -cF "$HOST" || :)"
+# Every package of Flint's: the version apt would install is the one installed.
+echo "cand_differs=$(for p in $(versions | cut -d' ' -f1); do apt-cache policy "$p" | awk -v p="$p" '/Installed:/ {i = $2} /Candidate:/ {if ($2 != i) print p}'; done | tr '\n' ' ')"
 mkdir -p /var/lib/flint/updates
 /usr/lib/flint/flint-updates-daily --sources-only > daily-1.log 2>&1; echo "daily_1=$?"
 echo "away=$([ -e $AWAY ] && echo 1 || echo 0)"
@@ -193,13 +198,22 @@ if grep -qE 'NO_PUBKEY|is not signed|signature' "$W/in/update-1-flint.txt"; then
 else
     fail "2  Flint's source should fail its signature check"
 fi
-if grep -qE '^(E|Error):.*is not signed' "$W/in/update-1-flint.txt"; then
+if [ "$oldlists" -gt 0 ]; then
+    # (A signature that doesn't fit, on a source that worked before, is only a warning:
+    # apt keeps the index it had. The image came with the index of its own build.)
+    info "2  apt-get update exit $(g update-1): a warning only, as the image has an index from before"
+    if cmp -s "$W/in/lists-before.txt" "$W/in/lists-after.txt"; then
+        pass "2  ... and apt keeps that index unchanged (published $listdate, checked with the old key at the build)"
+    else
+        fail "2  ... but apt changed its index of Flint's source"
+    fi
+elif grep -qE '^(E|Error):.*is not signed' "$W/in/update-1-flint.txt"; then
     pass "2  ... as an error: the source is not used (apt-get update exit $(g update-1))"
 else
-    info "2  no 'is not signed' error (exit $(g update-1)): apt kept lists from before? ($(g oldlists) were there)"
+    fail "2  without an index from before, apt should say the source is not signed"
 fi
 is "2  nothing from it is used: no flint-* or plymouth upgrade offered" "$(g sim_flint)" 0
-is "2  ... and no package of Flint's has the source in apt-cache policy" "$(g policy_host)" 0
+is "2  ... and for every package of Flint's apt's candidate is the installed version" "$(g cand_differs)" ""
 is "2  the image's flint-updates-daily --sources-only ran" "$(g daily_1)" 0
 info "2  its log: $(tr '\n' ' ' < "$W/in/daily-1.log" | cut -c1-600)"
 info "2  its status: $(g status)"
@@ -298,7 +312,8 @@ if [ "$(g upgrade)" != 0 ]; then
 fi
 echo "      lines of the upgrade's output that look like trouble (for a person to judge):"
 grep -inE 'error|fail|warn|cannot|can.t |not found|unable' "$W/in/upgrade.log" \
-    | grep -vE '^[0-9]+:(Get|Unpacking|Selecting|Preparing|Setting up|Processing triggers)' | head -n 60 | sed 's/^/        /' || :
+    | grep -vE '^[0-9]+:(Get|Unpacking|Selecting|Preparing|Setting up|Processing triggers)' | head -n 60 \
+    | sed -E 's#^(.*Failed to write .* to ./sys/.*Read-only file system)$#\1   [container: /sys is read-only here]#; s/^/        /' || :
 echo "      installed after:"
 join <(sort "$W/in/versions-before.txt") <(sort "$W/in/versions-after.txt") -a 1 -a 2 -e '-' -o 0,1.2,2.2 \
     | while read -r p a b; do printf '        %-24s %-40s -> %s\n' "$p" "$a" "$b"; done
