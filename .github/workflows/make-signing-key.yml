@@ -1,0 +1,254 @@
+# Makes Flint's NEW update signing key, once, on a GitHub machine.
+#
+# Why: the old key (4F23 6062 7DA8 8D0D 2B55 D8EF C2FB 6C56 F1D9 9F81) is lost
+# for good; its secret half was deleted with the owner's WSL. The owner chose
+# to keep the new key as a GitHub Actions secret, with a copy in their password
+# manager (tools/repo/keys/README.md).
+#
+# What it does, on a throw-away runner, in memory (/dev/shm) only:
+#   - makes the key as in docs/design/flint-apt-repo.md section 1: ed25519,
+#     sign-only, no expiry, user ID "Flint archive signing key" (no email),
+#     protected with the repository secret FLINT_SIGNING_PASSPHRASE (read from a
+#     file, never put on a command line or printed);
+#   - proves that the exported secret key needs that passphrase to sign, and
+#     that its signatures verify with the exported public key;
+#   - prints ONLY the fingerprint and the public key;
+#   - keeps two artifacts for one day:
+#       flint-signing-key-PRIVATE  the passphrase-protected secret key, its
+#                                  revocation certificate, and README.txt
+#                                  (what the owner does with them)
+#       flint-signing-key-public   the public key and its fingerprint
+#   - wipes its files at the end, whatever happened.
+#
+# It refuses to run once tools/repo/keys/flint-archive-keyring.pgp holds
+# anything but the old key: after the new public key is committed, no push and
+# no manual start can make another key by mistake.
+name: Make the update signing key (once)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/make-signing-key.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: make-signing-key
+  cancel-in-progress: false
+
+jobs:
+  key:
+    name: Make the key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OLD_FPR: 4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81
+      KEY_UID: Flint archive signing key
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Refuse if the new key was already made
+        run: |
+          set -euo pipefail
+          home=$(mktemp -d)
+          fprs=$(GNUPGHOME=$home gpg --batch --show-keys --with-colons \
+              tools/repo/keys/flint-archive-keyring.pgp 2>/dev/null | awk -F: '/^fpr/ {print $10}')
+          rm -rf "$home"
+          if [ "$fprs" != "$OLD_FPR" ]; then
+              echo "::error::tools/repo/keys/flint-archive-keyring.pgp no longer holds only the old key, so the new key was already made. This workflow makes a key once and refuses to make another. Keys in that file now: ${fprs:-none}"
+              exit 1
+          fi
+          echo "the committed keyring still holds only the old (lost) key: going ahead"
+
+      - name: Check the passphrase secret
+        env:
+          FLINT_SIGNING_PASSPHRASE: ${{ secrets.FLINT_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          p=${FLINT_SIGNING_PASSPHRASE%$'\n'}
+          if [ -z "$p" ]; then
+              echo "::error::The repository secret FLINT_SIGNING_PASSPHRASE is empty or missing. Add it (Settings > Secrets and variables > Actions > New repository secret), then run this again."
+              exit 1
+          fi
+          case $p in
+              *$'\n'*|*$'\r'*)
+                  echo "::error::FLINT_SIGNING_PASSPHRASE has more than one line. Make it one line (no line breaks), then run this again."
+                  exit 1 ;;
+          esac
+          if [ "${#p}" -lt 16 ]; then
+              echo "::error::FLINT_SIGNING_PASSPHRASE is shorter than 16 characters. Use a long random one, then run this again."
+              exit 1
+          fi
+          echo "the passphrase secret is set (one line, long enough)"
+
+      - name: Make the key, export it and check it
+        env:
+          FLINT_SIGNING_PASSPHRASE: ${{ secrets.FLINT_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          W=$(mktemp -d /dev/shm/flint-key.XXXXXX)
+          echo "W=$W" >> "$GITHUB_ENV"
+          mkdir -m 700 "$W/home" "$W/check" "$W/revcheck" "$W/private" "$W/public"
+          fail() { echo "::error::$*"; exit 1; }
+
+          # The passphrase goes to gpg as a file (loopback), never as an argument.
+          # printf is a shell builtin: the passphrase is on no command line.
+          p=${FLINT_SIGNING_PASSPHRASE%$'\n'}
+          printf '%s\n' "$p" > "$W/pass"
+          unset p FLINT_SIGNING_PASSPHRASE
+          # Strongest iteration count OpenPGP's S2K allows, whatever the runner's
+          # own calibration says.
+          for h in home check revcheck; do echo 's2k-count 65011712' > "$W/$h/gpg-agent.conf"; done
+
+          export GNUPGHOME=$W/home
+          gpg --batch --pinentry-mode loopback --passphrase-file "$W/pass" \
+              --quick-gen-key "$KEY_UID" ed25519 sign never 2>/dev/null \
+              || fail "gpg couldn't make the key"
+          FPR=$(gpg --batch --list-keys --with-colons 2>/dev/null | awk -F: '/^fpr/ {print $10; exit}')
+          [[ $FPR =~ ^[0-9A-F]{40}$ ]] || fail "no fingerprint after making the key"
+          echo "FPR=$FPR" >> "$GITHUB_ENV"
+
+          # --- Export -----------------------------------------------------------
+          gpg --batch --export "$FPR" > "$W/public/flint-archive-keyring.pgp"
+          gpg --batch --armor --export "$FPR" > "$W/public/flint-archive-keyring.asc"
+          # GnuPG 2.4 keeps its own cipher (AES-128) and S2K hash (SHA-1) when it
+          # exports a secret key, whatever --s2k-cipher-algo/--s2k-digest-algo
+          # say; what it does honour is the iteration count, checked below. With
+          # a long random passphrase that protection is far out of reach.
+          gpg --batch --pinentry-mode loopback --passphrase-file "$W/pass" \
+              --s2k-mode 3 --s2k-count 65011712 --s2k-digest-algo SHA512 --s2k-cipher-algo AES256 \
+              --armor --export-secret-keys "$FPR" > "$W/private/flint-signing-key-SECRET.asc" 2>/dev/null \
+              || fail "gpg couldn't export the secret key"
+          cp "$W/home/openpgp-revocs.d/$FPR.rev" "$W/private/flint-signing-key-REVOKE.rev" \
+              || fail "no revocation certificate"
+          spaced=$(echo "$FPR" | sed -E 's/(.{4})/\1 /g; s/ $//; s/^((.{4} ){5})/\1 /')
+          printf '%s\n%s\n' "$FPR" "$spaced" > "$W/public/fingerprint.txt"
+
+          # --- The public key: exactly the key that was made, nothing else -------
+          pub=$(GNUPGHOME=$W/check gpg --batch --show-keys --with-colons "$W/public/flint-archive-keyring.pgp" 2>/dev/null)
+          [ "$(echo "$pub" | awk -F: '/^fpr/ {print $10}')" = "$FPR" ] || fail "the public key file doesn't hold exactly the new key"
+          echo "$pub" | grep -q '^sub:' && fail "the key has a subkey"
+          echo "$pub" | awk -F: '/^pub/ {exit !($4 == 22 && $7 == "" && $12 ~ /s/ && $12 !~ /[eaEA]/)}' \
+              || fail "the key isn't an ed25519 sign-only key without expiry"
+          [ "$(echo "$pub" | awk -F: '/^uid/ {print $10}')" = "$KEY_UID" ] || fail "unexpected user ID"
+
+          # --- The secret key file is passphrase-protected ------------------------
+          # (--list-packets shows the protection's parameters, never the secret.)
+          gpg --batch --list-packets "$W/private/flint-signing-key-SECRET.asc" > "$W/packets" 2>&1 || true
+          grep -q '^:secret key packet:' "$W/packets" || fail "the secret key file holds no secret key"
+          grep -q 'skey\[2\]: \[v4 protected\]' "$W/packets" || fail "the secret key file is NOT passphrase-protected"
+          grep -q 'iter+salt S2K' "$W/packets" || fail "the secret key isn't protected with iterated+salted S2K"
+          count=$(awk '/protect count:/ {print $3; exit}' "$W/packets")
+          [ "${count:-0}" -ge 65011712 ] || fail "the secret key's S2K count is too low"
+          shred -u "$W/packets"
+
+          # Import it alone into an empty GnuPG: signing without the passphrase
+          # must fail, with it must succeed and verify with the public key file.
+          export GNUPGHOME=$W/check
+          gpg --batch --import "$W/private/flint-signing-key-SECRET.asc" 2>/dev/null \
+              || fail "the exported secret key doesn't import"
+          echo "Flint signing key check" > "$W/msg"
+          if gpg --batch --yes --pinentry-mode error --local-user "$FPR" --digest-algo SHA512 \
+                  --detach-sign --output "$W/msg.nopass.sig" "$W/msg" 2>/dev/null; then
+              fail "the exported secret key signs WITHOUT the passphrase"
+          fi
+          [ ! -s "$W/msg.nopass.sig" ] || fail "a signature was made without the passphrase"
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$W/pass" --local-user "$FPR" \
+              --digest-algo SHA512 --detach-sign --output "$W/msg.sig" "$W/msg" 2>/dev/null \
+              || fail "the exported secret key doesn't sign WITH the passphrase"
+          gpgv --status-fd 1 --keyring "$W/public/flint-archive-keyring.pgp" "$W/msg.sig" "$W/msg" 2>/dev/null \
+              | grep -q "^\[GNUPG:\] VALIDSIG $FPR " \
+              || fail "the signature doesn't verify with the exported public key"
+
+          # The revocation certificate belongs to this key (checked in a separate
+          # throw-away GnuPG; the published key is never revoked here).
+          export GNUPGHOME=$W/revcheck
+          gpg --batch --import "$W/public/flint-archive-keyring.pgp" 2>/dev/null
+          sed 's/^:-----BEGIN/-----BEGIN/' "$W/private/flint-signing-key-REVOKE.rev" \
+              | gpg --batch --import 2>/dev/null || fail "the revocation certificate doesn't import"
+          gpg --batch --list-keys --with-colons "$FPR" 2>/dev/null | awk -F: '/^pub/ {exit !($2 == "r")}' \
+              || fail "the revocation certificate doesn't revoke this key"
+
+          # --- What the owner does next -------------------------------------------
+          cat > "$W/private/README.txt" <<EOF
+          Flint's new update signing key
+          ==============================
+
+          Fingerprint: $spaced
+
+          This download holds the SECRET half of the key that signs Flint's updates.
+          It is protected by the passphrase you saved as FLINT_SIGNING_PASSPHRASE,
+          but treat it as private all the same. Do these four things today:
+
+          1. Save both files in your password manager, in the same entry as the
+             passphrase (as attachments, or paste each file's text into a note):
+               flint-signing-key-SECRET.asc   the secret key
+               flint-signing-key-REVOKE.rev   cancels the key if it is ever stolen
+             Also note the fingerprint above in that entry.
+
+          2. Open flint-signing-key-SECRET.asc in a text editor (Notepad is fine)
+             and copy ALL of its text, from the line
+               -----BEGIN PGP PRIVATE KEY BLOCK-----
+             to the line
+               -----END PGP PRIVATE KEY BLOCK-----
+             including those two lines.
+
+          3. On GitHub, in the flint repository: Settings > Secrets and variables >
+             Actions > New repository secret. Name: FLINT_SIGNING_KEY
+             Secret: paste the text from step 2. Click "Add secret".
+
+          4. Delete this download from your computer (and empty the Recycle Bin),
+             and delete the artifact "flint-signing-key-PRIVATE" on the workflow
+             run's page on GitHub (the bin icon next to it). GitHub would delete
+             it after one day anyway.
+
+          Never put these files in the repository, an email, a chat or a cloud
+          drive.
+          EOF
+          echo "the key was made, exported and checked"
+
+      - name: Show the fingerprint and the public key
+        run: |
+          set -euo pipefail
+          echo "New fingerprint: $FPR"
+          sed -n 2p "$W/public/fingerprint.txt"
+          echo
+          cat "$W/public/flint-archive-keyring.asc"
+
+      - name: Keep the secret key (one day)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flint-signing-key-PRIVATE
+          path: ${{ env.W }}/private/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Keep the public key (one day)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flint-signing-key-public
+          path: ${{ env.W }}/public/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Wipe the key's files
+        if: always()
+        run: |
+          for d in /dev/shm/flint-key.*; do
+              [ -d "$d" ] || continue
+              for h in home check revcheck; do
+                  [ -d "$d/$h" ] && gpgconf --homedir "$d/$h" --kill all 2>/dev/null || true
+              done
+              find "$d" -type f -exec shred -u {} + 2>/dev/null || true
+              rm -rf "$d"
+          done
+          if ls -d /dev/shm/flint-key.* > /dev/null 2>&1; then
+              echo "::error::something was left behind"
+              exit 1
+          fi
+          echo "wiped"
