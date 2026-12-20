@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-18. The [signed update](https://github.com/Subterfugus/flint-apt/commit/792ce1adc3a2c89ea4bf33cbb467646953ce7bce) is live. It includes the [first-use fixes and six features](docs/first-use-review.md), Obsidian, Afterglow and F2 to show the password. The public download remains image `20261216-020946`. Install updates after first setup._
+_Last updated 2026-12-20. **The update signing key is lost** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
 
 ---
 
@@ -89,7 +89,43 @@ Flint as fit for a trial on a throwaway stick only.
 `docs/build-plan.md` on `m2-integration`; those two files are now the source
 of truth for what to do next, and `docs/decisions.md` for why.**
 
-### WHERE THINGS STAND (2026-12-18)
+### WHERE THINGS STAND (2026-12-20)
+
+**WSL IS GONE, AND THE UPDATE SIGNING KEY WITH IT.** The owner removed WSL
+from their PC around 2026-12-19. Everything inside it was lost, including
+the build setup and both private keys. Nothing from `out/` is needed to
+rebuild; the code is all in this repo.
+
+- **Update signing key (fingerprint `4F23 6062 … F1D9 9F81`): lost.** Only
+  its passphrase was saved; the key file was not. Nothing new can be signed
+  for `flint-apt` with it. What is already published stays valid.
+- **Release key: saved** by the owner. Image signing can resume with the
+  same published fingerprint once it is restored where the build runs.
+- **The owner now works in the cloud**, not on their PC. No WSL, and no
+  plan to reinstall it.
+- **Who is affected:** the public release had about 3 downloads per file on
+  2026-12-20 (most likely the owner and the post-upload check). In practice,
+  only the owner's sticks.
+
+**Plan (not started):**
+- [ ] Find a cloud place that can build: `build.sh` needs root, loop devices
+  and LUKS. A Claude cloud sandbox probably cannot. A GitHub Actions runner
+  can (sudo, loop devices; disk is tight for a 9 GB image). The owner has
+  not chosen yet, and has not asked for a workflow.
+- [ ] Make a **new** update signing key. Replace
+  `tools/repo/keys/flint-archive-keyring.pgp`, re-sign `flint-apt`, and put
+  the new key into the next image.
+- [ ] Store the new key file, its revocation certificate and its passphrase
+  in the owner's password manager, and wherever the build runs (for example
+  GitHub repository secrets). The scripts read `FLINT_SIGNING_KEY`
+  (`tools/repo/build-repo.sh`) and `FLINT_RELEASE_KEY`
+  (`tools/release/common.sh`).
+- [ ] Existing sticks trust only the lost key, and no signed update can
+  change that. Each one needs a single manual step to trust the new key.
+  Write that step (one command or a small file) and explain it in the
+  README for anyone with the 2026-12-16 image.
+
+### Before WSL was lost (2026-12-18)
 
 - [x] Add both startup designs, F2 to show or hide the password and a five-second inactivity timeout. Keep Plymouth's masked fallback.
 - [x] Test both screens with the packaged plugin and the files extracted from two dracut images. Check setup, restart and the Settings chooser offscreen.
@@ -2031,3 +2067,8 @@ git clone <repo-url> flint && cd flint
   files and a normal simulated upgrade using the public image's installed
   versions and preferences. APT selected ten Flint and four Plymouth
   upgrades with no removals or holds. No new disk image was published.
+- **2026-12-20, WSL lost.** The owner removed WSL; the update signing key
+  went with it (only its passphrase was saved). The release key was saved.
+  The owner works in the cloud from now on. Added the session rules to
+  `CLAUDE.md` and the recovery plan to "Where things stand". No code,
+  package or publication changes.
