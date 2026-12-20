@@ -3,7 +3,7 @@
 #
 #   quick:  the quick tests, the packages, and a dry run of the repository
 #   image:  the Plymouth packages, a dev image (SKIP_COMPRESS=1), and a short
-#           boot test of it in a VM (allowed to fail while it is new)
+#           boot test of it in a VM
 #
 # The build log, the build's own test outputs and the VM's screenshots and logs
 # are kept as an artifact. The image itself (several GB) is not.
@@ -86,17 +86,21 @@ jobs:
           fetch-depth: 0
 
       - name: Free disk space
-        # The build wants about 40 GB. Remove preinstalled toolchains Flint
-        # doesn't use. If the runner has a big second disk on /mnt, out/ lives
-        # there (a bind mount: build.sh refuses a Flint folder under /mnt, but
-        # out/ on an ordinary ext4 disk is the same as a normal folder).
+        # The build wants about 40 GB, the boot test a few more. If the runner
+        # has less than 50 GB free, remove preinstalled toolchains Flint doesn't
+        # use. If it has a big second disk on /mnt, out/ lives there (a bind
+        # mount: build.sh refuses a Flint folder under /mnt, but out/ on an
+        # ordinary ext4 disk is the same as a normal folder).
         run: |
           df -h / /mnt || true
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-              /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
-              /usr/local/share/powershell /usr/local/julia* /opt/microsoft /opt/google \
-              /usr/local/share/chromium /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy
-          sudo docker image prune --all --force > /dev/null || true
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -d ' ')
+          if [ "$free" -lt 50 ]; then
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                  /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+                  /usr/local/share/powershell /usr/local/julia* /opt/microsoft /opt/google \
+                  /usr/local/share/chromium /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy
+              sudo docker image prune --all --force > /dev/null || true
+          fi
           mkdir -p out
           avail=$(df --output=avail -B1G /mnt 2>/dev/null | tail -n 1 | tr -d ' ' || echo 0)
           if mountpoint -q /mnt && [ "${avail:-0}" -gt 40 ]; then
@@ -105,7 +109,7 @@ jobs:
               sudo mount --bind /mnt/flint-out out
               echo "out/ is on /mnt"
           fi
-          df -h / /mnt out
+          df -h / out
 
       - name: Install the build's tools
         # docs/building.md, without qemu-system-gui (the VM runs headless).
@@ -174,12 +178,12 @@ jobs:
           key: ${{ steps.apt.outputs.cache-primary-key }}
 
       - name: Boot test in a VM
-        # A few quick checks in two kinds of PC (tools/test/README.md). The
-        # makers' apps are left out (--apps off), which saves up to 20 minutes.
-        continue-on-error: true
+        # A few quick checks in two kinds of PC (tools/test/README.md). As in
+        # every smoke run, the VMs get the makers' apps from the build's own
+        # downloads (--apps cache), which the package checks need.
         run: |
           free -m
-          tools/test/smoke.py --modes uefi-sb,bios --apps off \
+          tools/test/smoke.py --modes uefi-sb,bios --apps cache \
               --boot-timeout 900 --desktop-timeout 600 \
               --only 10-desktop-session --only 20-failed-units --only 30-root-encryption \
               --only 32-kernel-cmdline --only 40-secure-boot --only 50-usb-stick \
