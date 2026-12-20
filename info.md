@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-20. **The update signing key was lost and a new one made; nothing is signed with it yet** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
+_Last updated 2026-12-20. **The update signing key was lost; a new one signs the update source since 2026-12-20, and sticks from the 2026-12-16 image need a one-time command** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
 
 ---
 
@@ -117,22 +117,31 @@ rebuild; the code is all in this repo.
   `.github/workflows/make-signing-key.yml` (one-time; it refuses to run
   again). Fingerprint `D557 0559 CF3B 61AC C5E0  6F11 5662 C3D3 6B79 8002`.
   `tools/repo/keys/flint-archive-keyring.pgp` now holds the new key only.
-- [ ] The owner stores the key file, its revocation certificate and its
-  passphrase in their password manager, and as the repository secrets
+- [x] The owner stored the key file, its revocation certificate and its
+  passphrase in their password manager, and as the **repository** secrets
   `FLINT_SIGNING_KEY` and `FLINT_SIGNING_PASSPHRASE` in **flint-apt**
   (owner's choice: the key lives as a GitHub Actions secret).
-- [ ] A publishing workflow in `flint-apt` that builds from flint's `main`,
-  signs with the new key and commits the result there.
-- [ ] Known snag: `packages/build-debs.sh` writes the commit being built
-  into every package's changelog, so an unchanged package rebuilt from a
-  later commit keeps its version but differs in content, and
-  `build-repo.sh` refuses it.
-- [ ] Existing sticks trust only the lost key, and no signed update can
-  change that. Each one needs a single manual step to trust the new key.
-  Write that step and explain it in the README for anyone with the
-  2026-12-16 image.
-- [ ] `docs/building.md` and the usage notes of the release and repository
-  scripts still describe WSL.
+- [x] Publishing is `.github/workflows/publish.yml` in `flint-apt`
+  ("Publish Flint's updates", Run workflow on `main`): builds from flint's
+  `main` in Debian 13, signs, commits, waits for GitHub Pages and checks the
+  live source. A push to a `claude/**` branch that changes the file is a
+  rehearsal that publishes nothing.
+- [x] `packages/build-debs.sh` now names in each changelog the commit its
+  version names, so rebuilds are identical; `build-repo.sh` keeps a
+  published file that differs only in that line.
+- [x] **Published 2026-12-20 from `16d4b88`** with the new key (flint-apt
+  `3a723c8`); live check OK, 23 packages. The tag `published` still points
+  at `ba26751` (a tag can't be moved from a cloud session).
+- [x] One-time step for sticks that trust only the lost key:
+  `tools/repo/trust-new-key.sh` prints the command; it is in both READMEs.
+- [ ] Test in the cloud: the 2026-12-16 image, the one-time command, then a
+  normal upgrade.
+- [ ] The owner runs the command on their own stick.
+- [ ] `flint-unplugd` is compiled with Debian's gcc for the feed but with the
+  runner's (Ubuntu) gcc in `build.yml`'s image; build the image's packages
+  in Debian too.
+- [ ] `docs/building.md` and the usage notes of the release scripts still
+  describe WSL.
 
 ### Before WSL was lost (2026-12-18)
 
@@ -1928,7 +1937,8 @@ git clone <repo-url> flint && cd flint
 ## Session log
 - **2026-12-20 (cloud):** Mapped both repositories. Builds and VM boot tests
   moved to GitHub Actions (`build.yml`, green). New update signing key made
-  on a runner; public half committed. Signing and publishing with it: next.
+  on a runner. `flint-apt` got a publishing workflow and the first
+  publication with the new key went live from `16d4b88`.
 - **2026-12-10:** Q&A with the owner → SPEC.md. Milestone 1 built and verified
   in QEMU (all 3 boot modes) on the old HDD box. Decided to move work to the
   owner's Windows PC. Proposed (unanswered): Flint update source; theme mockups.
