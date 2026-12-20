@@ -134,8 +134,16 @@ rebuild; the code is all in this repo.
   at `ba26751` (a tag can't be moved from a cloud session).
 - [x] One-time step for sticks that trust only the lost key:
   `tools/repo/trust-new-key.sh` prints the command; it is in both READMEs.
-- [ ] Test in the cloud: the 2026-12-16 image, the one-time command, then a
-  normal upgrade.
+- [x] Tested in the cloud (`tools/test/upgrade-from-public.sh`,
+  `.github/workflows/upgrade-test.yml`): the real 2026-12-16 image against
+  the live source. Old key: the signature check fails. After the one-time
+  command: 19 Flint packages upgrade, nothing held back or removed. Stand-in
+  for PackageKit's offline update: plain `apt-get dist-upgrade` in a
+  container on the stick's own filesystems, in factory state.
+- [ ] **A stick with the old key shows nothing.** The image ships Flint's
+  index, so apt only warns and keeps the old index; `flint-updates-daily`
+  sets the source aside and reports it as failing only after 30 days.
+  Nothing tells the person to run the command.
 - [ ] The owner runs the command on their own stick.
 - [ ] `flint-unplugd` is compiled with Debian's gcc for the feed but with the
   runner's (Ubuntu) gcc in `build.yml`'s image; build the image's packages
