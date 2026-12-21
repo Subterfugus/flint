@@ -248,28 +248,32 @@ try:
         raise RuntimeError(f"the USB stick isn't offered: {found}")
     before = read(target.path, 0, MiB) + read(target.path, target.size - MiB, MiB)
 
+    def fresh():
+        """The stick as the service lists it now. (After every job, even a refused
+        one, the service forgets the list until it has looked again.)"""
+        return {s["id"]: s for s in sticks(target.seq)}[target.seq]
+
     # Refused before anything is written.
     refusals = []
-    for what, (s, m, sig) in {
-            "a made-up token": (dict(stick, token="0" * 64), manifest, signature),
-            "a list that isn't signed by Flint": (stick, manifest.replace(b"channel=release", b"channel=release "),
-                                                  signature),
-    }.items():
-        _, error = make(s, m, sig, feeder(parts))
+    for what, token, m in (("a made-up token", "0" * 64, manifest),
+                           ("a list that isn't signed by Flint", None,
+                            manifest.replace(b"channel=release", b"channel=release "))):
+        s = fresh()
+        _, error = make(dict(s, token=token) if token else s, m, signature, feeder(parts))
         refusals.append(error and error["code"])
         if not error or error["code"] not in ("changed", "not-genuine"):
             note(f"{what}: not refused ({error})")
     os.makedirs(os.path.dirname(SEEN), exist_ok=True)
     with open(SEEN, "w", encoding="utf-8") as f:
         f.write("29990101-000000\n")
-    _, error = make(stick, manifest, signature, feeder(parts))
+    _, error = make(fresh(), manifest, signature, feeder(parts))
     refusals.append(error and error["code"])
     if not error or error["code"] != "older":
         note(f"an older release than one already seen: not refused ({error})")
     os.unlink(SEEN)
     # Anything but the reading end of a pipe is refused.
     with open(os.devnull, "rb") as nothing:
-        _, error = make(stick, manifest, signature, feeder(parts), handle=nothing.fileno())
+        _, error = make(fresh(), manifest, signature, feeder(parts), handle=nothing.fileno())
     refusals.append(error and error["code"])
     if not error or error["code"] != "Failed":
         note(f"a data handle that isn't a pipe: not refused ({error})")
@@ -278,29 +282,27 @@ try:
     print(f"refused before writing: {refusals}", flush=True)
 
     # A damaged download: stopped, and wiped.
-    _, error = make(stick, manifest, signature, feeder(parts, damage=len(parts) - 1))
+    _, error = make(fresh(), manifest, signature, feeder(parts, damage=len(parts) - 1))
     if not error or error["code"] != "damaged" or error.get("left") != "wiped":
         note(f"a damaged download: {error}")
     wiped("after a damaged download")
     print(f"damaged download: {error and error['code']}, the stick {error and error.get('left')}", flush=True)
 
     # The window goes away halfway (its end of the pipe closes).
-    stick = {s["id"]: s for s in sticks(target.seq)}[target.seq]
-    _, error = make(stick, manifest, signature, feeder(parts, stop_at=sum(map(len, parts)) // 2))
+    _, error = make(fresh(), manifest, signature, feeder(parts, stop_at=sum(map(len, parts)) // 2))
     if not error or error["code"] != "short" or error.get("left") != "wiped":
         note(f"the window going away halfway: {error}")
     wiped("after the window went away")
     print(f"window gone halfway: {error and error['code']}, the stick {error and error.get('left')}", flush=True)
 
     # Cancel while it writes.
-    stick = {s["id"]: s for s in sticks(target.seq)}[target.seq]
     go_on = threading.Event()
     cancelled = []
 
     def cancel():
         cancelled.append(bool(service().Cancel()))
         go_on.set()
-    _, error = make(stick, manifest, signature, feeder(parts, wait=go_on), writing=cancel)
+    _, error = make(fresh(), manifest, signature, feeder(parts, wait=go_on), writing=cancel)
     go_on.set()
     if cancelled != [True] or not error or error["code"] != "cancelled" or error.get("left") != "wiped":
         note(f"Cancel while writing: Cancel said {cancelled}, the end was {error}")
@@ -308,8 +310,7 @@ try:
     print(f"Cancel while writing: {error and error['code']}, the stick {error and error.get('left')}", flush=True)
 
     # A good one.
-    stick = {s["id"]: s for s in sticks(target.seq)}[target.seq]
-    result, error = make(stick, manifest, signature, feeder(parts))
+    result, error = make(fresh(), manifest, signature, feeder(parts))
     if error:
         note(f"a good release wasn't written: {error}")
     elif hashlib.sha256(read(target.path, 0, len(image))).digest() != hashlib.sha256(image).digest():
