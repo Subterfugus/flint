@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-20. **The update signing key was lost; a new one signs the update source since 2026-12-20, and sticks from the 2026-12-16 image need a one-time command** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
+_Last updated 2026-12-20. **Both private keys were lost (update signing and release). A new update key signs the update source since 2026-12-20, and sticks from the 2026-12-16 image need a one-time command** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
 
 ---
 
@@ -99,8 +99,10 @@ rebuild; the code is all in this repo.
 - **Update signing key (fingerprint `4F23 6062 … F1D9 9F81`): lost.** Only
   its passphrase was saved; the key file was not. Nothing new can be signed
   for `flint-apt` with it. What is already published stays valid.
-- **Release key: saved** by the owner. Image signing can resume with the
-  same published fingerprint once it is restored where the build runs.
+- **Release key: also lost** (corrected by the owner on 2026-12-20; an
+  earlier note here wrongly said it was saved). Nothing new can be signed
+  with the fingerprint in `README.md`. The 2026-12-16 image and its own
+  checker still verify, because that checker carries the old public key.
 - **The owner now works in the cloud**, not on their PC. No WSL, and no
   plan to reinstall it.
 - **Who is affected:** the public release had about 3 downloads per file on
@@ -150,6 +152,13 @@ rebuild; the code is all in this repo.
   in Debian too.
 - [ ] `docs/building.md` and the usage notes of the release scripts still
   describe WSL.
+- [ ] Make a **new** release key before the next image
+  (`tools/sign-release.sh --new-key`, or a one-time workflow like
+  `make-signing-key.yml`). Add its line to `config/release-signers` (the old
+  line may stay, so new checkers still accept the 2026-12-16 image), change
+  the fingerprint in `README.md`, and store the key the same way as the new
+  update key. The lost key cannot vouch for its successor, so the README
+  must say plainly that the key changed and why.
 
 ### Before WSL was lost (2026-12-18)
 
@@ -2098,7 +2107,8 @@ git clone <repo-url> flint && cd flint
   versions and preferences. APT selected ten Flint and four Plymouth
   upgrades with no removals or holds. No new disk image was published.
 - **2026-12-20, WSL lost.** The owner removed WSL; the update signing key
-  went with it (only its passphrase was saved). The release key was saved.
+  went with it (only its passphrase was saved). The release key was lost
+  too (corrected the same day; this entry first said it was saved).
   The owner works in the cloud from now on. Added the session rules to
   `CLAUDE.md` and the recovery plan to "Where things stand". No code,
   package or publication changes.
