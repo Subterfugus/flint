@@ -256,6 +256,11 @@ isn't.
    commit it was built from. If anything looks wrong, delete the draft instead:
    nothing was public.
 
+**Start > Make a Flint stick** on every Flint stick downloads whatever release
+GitHub marks as "latest", so every release must keep the file names the release
+tools give (`flint-<version>.manifest`, its `.sig`, the `.img.zst.NNN` parts),
+with exactly one manifest per release.
+
 A push to a `claude/...` branch that changes the workflow, or **Run workflow** on
 any branch but `main`, is a **rehearsal**: everything but the draft, signed with a
 throw-away key, nothing uploaded but logs and pictures.

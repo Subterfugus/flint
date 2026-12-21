@@ -20,6 +20,9 @@ since: image-20261216-020946
   next. **Make room** helps find what to clear when the stick fills up,
   without deleting your files. **Check this PC** and **Bring my files from
   Windows** are in Welcome and the Start menu.
+- **Make a Flint stick.** From the Start menu, Flint downloads the newest
+  Flint, checks it and writes it to another stick: a new, blank Flint for a
+  friend, or a fresh one for yourself.
 - **Back up Flint** can now **Get a file back**: search a spare stick by date,
   preview a version and restore a copy beside the original.
 - **Safer and more reliable:** formatting a drive checks the whole drive and
