@@ -88,6 +88,15 @@ class Stopped(Exception):
     """The download was stopped (Cancel, or the stick's side stopped reading)."""
 
 
+class Limited(OSError):
+    """GitHub turns this connection away for now: too many requests (HTTP 403 with
+    its rate-limit headers, or 429). Asking again at once doesn't help."""
+
+
+LIMITED = ("GitHub, where the Flint downloads are, has had too many requests from this internet connection and "
+           "turns it away for now. Nothing was written. Try again in an hour.")
+
+
 NOT_GENUINE = ("What Flint downloaded is not a genuine Flint release, so Flint won't use it. Nothing was written. "
                "Try again later.")
 
@@ -240,8 +249,10 @@ def too_old(version):
                 f"{day(seen)}. An older one could have known problems, so Flint won't write it. Nothing was written. "
                 "Try again later.")
     if own and version < own:
-        return (f"The newest Flint online is from {day(version)}, older than the Flint this stick was made from "
-                f"({day(own)}). Flint won't write an older one. Nothing was written. Try again later.")
+        # (Also a test stick, built after the newest release was published.)
+        return (f"The newest Flint online is from {day(version)}, but this stick itself was made from a newer Flint, "
+                f"from {day(own)}. Flint never writes an older Flint than its own, so it can make a stick only once "
+                "a Flint at least as new as this one is published. Nothing was written.")
     return ""
 
 
@@ -299,6 +310,9 @@ def open_url(url, start=0, size=None, accept=None):
             if e.code in FATAL_HTTP:
                 raise Refused("missing", "A file of the newest Flint isn't there to download. Try again later.") \
                     from None
+            if e.code == 429 or e.code == 403 and (e.headers.get("X-RateLimit-Remaining") == "0"
+                                                    or e.headers.get("Retry-After")):
+                raise Limited(f"HTTP {e.code}: too many requests") from None
             raise OSError(f"HTTP {e.code}") from None
         return _positioned(response, start, size)
     raise Refused("bad-address", "Flint was sent from place to place and gave up. Try again later.")
@@ -338,6 +352,8 @@ def fetch(url, limit, accept=None):
             if len(data) > limit:
                 raise Refused("not-genuine", NOT_GENUINE)
             return data
+        except Limited:
+            raise Refused("limited", LIMITED) from None
         except (OSError, http.client.HTTPException) as e:
             if attempt >= 2:        # (small files: don't keep the person waiting for minutes)
                 raise Refused("offline", "Flint couldn't reach its download page. Check the internet connection "

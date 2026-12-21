@@ -20,23 +20,33 @@ believes nothing the window says:
     is clearly not a Flint stick; but never once the stick may have been swapped
     (unplugged, or changed while the PC slept): then nothing more is written;
   * at the end everything is read back from the stick itself, past every cache,
-    and compared with the signed list. That catches bad and fake sticks.
+    and compared with the signed list, and so is a random block written behind the
+    image (Marker). That catches sticks that are worn out or damaged, and fake ones
+    that hold less than the image or write its end over its start. It is not the
+    full check for fake sticks: the new stick's own first setup does that, over
+    the whole stick (flint-grow's capacity probe).
 
 Sleep follows Back up Flint's rule (flint_sticks.Job): writing stops before the
-PC sleeps, and after waking the stick must still hold a random block Flint wrote
-behind the image (Marker) before anything more is written.
+PC sleeps, and after waking the stick must still hold the random block (Marker)
+before anything more is written. A sleep before the first write, after the stick
+was chosen, stops everything: nothing tells that stick from one swapped in
+meanwhile. Every write goes straight to the stick (O_DIRECT), so nothing waits in
+the PC's memory across a sleep to be written to whatever stick is there after it.
 """
 import contextlib
+import errno
 import fcntl
 import glob
 import hashlib
 import mmap
 import os
+import re
 import select
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -53,7 +63,9 @@ BLOCK = 4 * MiB                 # one write
 SYNC_EVERY = 64 * MiB           # onto the stick, so that the progress is honest
 CHECK_EVERY = 256 * MiB         # the whole check of the stick (flint_sticks.Disk.check)
 MIN_USE = 28_000_000_000        # "32 GB" on the pack: what Flint needs to be used
+SECTOR = 512                    # the image's partition tables are made for 512-byte sectors
 BLKFLSBUF = 0x1261
+F_SETPIPE_SZ = 1031
 
 
 class Paths:
@@ -66,14 +78,29 @@ class Paths:
     quiet_for = 20 * 60         # seconds without a byte before giving up (the window retries meanwhile)
 
 
-DAMAGED = ("Part of the download didn't match Flint's signed list, so Flint stopped and erased the start of the "
-           "stick again. Try again later.")
-SHORT = ("The download stopped before the end, so Flint stopped too and erased the start of the stick again. "
-         "Try again when the connection is good.")
+# (What became of the stick is said apart from these: Writer.run puts it in the
+# problem's "left", and the window adds the words for it.)
+DAMAGED = "Part of the download didn't match Flint's signed list, so Flint stopped. Try again later."
+SHORT = "The download stopped before the end, so Flint stopped too. Try again when the connection is good."
 BAD_STICK = ("The stick didn't give back what Flint wrote to it. It may be worn out, damaged or fake (some cheap "
-             "sticks claim more space than they have). Flint erased its start again. Use another stick.")
+             "sticks claim more space than they have). Use another stick.")
 WRITE_FAILED = ("Flint couldn't write to the stick. It may be worn out, damaged or write-protected. Try another "
                 "stick.")
+UNPACK_FAILED = ("Flint couldn't unpack the download on this PC, so it stopped. The download itself was fine. "
+                 "Restart the PC and try again.")
+GONE = "The stick was unplugged or changed. Nothing more was written to it."
+IN_USE = "Another program began to use the stick just now, so nothing was written to it. Close it, then try again."
+SLEPT_BEFORE = ("The PC went to sleep before Flint began to write, so Flint can't be sure that the same stick is "
+                "still plugged in. Nothing was written to it. Choose the stick again.")
+SECTORS = ("This drive can't hold Flint: it divides its space into larger blocks than the Flint download is made "
+           "for, so no PC could start Flint from it. Use another stick.")
+
+
+def sectors_ok(disk):
+    """Can a PC start the image from this drive? Its partition tables are made for
+    512-byte sectors; on a drive with 4096-byte ones (some USB cases for SATA
+    disks) neither the PC nor Linux would find them."""
+    return disk.sector == SECTOR
 
 
 def too_small(size, needed):
@@ -194,13 +221,22 @@ def describe(disk, names):
 
 class Target:
     """The chosen stick (a flint_sticks.Disk), opened for writing and for reading
-    back past every cache."""
+    back past every cache.
+
+    Both go straight to the stick (O_DIRECT): when a write returns, it is on the
+    stick (or in its own cache, which fdatasync empties), never waiting in the PC's
+    memory. So nothing meant for this stick can be written after a sleep to
+    another stick swapped in meanwhile (review S2)."""
+    # O_EXCL: nobody can mount any part of it while Flint writes.
+    WRITE = os.O_WRONLY | os.O_EXCL | os.O_DIRECT | os.O_CLOEXEC
+    READ = os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC
 
     def __init__(self, disk):
         self.disk = disk
         self.size = disk.size
-        self.sector = max(512, disk.sector)
+        self.sector = max(SECTOR, disk.sector)
         self.fd = self.reader = None
+        self.bounce = None              # page-aligned, as O_DIRECT needs
 
     def check(self):
         """The whole check: still the chosen stick, still one Flint may write to."""
@@ -212,25 +248,32 @@ class Target:
         fcntl.ioctl(fd, fs.BLKGETDISKSEQ, buf)
         if (not stat.S_ISBLK(st.st_mode) or f"{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}" != self.disk.dev
                 or struct.unpack("=Q", buf)[0] != int(self.disk.seq)):
-            raise Problem("gone", "The stick was unplugged or changed. Nothing more was written to it.")
+            raise Problem("gone", GONE)
 
     def open(self):
         self.check()
-        # O_EXCL: nobody can mount any part of it while Flint writes.
-        self.fd = os.open(self.disk.path, os.O_WRONLY | os.O_EXCL | os.O_CLOEXEC)
-        self.ours(self.fd)
-        self.reader = os.open(self.disk.path, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
-        self.ours(self.reader)
+        try:
+            self.fd = os.open(self.disk.path, self.WRITE)
+            self.ours(self.fd)
+            self.reader = os.open(self.disk.path, self.READ)
+            self.ours(self.reader)
+        except BaseException as e:
+            self.close()
+            if isinstance(e, OSError) and e.errno == errno.EBUSY:
+                raise Problem("in-use", IN_USE) from None
+            raise
 
     def quick(self):
         """Before every write: is the stick we hold still the one with that number?
         (Only asks the kernel, so it can be asked often.)"""
         if fs.read_text(self.disk.sys + "/diskseq") != self.disk.seq:
-            raise Problem("gone", "The stick was unplugged or changed. Nothing more was written to it.")
+            raise Problem("gone", GONE)
+        if self.fd is None:
+            return
         try:
             self.ours(self.fd)
         except OSError:
-            raise Problem("gone", "The stick was unplugged or changed. Nothing more was written to it.") from None
+            raise Problem("gone", GONE) from None
 
     def still(self):
         try:
@@ -240,11 +283,22 @@ class Target:
             return False
 
     def write(self, offset, data):
-        view = memoryview(data)
+        """Straight onto the stick: whole sectors, through a page-aligned buffer."""
+        view = memoryview(data).cast("B")
+        if offset % self.sector or len(view) % self.sector:
+            raise OSError(errno.EINVAL, "not whole sectors")
+        if self.bounce is None:
+            self.bounce = mmap.mmap(-1, BLOCK)
         while len(view):
-            n = os.pwrite(self.fd, view, offset)
-            if n <= 0:
-                raise OSError(5, "nothing was written")
+            n = min(len(view), len(self.bounce))
+            self.bounce[:n] = view[:n]
+            done = 0
+            with memoryview(self.bounce) as aligned:
+                while done < n:
+                    k = os.pwrite(self.fd, aligned[done:n], offset + done)
+                    if k <= 0:
+                        raise OSError(errno.EIO, "nothing was written")
+                    done += k
             offset, view = offset + n, view[n:]
 
     def flush(self):
@@ -265,6 +319,9 @@ class Target:
                 setattr(self, name, None)
                 with contextlib.suppress(OSError):
                     os.close(fd)
+        if self.bounce is not None:
+            self.bounce.close()
+            self.bounce = None
 
     def power_off(self):
         """True: switched off, safe to pull."""
@@ -285,9 +342,10 @@ class Marker:
         self.target, self.disk, self.at = target, target.disk, at
         self.value = os.urandom(4096) if at is not None else None
         self.mounts = []
+        self.unsure = False             # a write may have been under way when the PC slept
 
     def same(self):
-        if self.value is None:
+        if self.value is None or self.unsure:
             return False
         buf = mmap.mmap(-1, 4096)
         try:
@@ -299,12 +357,17 @@ class Marker:
             buf.close()
 
     def freeze(self, sure=True):
+        """Before sleep. sure=False: a write didn't end in time (flint_sticks.Job.
+        before_sleep), so after waking Flint can't vouch for the stick, whatever
+        it holds: the work stops there (same() and thaw() say no)."""
+        if not sure:
+            self.unsure = True
         with contextlib.suppress(OSError):
             self.target.flush()
 
     def thaw(self):
         end = time.monotonic() + 25
-        while time.monotonic() < end:
+        while not self.unsure and time.monotonic() < end:
             if self.same():
                 return True
             if not os.path.isdir(self.disk.sys):
@@ -330,25 +393,34 @@ class Writer:
         self.failure = None             # what the thread that reads the download found
         self.stopping = False
         self.touched = False            # has anything been written to the stick?
+        self.head_written = False       # is all of the image on it (its first MiB last)?
+        self.download_ok = False        # did the whole download match the signed list?
         self.consumed = 0               # bytes of the download taken in
 
     def run(self):
         m, t, job = self.m, self.target, self.job
         if t.size < m.img_bytes:
             raise Problem("too-small", too_small(t.size, m.img_bytes))
+        if not sectors_ok(t):
+            raise Problem("sectors", SECTORS)
         self.wait_for_first_byte()
         job.stage("prepare")
-        t.open()
         try:
+            t.open()
             marker = Marker(t, t.size - HEAD if t.size - HEAD >= m.img_bytes else None)
             with job.step():
+                # Slept since the stick was chosen? Then the stick in the slot may be
+                # another one, and nothing could tell (review S1). (Job counts every
+                # sleep while it lives: after_wake, and check() for one it wasn't told of.)
+                if job.slept:
+                    raise Problem("slept", SLEPT_BEFORE)
                 t.check()
                 self.touched = True
                 self.wipe_places()
                 if marker.value is not None:
                     t.write(marker.at, marker.value)
                 t.flush()
-            job.watch = marker
+                job.watch = marker      # (from here on, a sleep is checked against it)
             job.stage("write", m.zst_bytes)
             self.stream()
             job.stage("finish")
@@ -356,30 +428,51 @@ class Writer:
                 t.check()
                 t.write(0, self.head)
                 t.flush()
+                self.head_written = True
             job.stage("verify", m.img_bytes)
             self.read_back()
-            with job.step():
-                job.watch = None
-                if marker.value is not None:
-                    t.write(marker.at, bytes(4096))
-                t.flush()
+            self.finish(marker)
         except BaseException as e:
             job.watch = None
             problem = e
             if isinstance(e, OSError):
                 log(f"make-stick: {e}")
-                problem = Problem("gone", "The stick was unplugged or changed. Nothing more was written to it.") \
-                    if not t.still() else Problem("write-failed", WRITE_FAILED)
+                problem = Problem("gone", GONE) if not t.still() else Problem("write-failed", WRITE_FAILED)
             swapped = isinstance(problem, Problem) and problem.code in ("gone", "slept")
+            wiped = False
             if self.touched and not swapped:
-                self.wipe()
+                wiped = self.wipe()
+            # What became of the stick, for the window's words.
+            with contextlib.suppress(AttributeError):
+                problem.left = ("untouched" if not self.touched else "wiped" if wiped
+                                else "unchecked" if self.head_written else "unusable")
             if problem is not e:
                 raise problem from None
             raise
         finally:
             t.close()
-        job.stage("power-off")
+        job.stage_name, job.done, job.total, job.eta = "power-off", 0, 0, None
         return {"version": m.version, "switched_off": t.power_off()}
+
+    def finish(self, marker):
+        """Everything is on the stick and was read back. From here on finishing is
+        quicker and safer than stopping: Cancel says "it's finishing"."""
+        job, t = self.job, self.target
+        job.check()
+        with job.lock:
+            if job.cancelled:
+                raise Cancelled()
+            job.no_cancel = True
+        with job.step():
+            t.quick()
+            # The random block behind the image must still be there: a fake stick
+            # that writes its end over its start would have put the image over it.
+            if marker.value is not None and not marker.same():
+                raise Problem("bad-stick", BAD_STICK)
+            job.watch = None
+            if marker.value is not None:
+                t.write(marker.at, bytes(4096))
+            t.flush()
 
     def wait_for_first_byte(self):
         """Nothing is erased before the download has really begun."""
@@ -403,7 +496,7 @@ class Writer:
 
     def wipe(self):
         """After a failure: make the half-written stick unstartable and clearly not a
-        Flint stick. Only if it is certainly still the chosen one."""
+        Flint stick. Only if it is certainly still the chosen one. True: done."""
         t = self.target
         try:
             t.quick()
@@ -411,8 +504,10 @@ class Writer:
             self.wipe_places()
             t.flush()
             log("make-stick: the stick's start and end were wiped")
+            return True
         except (Problem, OSError, fl.LuksError) as e:
             log(f"make-stick: the stick wasn't wiped: {e}")
+            return False
 
     def take(self, n):
         """Up to n bytes of the download, as soon as there are some."""
@@ -448,6 +543,7 @@ class Writer:
                     raise Problem("damaged", DAMAGED)
             if whole.hexdigest() != self.m.zst_sha256:
                 raise Problem("damaged", DAMAGED)
+            self.download_ok = True
             p.stdin.close()
         except (BrokenPipeError, ValueError, _Stop):
             pass                        # zstd ended, or the other thread stopped: it says why
@@ -460,8 +556,14 @@ class Writer:
             self.job.signal(p, 15)
 
     def stream(self):
+        with tempfile.TemporaryFile() as errors:        # (what zstd says, if it fails)
+            self.unpack(errors)
+
+    def unpack(self, errors):
         m, t, job = self.m, self.target, self.job
-        p = job.start(Paths.zstd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        p = job.start(Paths.zstd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
+        with contextlib.suppress(OSError):       # (a bigger pipe: the stick waits less for zstd)
+            fcntl.fcntl(p.stdout.fileno(), F_SETPIPE_SZ, MiB)
         feeder = threading.Thread(target=self.feed, args=(p,), daemon=True)
         feeder.start()
         image, self.head = hashlib.sha256(), bytearray()
@@ -482,6 +584,8 @@ class Writer:
                     break
                 if at + n > m.img_bytes:
                     raise Problem("damaged", DAMAGED)
+                if n % SECTOR:          # (only at the end; img_bytes is whole sectors)
+                    break               # (not written; zstd's status and the size say why)
                 data = memoryview(buf)[:n]
                 image.update(data)
                 offset = at
@@ -513,7 +617,16 @@ class Writer:
         if self.failure:
             raise self.failure
         job.check()
-        if p.returncode != 0 or at != m.img_bytes or image.hexdigest() != m.img_sha256:
+        if p.returncode != 0:
+            errors.seek(0)
+            said = errors.read(4096).decode("utf-8", "replace").strip()
+            log(f"make-stick: zstd ended with status {p.returncode}: {said[-300:]}")
+            # zstd found the download damaged; or it couldn't run at all (then the
+            # download isn't to blame).
+            if p.returncode > 0 and ZSTD_DAMAGED.search(said):
+                raise Problem("damaged", DAMAGED)
+            raise Problem("unpack-failed", UNPACK_FAILED)
+        if at != m.img_bytes or image.hexdigest() != m.img_sha256:
             raise Problem("damaged", DAMAGED)
         with job.step():
             t.flush()
@@ -544,6 +657,9 @@ class Writer:
             raise Problem("bad-stick", BAD_STICK)
 
 
+ZSTD_DAMAGED = re.compile(r"Decoding error|unsupported format|premature end|orrupt|checksum|Unknown frame", re.I)
+
+
 def make(job, target, raw, signature, source):
     """Everything the service does once the person said yes and typed the password.
     raw, signature: the release's list, as the window downloaded it; source: the
@@ -558,5 +674,7 @@ def make(job, target, raw, signature, source):
     remember(manifest.version)
     if target.size < manifest.img_bytes:
         raise Problem("too-small", too_small(target.size, manifest.img_bytes))
+    if not sectors_ok(target):
+        raise Problem("sectors", SECTORS)
     wait_for_turn(job)
     return Writer(job, target, manifest, source).run()
