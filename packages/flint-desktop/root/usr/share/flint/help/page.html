@@ -487,7 +487,9 @@
   </ol>
   <p>Flint checks that the download is a genuine Flint release, signed by Flint,
   and never writes an older one than it has already seen. If anything goes wrong,
-  it stops and erases the start of the stick again.</p>
+  it stops and erases the start of the stick again, unless the stick was
+  unplugged or the computer slept: then it writes nothing more to it. The window
+  says what the stick is like afterwards.</p>
 </section>
 
 <!--endif-->
