@@ -546,6 +546,40 @@ class NotGenuine(Base):
         self.assertFalse(fr.allowed("https://github.com/x"))       # (only what Net.hosts names)
         self.assertFalse(fr.allowed("http://user:pw@" + self.gh.host + "/"))
 
+    def two_keys(self, first, second):
+        """Places.signers with two keys, as config/release-signers has during a change
+        of keys: the old one first, the current one last."""
+        lines = []
+        for key in (first, second):
+            with open(key + ".pub", encoding="ascii") as f:
+                lines.append("flint-release namespaces=\"flint-image\" " + " ".join(f.read().split()[:2]))
+        path = os.path.join(self.work, "two-signers")
+        with open(path, "w", encoding="ascii") as f:
+            f.write("# old key\n" + lines[0] + "\n# current key\n" + lines[1] + "\n")
+        return mock.patch.object(fr.Places, "signers", path)
+
+    def test_signed_by_either_of_two_keys_is_written(self):
+        # The current key signs the new release, and the old key's release stays genuine.
+        for first, second in ((self.key, self.other), (self.other, self.key)):
+            with self.two_keys(first, second):
+                self.assertEqual(fr.find_release().manifest.version, VERSION)
+                stick = self.stick()
+                out, download = self.make(stick)
+                self.assertIsNone(download)
+                self.assertEqual(out["version"], VERSION, (first, second))
+                self.assertEqual(stick.contents()[:len(self.release.image)], self.release.image)
+
+    def test_unknown_key_says_to_update_first(self):
+        # A release signed with a key this stick doesn't have yet: firm, but it says
+        # what helps when the stick is only behind (the release key can change).
+        other = Release(self.mkdir("newkey"), self.other)
+        self.serve(other)
+        with self.assertRaises(fr.Refused) as e:
+            fr.find_release()
+        self.assertEqual(e.exception.code, "not-genuine")
+        for words in ("won't use it", "Nothing was written", "install Flint's updates", "don't use it"):
+            self.assertIn(words, str(e.exception))
+
 
 class Failures(Base):
     def test_damaged_part_stops_and_wipes(self):

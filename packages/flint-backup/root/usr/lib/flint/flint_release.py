@@ -99,6 +99,12 @@ LIMITED = ("GitHub, where the Flint downloads are, has had too many requests fro
 
 NOT_GENUINE = ("What Flint downloaded is not a genuine Flint release, so Flint won't use it. Nothing was written. "
                "Try again later.")
+# The signature itself doesn't check out with the keys this stick has. Flint's
+# release key can change (it did in December 2026), and a stick learns a new one
+# with Flint's updates, so a stick that is behind says this about a genuine release.
+NOT_SIGNED = ("The newest Flint isn't signed with a key this copy of Flint knows, so Flint won't use it. Nothing "
+              "was written. Flint's release key can change, and this copy may not know the new one yet: install "
+              "Flint's updates, then try again. If it still says this after the updates, don't use it.")
 
 
 # --- The signed list ------------------------------------------------------------------------
@@ -201,7 +207,7 @@ def checked(raw, signature):
     """The release list, if it is genuine and a release. Raises Refused if not.
     The signature is checked before anything in the list is believed."""
     if not signature_good(raw, signature):
-        raise Refused("not-genuine", NOT_GENUINE)
+        raise Refused("not-genuine", NOT_SIGNED)
     return Manifest(raw)
 
 
