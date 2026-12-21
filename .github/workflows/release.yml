@@ -236,25 +236,33 @@ jobs:
           set -euo pipefail
           umask 077
           T=$(mktemp -d "$PWD/out/selfcheck.XXXXXX")
-          mkdir -p "$T/key" "$T/out/release/$STEM" "$T/look"
-          head -c 32 /dev/urandom | base64 > "$T/key/pass"
-          export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force FLINT_PASSPHRASE_FILE=$T/key/pass
-          ssh-keygen -q -t rsa -b 4096 -C "throw-away (release.yml self-check)" -f "$T/key/k" < /dev/null
-          printf 'flint-release namespaces="flint-image" %s\n' "$(cut -d' ' -f1,2 "$T/key/k.pub")" > "$T/signers"
+          K=$(mktemp -d /dev/shm/flint-selfcheck.XXXXXX)     # (sign-release.sh refuses a key in the Flint folder)
+          mkdir -p "$T/out/release/$STEM" "$T/look"
+          head -c 32 /dev/urandom | base64 > "$K/pass"
+          export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force FLINT_PASSPHRASE_FILE=$K/pass
+          ssh-keygen -q -t rsa -b 4096 -C "throw-away (release.yml self-check)" -f "$K/k" < /dev/null
+          printf 'flint-release namespaces="flint-image" %s\n' "$(cut -d' ' -f1,2 "$K/k.pub")" > "$T/signers"
           R=out/release/$STEM
           for f in "$R"/*; do
               case $f in *.img.zst.[0-9][0-9][0-9]) ln "$f" "$T/out/release/$STEM/" ;; *) cp "$f" "$T/out/release/$STEM/" ;; esac
           done
-          FLINT_OUT=$T/out FLINT_SIGNERS=$T/signers FLINT_RELEASE_KEY=$T/key/k tools/sign-release.sh "$STEM"
+          FLINT_OUT=$T/out FLINT_SIGNERS=$T/signers FLINT_RELEASE_KEY=$K/k tools/sign-release.sh "$STEM"
           for f in "$T/out/release/$STEM"/*; do
               case $f in *.img.zst.[0-9][0-9][0-9]) ln "$f" "$T/look/" ;; *) cp "$f" "$T/look/" ;; esac
           done
           (cd "$T/look" && bash ./check-flint-image.sh) | tee "$T/said"
           grep -q "Good: signed Flint release ${STEM#flint-}" "$T/said" || { echo "::error::check-flint-image.sh didn't say Good"; exit 1; }
           cmp -s "$T/look/$STEM.img.zst" "out/$STEM.img.zst" || { echo "::error::the joined parts are not the image"; exit 1; }
-          shred -u "$T/key/k" "$T/key/pass"
-          rm -rf --one-file-system "$T" "out/$STEM.img.zst"     # (the parts hold it)
+          shred -u "$K/k" "$K/pass"
+          rm -rf --one-file-system "$K" "$T" "out/$STEM.img.zst"     # (the parts hold it)
           df -h out
+
+      - name: Ready the virtual PCs
+        # The build (its udev events) can leave /dev/kvm as root's only.
+        run: |
+          ls -l /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          ls -l /dev/kvm
 
       - name: "Virtual PC: the whole of first setup (UEFI with Secure Boot)"
         # tools/test/release-check.py: setup by keyboard through its real
@@ -342,6 +350,7 @@ jobs:
         if: always()
         run: |
           for m in uefi-sb uefi bios; do tools/vm-ctl.py "$m" quit 2>/dev/null || true; done
+          rm -rf /dev/shm/flint-selfcheck.*      # (the self-check's throw-away key, if it stopped early)
 
       - name: Keep the logs and pictures
         if: always()
