@@ -17,10 +17,12 @@
   <!-- Erasing a USB stick and writing a new Flint onto it. Always with the
        person's password, every time: otherwise any program could erase a stick.
        Whatever is allowed here, the service itself writes only to a USB stick or
-       SD card, never to the stick Flint runs from or a disk of the PC. -->
+       SD card, never to the stick Flint runs from or a disk of the PC.
+       $(stick) is the stick as flint-make-stickd describes it (every name on it,
+       make and model, size), as udisks names a drive with $(drive). -->
   <action id="org.flint.make-stick.write">
     <description>Erase a USB stick and make a Flint stick on it</description>
-    <message>Type your Flint password to erase the stick and make a Flint stick on it</message>
+    <message>Type your Flint password to erase this stick and make a Flint stick on it: $(stick)</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

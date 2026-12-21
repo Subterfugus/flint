@@ -20,12 +20,14 @@
 #        busy     "backup", "installing" or "": what a new stick would wait for
 #    Start(s id, s token, ay manifest, ay signature, h data) -> i
 #        Erase that stick and write the release onto it. First the person types
-#        their Flint password (polkit, org.flint.make-stick.write). `token` is
-#        from GetState: it proves that the window showed exactly this stick,
-#        described exactly so. manifest, signature: the release's list as the
-#        window downloaded it; checked here again, with Flint's own key. data:
-#        the read end of a pipe through which the window hands over the
-#        download. Error Cancelled: they closed the password window.
+#        their Flint password (polkit, org.flint.make-stick.write; the question
+#        names the stick, as this service described it). `token` is from
+#        GetState: it proves that the window showed exactly this stick,
+#        described exactly so, less than TOKEN_SECONDS ago and with no sleep
+#        since. manifest, signature: the release's list as the window downloaded
+#        it; checked here again, with Flint's own key. data: the read end of a
+#        pipe through which the window hands over the download (nothing else is
+#        taken). Error Cancelled: they closed the password window.
 #    Cancel() -> b        false: it's finishing, which takes only a moment
 #    Dismiss(i number)    the result of that job has been seen
 #
@@ -34,12 +36,15 @@
 #  it is checked again here (flint_sticks), right before each write too.
 # =============================================================================
 import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
 import os
 import queue
+import re
 import signal
+import stat
 import sys
 import threading
 import time
@@ -58,7 +63,8 @@ from flint_sticks import Cancelled
 NAME, PATH = "org.flint.MakeStick1", "/org/flint/MakeStick1"
 LOOK, WRITE = "org.flint.make-stick.look", "org.flint.make-stick.write"
 ANSWER_SECONDS = 600            # to type a password into polkit's question
-IDLE_SECONDS = 300
+IDLE_SECONDS, TOKEN_SECONDS = 300, 600
+SLEEP_TOLERANCE = 2             # seconds of "sleep" that are only rounding
 LIST_LIMIT, SIG_LIMIT = 64 * 1024, 16 * 1024
 
 
@@ -96,13 +102,14 @@ class Service(dbus.service.Object):
 
     # --- Who is asking ------------------------------------------------------------------------
 
-    def ask_polkit(self, sender, action, flags, **kwargs):
+    def ask_polkit(self, sender, action, flags, details=None, **kwargs):
+        """details: shown in polkit's question as $(key) (org.flint.make-stick.policy)."""
         authority = dbus.Interface(
             self.bus.get_object("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority"),
             "org.freedesktop.PolicyKit1.Authority")
         subject = ("system-bus-name", {"name": dbus.String(sender, variant_level=1)})
         return authority.CheckAuthorization(
-            subject, action, dbus.Dictionary({}, signature="ss"), dbus.UInt32(flags), "",
+            subject, action, dbus.Dictionary(details or {}, signature="ss"), dbus.UInt32(flags), "",
             signature="(sa{sv})sa{ss}us", **kwargs)
 
     def allowed(self, sender):
@@ -142,15 +149,21 @@ class Service(dbus.service.Object):
                     if held:
                         held.before_sleep()
                     self.uninhibit("sleep")
-                elif held:
-                    job, held = held, None
-                    job.after_wake()
-                    GLib.idle_add(self.inhibit_again)
+                else:
+                    GLib.idle_add(self.forget_sticks)   # (their tokens are void now)
+                    if held:
+                        job, held = held, None
+                        job.after_wake()
+                        GLib.idle_add(self.inhibit_again)
             except Exception as e:      # this thread must go on
                 log(f"make-stickd: around sleep: {type(e).__name__}: {e}")
                 if held:
                     held.failure = held.failure or fs.Problem("slept", fs.SLEPT)
                     held.awake.set()
+
+    def forget_sticks(self):
+        self.sticks_at = 0
+        return False
 
     def inhibit_again(self):
         if self.running():
@@ -171,9 +184,28 @@ class Service(dbus.service.Object):
 
     # --- The sticks ------------------------------------------------------------------------------
 
-    def seal(self, disk, words):
-        """Proof that the window showed this stick, described so."""
-        return hmac.new(self.secret, json.dumps([disk.identity, words]).encode(), hashlib.sha256).hexdigest()
+    def seal(self, disk, words, until=None, asleep=None):
+        """Proof that the window showed this stick, described so: valid until
+        `until` (time.monotonic()), and only if the PC hasn't slept since
+        (flint_sticks.Job.sleep_seconds(): the time it has slept since it was
+        started). As flint-backupd's tokens, with sleep too (review S1)."""
+        until = int(time.monotonic()) + TOKEN_SECONDS if until is None else until
+        asleep = int(fs.Job.sleep_seconds()) if asleep is None else asleep
+        text = json.dumps([disk.identity, words, until, asleep])
+        return f"{until}:{asleep}:" + hmac.new(self.secret, text.encode(), hashlib.sha256).hexdigest()
+
+    def open_seal(self, disk, words, token):
+        """Raises Problem("changed") unless the token is this stick's, described so,
+        still valid, and from before no sleep."""
+        try:
+            until, asleep, _ = token.split(":")
+            until, asleep = int(until), int(asleep)
+            good = (until > time.monotonic() and abs(fs.Job.sleep_seconds() - asleep) <= SLEEP_TOLERANCE
+                    and hmac.compare_digest(token, self.seal(disk, words, until, asleep)))
+        except ValueError:
+            good = False
+        if not good:
+            raise fs.Problem("changed", CHANGED)
 
     def refresh(self):
         """Look at what is plugged in, in the background, when something changed."""
@@ -209,6 +241,8 @@ class Service(dbus.service.Object):
         for disk, why in candidates:
             names = msk.volumes(disk)
             words = msk.describe(disk, names)
+            if not msk.sectors_ok(disk):
+                why = ("sectors", msk.SECTORS)
             closable = bool(why) and why[0] == "mounted"
             items.append({"id": disk.seq, "title": disk.title, "words": words, "parts": len(names), "size": disk.size,
                           "usable": why is None or closable, "closable": closable,
@@ -240,6 +274,11 @@ class Service(dbus.service.Object):
         manifest, signature = bytes(manifest[:LIST_LIMIT + 1]), bytes(signature[:SIG_LIMIT + 1])
         source = data.take()
         handed_on = False
+        if not pipe_ok(source):
+            with contextlib.suppress(OSError):
+                os.close(source)
+            error(Refused("Failed", "Something went wrong. Nothing was changed."))
+            return
 
         def answered(result):
             nonlocal handed_on
@@ -272,8 +311,14 @@ class Service(dbus.service.Object):
             self.allowed(sender)
             if self.running():
                 raise Refused("Busy", "Flint is still making another stick.")
+            # The question names the stick, as this service last described it (never
+            # in the caller's words). The token is checked once the password was typed.
+            shown = next((s for s in self.sticks if s["id"] == ident), None)
+            if shown is None:
+                raise Refused("Changed", CHANGED)
             self.last_use = time.monotonic() + ANSWER_SECONDS
-            self.ask_polkit(sender, WRITE, 1, timeout=ANSWER_SECONDS, reply_handler=answered, error_handler=no_answer)
+            self.ask_polkit(sender, WRITE, 1, details={"stick": for_polkit(shown["words"])}, timeout=ANSWER_SECONDS,
+                            reply_handler=answered, error_handler=no_answer)
         except dbus.DBusException as e:
             self.last_use = time.monotonic()
             with contextlib.suppress(OSError):
@@ -288,32 +333,19 @@ class Service(dbus.service.Object):
         about = self.about = {"number": self.number, "result": None, "error": None}
         self.inhibit()
 
-        def work():
-            fs.close_in_files(ident)
-            disk = fs.by_seq(ident)
-            words = msk.describe(disk, msk.volumes(disk))
-            if not hmac.compare_digest(token, self.seal(disk, words)):
-                raise fs.Problem("changed", "Something about the stick changed in the meantime. Please choose it "
-                                 "again.")
-            # Two sticks described alike: which one is meant? (first-use review, finding 1)
-            others = [d for d, _ in fs.candidates() if d.seq != disk.seq]
-            if any(msk.describe(d, msk.volumes(d)) == words for d in others):
-                raise fs.Problem("alike", ALIKE)
-            return msk.make(job, msk.Target(disk), manifest, signature, source)
-
         def run():
             try:
                 if self.looker:
                     self.looker.join(60)    # (a look opens each stick for a moment)
-                about["result"] = work()
-            except Cancelled:
-                about["error"] = {"code": "cancelled", "text": ""}
+                about["result"] = self.work(job, ident, token, manifest, signature, source)
+            except Cancelled as e:
+                about["error"] = {"code": "cancelled", "text": "", "left": getattr(e, "left", None)}
             except fs.Problem as e:
-                about["error"] = {"code": e.code, "text": str(e)}
+                about["error"] = {"code": e.code, "text": str(e), "left": getattr(e, "left", None)}
             except Exception as e:      # whatever it is, the window must get an answer
                 log(f"make-stickd: {type(e).__name__}: {e}")
-                about["error"] = {"code": "failed", "text": "Something went wrong. The stick may not be usable: "
-                                  "make it again, or format it in Format drive."}
+                # ("left": what became of the stick, if it got as far; the window says it.)
+                about["error"] = {"code": "failed", "text": "Something went wrong.", "left": getattr(e, "left", None)}
             finally:
                 with contextlib.suppress(OSError):
                     os.close(source)
@@ -327,6 +359,34 @@ class Service(dbus.service.Object):
         self.thread = threading.Thread(target=run, daemon=False)
         self.thread.start()
         return self.number
+
+    def chosen(self, ident, token):
+        """The stick the window showed, as it is now, if the token is still good for
+        it. Raises Problem."""
+        disk = next((d for d, _ in fs.candidates() if d.seq == ident), None)
+        if disk is None:
+            raise fs.Problem("gone", "That stick isn't plugged in any more. Nothing was erased.")
+        words = msk.describe(disk, msk.volumes(disk))
+        self.open_seal(disk, words, token)
+        return disk, words
+
+    def work(self, job, ident, token, manifest, signature, source):
+        """In the job's thread, once the password was typed."""
+        self.chosen(ident, token)       # first: a token that isn't good changes nothing, not even in Files
+        fs.close_in_files(ident)
+        try:
+            disk = fs.by_seq(ident)
+        except fs.Problem as e:
+            if e.code == "mounted":
+                raise fs.Problem("mounted", STILL_OPEN) from None
+            raise
+        words = msk.describe(disk, msk.volumes(disk))
+        self.open_seal(disk, words, token)      # (and still the same stick, described so)
+        # Two sticks described alike: which one is meant? (first-use review, finding 1)
+        others = [d for d, _ in fs.candidates() if d.seq != disk.seq]
+        if any(msk.describe(d, msk.volumes(d)) == words for d in others):
+            raise fs.Problem("alike", ALIKE)
+        return msk.make(job, msk.Target(disk), manifest, signature, source)
 
     @dbus.service.method(NAME, in_signature="", out_signature="b", sender_keyword="sender")
     def Cancel(self, sender):
@@ -342,6 +402,24 @@ class Service(dbus.service.Object):
 
 ALIKE = ("Two sticks that are plugged in look the same, so Flint can't be sure which one to erase. Unplug the one "
          "you don't want to erase, then try again. Nothing was erased.")
+CHANGED = ("Please choose the stick again: something about it changed, the PC went to sleep, or it was chosen a while "
+           "ago. Nothing was erased.")
+STILL_OPEN = ("The stick is still open in Files. Close it there (the eject button next to it), then try again. "
+              "Nothing was erased.")
+
+
+def pipe_ok(fd):
+    """Start's `data` must be the reading end of a pipe, and nothing else."""
+    try:
+        return stat.S_ISFIFO(os.fstat(fd).st_mode) and fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
+    except OSError:
+        return False
+
+
+def for_polkit(words):
+    """A stick's description, for polkit's question: plain text, one line."""
+    words = re.sub(r"[\x00-\x1f\x7f]", " ", words).replace("<", "‹").replace(">", "›").replace("&", "+")
+    return words if len(words) <= 200 else words[:199] + "…"
 
 
 def main():
