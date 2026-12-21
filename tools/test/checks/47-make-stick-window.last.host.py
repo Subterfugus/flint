@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# smoke-timeout: 1500
+# smoke-timeout: 2400
 # smoke-stage: 2 needs the internet (GitHub) and a few minutes; build.yml runs it after 47-make-stick
 """Runs on the BUILD PC while the VM is still running (a ".last.host" check).
 
@@ -30,7 +30,13 @@ can tell whether anything was written to them):
   6. one real start through the window, password typed: the download from
      GitHub begins and is written; Cancel shortly after: the stick's start is
      erased again, and the window is back on its first page
-Nothing of the 4.5 GB is downloaded but the first few dozen MB."""
+Nothing of the 4.5 GB is downloaded but the first few dozen MB.
+
+GitHub answers at most 60 questions an hour from one internet address without
+an account, and a build machine's address is shared: the check asks GitHub
+(without using up a question) how many are left. If too few, it waits up to 15
+minutes for more; if longer, it says so, shows the window's own words for it,
+and ends with "SKIP" after point 3: then 4 to 6 were not seen."""
 import hashlib
 import json
 import os
@@ -62,6 +68,10 @@ LINE_STARTS = ("The newest Flint", "Looking for the newest", "This PC isn't conn
 vm = vmstick.VM()
 problems = []
 said = []                       # the result lines, printed again at the end
+
+
+class TurnedAway(Exception):
+    """GitHub won't answer this internet address's questions for a while."""
 
 
 def note(text):
@@ -488,6 +498,34 @@ def answer_prompt(prompt, password=None):
             raise VMError("the password window stays")
 
 
+def allowance():
+    """(questions left, when there are 60 again), from GitHub's own count for this
+    internet address (asking it uses up none), asked from inside the VM."""
+    out = guest("python3 -c 'import json, urllib.request as u; d = json.load(u.urlopen(u.Request("
+                "\"https://api.github.com/rate_limit\", headers={\"User-Agent\": \"Flint check\"}), timeout=30))"
+                "[\"resources\"][\"core\"]; print(d[\"remaining\"], d[\"reset\"])'", timeout=60, check=False)
+    try:
+        left, reset = map(int, out.split()[-2:])
+    except ValueError:
+        print(f"(GitHub's count couldn't be read: {out.strip()[-200:]!r})")
+        return None, None
+    return left, reset
+
+
+def make_room(need):
+    """Wait (up to 15 minutes) until GitHub answers `need` more questions from here."""
+    left, reset = allowance()
+    if left is None or left >= need:
+        print(f"GitHub answers {left} more questions from here")
+        return
+    wait = reset - time.time() + 5
+    print(f"GitHub answers only {left} more questions from here, {need} are needed; 60 again in {wait:.0f} s")
+    if wait > 15 * 60:
+        raise TurnedAway(f"GitHub answers only {left} more questions from this internet address for "
+                         f"{wait / 60:.0f} minutes")
+    time.sleep(max(0, wait))
+
+
 def unit_of(pid):
     return guest(f"cat /proc/{pid}/cgroup 2>/dev/null; true").strip()
 
@@ -503,6 +541,7 @@ def main():
     seen_before = guest("cat /var/lib/flint/make-stick/newest-release 2>/dev/null; true").strip()
     bound = False
     cgroups = []
+    turned_away = None
     try:
         # --- Ready ----------------------------------------------------------------------------
         guest(f"""set -e
@@ -528,6 +567,10 @@ fi
 grep FLINT_BUILD= /etc/flint/build-info || true
 """.replace("$FLINT_REPO_IN_VM", "/run/flint-test/repo"))
         probe("a11y")
+        try:
+            make_room(5)            # (each window asks once, Try again once more)
+        except TurnedAway as e:
+            turned_away = str(e)
 
         # --- 1. The Start menu, and the start ---------------------------------------------------
         print(guest(r"""shell=$(pgrep -o -u "$1" -x plasmashell)
@@ -580,6 +623,10 @@ grep FLINT_BUILD= /etc/flint/build-info""")
             result(3, f"with a stand-in build-info ({RELEASE}), Try again (Tab {tabs} times, Space): {line!r}")
         online = line.startswith(f"The newest Flint is from {RELEASE_DAY}.") and "(4.5 GB)" in line
         picture("home-release", [window])
+        if not online and line.startswith("GitHub"):
+            turned_away = turned_away or "GitHub turned this internet address away (too many questions)"
+            result(3, f"{turned_away}: the window says so, as it should ({line!r}). Points 4 to 6 were NOT seen")
+            raise TurnedAway(turned_away)
         if not online:
             note(f"the newest release wasn't found online: {line!r}")
             raise VMError("without the release, the rest can't be done")
@@ -794,6 +841,8 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
         press("alt-f4")
         if not ends(pid, 20):
             note("the window, closed on its first page, didn't end")
+    except TurnedAway:
+        pass
     except (VMError, OSError, ValueError, StopIteration) as e:
         note(f"stopped: {e}")
         picture("stopped", whole=True)
@@ -832,6 +881,9 @@ true""")
             os.unlink(path)
         os.rmdir(tmp)
     print("\n".join(said))
+    if turned_away and not problems:
+        vmstick.skipped(f"Make a Flint stick's window: GitHub turned this runner away ({turned_away}); points 1 to 3 "
+                        "seen, 4 to 6 not")
     if problems:
         vmstick.failed(f"{len(problems)} problem(s): " + "; ".join(problems)[:600])
     vmstick.passed("Make a Flint stick's window on the real desktop: sticks, release, polkit's question naming the "

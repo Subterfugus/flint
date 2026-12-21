@@ -218,9 +218,14 @@ jobs:
               out/test/make-stick/uefi-sb/checks/47-make-stick.py.log \
               || { echo "::error::check 47-make-stick didn't run to its end"; exit 1; }
           # Then, in the same VM (its name has "47-make-stick" too), the window.
-          grep -q "^Make a Flint stick's window on the real desktop" \
-              out/test/make-stick/uefi-sb/checks/47-make-stick-window.last.host.py.log \
-              || { echo "::error::check 47-make-stick-window didn't run to its end"; exit 1; }
+          # GitHub may turn the runner's shared address away (60 questions an
+          # hour without an account): then the check says so and skips the rest.
+          log=out/test/make-stick/uefi-sb/checks/47-make-stick-window.last.host.py.log
+          if grep -q "^Make a Flint stick's window: GitHub turned this runner away" "$log"; then
+              echo "::warning::check 47-make-stick-window: GitHub turned the runner away; its points 4 to 6 were not seen"
+          elif ! grep -q "^Make a Flint stick's window on the real desktop" "$log"; then
+              echo "::error::check 47-make-stick-window didn't run to its end"; exit 1
+          fi
 
       - name: What check 47 printed
         # (The artifact keeps it too; this shows it in the job's log.)
