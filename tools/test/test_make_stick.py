@@ -1237,6 +1237,22 @@ class Daemon(unittest.TestCase):
             policy = f.read()
         self.assertRegex(policy, r"<message>[^<]*\$\(stick\)[^<]*</message>")
 
+    def test_after_a_job_the_old_words_of_the_sticks_are_not_shown_or_asked_about(self):
+        # (Seen in the VM, check 47-make-stick-window: right after a cancelled start
+        # the window showed the wiped stick with the names its parts had before.)
+        self.svc.sticks = [{"id": "7", "words": "“BACKUP” – SanDisk Ultra, 32 GB USB stick", "token": "t"}]
+        self.svc.sticks_for, self.svc.sticks_at = [["sd7"], "", ["1"]], time.monotonic()
+        self.svc.job_ended()
+        self.svc.known, self.svc.looking, self.svc.busy, self.svc.sticks_problem = {":1.5"}, True, "", None
+        self.svc.running = lambda: False
+        state = json.loads(self.svc.GetState(":1.5"))
+        self.assertEqual((state["sticks"], state["looked"]), ([], False))
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        errors, asked = self.start(r)
+        self.assertEqual([e._dbus_error_name for e in errors], ["org.flint.MakeStick1.Error.Changed"])
+        self.assertEqual(asked, [])
+
     def test_start_for_a_stick_not_shown(self):
         r, w = os.pipe()
         self.addCleanup(os.close, w)
@@ -1337,7 +1353,7 @@ class Window(unittest.TestCase):
         stack.enter_context(mock.patch.object(self.w, "QTimer", types.SimpleNamespace(
             singleShot=lambda ms, f: self.timers.append(f))))
         win = object.__new__(self.w.Window)
-        win.waiting, win.downloader, win.leaving, win.timer = None, None, False, _Anything()
+        win.waiting, win.downloader, win.leaving, win.timer, win.state = None, None, False, _Anything(), None
         win.show_page = lambda page: None
         win.home = lambda: self.pages.append("home")
         win.tell = lambda *_: None
@@ -1375,6 +1391,16 @@ class Window(unittest.TestCase):
         self.assertEqual(self.pages, ["home"])
         words = self.said({"code": "cancelled", "text": "", "left": "unusable"})
         self.assertIn("can't start a PC", words)
+
+    def test_after_the_job_the_sticks_before_it_are_not_shown(self):
+        # (Seen in the VM, check 47-make-stick-window: right after Cancel, the first
+        # page showed the wiped stick with the names its parts had before.)
+        stick = {"id": "7", "words": "“BACKUP” – 32 GB USB stick", "token": "t"}
+        self.win.state = {"sticks": [stick], "looked": True, "problem": None, "job": None, "busy": ""}
+        self.win.waiting = 3
+        self.win.finished(None, {"code": "cancelled", "text": "", "left": "wiped"})
+        self.assertEqual(self.pages, ["home"])
+        self.assertEqual((self.win.state["sticks"], self.win.state["looked"]), ([], False))
 
     def test_closing_while_the_password_is_asked_waits_for_the_question(self):
         busy = [object()]

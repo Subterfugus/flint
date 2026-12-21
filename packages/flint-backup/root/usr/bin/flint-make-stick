@@ -656,6 +656,10 @@ class Window(QStackedWidget):
 
     def finished(self, result, error):
         number, self.waiting = self.waiting, None
+        if self.state is not None:
+            # The sticks as they were before: the one that was written or wiped has
+            # changed. Until the service has looked again: "Looking for USB sticks…"
+            self.state = dict(self.state, sticks=[], looked=False)
         downloader, self.downloader = self.downloader, None
         if downloader is not None:
             downloader.stop = True

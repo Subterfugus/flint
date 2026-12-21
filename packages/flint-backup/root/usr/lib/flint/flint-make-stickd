@@ -354,11 +354,19 @@ class Service(dbus.service.Object):
         def done():
             self.uninhibit()
             self.last_use = time.monotonic()
-            self.sticks_at = 0
+            self.job_ended()
             return False
         self.thread = threading.Thread(target=run, daemon=False)
         self.thread.start()
         return self.number
+
+    def job_ended(self):
+        """What the sticks were like before the job is void now: the stick that was
+        written (or wiped) is another one. Until they were looked at again, none is
+        shown ("Looking for USB sticks…"), and none can be named in the password
+        question. (Seen in the VM: for a moment the window showed the stick with the
+        names of the parts it had before it was wiped.)"""
+        self.sticks, self.sticks_for, self.sticks_at = [], None, 0
 
     def chosen(self, ident, token):
         """The stick the window showed, as it is now, if the token is still good for
