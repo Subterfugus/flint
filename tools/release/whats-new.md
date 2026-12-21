@@ -16,6 +16,10 @@ since: image-20261216-020946
   typed.
 - **New update signing key.** Flint's own updates are now signed with a new
   key. This image already trusts it, so it needs no one-time command.
+- **New release key.** This download is signed with Flint's new release key;
+  the first one was lost with the old build machine (not stolen). Use the
+  checker that comes with this release, and compare the fingerprint it shows
+  with Flint's front page.
 - **Easier first days.** Welcome shows **Is my stick ready?** and what to do
   next. **Make room** helps find what to clear when the stick fills up,
   without deleting your files. **Check this PC** and **Bring my files from

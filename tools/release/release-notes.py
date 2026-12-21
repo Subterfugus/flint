@@ -6,7 +6,7 @@ first release's page.
     tools/release/release-notes.py --release out/release/flint-<version> \\
         --since image-<older version> [--old-bom OLD.bom.tsv] \\
         [--walk out/test/release-<time>/summary.txt] [--boot SUMMARY.txt...] \\
-        [--run-url URL] [--real-pc "TEXT"] [--strict] > notes.md
+        [--run-url URL] [--real-pc "TEXT"] [--old-sig OLD.manifest.sig] [--strict] > notes.md
 
 It reads:
   - the release folder (manifest and bill of materials);
@@ -16,13 +16,20 @@ It reads:
     changed, and the new kernel;
   - the summaries of the tests in virtual PCs (tools/test/release-check.py,
     tools/release/boot-test.py), to say honestly how the image was tested;
-  - the update key in tools/repo/keys/, whose fingerprint the page names.
+  - the update key in tools/repo/keys/, whose fingerprint the page names;
+  - the signature of the old release's list (--old-sig) and config/release-signers:
+    if the old release was signed by another key than the current one (the last
+    line, which signs this release), the page says that the release key changed,
+    with both fingerprints.
 --real-pc: only when the owner has started this very image on a real PC: what
 was done there, in a sentence. Without it the page says it hasn't been."""
 import argparse
+import base64
 import csv
+import hashlib
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -79,6 +86,40 @@ def fingerprint(keyring):
     return " ".join(groups[:5]) + "  " + " ".join(groups[5:])
 
 
+def release_fingerprint(blob):
+    """Two rows of eight groups, as the checkers and README.md show a release key."""
+    h = hashlib.sha256(blob).hexdigest().upper()
+    groups = [h[i:i + 4] for i in range(0, 64, 4)]
+    return " ".join(groups[:8]), " ".join(groups[8:])
+
+
+def current_release_key(signers):
+    """The public key blob of the current release key: the last key line."""
+    keys = []
+    with open(signers, encoding="ascii") as f:
+        for line in f:
+            m = re.match(r"^flint-release\s.*\bssh-rsa\s+([A-Za-z0-9+/=]+)", line)
+            if m:
+                keys.append(base64.b64decode(m.group(1)))
+    if not keys:
+        sys.exit(f"release-notes: no release key in {signers}")
+    return keys[-1]
+
+
+def signing_key(sig_path):
+    """The public key blob inside an SSH signature (PROTOCOL.sshsig): who signed it."""
+    with open(sig_path, encoding="ascii") as f:
+        text = f.read()
+    m = re.search(r"-----BEGIN SSH SIGNATURE-----(.*)-----END SSH SIGNATURE-----", text, re.S)
+    if not m:
+        sys.exit(f"release-notes: {sig_path} is not an SSH signature")
+    blob = base64.b64decode("".join(m.group(1).split()))
+    if blob[:6] != b"SSHSIG" or len(blob) < 14:
+        sys.exit(f"release-notes: {sig_path} is not an SSH signature")
+    n = struct.unpack(">I", blob[10:14])[0]
+    return blob[14:14 + n]
+
+
 def main():
     p = argparse.ArgumentParser(prog="tools/release/release-notes.py", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -91,6 +132,8 @@ def main():
     p.add_argument("--run-url", default="")
     p.add_argument("--real-pc", default="")
     p.add_argument("--keyring", default=os.path.join(FLINT_DIR, "tools", "repo", "keys", "flint-archive-keyring.pgp"))
+    p.add_argument("--old-sig", help="the old release's flint-<version>.manifest.sig")
+    p.add_argument("--signers", default=os.path.join(FLINT_DIR, "config", "release-signers"))
     p.add_argument("--strict", action="store_true", help="stop if whats-new.md was written for another release")
     p.add_argument("--title-file", help="also write the page's title (Flint YYYY-MM-DD) into this file")
     a = p.parse_args()
@@ -150,6 +193,21 @@ def main():
                f"real PCs. {tried} Keep a copy of anything important somewhere else, and please "
                f"[report problems]({REPO}/issues).")
     out.append("")
+    if a.old_sig:
+        new_key, old_key = current_release_key(a.signers), signing_key(a.old_sig)
+        if new_key != old_key:
+            new_fpr, old_fpr = release_fingerprint(new_key), release_fingerprint(old_key)
+            old_date = a.since.removeprefix("image-")
+            if re.fullmatch(r"\d{8}-\d{6}", old_date):
+                old_date = f"{int(old_date[6:8])} {MONTHS[int(old_date[4:6]) - 1]} {old_date[:4]}"
+            out.append(f"**Flint's release key changed.** This release is signed with a new key, `{new_fpr[0]}  "
+                       f"{new_fpr[1]}`. The release of {old_date} was signed with the old one, `{old_fpr[0]}  "
+                       f"{old_fpr[1]}`, which was lost (not stolen) with the owner's old build machine. A checker "
+                       "kept from an older release knows only the old key and will say that this release is not "
+                       "genuine: for this one change, use the checker that comes with this release, and compare "
+                       "the fingerprint it shows with "
+                       f"[Flint's front page]({REPO}#flints-release-key-changed-december-2026).")
+            out.append("")
     out.append("## What's new")
     out.append("")
     out.append(news)
