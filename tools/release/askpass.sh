@@ -1,6 +1,7 @@
 #!/bin/sh
 # tools/release/askpass.sh: hands ssh-keygen the release key's passphrase from a
-# file, for signing without a keyboard (.github/workflows/release.yml):
+# file, for signing without a keyboard (.github/workflows/release.yml), and for
+# making the key (.github/workflows/make-release-key.yml):
 #
 #   SSH_ASKPASS=tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force \
 #   FLINT_PASSPHRASE_FILE=/dev/shm/.../pass tools/sign-release.sh

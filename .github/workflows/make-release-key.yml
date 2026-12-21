@@ -1,0 +1,362 @@
+# Makes Flint's NEW release key, once, on a GitHub machine: the key that signs
+# Flint's image releases (the downloads), not its updates.
+#
+# Why: the first release key (fingerprint 52D1 FF21 ... 1ED0 DFAE) is lost for
+# good with the owner's old build machine; only its passphrase survived. It was
+# lost, not stolen. The release it signed (image-20261216-020946) stays genuine.
+# As with the update key (make-signing-key.yml), the owner keeps the new key as
+# a repository secret, FLINT_RELEASE_KEY, with a copy in their password manager.
+#
+# What it does, on a throw-away runner, in memory (/dev/shm) only:
+#   - makes the key as tools/sign-release.sh --new-key does: OpenSSH, RSA 4096
+#     (Windows' own tools can check RSA signatures; see that script), comment
+#     "flint-release", locked with the repository secret FLINT_RELEASE_PASSPHRASE.
+#     The passphrase reaches ssh-keygen through tools/release/askpass.sh, from a
+#     file: it is never on a command line and never in the log. The lock's key
+#     derivation (bcrypt) uses 200 rounds instead of OpenSSH's 16: about a second
+#     per unlock on a runner, which costs nothing for a key used a few times a
+#     year and makes every guess at the passphrase about twelve times dearer;
+#   - proves that the key file is locked (it doesn't open with an empty or a
+#     wrong passphrase, and does with the secret), that its signatures verify as
+#     the checkers verify them (ssh-keygen -Y verify, identity flint-release,
+#     namespace flint-image) against the new public line, and that it can't
+#     sign without the passphrase;
+#   - prints ONLY public things: the line for config/release-signers and the
+#     fingerprint as README.md and the checkers show it (also in the summary);
+#   - keeps two artifacts for one day:
+#       flint-release-key-PRIVATE  the locked key file and README.txt (what the
+#                                  owner does with it)
+#       flint-release-key-public   the line for config/release-signers and the
+#                                  fingerprint
+#   - wipes its files at the end, whatever happened.
+#
+# It refuses to run once config/release-signers holds any key but the old, lost
+# one (after the new line is committed, no push and no manual start can make
+# another key by mistake), and while the private artifact of an earlier run may
+# still be there to download.
+#
+# REAL: Run workflow on main. TEST (a rehearsal): a push to a claude/** branch
+# that changes this file, or Run workflow on any other branch. A rehearsal goes
+# the same way with a passphrase made up for the run, uploads nothing, and its
+# key is thrown away at the end. It only looks at the real passphrase secret to
+# say whether it would pass.
+name: Make the release key (once)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/make-release-key.yml']
+
+permissions:
+  contents: read
+  actions: read           # to see whether an earlier run's private artifact is still there
+
+concurrency:
+  group: make-release-key
+  cancel-in-progress: false
+
+env:
+  MODE: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'real' || 'test' }}
+  # The first release key's fingerprint (SHA-256 of the public key), lost.
+  OLD_FPR: 52D1FF21527158AEE763191D5607A4BFBF20D5247F753AF712F22FDE1ED0DFAE
+
+jobs:
+  key:
+    name: Make the key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Mode
+        run: |
+          echo "mode: $MODE, commit $GITHUB_SHA ($GITHUB_REF_NAME)"
+          if [ "$MODE" = test ]; then
+              echo "::warning::REHEARSAL (test mode): the key made here uses a passphrase made up for this run, is NOT Flint's release key, is uploaded nowhere and is thrown away at the end. Only 'Run workflow' on main makes the real key."
+          else
+              echo "REAL: this run makes Flint's new release key."
+          fi
+
+      - name: Refuse if the new key was already made
+        run: |
+          set -euo pipefail
+          fprs=$(sed -n '/^[[:space:]]*#/d; s/^flint-release[[:space:]].*ssh-rsa \([A-Za-z0-9+\/=]*\).*/\1/p' config/release-signers \
+              | while read -r k; do echo "$k" | base64 -d | sha256sum | cut -c1-64 | tr a-f A-F; done)
+          if [ "$fprs" != "$OLD_FPR" ]; then
+              echo "::error::config/release-signers no longer holds only the old (lost) release key, so the new key was already made. This workflow makes the key once and refuses to make another. Keys in that file now: $(echo ${fprs:-none})"
+              exit 1
+          fi
+          echo "config/release-signers still holds only the old (lost) key: going ahead"
+
+      - name: Refuse while an earlier run's private key can still be downloaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          left=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=flint-release-key-PRIVATE&per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | "run \(.workflow_run.id), kept until \(.expires_at)"')
+          if [ -z "$left" ]; then
+              echo "no earlier private release key artifact is there: going ahead"
+              exit 0
+          fi
+          echo "earlier private artifacts still there: $left"
+          if [ "$MODE" = test ]; then
+              echo "::warning::TEST MODE: an earlier run's flint-release-key-PRIVATE is still there ($left); a real run would stop here."
+              exit 0
+          fi
+          echo "::error::An earlier run already made a release key, and its download flint-release-key-PRIVATE is still there ($left). If you saved that key, don't make another: add it as the secret FLINT_RELEASE_KEY (its README.txt says how) and tell the assistant. If you did NOT save it, delete that artifact on its run's page (the bin icon), then run this again."
+          exit 1
+
+      - name: Check the passphrase secret
+        env:
+          FLINT_RELEASE_PASSPHRASE: ${{ secrets.FLINT_RELEASE_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          trouble=""
+          p=${FLINT_RELEASE_PASSPHRASE%$'\n'}
+          unset FLINT_RELEASE_PASSPHRASE
+          if [ -z "$p" ]; then
+              trouble="The repository secret FLINT_RELEASE_PASSPHRASE is empty or missing. Add it (Settings > Secrets and variables > Actions > New repository secret), then run this again."
+          else
+              case $p in
+                  *$'\n'*|*$'\r'*) trouble="FLINT_RELEASE_PASSPHRASE has more than one line. Make it one line (no line breaks), then run this again." ;;
+                  *) [ "${#p}" -ge 16 ] || trouble="FLINT_RELEASE_PASSPHRASE is shorter than 16 characters. Use a long random one, then run this again." ;;
+              esac
+          fi
+          unset p
+          if [ "$MODE" = test ]; then
+              if [ -n "$trouble" ]; then
+                  echo "::warning::TEST MODE: the real passphrase secret would NOT pass: $trouble"
+              else
+                  echo "TEST MODE: the real passphrase secret would pass (set, one line, long enough). It is not used in a rehearsal."
+              fi
+              exit 0
+          fi
+          [ -z "$trouble" ] || { echo "::error::$trouble"; exit 1; }
+          echo "the passphrase secret is set (one line, long enough)"
+
+      - name: Make the key and check it
+        env:
+          FLINT_RELEASE_PASSPHRASE: ${{ env.MODE == 'real' && secrets.FLINT_RELEASE_PASSPHRASE || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::$*"; exit 1; }
+          W=$(mktemp -d /dev/shm/flint-release-key.XXXXXX)
+          echo "W=$W" >> "$GITHUB_ENV"
+          mkdir -m 700 "$W/private" "$W/public" "$W/check"
+          KEY=$W/private/flint-release-key-SECRET.txt
+
+          # The passphrase, into a file in memory. printf is a shell builtin: the
+          # passphrase is on no command line.
+          if [ "$MODE" = real ]; then
+              p=${FLINT_RELEASE_PASSPHRASE%$'\n'}
+              printf '%s\n' "$p" > "$W/pass"
+              unset p
+          else
+              head -c 32 /dev/urandom | base64 > "$W/pass"      # (made up for this rehearsal)
+          fi
+          unset FLINT_RELEASE_PASSPHRASE
+          : > "$W/empty"
+          printf 'not-the-passphrase-%s\n' "$RANDOM$RANDOM" > "$W/wrong"
+          # ssh-keygen asks tools/release/askpass.sh for the passphrase, which
+          # prints the file FLINT_PASSPHRASE_FILE names ("force": never a keyboard).
+          export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force
+          unset SSH_AUTH_SOCK
+          with() { local file=$1; shift; FLINT_PASSPHRASE_FILE=$file "$@" < /dev/null; }
+
+          # --- Make it (as tools/sign-release.sh --new-key does; -a: see the top) ---
+          with "$W/pass" ssh-keygen -q -t rsa -b 4096 -a 200 -C flint-release -f "$KEY" \
+              || fail "ssh-keygen couldn't make the key"
+          mv "$KEY.pub" "$W/check/made.pub"
+          LINE="flint-release namespaces=\"flint-image\" $(cut -d' ' -f1,2 "$W/check/made.pub")"
+          printf '%s\n' "$LINE" > "$W/public/release-signers-line.txt"
+          ssh-keygen -l -f "$W/check/made.pub" | grep -q '^4096 SHA256:.* (RSA)$' || fail "the key isn't RSA with 4096 bits"
+
+          # --- The file is locked: its header says how (public facts only) --------
+          python3 - "$KEY" <<'PY' || fail "the key file is NOT locked as it should be"
+          import base64, struct, sys
+          text = open(sys.argv[1]).read().strip().splitlines()
+          assert text[0] == "-----BEGIN OPENSSH PRIVATE KEY-----" and text[-1] == "-----END OPENSSH PRIVATE KEY-----"
+          blob = base64.b64decode("".join(text[1:-1]))
+          assert blob.startswith(b"openssh-key-v1\0")
+          at = 15
+          def field():
+              global at
+              n = struct.unpack(">I", blob[at:at + 4])[0]
+              at += 4 + n
+              return blob[at - n:at]
+          cipher, kdf, options = field(), field(), field()
+          salt = struct.unpack(">I", options[:4])[0]
+          rounds = struct.unpack(">I", options[4 + salt:8 + salt])[0]
+          keys = struct.unpack(">I", blob[at:at + 4])[0]
+          print(f"key file: cipher {cipher.decode()}, key derivation {kdf.decode()} with {rounds} rounds, {keys} key")
+          assert cipher == b"aes256-ctr" and kdf == b"bcrypt" and rounds == 200 and keys == 1
+          PY
+
+          # --- It doesn't open without the passphrase, and does with it ----------------
+          if ssh-keygen -y -P '' -f "$KEY" > /dev/null 2>&1 < /dev/null; then
+              fail "the key file opens with an EMPTY passphrase: it isn't locked"
+          fi
+          echo "an empty passphrase doesn't open the key file: good"
+          if with "$W/wrong" ssh-keygen -y -f "$KEY" > /dev/null 2>&1; then
+              fail "the key file opens with a WRONG passphrase"
+          fi
+          echo "a wrong passphrase doesn't open it: good"
+          with "$W/pass" ssh-keygen -y -f "$KEY" > "$W/check/opened.pub" 2>/dev/null \
+              || fail "the key file doesn't open with the passphrase"
+          [ "$(cut -d' ' -f1,2 "$W/check/opened.pub")" = "$(cut -d' ' -f1,2 "$W/check/made.pub")" ] \
+              || fail "the key file opened, but holds another key"
+          echo "the passphrase opens it, and it holds the key whose line is printed below: good"
+
+          # --- It signs as a release is signed, and the checkers' way verifies it ------
+          printf '%s\n' "$LINE" > "$W/check/signers"
+          echo "Flint release key check, $GITHUB_RUN_ID" > "$W/check/msg"
+          for wrong in empty wrong; do
+              rm -f "$W/check/msg.sig"
+              if with "$W/$wrong" ssh-keygen -q -Y sign -f "$KEY" -n flint-image "$W/check/msg" > /dev/null 2>&1; then
+                  fail "the key signs with an $wrong passphrase"
+              fi
+              [ ! -s "$W/check/msg.sig" ] || fail "a signature was made without the passphrase"
+          done
+          if SSH_ASKPASS=/bin/false ssh-keygen -q -Y sign -f "$KEY" -n flint-image "$W/check/msg" > /dev/null 2>&1 < /dev/null; then
+              fail "the key signs when nobody gives the passphrase"
+          fi
+          rm -f "$W/check/msg.sig"
+          echo "without the passphrase it signs nothing: good"
+          with "$W/pass" ssh-keygen -q -Y sign -f "$KEY" -n flint-image "$W/check/msg" \
+              || fail "the key doesn't sign with the passphrase"
+          ssh-keygen -Y verify -f "$W/check/signers" -I flint-release -n flint-image -s "$W/check/msg.sig" < "$W/check/msg" \
+              || fail "its signature doesn't verify with the new line"
+          if ssh-keygen -Y verify -f "$W/check/signers" -I flint-release -n other -s "$W/check/msg.sig" < "$W/check/msg" > /dev/null 2>&1; then
+              fail "its signature verifies for another purpose (namespace) too"
+          fi
+          echo "changed" >> "$W/check/msg"
+          if ssh-keygen -Y verify -f "$W/check/signers" -I flint-release -n flint-image -s "$W/check/msg.sig" < "$W/check/msg" > /dev/null 2>&1; then
+              fail "its signature verifies for a changed message"
+          fi
+          echo "with the passphrase it signs, and the signature verifies against the new line (only for flint-image, only for that message): good"
+
+          # --- The fingerprint, as README.md and the checkers show it -----------------
+          # (tools/release/common.sh fingerprint_of, check-flint-image.sh fingerprint:
+          # the SHA-256 of the public key, two rows of eight groups.)
+          hex=$(cut -d' ' -f2 "$W/check/made.pub" | base64 -d | sha256sum | cut -c1-64 | tr a-f A-F | sed 's/..../& /g')
+          printf '%s\n%s\n' "${hex:0:39}" "${hex:40:39}" > "$W/public/fingerprint.txt"
+          # The same as ssh-keygen's own fingerprint, written another way.
+          [ "$(ssh-keygen -lf "$W/check/made.pub" | sed 's/.*SHA256:\([^ ]*\) .*/\1=/' | base64 -d | od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)" \
+              = "$(echo "$hex" | tr -d ' ')" ] || fail "the fingerprint doesn't match ssh-keygen's"
+          [ "$(echo "$hex" | tr -d ' ')" != "$OLD_FPR" ] || fail "the new key is the old key?"
+
+          # --- What the owner does next ---------------------------------------------------
+          cat > "$W/private/README.txt" <<EOF
+          Flint's new release key
+          =======================
+
+          Fingerprint (people compare it with Flint's front page):
+              ${hex:0:39}
+              ${hex:40:39}
+
+          This download holds the SECRET half of the key that signs Flint's image
+          releases (the downloads): flint-release-key-SECRET.txt. It is locked with
+          the passphrase you saved as FLINT_RELEASE_PASSPHRASE, but treat it as
+          private all the same. Do these five things today:
+
+          1. Save flint-release-key-SECRET.txt in your password manager, in the
+             same entry as the passphrase (as an attachment, or paste its text into
+             a note). Also note the fingerprint above in that entry.
+
+          2. Open flint-release-key-SECRET.txt in a text editor (Notepad is fine)
+             and copy ALL of its text, from the line
+               -----BEGIN OPENSSH PRIVATE KEY-----
+             to the line
+               -----END OPENSSH PRIVATE KEY-----
+             including those two lines.
+
+          3. On GitHub, in the flint repository (Subterfugus/flint): Settings >
+             Secrets and variables > Actions > New repository secret.
+             Name: FLINT_RELEASE_KEY
+             Secret: paste the text from step 2. Click "Add secret".
+
+          4. Tell the assistant that the key is made and the secret is added. It
+             puts the key's public half into the repository; there is nothing else
+             for you to copy. Never paste the key's text into a chat.
+
+          5. Delete this download from your computer (and empty the Recycle Bin),
+             and delete the artifact "flint-release-key-PRIVATE" on the workflow
+             run's page on GitHub (the bin icon next to it). GitHub would delete it
+             after one day anyway.
+
+          Never put this file in the repository, an email, a chat or a cloud drive.
+          EOF
+          shred -u "$W/pass" "$W/wrong"
+          echo "the key was made and checked"
+
+      - name: Show the line and the fingerprint (public)
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = test ]; then
+              title="REHEARSAL: a THROW-AWAY key (not Flint's; thrown away at the end of this run)"
+          else
+              title="Flint's new release key"
+          fi
+          echo "$title"
+          echo
+          echo "The line for config/release-signers (tools/release/new-release-key.sh takes it):"
+          cat "$W/public/release-signers-line.txt"
+          echo
+          echo "Its fingerprint, as README.md and the checkers show it:"
+          sed 's/^/    /' "$W/public/fingerprint.txt"
+          {
+              echo "## $title"
+              echo
+              echo "The line for \`config/release-signers\` (\`tools/release/new-release-key.sh\` takes it):"
+              echo
+              echo '```'
+              cat "$W/public/release-signers-line.txt"
+              echo '```'
+              echo
+              echo "Its fingerprint, as README.md and the checkers show it:"
+              echo
+              echo '```'
+              cat "$W/public/fingerprint.txt"
+              echo '```'
+              if [ "$MODE" = real ]; then
+                  echo
+                  echo "Now download **flint-release-key-PRIVATE** below and follow its README.txt (save the key, add the secret FLINT_RELEASE_KEY, delete the download)."
+              fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the secret key (one day; real run only)
+        if: env.MODE == 'real'
+        uses: actions/upload-artifact@v4
+        with:
+          name: flint-release-key-PRIVATE
+          path: ${{ env.W }}/private/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Keep the public line and fingerprint (one day; real run only)
+        if: env.MODE == 'real'
+        uses: actions/upload-artifact@v4
+        with:
+          name: flint-release-key-public
+          path: ${{ env.W }}/public/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Wipe the key's files
+        if: always()
+        run: |
+          for d in /dev/shm/flint-release-key.*; do
+              [ -d "$d" ] || continue
+              find "$d" -type f -exec shred -u {} + 2>/dev/null || true
+              rm -rf "$d"
+          done
+          if ls -d /dev/shm/flint-release-key.* > /dev/null 2>&1; then
+              echo "::error::something was left behind"
+              exit 1
+          fi
+          if [ "$MODE" = test ]; then echo "wiped: the rehearsal's key is gone"; else echo "wiped"; fi
