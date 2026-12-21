@@ -3,11 +3,15 @@
 #  tools/release/read-image.sh: looks into a finished Flint image (read-only)
 #  for tools/export-image.sh, which runs it with sudo. Not for use by hand.
 #
-#    read-image.sh IMAGE FACTS BOM CHANNEL
+#    read-image.sh IMAGE FACTS BOM CHANNEL [PACKAGES]
 #      IMAGE    out/flint-<version>.img, as build.sh made it
 #      FACTS    file to write: "name=value" lines for the manifest
 #      BOM      file to write: the bill of materials (tools/release/bom.py)
 #      CHANNEL  release or dev: what IMAGE is supposed to be
+#      PACKAGES optional file to write, for tools/release/feed.sh compare:
+#               Flint's packages and the four Plymouth ones in the image,
+#               "name<TAB>version<TAB>digest", the digest being the SHA-256 of
+#               the package's sorted list of file checksums (dpkg's md5sums)
 #
 #  It needs root only to open the image. Nothing in the image is run and nothing
 #  in it is changed: the image file is attached, opened and mounted read-only. A
@@ -22,13 +26,13 @@ FLINT_DIR=$(cd "$HERE/../.." && pwd -P)
 die() { printf '\033[1;31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run tools/export-image.sh instead"
-[ $# -eq 4 ] || die "usage: read-image.sh IMAGE FACTS BOM release|dev"
+[ $# -eq 4 ] || [ $# -eq 5 ] || die "usage: read-image.sh IMAGE FACTS BOM release|dev [PACKAGES]"
 # A private copy of the PC's list of mounts: whatever happens, nothing stays mounted.
 if [ "${FLINT_READ_NAMESPACE:-}" != 1 ]; then
     export FLINT_READ_NAMESPACE=1
     exec unshare --mount --propagation private -- /bin/bash "$HERE/read-image.sh" "$@"
 fi
-IMG=$(realpath -e -- "$1"); FACTS=$2; BOM=$3; CHANNEL=$4
+IMG=$(realpath -e -- "$1"); FACTS=$2; BOM=$3; CHANNEL=$4; PACKAGES=${5:-}
 case "$CHANNEL" in release|dev) ;; *) die "CHANNEL must be release or dev" ;; esac
 VERSION=$(basename "$IMG" .img); VERSION=${VERSION#flint-}; VERSION=${VERSION#DEV-}
 
@@ -149,3 +153,22 @@ fi
 # (-I: no Python files are picked up from anywhere but Python itself.)
 python3 -I "$HERE/bom.py" "$ROOT" --commit "$COMMIT" > "$BOM"
 [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:$SUDO_GID" "$FACTS" "$BOM"
+
+# --- Flint's packages, for comparing with the update source ------------------------
+if [ -n "$PACKAGES" ]; then
+    awk -v RS= '/(^|\n)Status: install ok installed(\n|$)/ {
+            p = v = ""
+            n = split($0, l, "\n")
+            for (i = 1; i <= n; i++) {
+                if (l[i] ~ /^Package: /) p = substr(l[i], 10)
+                if (l[i] ~ /^Version: /) v = substr(l[i], 10)
+            }
+            if (p ~ /^flint-/ || p ~ /^(libplymouth5|plymouth|plymouth-label|plymouth-themes)$/) print p, v
+        }' "$ROOT/var/lib/dpkg/status" | sort | while read -r name version; do
+        sums=$ROOT/var/lib/dpkg/info/$name.md5sums
+        [ -f "$sums" ] || sums=$ROOT/var/lib/dpkg/info/$name:amd64.md5sums
+        if [ -f "$sums" ]; then digest=$(LC_ALL=C sort "$sums" | sha256sum | cut -c1-64); else digest=none; fi
+        printf '%s\t%s\t%s\n' "$name" "$version" "$digest"
+    done > "$PACKAGES"
+    [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:$SUDO_GID" "$PACKAGES"
+fi
