@@ -52,8 +52,28 @@ ALIKE = ("Two sticks that are plugged in look the same, so Flint can't be sure w
          "you don't want to erase, then try again. Nothing was erased.")
 KEEP_WORKING = "You can keep working. Don't unplug either stick."
 NO_SLEEP = "Flint won't go to sleep on its own until this is finished."
-AFTER_FAILURE = ("The stick can't start a PC like this. Make it again, or open Format drive to use it for files "
-                 "again.")
+# What became of the stick when it wasn't made: the service says ("left"), or,
+# if it never got that far, the kind of problem tells. Each problem's own words
+# say what happened; these say what the stick is like now.
+AGAIN = "Make it again, or open Format drive to use it for files again."
+LEFT = {
+    "untouched": "",
+    "wiped": "Flint erased the start of the stick again, so it can't start a PC like this. " + AGAIN,
+    "unusable": "The stick can't start a PC like this. " + AGAIN,
+    "unchecked": ("All of the new Flint was written to the stick, but Flint couldn't check it to the end, so it may "
+                  "not work. " + AGAIN),
+    "unknown": "The stick may not be usable like this. " + AGAIN,
+}
+# Problems found before anything is written.
+NOTHING_WRITTEN = {"too-small", "sectors", "older", "not-genuine", "not-release", "no-key", "alike", "changed",
+                   "no-download", "own-stick", "not-allowed", "in-use", "mounted", "read-only", "gone", "limited"}
+
+
+def what_is_left(error):
+    left = error.get("left")
+    if left not in LEFT:
+        left = "untouched" if error.get("code") in NOTHING_WRITTEN else "unknown"
+    return LEFT[left]
 
 
 # --- Talking to the service, and to the internet, off the window's own thread ------------------------
@@ -268,8 +288,13 @@ class StickList(QListWidget):
         return items[0].data(Qt.ItemDataRole.UserRole)
 
     def fill(self, sticks, looked, release):
-        now = [looked, release is not None] + [(s["id"], s["token"], s["usable"], s["alike"]) for s in sticks]
+        now = [looked, release is not None] + [(s["id"], s["words"], s["usable"], s["alike"], s["note"], s["small"])
+                                               for s in sticks]
         if now == self.shown:
+            # The same sticks, described the same: only their tokens are new (the
+            # service renews them now and then). Keep the list and what is chosen.
+            for row, s in enumerate(sticks):
+                self.item(row).setData(Qt.ItemDataRole.UserRole, s)
             return
         chosen, self.shown = self.chosen(), now
         self.clear()
@@ -281,7 +306,7 @@ class StickList(QListWidget):
             if not pick:
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.addItem(item)
-            if chosen and chosen["id"] == s["id"] and chosen["token"] == s["token"] and pick:
+            if chosen and chosen["id"] == s["id"] and chosen["words"] == s["words"] and pick:
                 item.setSelected(True)
                 self.setCurrentItem(item)
         if not sticks:
@@ -524,8 +549,8 @@ class Window(QStackedWidget):
             if not job or job["number"] != self.waiting:
                 self.missed += 1
                 if self.missed > 4:
-                    self.finished(None, {"code": "failed", "text": "Make a Flint stick was interrupted. "
-                                         + AFTER_FAILURE})
+                    self.finished(None, {"code": "failed", "text": "Make a Flint stick was interrupted.",
+                                         "left": "unknown"})
                 return
             self.missed = 0
             if not job["running"]:
@@ -592,6 +617,12 @@ class Window(QStackedWidget):
 
         def started(number):
             let_go_of_read_end()
+            if self.leaving:
+                # The window was closed while the password was asked for: hand over
+                # nothing. The service sees the download end before it began, and
+                # stops without writing anything.
+                os.close(w)
+                return
             self.waiting, self.missed = int(number), 0
             self.show_page(ProgressPage(self))
             self.downloader = Downloader(self, release, w)
@@ -630,22 +661,25 @@ class Window(QStackedWidget):
             downloader.stop = True
             downloader.wait(10_000)
         if self.leaving:
-            QApplication.quit()
+            self.quit_when_idle()
             return
         if result is not None and number is not None:
             self.done(result)
             return
         error = error or {"code": "failed", "text": "Something went wrong."}
+        left = what_is_left(error)
         if error["code"] == "cancelled":
-            self.home()
-            return
-        words = error["text"]
+            if error.get("left") in (None, "untouched", "wiped"):
+                self.home()             # (as they asked: the stick is erased again, or untouched)
+                return
+            words = "Making the stick was stopped."
+        else:
+            words = error["text"]
         # The service saw the download stop; the download knows why.
         if error["code"] in ("short", "no-download") and downloader is not None and downloader.problem:
             words = downloader.problem[1]
-        if error["code"] not in ("too-small", "older", "not-genuine", "not-release", "no-key", "alike", "changed",
-                                 "no-download", "own-stick", "not-allowed", "in-use", "mounted", "read-only"):
-            words += " " + AFTER_FAILURE
+        if left:
+            words += " " + left
         self.show_page(MessagePage(self, "The stick wasn't made", words, button("OK", self.home, default=True)))
         self.tell("The stick wasn't made", words)
 
@@ -669,18 +703,41 @@ class Window(QStackedWidget):
                         "--hint=string:desktop-entry:flint-make-stick", headline, words)
 
     def come_back(self):
+        if self.leaving and self.waiting is None:
+            self.leaving = False        # (opened again before this one had ended)
+            self.timer.start(1000)
+            self.home()
         self.show()
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.raise_()
         self.activateWindow()
 
-    def closeEvent(self, event):
-        if self.waiting is None:
-            event.accept()
+    def busy_threads(self):
+        return [t for t in self.findChildren(QThread) if t.isRunning()]
+
+    def quit_when_idle(self, waited=0):
+        """Quit once no question to the service and no download is under way any more:
+        a Qt program that ends while one of its threads runs is aborted. (A question
+        may wait for polkit's password window, ANSWER_SECONDS at most.)"""
+        if not self.leaving:
+            return
+        if not self.busy_threads():
             QApplication.quit()
             return
+        if waited > 15 * 60:            # (never: every question has its time limit)
+            os._exit(0)
+        QTimer.singleShot(200, lambda: self.quit_when_idle(waited + 0.2))
+
+    def closeEvent(self, event):
         event.ignore()
         if self.leaving:
+            return
+        if self.waiting is None:
+            # (Perhaps the password is being asked for just now: see start().)
+            self.leaving = True
+            self.timer.stop()
+            self.hide()
+            self.quit_when_idle()
             return
         ask = QMessageBox(self)
         ask.setWindowTitle(TITLE)
@@ -696,7 +753,9 @@ class Window(QStackedWidget):
             self.leaving = True
             self.cancel()
             self.hide()
-            QTimer.singleShot(60_000, QApplication.quit)    # (the service goes on by itself)
+            # The service stops by itself and wipes the stick; the window waits for its
+            # answer (finished()) or a minute, then for its threads to end.
+            QTimer.singleShot(60_000, self.quit_when_idle)
 
 
 # --- One window at a time ------------------------------------------------------------------------------------
