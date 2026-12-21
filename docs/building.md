@@ -110,8 +110,10 @@ once to prove they install, then removes) as the real root user of
 the build PC. A chroot is not a security wall, so a faulty or malicious
 package could change the build PC. The build hides the Windows drives and
 the PC's firmware settings from easy reach, but can't fully prevent that.
-This is why Flint is built in a WSL distro (or another PC or VM) that is used
-only for building, and not on a PC holding data you care about.
+This is why Flint is built on a machine used only for building: GitHub's
+throw-away machines, or a WSL distro, PC or VM of its own, never a PC holding
+data you care about. For the same reason the release key is never on the
+machine that builds: releases are signed on another one.
 
 ### On Windows 11 (WSL2)
 
@@ -194,9 +196,75 @@ python3 -B -m unittest discover -s tools/test -p 'test_*.py'
 The full checks run inside a virtual machine: see
 [tools/test/README.md](../tools/test/README.md).
 
+## Build in the cloud
+
+You don't need a PC of your own for any of this. GitHub's machines build Flint
+(in the repository's **Actions** tab):
+
+- **Build and test** (`.github/workflows/build.yml`): the quick tests, Flint's
+  packages and a dev image, started in two kinds of virtual PC. It builds in a
+  Debian 13 system on GitHub's machine (`tools/release/debian13.sh`), so the
+  packages come out exactly as the update source's.
+- **Build a Flint image release** (`.github/workflows/release.yml`): a release,
+  below.
+- **Publish Flint's updates** is in the other repository, `flint-apt`
+  ([flint-apt-repo.md](design/flint-apt-repo.md)).
+
 ## Make a release
 
-`tools/export-image.sh` turns a release image into the files for the release page,
-and `tools/sign-release.sh` signs them. The whole procedure is in
-[usb-creator-and-distribution.md](design/usb-creator-and-distribution.md); publishing
-Flint's own updates is in [flint-apt-repo.md](design/flint-apt-repo.md).
+A release is made on GitHub's machines and ends as a **draft**: a release page
+that only you can see, until you press **Publish release**.
+
+**Once:** put the release key into the repository's secrets. In the Flint
+repository: **Settings > Secrets and variables > Actions > New repository
+secret**, twice:
+
+| Name | What to paste |
+|---|---|
+| `FLINT_RELEASE_KEY` | the whole release key file (`release-key`, from your password manager), every line, from `-----BEGIN OPENSSH PRIVATE KEY-----` to `-----END OPENSSH PRIVATE KEY-----` |
+| `FLINT_RELEASE_PASSPHRASE` | the key's passphrase, nothing else |
+
+GitHub keeps them hidden; nobody can read them back, and they are never shown in
+a log. The workflow checks that the key is the one whose public half is in
+`config/release-signers` (the one people's checkers trust), and stops if it
+isn't.
+
+**Each release:**
+
+1. Write what changed into `tools/release/whats-new.md` (a few plain lines), and
+   set its `since:` line to the newest public release. Commit it to `main`.
+2. Publish Flint's updates from the same commit (in `flint-apt`: **Actions >
+   Publish Flint's updates > Run workflow**). The release checks that every Flint
+   package in the image is the update source's file; if not, it stops and says so.
+3. In this repository: **Actions > Build a Flint image release > Run workflow**,
+   branch `main`. It takes about an hour and a half:
+   - it builds the image with `FLINT_DEV=0`, in Debian 13, and stops on anything
+     the build's own checks find;
+   - `tools/export-image.sh` makes the release files and checks the image once
+     more (first setup waiting, no account, what was decided is in it);
+   - it checks that the image's packages are the update source's, and that the
+     release signs and checks out;
+   - it starts the image in virtual PCs: the whole of first setup, by keyboard,
+     in one with UEFI and Secure Boot (`tools/test/release-check.py`), and setup's
+     first screen in one with an old-style BIOS (`tools/release/boot-test.py`);
+   - on another machine, where nothing from the build ever ran, it signs the
+     release with your key (`tools/sign-release.sh`);
+   - it makes the draft release `image-<version>` with the same files as every
+     release, downloads them again and checks them with `check-flint-image.sh`.
+4. Open **Releases**, read the draft (its text says how the image was tested),
+   and press **Publish release**. That makes it public, and makes the tag on the
+   commit it was built from. If anything looks wrong, delete the draft instead:
+   nothing was public.
+
+A push to a `claude/...` branch that changes the workflow, or **Run workflow** on
+any branch but `main`, is a **rehearsal**: everything but the draft, signed with a
+throw-away key, nothing uploaded but logs and pictures.
+
+### By hand
+
+On a Linux PC that builds (above): `sudo FLINT_DEV=0 ./build.sh`, then
+`tools/export-image.sh`, then `tools/sign-release.sh` (asks for the passphrase;
+the key at `~/.config/flint/release-key`). Upload every file of
+`out/release/flint-<version>/` to a draft release, download it again and check it
+with the checker before publishing. The design is in
+[usb-creator-and-distribution.md](design/usb-creator-and-distribution.md).
