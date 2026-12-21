@@ -215,19 +215,20 @@ You don't need a PC of your own for any of this. GitHub's machines build Flint
 A release is made on GitHub's machines and ends as a **draft**: a release page
 that only you can see, until you press **Publish release**.
 
-**Once:** put the release key into the repository's secrets. In the Flint
-repository: **Settings > Secrets and variables > Actions > New repository
-secret**, twice:
+**Once:** the release key lives in two places: your password manager (the key
+file and its passphrase) and this repository's secrets, where the release
+workflow reads it. In the Flint repository: **Settings > Secrets and variables >
+Actions > New repository secret**:
 
 | Name | What to paste |
 |---|---|
-| `FLINT_RELEASE_KEY` | the whole release key file (`release-key`, from your password manager), every line, from `-----BEGIN OPENSSH PRIVATE KEY-----` to `-----END OPENSSH PRIVATE KEY-----` |
-| `FLINT_RELEASE_PASSPHRASE` | the key's passphrase, nothing else |
+| `FLINT_RELEASE_PASSPHRASE` | the key's passphrase, nothing else: one line, at least 16 characters (let your password manager make it) |
+| `FLINT_RELEASE_KEY` | the whole release key file (`flint-release-key-SECRET.txt`, from your password manager), every line, from `-----BEGIN OPENSSH PRIVATE KEY-----` to `-----END OPENSSH PRIVATE KEY-----` |
 
 GitHub keeps them hidden; nobody can read them back, and they are never shown in
-a log. The workflow checks that the key is the one whose public half is in
-`config/release-signers` (the one people's checkers trust), and stops if it
-isn't.
+a log. The workflow checks that the key is the **current** one in
+`config/release-signers` (its last key line, the one people's checkers are told
+about on the front page), and stops if it isn't.
 
 **Each release:**
 
@@ -265,11 +266,44 @@ A push to a `claude/...` branch that changes the workflow, or **Run workflow** o
 any branch but `main`, is a **rehearsal**: everything but the draft, signed with a
 throw-away key, nothing uploaded but logs and pictures.
 
+### A new release key
+
+The key is made once, on GitHub's machines, by **Actions > Make the release key
+(once) > Run workflow** (branch `main`; `.github/workflows/make-release-key.yml`).
+That is how the second key was made in December 2026, after the first was lost
+with the owner's old build machine (it was not stolen):
+
+1. Add the secret `FLINT_RELEASE_PASSPHRASE` (above) first. The workflow locks
+   the new key with it.
+2. Run the workflow. Its page shows the new key's line for
+   `config/release-signers` and its fingerprint, and offers the download
+   **flint-release-key-PRIVATE** for one day: the locked key file and a
+   README.txt. Save the file in your password manager with the passphrase, paste
+   its whole text into the secret `FLINT_RELEASE_KEY`, then delete the download
+   and the artifact (the README.txt says each step).
+3. `tools/release/new-release-key.sh '<the line>'` adds the line to
+   `config/release-signers` as the current key (the old key's line stays before
+   it, so the release it signed stays genuine for new checkers and for Make a
+   Flint stick), and puts the new fingerprint and the "release key changed" text
+   into `README.md`, `docs/how-to-start-flint.md` and the card. Commit those, on
+   `main`.
+4. Publish Flint's updates from that commit before the next image: they bring
+   the new key to Make a Flint stick on every stick.
+5. Make the next release as below. Its page says that the key changed, with both
+   fingerprints (`tools/release/release-notes.py`).
+
+The workflow refuses to run once `config/release-signers` holds any key but the
+lost one, or while an earlier run's private download is still there. A push to a
+`claude/...` branch that changes it, or **Run workflow** on another branch, is a
+rehearsal: a throw-away key, nothing uploaded. Never paste the key itself into a
+chat or a file in the repository.
+
 ### By hand
 
 On a Linux PC that builds (above): `sudo FLINT_DEV=0 ./build.sh`, then
 `tools/export-image.sh`, then `tools/sign-release.sh` (asks for the passphrase;
-the key at `~/.config/flint/release-key`). Upload every file of
+it expects the key file from your password manager at
+`~/.config/flint/release-key`). Upload every file of
 `out/release/flint-<version>/` to a draft release, download it again and check it
 with the checker before publishing. The design is in
 [usb-creator-and-distribution.md](design/usb-creator-and-distribution.md).

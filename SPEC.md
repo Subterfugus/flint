@@ -174,7 +174,7 @@ design before the code was written.
 | Clock, stick health, single notifier, fewer writes | **Built** (W1.2), smoke-tested in all three modes; sleep, a real scrub and long pull runs untested | `packages/flint-system`; `docs/design/clock-power-health.md` |
 | Pull triggers B and C, the after-sleep stick check | **Built** (W1.7), tested in VM (sleep, a swapped stick, a dead stick) | `packages/flint-unplugd` |
 | Read-only Windows disks after hibernation or Fast Startup | **Built** (W1.10), tested in VM; real Windows disks in W5.1 | `packages/flint-hostguard` |
-| Making and checking sticks (Raspberry Pi Imager, signed manifests, Windows checker, guide, printed card) | **Built** (W4.2), its own test passes; no release key yet | `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`, `tools/windows/`, `docs/how-to-start-flint.md` |
+| Making and checking sticks (Raspberry Pi Imager, signed manifests, Windows checker, guide, printed card) | **Built** (W4.2), its own test passes; first public release 2026-12-16. **Changed 2026-12-21:** the first release key was lost; a new one is made by `.github/workflows/make-release-key.yml` | `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`, `tools/windows/`, `docs/how-to-start-flint.md` |
 | Make a Flint stick from inside Flint (decision N11): newest signed release, downloaded and written as one stream, read back | **Built 2026-12-21**, unit-tested with a local test release (`tools/test/test_make_stick.py`); VM check 47-make-stick runs in `build.yml` on every dev image; no real stick yet | `packages/flint-backup` (`flint-make-stick`, `flint-make-stickd`, `flint_release.py`, `flint_make_stick.py`) |
 | Flint apt repository | **Designed**; owner answered O1/O2 (public on GitHub; key on the owner's PC); not live | `docs/design/flint-apt-repo.md` |
 | Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format drive, `.exe` explainer, Help) | **Built** (W1.4, W1.11), tested in VM | `packages/flint-desktop` |
@@ -1201,8 +1201,17 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
 ## Making a Flint stick
 
 Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N11 and
-O3–O5. The release tools and the guide are built and tested (W4.2); there is no
-release key yet.
+O3–O5. The release tools and the guide are built and tested (W4.2); the first
+public release is image-20261216-020946.
+
+**Changed 2026-12-21** (decision O3): the first release key, which signed that
+release, was lost with the owner's old build machine (not stolen; only its
+passphrase survived). Like the update key since 2026-12-20, the new release key
+is kept as a GitHub Actions secret of the flint repository (`FLINT_RELEASE_KEY`,
+passphrase `FLINT_RELEASE_PASSPHRASE`) and in the owner's password manager. It is
+made once, on a GitHub machine, by `.github/workflows/make-release-key.yml`, and
+added by `tools/release/new-release-key.sh`. The lost key can't vouch for its
+successor; README.md says so ("Flint's release key changed").
 
 - **Write it from Windows or a Mac.** Use **Raspberry Pi Imager** (2.x):
   1. Choose "Use custom" and pick `flint-<date>-<time>.img.zst`.
@@ -1218,7 +1227,8 @@ release key yet.
   - **What it writes.** The newest release on the GitHub release page, checked
     as `check-flint-image.sh` checks it: the manifest's signature against the
     release key (`config/release-signers`, copied into `flint-backup` as
-    `/usr/share/flint/release-signers`), `channel=release` only, names exactly
+    `/usr/share/flint/release-signers`; either key while there are two, see
+    below), `channel=release` only, names exactly
     as the release tools write them, nothing downloaded that the manifest doesn't
     list. Never older than the newest release the stick has already seen checked
     (`/var/lib/flint/make-stick/newest-release`) or than the image the stick was
@@ -1282,6 +1292,17 @@ release key yet.
     SmartScreen may say **"Windows protected your PC"** for the downloaded
     checker: click **More info**, then **Run anyway**.
   - Signers are listed in `config/release-signers`.
+  - **Changed 2026-12-21:** it can hold two keys while keys change. The last
+    key line is the current key: a new release is signed with it and no other
+    (`tools/sign-release.sh`, the release workflow, `publish-draft.sh`). A line
+    before it is an old key, kept so that what it signed stays genuine: both
+    checkers, Make a Flint stick and the release gate accept either key, and the
+    checkers show the fingerprint of the key that actually signed. README.md and
+    the printed card show the current key's fingerprint. When the newest
+    release's signature doesn't check out with the keys a stick has, Make a Flint
+    stick writes nothing and says to install Flint's updates and try again (a
+    stick that is behind may not know a new key yet), and not to use it if it
+    still says so.
 - **Images are published on GitHub** (the owner's answer, O4), on the
   repository's release page. An image holds none of the makers' apps (O8,
   answered 2026-12-12), so publishing passes on only Debian's programs and

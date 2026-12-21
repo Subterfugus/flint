@@ -51,7 +51,7 @@ publish anything: the owner makes repositories public and pushes.
 |---|---|---|---|
 | **O1** | Publish a Flint update source (apt repository)? | **Yes, on GitHub, public** ("this repo will be public soon"). The owner makes the Flint repository public. The update source is a second public repository under the same account, `flint-apt`, served by GitHub Pages; it holds only signed `flint-*` packages. A separate repository keeps the package history (a few MB per publish, restartable) out of the source history. Nothing personal is in either. **Done 2026-12-13:** both repositories are public; `Subterfugus/flint-apt` is served at `https://subterfugus.github.io/flint-apt/` (HTTPS enforced) and `flint-archive-keyring` points there. It may also supply the packages of Debian's that Flint builds itself, named one by one in `flint-archive.pref` (today plymouth). Live once the coordinator publishes (flint-apt-repo.md §7). | AR §3, §8; SPEC "Publishing"; P4; W4.3 |
 | **O2** | Where is the repository signing key kept? | **On the owner's Windows PC** (in GnuPG inside WSL), passphrase in **Proton Pass**. **No USB stick and no paper copy.** If the owner's Proton Pass plan holds file attachments, the passphrase-protected key file and its revocation certificate go there too; otherwise the PC holds the only copy, and losing it means a new key and a one-time fix on every stick (AR §5, "Lost key"). **Done 2026-12-13:** made in WSL (Debian) as in AR §1: ed25519, no expiry, fingerprint `4F2360627DA88D0D2B55D8EFC2FB6C56F1D99F81`; public half `tools/repo/keys/flint-archive-keyring.pgp`. The same key signs update files from now on (`.run.sig`, AR §10.5). **Superseded 2026-12-20:** that key was lost with the owner's WSL (no backup). The owner decided the new key lives as a GitHub Actions secret, with a copy in their password manager; made by `.github/workflows/make-signing-key.yml`, fingerprint `D5570559CF3B61ACC5E06F115662C3D36B798002`, which replaced the old key in `tools/repo/keys/flint-archive-keyring.pgp` (`tools/repo/keys/README.md`). | AR §1; UP §9 |
-| **O3** | Where is the release-signing key for images kept? | **The same way as O2:** on the owner's PC (WSL home folder), passphrase in Proton Pass, the key file optionally as a Proton Pass attachment; no USB or paper copy. It stays a separate key from O2. | UC §3 |
+| **O3** | Where is the release-signing key for images kept? | **The same way as O2:** on the owner's PC (WSL home folder), passphrase in Proton Pass, the key file optionally as a Proton Pass attachment; no USB or paper copy. It stays a separate key from O2. **Superseded 2026-12-21:** that key (fingerprint `52D1 FF21 5271 58AE E763 191D 5607 A4BF BF20 D524 7F75 3AF7 12F2 2FDE 1ED0 DFAE`), which signed image-20261216-020946, was lost with the owner's old build machine around 2026-12-19 (lost, not stolen; only its passphrase survived). As for O2, the new key lives as the repository secret `FLINT_RELEASE_KEY` of the flint repository (passphrase `FLINT_RELEASE_PASSPHRASE`), with a copy in the owner's password manager. It is made once by `.github/workflows/make-release-key.yml` and added by `tools/release/new-release-key.sh` as the last, current line of `config/release-signers`; the old line stays before it, so the 2026-12-16 release stays genuine for new checkers and Make a Flint stick. The lost key can't vouch for the new one: the README section "Flint's release key changed" says so, and the proof is this repository's history. | UC §3 |
 | **O4** | Where do finished images live? | **On GitHub, as release downloads** ("this should be a github repo. is it not?"). GitHub takes at most 2 GiB per release file and an image is about 5 GB compressed (estimate; the encrypted root doesn't compress), so each image is published as **parts of at most 1.9 GiB**. The signed manifest lists every part; `Check Flint image.cmd` checks each part, joins them on the PC and checks the whole file before Raspberry Pi Imager writes it (decision N9). O8 is answered (2026-12-12): no image contains the makers' apps, so they don't stand in the way. | UC §2–§4; N3, N9; SPEC "Making a Flint stick" |
 | **O5** | Which sticks to buy? | **Ordinary USB flash drives are the target** ("the whole point of this is that it's an os that works from a flash drive"). Buy **one** branded USB 3.2 flash drive of 64–128 GB first (first candidate: Samsung BAR Plus 128 GB), plus one cheap common stick (SanDisk Ultra or Kingston Exodia class) as the slow case Flint must still handle. Buy from the maker's shop or an authorised seller, never a marketplace. Task W5.2 qualifies them (full capacity, sustained and small writes, heat, 50 pulls, flush honoured); then buy the rest of the qualified model: one main stick and one or two spares. 32 GB is the minimum. Portable SSDs work but are not needed. | UC §5; W5.2 |
 | **O6** | Which languages do Flint's own screens get? | **English only** for v1. Texts stay written so they can be translated later. The rest of the desktop and the apps still come in about 95 languages. | L8; SPEC "Languages" |
@@ -1988,6 +1988,14 @@ number.
       is an optional part many PCs lack. (UC §3, decisions 4, 8, L-28)
   - **Changed 2026-12-11** (W4.2): was "Ed25519, checked with Windows' own
     `ssh-keygen`".
+  - **Changed 2026-12-21** (O3, the first release key was lost):
+    `config/release-signers` can hold two keys while keys change. The last key
+    line is the current key, and only it signs a new release; an earlier line is
+    an old key that the checkers still accept for what it signed. The checkers
+    show the fingerprint of the key that actually signed; the front page and the
+    card show the current one's. A checker kept from a release signed with the
+    old key calls a newer release not genuine, so for that one change people use
+    the new release's checker and compare its fingerprint with the front page.
   - **You'll notice:** Windows SmartScreen may say "Windows protected your PC"
     for the downloaded checker; More info, then Run anyway.
 - **N3. Q:** Are images private or public?
@@ -2141,6 +2149,13 @@ number.
     is done the new stick is switched off and can be unplugged. Opening the
     window asks GitHub which release is newest (nothing about you or the stick
     is sent).
+  - **Changed 2026-12-21** (O3, a new release key): it accepts a release signed
+    with either key in `/usr/share/flint/release-signers` while there are two.
+    A stick learns a new key with Flint's updates, so when the newest release's
+    signature doesn't check out with the keys it has, it writes nothing and says
+    to install Flint's updates and try again, and not to use it if it still says
+    so. Flint's updates that carry a new key are published before the first
+    release signed with it.
 
 ## P. Packaging and the Flint repository
 

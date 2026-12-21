@@ -229,9 +229,10 @@ with built-in tools. So the Windows checker verifies the signature itself, in
 PowerShell, and nobody has to install anything.
 
 ```sh
-# owner, once (in Ubuntu/WSL, as your normal user, NOT root):
-tools/sign-release.sh --new-key       # ssh-keygen -t rsa -b 4096; asks for a passphrase,
-                                      # writes the public half to config/release-signers
+# owner, once: Actions > "Make the release key (once)" (.github/workflows/make-release-key.yml)
+#   makes the RSA 4096 key on a GitHub machine, locked with a passphrase; then
+tools/release/new-release-key.sh '<line>'   # its public half into config/release-signers
+# (tools/sign-release.sh --new-key does the same on a Linux PC, for a fork or a test)
 
 # per release:
 tools/sign-release.sh                 # checks every file against the manifest, then
@@ -245,15 +246,20 @@ ssh-keygen -Y verify -f release-signers -I flint-release -n flint-image \
 `sign-release.sh` refuses to run as root, and without a key it says in plain words
 what is missing and what to do.
 
-**Who holds the key.** Only the owner (decision O3). It lives in the WSL home
-folder on the owner's PC, passphrase-protected; the passphrase is in Proton Pass,
-and, if the owner's Proton Pass plan holds file attachments, the key file too. No
-USB or paper copies. It
+**Who holds the key.** Only the owner (decision O3). **Changed 2026-12-21:** the
+first key lived in the WSL home folder on the owner's PC and was lost with it
+(not stolen). The new key is kept, passphrase-protected, as the flint
+repository's GitHub Actions secret `FLINT_RELEASE_KEY` (passphrase
+`FLINT_RELEASE_PASSPHRASE`) and in the owner's password manager, like the update
+key. No USB or paper copies. It
 is **never** read by `build.sh`, which runs as root and executes third-party
 package scripts (`security-sol.md` H1). That's why signing is a separate script
-run without `sudo`. If the key is lost, make a new one and commit the new
-`config/release-signers`; old sticks are unaffected. Keep this key separate from
-the future apt-repository key (D8).
+run without `sudo` (in the release workflow: a job of its own, on another
+machine). If the key is lost, a new one is made with the workflow and added after
+the old line in `config/release-signers` (the last line is the current key; the
+old one keeps vouching for what it signed); a checker kept from an older release
+then refuses releases signed with the new key, which README.md explains. Keep
+this key separate from the apt-repository key (D8).
 
 **How a non-technical person checks it.** `Check Flint image.cmd` sits next to the
 images. It uses only what Windows 10 and 11 ship: Windows PowerShell 5.1 (it stays
