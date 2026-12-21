@@ -2,8 +2,10 @@
 # runs the tests. No secrets and no signing: nothing here can publish anything.
 #
 #   quick:  the quick tests, the packages, and a dry run of the repository
-#   image:  the Plymouth packages, a dev image (SKIP_COMPRESS=1), and a short
-#           boot test of it in a VM
+#   image:  the Plymouth packages, a dev image (SKIP_COMPRESS=1) built in a
+#           Debian 13 system (tools/release/debian13.sh, so Flint's packages
+#           in it are compiled with Debian's gcc, as the update source's), and
+#           a short boot test of it in a VM
 #
 # The build log, the build's own test outputs and the VM's screenshots and logs
 # are kept as an artifact. The image itself (several GB) is not.
@@ -164,9 +166,12 @@ jobs:
           key: apt-v1-${{ hashFiles('config/packages/*.list', 'config/apt/*', 'hooks/bootstrap/*') }}
           restore-keys: apt-v1-
 
-      - name: Build the dev image
+      - name: A Debian 13 system to build in
+        run: sudo tools/release/debian13.sh setup "$RUNNER_TEMP/debian13"
+
+      - name: Build the dev image (in Debian 13)
         run: |
-          sudo SKIP_COMPRESS=1 ./build.sh
+          sudo tools/release/debian13.sh run "$RUNNER_TEMP/debian13" SKIP_COMPRESS=1 ./build.sh
           ls -lh out/
           df -h / out
 
