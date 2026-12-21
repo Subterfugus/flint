@@ -56,6 +56,14 @@ def made_up(root, good):
     write("usr/lib/flint/capacity-probe")
     for unit in ("flint-unplugd.service", "flint-first-apps.timer") if good else ("flint-grow.service",):
         write(f"etc/systemd/system/multi-user.target.wants/{unit}")
+    with open(gate.SIGNERS, encoding="ascii") as f:
+        keys = [line for line in f if line.startswith(gate.RELEASE_KEY)]
+    # (The bad one has Make a Flint stick, but with another key.)
+    write("usr/share/flint/release-signers", "# copied\n" + ("".join(keys) if good else
+                                                           gate.RELEASE_KEY + "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ\n"))
+    write("usr/bin/flint-make-stick")
+    write("usr/share/applications/flint-make-stick.desktop")
+    write("usr/lib/flint/flint-make-stickd")
 
 
 wrong = []
@@ -68,6 +76,11 @@ with tempfile.TemporaryDirectory() as folder:
             want = "yes" if good or name == "M1 fallback" else "later" if name == "M2" else "NO"
             if state != want:
                 wrong.append(f"{'good' if good else 'bad'} system, {name}: {state}, should be {want} {text}")
+    # The good one without Make a Flint stick's menu entry.
+    os.unlink(os.path.join(folder, "True", "usr/share/applications/flint-make-stick.desktop"))
+    state = {name: state for name, _, state, _ in gate.judge(gate.Image(os.path.join(folder, "True"), None), {})}
+    if state["N11"] != "NO":
+        wrong.append(f"good system without flint-make-stick.desktop, N11: {state['N11']}, should be NO")
 
 with open(os.path.join(HERE, "real-pc-card.html"), encoding="utf-8") as f:
     on_card = re.findall(r'data-limit="(\w+):(\d+)">(\d+) (seconds?|minutes?)<', f.read())

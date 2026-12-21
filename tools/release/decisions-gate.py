@@ -32,6 +32,9 @@ LATER = {}
 MAKERS = ("brave-origin", "brave-browser", "signal-desktop", "element-desktop", "proton-mail",
           "proton-pass", "proton-vpn-gnome-desktop", "proton-vpn-gtk-app")
 START_FILE_MB = 110       # (limits.py, start_file_mb)
+# The release key people's checkers trust (N3); Make a Flint stick must trust it too.
+SIGNERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "config", "release-signers")
+RELEASE_KEY = 'flint-release namespaces="flint-image" '
 
 
 class Image:
@@ -201,6 +204,24 @@ def no_disk_swap(i):
     return f"/etc/fstab has swap on a disk: {swap[0]}" if swap else ""
 
 
+def release_keys(text):
+    return sorted(line.strip() for line in text.splitlines() if line.startswith(RELEASE_KEY))
+
+
+def make_stick(i):
+    want = release_keys(Image.read(SIGNERS))
+    if not want:
+        return f"{SIGNERS} has no release key"
+    have = release_keys(i.text("usr/share/flint/release-signers"))
+    if not have:
+        return "/usr/share/flint/release-signers has no release key, so Make a Flint stick can't check what it writes"
+    if have != want:
+        return "/usr/share/flint/release-signers holds another key than config/release-signers"
+    missing = [p for p in ("usr/bin/flint-make-stick", "usr/share/applications/flint-make-stick.desktop",
+                           "usr/lib/flint/flint-make-stickd") if not i.has(p)]
+    return f"missing: /{', /'.join(missing)}" if missing else ""
+
+
 CHECKS = (
     ("M1", "the kernel comes from trixie-backports", kernel),
     ("M1 fallback", "Debian's 6.12 kernel is the second entry", fallback),
@@ -220,6 +241,7 @@ CHECKS = (
      lambda i: kernel_option("noresume", "nohibernate")(i) or no_disk_swap(i)),
     ("H3", "nothing is left in the PC's firmware after a crash", kernel_option("efi_pstore.pstore_disable=1")),
     ("O8", "no maker's app in the image; they arrive when first online", no_makers_apps),
+    ("N11", "Make a Flint stick is there, and trusts the release key", make_stick),
 )
 
 
