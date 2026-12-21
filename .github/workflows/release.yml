@@ -454,7 +454,7 @@ jobs:
               set=FLINT_RELEASE_KEY; missing=FLINT_RELEASE_PASSPHRASE
               [ -n "$KEY_TEXT" ] || { set=FLINT_RELEASE_PASSPHRASE; missing=FLINT_RELEASE_KEY; }
               unset KEY_TEXT KEY_PASSPHRASE
-              [ "$MODE" = test ] || fail "only the secret $set is set; $missing is missing too (Settings > Secrets and variables > Actions). Both are needed. Nothing was signed."
+              [ "$MODE" = test ] || fail "only the secret $set is set; $missing is missing (Settings > Secrets and variables > Actions). Both are needed. Nothing was signed."
               echo "::warning::TEST MODE: only the secret $set is set, $missing is not, so the real key can't be checked. Going on with a throw-away key. (A real release would stop here.)"
           elif [ "$MODE" = real ]; then
               fail "the repository secrets FLINT_RELEASE_KEY and FLINT_RELEASE_PASSPHRASE are missing (Settings > Secrets and variables > Actions); nothing was signed"
