@@ -262,17 +262,37 @@ jobs:
         # screens, the password at the real prompt, the desktop for a few
         # minutes, switched off, started again with the password, and the
         # stick opened with that password to read Flint's own log.
+        # (--keep: the virtual stick stays, for the next step if this fails.)
+        id: walk
         run: |
           set -euo pipefail
           free -m
           set +e
-          python3 -u tools/test/release-check.py --image "$IMG" --mode uefi-sb --stick off --minutes 3
+          python3 -u tools/test/release-check.py --image "$IMG" --mode uefi-sb --stick off --minutes 3 --keep
           status=$?
           set -e
           walk=$(ls -d out/test/release-* 2>/dev/null | sort | tail -n 1)
           echo "WALK=$walk" >> "$GITHUB_ENV"
           [ -n "$walk" ] && { echo '## First setup in a virtual PC (UEFI, Secure Boot)'; echo '```'; cat "$walk/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+      - name: "If the walk failed: what the virtual stick's own log says"
+        if: ${{ !cancelled() && steps.walk.outcome == 'failure' }}
+        run: |
+          set -uo pipefail
+          [ -f out/vm/uefi-sb.qcow2 ] || { echo "no virtual stick was kept"; exit 0; }
+          mkdir -p out/test/walk-stick
+          pw=$(mktemp -p /dev/shm)
+          python3 -c 'import re, sys; sys.stdout.write(re.search(r"^PASSWORD = \"(.*)\"$", open("tools/test/release-check.py").read(), re.M).group(1))' > "$pw"
+          sudo bash tools/test/lib/read-stick.sh out/vm/uefi-sb.qcow2 "$pw" out/test/walk-stick || echo "(the stick could not be read)"
+          rm -f "$pw"
+          [ -f out/test/walk-stick/journal.txt ] || exit 0
+          echo "---- starts:"; grep -n -- '-- Boot\|Linux version' out/test/walk-stick/journal.txt | tail -n 5
+          echo "---- the last 250 lines:"; tail -n 250 out/test/walk-stick/journal.txt
+
+      - name: Put the walk's virtual stick away
+        if: always()
+        run: rm -f out/vm/uefi-sb.qcow2 out/vm/uefi-sb.base out/vm/uefi-sb-vars.fd
 
       - name: "Virtual PC: setup's first screen (BIOS)"
         if: ${{ !cancelled() && steps.export.outcome == 'success' }}
