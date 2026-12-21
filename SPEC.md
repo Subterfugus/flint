@@ -175,6 +175,7 @@ design before the code was written.
 | Pull triggers B and C, the after-sleep stick check | **Built** (W1.7), tested in VM (sleep, a swapped stick, a dead stick) | `packages/flint-unplugd` |
 | Read-only Windows disks after hibernation or Fast Startup | **Built** (W1.10), tested in VM; real Windows disks in W5.1 | `packages/flint-hostguard` |
 | Making and checking sticks (Raspberry Pi Imager, signed manifests, Windows checker, guide, printed card) | **Built** (W4.2), its own test passes; no release key yet | `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`, `tools/windows/`, `docs/how-to-start-flint.md` |
+| Make a Flint stick from inside Flint (decision N11): newest signed release, downloaded and written as one stream, read back | **Built 2026-12-21**, unit-tested with a local test release (`tools/test/test_make_stick.py`); VM check 47-make-stick written, not yet run; no real stick yet | `packages/flint-backup` (`flint-make-stick`, `flint-make-stickd`, `flint_release.py`, `flint_make_stick.py`) |
 | Flint apt repository | **Designed**; owner answered O1/O2 (public on GitHub; key on the owner's PC); not live | `docs/design/flint-apt-repo.md` |
 | Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format drive, `.exe` explainer, Help) | **Built** (W1.4, W1.11), tested in VM | `packages/flint-desktop` |
 | Host guard follow-ups: own stick hidden, `ntfs-3g` not setuid | **Built** (W1.6), tested in VM | `packages/flint-hostguard` |
@@ -203,7 +204,7 @@ design before the code was written.
 | Host PC | Never written to; internal disks hidden, refused and read-only |
 | External drives | USB drives and SD cards work normally, and can be formatted from Files |
 | Backup | "Back up Flint" makes a spare stick that starts on its own |
-| Making sticks | Raspberry Pi Imager writes the image; a signed manifest proves it's genuine |
+| Making sticks | Raspberry Pi Imager writes the image on Windows or Mac; a signed manifest proves it's genuine. From Flint: Make a Flint stick (N11) |
 | Sticks | Ordinary USB 3 flash drives, the target: 64–128 GB from a qualified model recommended; 32 GB minimum. Portable SSDs also work |
 | Languages | About 95 to choose from, 34 pre-installed in full, typing in all major scripts |
 
@@ -1199,17 +1200,65 @@ The app says: "Plug in a second stick (same size or bigger), then Back up."
 
 ## Making a Flint stick
 
-Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N10 and
+Owner: `docs/design/usb-creator-and-distribution.md`. Decisions N1–N11 and
 O3–O5. The release tools and the guide are built and tested (W4.2); there is no
 release key yet.
 
-- **Write it.** Use **Raspberry Pi Imager** (2.x, Windows or Mac):
+- **Write it from Windows or a Mac.** Use **Raspberry Pi Imager** (2.x):
   1. Choose "Use custom" and pick `flint-<date>-<time>.img.zst`.
   2. Pick the stick, then write and verify.
 
   Imager reads `.zst` directly
   ([Raspberry Pi docs](https://www.raspberrypi.com/documentation/computers/imager.html)).
-  Flint makes no creator app of its own.
+  Flint makes no creator app for Windows or Mac (N1).
+- **Make one from inside Flint** (decision N11). Start > **Make a Flint stick**
+  puts a new, **blank** Flint on a second USB stick or SD card, for a friend or
+  a fresh one for yourself. It isn't a copy of your stick (that's Back up Flint),
+  and the window says so. Whoever starts it first goes through first setup.
+  - **What it writes.** The newest release on the GitHub release page, checked
+    as `check-flint-image.sh` checks it: the manifest's signature against the
+    release key (`config/release-signers`, copied into `flint-backup` as
+    `/usr/share/flint/release-signers`), `channel=release` only, names exactly
+    as the release tools write them, nothing downloaded that the manifest doesn't
+    list. Never older than the newest release the stick has already seen checked
+    (`/var/lib/flint/make-stick/newest-release`) or than the image the stick was
+    made from (`FLINT_BUILD`); the same one is fine.
+  - **One stream.** The window downloads the parts over HTTPS (only
+    `api.github.com`, `github.com` and the two hosts GitHub sends release files
+    to, every redirect checked) and hands the bytes through a pipe to a small
+    root service (`flint-make-stickd`, no network). Nothing is stored on the
+    running stick. The service compares each part with the manifest at its end,
+    unpacks with `zstd` as an unprivileged user, writes, and checks the whole
+    download and the unpacked image. The image's first MiB is held back and
+    written last, so a stick cut off halfway can't start a PC. A dropped
+    connection resumes from the exact byte (HTTP Range), a few times, with
+    pauses.
+  - **Anything wrong** (a part, the whole, the image, a download that gives up,
+    Cancel, closing the window): it stops and wipes the stick's start and end.
+    It never writes again to a stick that was unplugged or may have been
+    swapped while the PC slept.
+  - **Checked at the end.** The whole image is read back from the stick past
+    every cache and compared with the manifest: that catches bad and fake
+    sticks. Then the stick is switched off.
+  - **Choosing the stick** follows Back up Flint and Format drive: USB sticks
+    and SD cards only, never Flint's own or the PC's disks; held by its diskseq
+    and checked before every write; the question names make, model, size and
+    every name on it; two sticks described alike stop it; nothing is chosen for
+    the person. Too small is refused with the size needed; under 32 GB a note says
+    that 32 GB is the minimum to use Flint. "Erase this stick?" needs a tick,
+    then the Flint password (polkit `org.flint.make-stick.write`, every time).
+  - **While it runs.** "Downloading and writing: X of Y GB", then "Checking the
+    new stick", with the time left; "You can keep working. Don't unplug either
+    stick." Idle sleep is held off, never the lid; around sleep it stops
+    writing and checks the stick afterwards, as Back up Flint does. On a metered
+    connection it asks before the ~4.5 GB download; offline or on a sign-in page
+    it says so (and offers the sign-in page). It waits for a running backup or
+    installation.
+  - **Afterwards.** The new stick is a fresh factory image: its parts stay hidden
+    from Files (`91-flint-backup.rules`), nothing opens or mounts it, and the
+    running stick's `/dev/disk/by-uuid` links keep their priority
+    (`flint-hostguard`, `link_priority=10`). The window says the stick is blank
+    and offers Help's "If Windows starts instead of Flint".
 - **Check it's genuine.**
   - Each release has a manifest with sizes and SHA-256 sums, signed with the
     owner's release key (RSA 4096, `ssh-keygen -Y`, namespace `flint-image`).
@@ -1420,7 +1469,7 @@ Everything Flint makes is a small Debian package built from
 | `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, using the whole stick | built |
 | `flint-welcome` | first-desktop tour | built |
 | `flint-updates` | offline-update drop-in, preflight, repair, Undo | built |
-| `flint-backup` | Back up Flint app and helper, rescue | built |
+| `flint-backup` | Back up Flint app and helper, rescue; Make a Flint stick (window `flint-make-stick`, root service `flint-make-stickd`) | built; Make a Flint stick built 2026-12-21, unit-tested, not yet run in a VM or on a real stick |
 | `flint-archive-keyring` | trust in Flint's repository | ready in `tools/repo/keyring-package/`, inactive until the repository is live (W4.3) |
 
 - **Versions** are `BASE+YYYYMMDD.HHMMSS.gHASH`.

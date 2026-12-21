@@ -104,6 +104,9 @@
     <li><a href="#easier">Easier to see, hear and type</a></li>
     <li><a href="#sleep">Sleep or shut down?</a></li>
     <li><a href="#spare"><!--if:backup-->Backups and your spare stick<!--endif--><!--ifnot:backup-->Keeping copies of your files<!--endif--></a></li>
+<!--if:make-stick-->
+    <li><a href="#make-stick">Make a Flint stick for someone</a></li>
+<!--endif-->
     <li><a href="#accounts">Your accounts</a></li>
     <li><a href="#privacy">Privacy</a></li>
     <li><a href="#limits">What Flint protects, and what it can't</a></li>
@@ -463,6 +466,31 @@
 <!--endif-->
 </section>
 
+<!--if:make-stick-->
+<section id="make-stick">
+  <h2>Make a Flint stick for someone</h2>
+  <p><strong>Make a Flint stick</strong> (in the Start menu) puts a new, blank
+  Flint on another USB stick of 32 GB or more: for a friend, or a fresh one for
+  yourself. It is not a copy of your stick: your files, apps and settings stay
+  here. For a copy of your Flint, use <strong>Back up Flint</strong>.</p>
+  <ol>
+    <li>Plug in the stick. Everything on it will be erased, so check its make,
+    size and names in the list. Unplug any stick you might confuse with it.</li>
+    <li>Choose it, then <strong>Make the stick</strong>, and type your password.
+    Flint downloads the newest Flint (about 4.5 GB) and writes it straight onto
+    the stick, then reads it all back to check it. That takes from about half
+    an hour to a few hours, depending on the internet and the stick. You can keep
+    working meanwhile.</li>
+    <li>When it says the stick is ready, unplug it. Whoever starts a computer from
+    it first chooses its language and password. To start from it, see
+    <a href="#windows-starts">If Windows starts instead of Flint</a>.</li>
+  </ol>
+  <p>Flint checks that the download is a genuine Flint release, signed by Flint,
+  and never writes an older one than it has already seen. If anything goes wrong,
+  it stops and erases the start of the stick again.</p>
+</section>
+
+<!--endif-->
 <section id="accounts">
   <h2>Your accounts</h2>
   <p>Some apps have their own way back into your account if the stick is lost.
