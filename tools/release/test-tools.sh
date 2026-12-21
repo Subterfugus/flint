@@ -92,7 +92,7 @@ make_image() {  # version size
     zstd -q -1 "$OUT/$STEM.img" -o "$OUT/$STEM.img.zst"
     (cd "$OUT" && sha256sum "$STEM.img.zst" > "$STEM.img.zst.sha256")
     mkdir "$RELEASES/$STEM"
-    printf 'name\tkind\nbase-files\tpackage\n' > "$RELEASES/$STEM/$STEM.bom.tsv"
+    printf 'name\tkind\tversion\nbase-files\tpackage\t13.8\n' > "$RELEASES/$STEM/$STEM.bom.tsv"
     printf 'channel=%s\nversion=%s\ngit=0123456\nshim_ca=2011+2023\n' "${CHANNEL:-release}" "$1" > "$WORK/facts"
     make_release "$RELEASES/$STEM" "$OUT/$STEM.img" "$WORK/facts" >/dev/null
 }
@@ -241,6 +241,107 @@ rm -f -- "${PLACE:?}"/flint-2099*
 [ -z "$WIN" ] || expect "Windows: the copied release" 0 "Good: signed" windows
 
 [ -s "$PLACE/real-pc-card.html" ] && ok "the card for real PCs is beside the image" || bad "the card for real PCs is beside the image"
+
+# --- A change of keys: two lines in release-signers ---------------------------------------------
+# The key made above becomes the OLD key; a second one is the current key (the last line).
+# The old key's release must stay genuine everywhere, each checker must show the key that
+# actually signed, and only the current key may sign.
+NEWKEY=$WORK/key/new-key
+typed ssh-keygen -q -t rsa -b 4096 -C "test: second key" -f "$NEWKEY"
+NEWLINE="flint-release namespaces=\"flint-image\" $(cut -d' ' -f1,2 "$NEWKEY.pub")"
+NEW1=$(fingerprint_of <<<"$NEWLINE" | head -n 1) NEW2=$(fingerprint_of <<<"$NEWLINE" | tail -n 1)
+{ cat "$SIGNERS"; echo "# the current key"; echo "$NEWLINE"; } > "$WORK/signers2"
+export FLINT_SIGNERS=$WORK/signers2
+SIGNERS=$FLINT_SIGNERS
+[ "$(current_line)" = "$NEWLINE" ] && [ "$(signer_lines | wc -l)" = 2 ] && ok "the last line is the current key" \
+    || { cp "$SIGNERS" "$WORK/said"; bad "the last line is the current key"; }
+# The release signed by the old key, with checkers that know both keys.
+STEM=$RELEASE
+put_checkers "$RELEASES/$STEM"
+fill
+check "two keys: signed by the first (old) one" 0 "Good: signed" "Good: signed"
+LAST_OLD="Compare this fingerprint with the one on Flint's front page or your printed card: $ROW1 $ROW2 If it is different"
+[ -z "$WIN" ] || expect "Windows: two keys, the old key's fingerprint is shown" 0 "$LAST_OLD" flat windows
+expect "Mac/Linux: two keys, the old key's fingerprint is shown" 0 "$LAST_OLD" flat unix
+# A new release: the old key may not sign it any more, the current key may.
+make_image 20300102-030407 3000000
+grep -q "$NEW1<br>" "$RELEASES/$STEM/flint-card.html" && ! grep -q "$ROW1<br>" "$RELEASES/$STEM/flint-card.html" \
+    && ok "the card shows only the current key" || { cp "$RELEASES/$STEM/flint-card.html" "$WORK/said"; bad "the card shows only the current key"; }
+expect "two keys: the old key signs nothing new" 1 "an OLD release key" typed "$SIGN" "$STEM"
+[ ! -e "$RELEASES/$STEM/$STEM.manifest.sig" ] && ok "and no signature was made" || bad "and no signature was made"
+FLINT_RELEASE_KEY=$NEWKEY expect "two keys: the current key signs" 0 "Signed" typed "$SIGN" "$STEM"
+fill
+check "two keys: signed by the second (current) one" 0 "Good: signed Flint release 20300102-030407" "Good: signed Flint release 20300102-030407"
+LAST_NEW="Compare this fingerprint with the one on Flint's front page or your printed card: $NEW1 $NEW2 If it is different"
+[ -z "$WIN" ] || expect "Windows: two keys, the new key's fingerprint is shown" 0 "$LAST_NEW" flat windows
+expect "Mac/Linux: two keys, the new key's fingerprint is shown" 0 "$LAST_NEW" flat unix
+# A checker that knows only the old key (one kept from an earlier release) refuses it.
+SIGNERS=$WORK/signers put_checkers "$PLACE"
+check "a checker with only the old key, on a release by the new one" 20 "NOT a genuine Flint release" "NOT a genuine Flint release"
+# Publishing: only a release signed by the current key, and checkers that hold both keys.
+printf 'notes\n' > "$WORK/notes.md"
+publish() { env -u GH_TOKEN "$HERE/publish-draft.sh" --dry-run --folder "$RELEASES/$1" --notes "$WORK/notes.md" \
+                --title "Flint test" --commit 0123456000000000000000000000000000000000 --signers "$SIGNERS"; }
+expect "publish-draft: a release signed by the current key" 0 "signed by the current key.*$NEW1" publish "$STEM"
+expect "publish-draft: a release signed by the old key is refused" 1 "signed by an OLD key" publish "$RELEASE"
+cp "$RELEASES/$STEM/check-flint-image.sh" "$WORK/checker"
+SIGNERS=$WORK/signers put_checkers "$RELEASES/$STEM"
+expect "publish-draft: checkers without every key are refused" 1 "doesn't hold every key" publish "$STEM"
+put_checkers "$RELEASES/$STEM"
+# The release page says that the key changed, with both fingerprints, only when it did.
+notes() { python3 "$HERE/release-notes.py" --release "$RELEASES/$STEM" --since image-20300102-030405 \
+              --old-sig "$RELEASES/$1/$1.manifest.sig" --signers "$SIGNERS"; }
+expect "release notes: a new key is named, with both fingerprints" 0 \
+    "release key changed.*\`$NEW1  $NEW2\`.*\`$ROW1  $ROW2\`.*#flints-release-key-changed-december-2026" notes "$RELEASE"
+notes "$STEM" > "$WORK/said" 2>&1 && ! grep -q "release key changed" "$WORK/said" \
+    && ok "release notes: the same key is not mentioned" || bad "release notes: the same key is not mentioned"
+STEM=$RELEASE
+export FLINT_SIGNERS=$WORK/signers
+SIGNERS=$FLINT_SIGNERS
+
+# --- tools/release/new-release-key.sh, on copies of the real files ------------------------------
+NRK=$HERE/new-release-key.sh
+mkdir "$WORK/nrk"
+cp "$FLINT_DIR/config/release-signers" "$FLINT_DIR/README.md" "$FLINT_DIR/docs/how-to-start-flint.md" \
+    "$FLINT_DIR/tools/release/flint-card.html" "$WORK/nrk/"
+nrk() { FLINT_SIGNERS=$WORK/nrk/release-signers FLINT_FRONT_PAGE=$WORK/nrk/README.md FLINT_HOWTO=$WORK/nrk/how-to-start-flint.md \
+            FLINT_CARD=$WORK/nrk/flint-card.html FLINT_KEY_DATE=2026-12-22 "$NRK" "$@"; }
+snapshot() { (cd "$WORK/nrk" && cat release-signers README.md how-to-start-flint.md flint-card.html | sha256sum); }
+unchanged() { [ "$(snapshot)" = "$BEFORE" ] && ok "$1: nothing changed" || { : > "$WORK/said"; bad "$1: nothing changed"; }; }
+BEFORE=$(snapshot)
+OLDLINE=$(grep '^flint-release' "$FLINT_DIR/config/release-signers")
+ssh-keygen -q -t rsa -b 2048 -N '' -C small -f "$WORK/key/small"
+ssh-keygen -q -t ed25519 -N '' -C ed -f "$WORK/key/ed"
+expect "new key: two words" 1 "ONE argument" nrk "x" "y"
+expect "new key: not a signers line" 1 "not a line in the form" nrk "ssh-rsa ${NEWLINE##* }"
+expect "new key: two lines" 1 "more than one line" nrk "$NEWLINE
+$NEWLINE"
+expect "new key: a line with a lost character" 1 "valid public key" nrk "${NEWLINE:0:200}${NEWLINE:201}"
+expect "new key: a smaller key" 1 "4096 bits" nrk "flint-release namespaces=\"flint-image\" $(cut -d' ' -f2 "$WORK/key/small.pub" | sed 's/^/ssh-rsa /')"
+expect "new key: not RSA" 1 "not a line in the form" nrk "flint-release namespaces=\"flint-image\" $(cut -d' ' -f1,2 "$WORK/key/ed.pub")"
+expect "new key: the old key itself" 1 "OLD, lost key" nrk "$OLDLINE"
+unchanged "refused lines"
+expect "new key: added" 0 "now the new one" nrk "$NEWLINE"
+R=$WORK/nrk/README.md
+[ "$(SIGNERS=$WORK/nrk/release-signers current_line)" = "$NEWLINE" ] \
+    && [ "$(SIGNERS=$WORK/nrk/release-signers signer_lines | head -n 1)" = "$OLDLINE" ] \
+    && grep -q "^# The current key, since 2026-12-22:" "$WORK/nrk/release-signers" \
+    && grep -q "^# genuine. LOST (not stolen)" "$WORK/nrk/release-signers" \
+    && ok "new key: release-signers has the old key, then the new one, marked" \
+    || { cp "$WORK/nrk/release-signers" "$WORK/said"; bad "new key: release-signers has the old key, then the new one, marked"; }
+sed -n '/^<!-- release-fingerprint -->$/,/^<!-- \/release-fingerprint -->$/p' "$R" > "$WORK/fp"
+grep -qx "$NEW1" "$WORK/fp" && grep -qx "$NEW2" "$WORK/fp" && [ "$(wc -l < "$WORK/fp")" = 6 ] \
+    && grep -q "^## Flint's release key changed (December 2026)$" "$R" && ! grep -q "release key was lost" "$R" \
+    && grep -qx "52D1 FF21 5271 58AE E763 191D 5607 A4BF" "$R" && grep -q "since 22 December 2026" "$R" \
+    && grep -q "One exception" "$WORK/nrk/how-to-start-flint.md" && grep -q "One exception" "$WORK/nrk/flint-card.html" \
+    && grep -q "@RELEASE-FINGERPRINT@" "$WORK/nrk/flint-card.html" \
+    && ok "new key: README.md, the guide and the card say so" \
+    || { diff "$FLINT_DIR/README.md" "$R" > "$WORK/said"; bad "new key: README.md, the guide and the card say so"; }
+BEFORE=$(snapshot)
+expect "new key: again, the same" 0 "already has this key" nrk "$NEWLINE"
+unchanged "the same key again"
+expect "new key: a third key" 1 "doesn't hold just the old" nrk "flint-release namespaces=\"flint-image\" $(cut -d' ' -f1,2 "$PRIVATE_KEY.pub")"
+unchanged "a third key"
 
 # --- What was decided, and the card's times ---------------------------------------------------
 expect "decisions gate and real-PC card" 0 "as they should be" python3 "$HERE/test-gate.py"

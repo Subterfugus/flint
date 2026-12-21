@@ -8,7 +8,7 @@
 #  a Linux PC, from the Flint folder, as yourself, NOT with sudo:
 #    tools/sign-release.sh [VERSION]
 #        Signs the release that tools/export-image.sh made (default: the
-#        newest). Asks for the key's passphrase (it's in Proton Pass).
+#        newest). Asks for the key's passphrase (it's in your password manager).
 #    tools/sign-release.sh --no-parts [VERSION]
 #        The same, for a release whose image parts are on another machine:
 #        only the list (and the bill of materials beside it) is here. Every
@@ -17,9 +17,18 @@
 #        list with check-flint-image.sh before they are published (the
 #        workflow does, on the uploaded files).
 #    tools/sign-release.sh --new-key
-#        Once, before the first release: makes the key. The secret half stays in
-#        your home folder (~/.config/flint/release-key), locked with a
-#        passphrase you choose. The public half goes into config/release-signers.
+#        Makes a key on this PC, for a fork of Flint or a test: the secret half
+#        stays in your home folder (~/.config/flint/release-key), locked with a
+#        passphrase you choose, and the public half goes into an EMPTY
+#        config/release-signers. Flint's own release key is made in the cloud
+#        instead, once, by .github/workflows/make-release-key.yml ("Make the
+#        release key (once)"), and added with tools/release/new-release-key.sh;
+#        the owner keeps it in their password manager and as the repository
+#        secret FLINT_RELEASE_KEY (docs/building.md).
+#
+#  config/release-signers can hold two keys while keys change. The LAST line is
+#  the current key: a release is signed with it and no other. A line before it
+#  is an old key, kept only so that checkers still accept what it signed.
 #
 #  Without a keyboard (the workflow): ssh-keygen asks a helper instead, which
 #  reads the passphrase from a file in memory:
@@ -79,17 +88,18 @@ if [ "$NEW_KEY" = 1 ]; then
   Nothing was changed. Use it: tools/sign-release.sh"
     [ -z "$(signer_lines)" ] || die "config/release-signers already names a key, but its secret half isn't on this PC
   ($PRIVATE_KEY).
-  If you kept a copy in Proton Pass, put it back there. If the key is really lost:
-  delete the line that starts with \"flint-release\" from config/release-signers, then
-  run this again. Sticks people already have keep working."
+  If you kept a copy in your password manager, put it there. If the key is really
+  lost: make a new one with the workflow \"Make the release key (once)\" on GitHub
+  and add it with tools/release/new-release-key.sh (docs/building.md says how).
+  Keep the old line: checkers then still accept the releases it signed."
     [ -w "$SIGNERS" ] || die "can't write to $SIGNERS"
     step "Making the key that signs Flint's releases"
-    say "You will be asked for a passphrase, twice. First let Proton Pass make a long one and
-save it there as \"Flint release key\"; then paste it here (right-click pastes).
+    say "You will be asked for a passphrase, twice. First let your password manager make a long
+one and save it there as \"Flint release key\"; then paste it here (right-click pastes).
 Nothing shows while you paste: that's normal."
     mkdir -p "$(dirname "$PRIVATE_KEY")"
     chmod 700 "$(dirname "$PRIVATE_KEY")"
-    ssh-keygen -q -t rsa -b 4096 -C "$IDENTITY" -f "$PRIVATE_KEY"
+    ssh-keygen -q -t rsa -b 4096 -a 200 -C "$IDENTITY" -f "$PRIVATE_KEY"
     if no_passphrase; then
         say ""
         say "The passphrase was empty. Anyone who got hold of the file could sign as you, so
@@ -121,8 +131,8 @@ $(fingerprints | sed 's/^/    /')
 The public half:  config/release-signers
 
 Now:
-  1. If your Proton Pass can hold files, add the secret key file to the entry with the
-     passphrase. Otherwise this PC has the only copy. In Windows it's at
+  1. If your password manager can hold files, add the secret key file to the entry with
+     the passphrase. Otherwise this PC has the only copy. In Windows it's at
      $(wslpath -w "$PRIVATE_KEY" 2>/dev/null || echo "$PRIVATE_KEY")
   2. Commit config/release-signers and README.md.
   3. tools/sign-release.sh"
@@ -143,7 +153,7 @@ if [ ! -f "$PRIVATE_KEY" ]; then
     fi
     die "the secret release key isn't on this PC, so nothing was signed.
   It should be here: $PRIVATE_KEY
-  What to do: put the copy from Proton Pass there, then run:
+  What to do: put the copy from your password manager there, then run:
       chmod 600 $PRIVATE_KEY
   If there is no copy, the key is lost: tools/sign-release.sh --new-key says what to do."
 fi
@@ -158,7 +168,7 @@ case "$PUBLIC" in
 esac
 if no_passphrase; then
     die "the release key has no passphrase: anyone who copies the file could sign as you.
-  What to do: give it one (and keep that in Proton Pass), then run this again:
+  What to do: give it one (and keep that in your password manager), then run this again:
       ssh-keygen -p -f $PRIVATE_KEY"
 fi
 if [ -z "$KNOWN" ]; then
@@ -167,19 +177,26 @@ if [ -z "$KNOWN" ]; then
 
 $IDENTITY namespaces=\"$NAMESPACE\" $PUBLIC"
 fi
-grep -qF -- " $PUBLIC" <<<"$KNOWN" || die "the key on this PC is not the one in config/release-signers.
+# Only the current key (the last line) signs. An old key also listed there is lost
+# or retired: what it signed stays genuine, but it signs nothing new.
+CURRENT=$(current_line)
+if ! grep -qF -- " $PUBLIC" <<<"$CURRENT"; then
+    grep -qF -- " $PUBLIC" <<<"$KNOWN" && die "the key on this PC is an OLD release key, not the current one (the last
+  line of config/release-signers). Nothing was signed.
   On this PC: $PRIVATE_KEY.pub
-  What to do: put the right key there, or, if you changed keys on purpose, add this
-  line to config/release-signers and commit it:
-
-$IDENTITY namespaces=\"$NAMESPACE\" $PUBLIC"
+  What to do: sign with the current key (in the cloud: the secret FLINT_RELEASE_KEY)."
+    die "the key on this PC is not the one in config/release-signers.
+  On this PC: $PRIVATE_KEY.pub
+  What to do: put the right key there. A new key is added with
+  tools/release/new-release-key.sh (docs/building.md), never by hand."
+fi
 
 DIR=$(release_folder "$WHAT")
 STEM=$(basename "$DIR")
 MANIFEST=$DIR/$STEM.manifest
 [ "$(manifest_value "$MANIFEST" channel)" = release ] \
     || die "$STEM is a test build. Only releases are signed."
-if is_signed "$DIR"; then
+if is_signed "$DIR" current; then
     say "$STEM is already signed."
     say "Next: tools/export-image.sh --to-windows"
     exit 0
@@ -191,15 +208,16 @@ put_checkers "$DIR"        # with the key as config/release-signers has it now
 
 step "Signing $STEM"
 say "Built from commit $(manifest_value "$MANIFEST" git). Enter the passphrase of the release key
-(in Proton Pass; nothing shows while you paste it):"
+(in your password manager; nothing shows while you paste it):"
 TMP=$(mktemp -d)
-trap 'rm -f -- "${TMP:?}/manifest" "${TMP:?}/manifest.sig"; rmdir -- "${TMP:?}"' EXIT
+trap 'rm -f -- "${TMP:?}/manifest" "${TMP:?}/manifest.sig" "${TMP:?}/current"; rmdir -- "${TMP:?}"' EXIT
 cp "$MANIFEST" "$TMP/manifest"
+printf '%s\n' "$CURRENT" > "$TMP/current"
 # (Only this key file: not one that an SSH agent happens to hold.)
 env -u SSH_AUTH_SOCK ssh-keygen -q -Y sign -f "$PRIVATE_KEY" -n "$NAMESPACE" "$TMP/manifest" \
     || die "the list was not signed. Was the passphrase right? Run this again."
-ssh-keygen -Y verify -f "$SIGNERS" -I "$IDENTITY" -n "$NAMESPACE" -s "$TMP/manifest.sig" < "$MANIFEST" >/dev/null \
-    || die "the new signature doesn't check out, so it was thrown away."
+ssh-keygen -Y verify -f "$TMP/current" -I "$IDENTITY" -n "$NAMESPACE" -s "$TMP/manifest.sig" < "$MANIFEST" >/dev/null \
+    || die "the new signature doesn't check out with the current key, so it was thrown away."
 install -m 0644 "$TMP/manifest.sig" "$MANIFEST.sig"
 
 step "Signed"

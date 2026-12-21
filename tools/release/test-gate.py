@@ -81,6 +81,27 @@ with tempfile.TemporaryDirectory() as folder:
     state = {name: state for name, _, state, _ in gate.judge(gate.Image(os.path.join(folder, "True"), None), {})}
     if state["N11"] != "NO":
         wrong.append(f"good system without flint-make-stick.desktop, N11: {state['N11']}, should be NO")
+    # While keys change, config/release-signers holds two (the old one, then the
+    # current one): the image must carry both, not only one of them.
+    with open(gate.SIGNERS, encoding="ascii") as f:
+        first = "".join(line for line in f if line.startswith(gate.RELEASE_KEY))
+    two = os.path.join(folder, "two-signers")
+    with open(two, "w", encoding="ascii") as f:
+        f.write("# old\n" + first + "# current\n" + gate.RELEASE_KEY + "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDtwo\n")
+    saved, gate.SIGNERS = gate.SIGNERS, two
+    try:
+        root = os.path.join(folder, "two")
+        made_up(root, True)
+        for carried, want in ((None, "yes"), (first, "NO")):
+            if carried is not None:
+                with open(os.path.join(root, "usr/share/flint/release-signers"), "w", encoding="ascii") as f:
+                    f.write("# copied\n" + carried)
+            state = {name: state for name, _, state, _ in gate.judge(gate.Image(root, None), {})}
+            if state["N11"] != want:
+                wrong.append(f"two keys in config/release-signers, the image with {'only the old' if carried else 'both'}: "
+                             f"N11 {state['N11']}, should be {want}")
+    finally:
+        gate.SIGNERS = saved
 
 with open(os.path.join(HERE, "real-pc-card.html"), encoding="utf-8") as f:
     on_card = re.findall(r'data-limit="(\w+):(\d+)">(\d+) (seconds?|minutes?)<', f.read())

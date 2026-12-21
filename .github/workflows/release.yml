@@ -14,16 +14,19 @@
 #         secrets FLINT_RELEASE_KEY (the release key file, the passphrase-
 #         protected OpenSSH private key, RSA 4096, pasted whole) and
 #         FLINT_RELEASE_PASSPHRASE. Every check below must pass, and the key
-#         must be the one in config/release-signers. Makes the DRAFT release
+#         must be the CURRENT one in config/release-signers (its last key line;
+#         a line before it is an old key that only vouches for old releases,
+#         and never signs). The key is made once by make-release-key.yml.
+#         Makes the DRAFT release
 #         image-<version> with the same files as every release, downloads
 #         them again and checks them with check-flint-image.sh.
 #   test  (a rehearsal) a push to a claude/** branch that changes this file,
 #         or a manual start on any other branch. Everything but the draft:
 #         nothing is uploaded except logs and pictures, never the image.
 #         Signs with a THROW-AWAY key made for the run; if the secrets are
-#         there, it also checks that they open the right key (without
-#         signing anything with it). Differences from the update source are
-#         reported, not fatal.
+#         there, it also checks that they open the current key (without
+#         signing anything with it). Differences from the update source, and
+#         only one of the two secrets being set, are reported, not fatal.
 #
 # Jobs, each on a fresh machine of its own:
 #   build    no secrets, read-only token. Builds the release image as root in
@@ -312,9 +315,12 @@ jobs:
           old=${since#image-}
           curl -fsSL -o "$RUNNER_TEMP/old.bom.tsv" \
               "https://github.com/$GITHUB_REPOSITORY/releases/download/$since/flint-$old.bom.tsv"
+          # (Its signature: if another key signed it than the current one, the page says the key changed.)
+          curl -fsSL -o "$RUNNER_TEMP/old.manifest.sig" \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$since/flint-$old.manifest.sig"
           strict=(); [ "$MODE" = test ] || strict=(--strict)
           tools/release/release-notes.py --release "out/release/$STEM" --since "$since" \
-              --old-bom "$RUNNER_TEMP/old.bom.tsv" --walk "$WALK/summary.txt" \
+              --old-bom "$RUNNER_TEMP/old.bom.tsv" --old-sig "$RUNNER_TEMP/old.manifest.sig" --walk "$WALK/summary.txt" \
               --boot out/test/boot-bios/summary.txt --run-url "$RUN_URL" \
               --title-file "$RUNNER_TEMP/info/title.txt" "${strict[@]}" > "$RUNNER_TEMP/info/notes.md"
           cp "$WALK/summary.txt" "$RUNNER_TEMP/info/walk-summary.txt"
@@ -409,8 +415,17 @@ jobs:
           W=$(mktemp -d /dev/shm/flint-release.XXXXXX)
           echo "W=$W" >> "$GITHUB_ENV"
           export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force FLINT_PASSPHRASE_FILE=$W/pass
-          published=$(sed -n '/^[[:space:]]*#/d; s/^flint-release[[:space:]].*\(ssh-rsa [A-Za-z0-9+\/=]*\).*/\1/p' config/release-signers)
-          [ "$(echo "$published" | grep -c .)" = 1 ] || fail "config/release-signers should hold exactly one key"
+          # The current key is the LAST key line of config/release-signers; a
+          # line before it is an old key (still trusted by the checkers for
+          # what it signed), which never signs a new release.
+          keys=$(sed -n '/^[[:space:]]*#/d; s/^flint-release[[:space:]].*\(ssh-rsa [A-Za-z0-9+\/=]*\).*/\1/p' config/release-signers)
+          n=$(echo "$keys" | grep -c . || true)
+          [ "$n" -ge 1 ] && [ "$n" -le 2 ] || fail "config/release-signers should hold one key, or two while keys change; it holds $n"
+          published=$(echo "$keys" | tail -n 1)
+          fpr=$(echo "$published" | cut -d' ' -f2 | base64 -d | sha256sum | cut -c1-64 | tr a-f A-F | sed 's/..../& /g; s/ $//')
+          echo "the current release key (last line of config/release-signers, $n key(s) there) has the fingerprint"
+          echo "    ${fpr:0:39}"
+          echo "    ${fpr:40:39}"
           if [ -n "$KEY_TEXT" ] && [ -n "$KEY_PASSPHRASE" ]; then
               # printf is a shell builtin: the secrets are on no command line.
               printf '%s\n' "$KEY_TEXT" | tr -d '\r' > "$W/release-key"
@@ -421,9 +436,13 @@ jobs:
                   || fail "FLINT_RELEASE_KEY can't be opened with FLINT_RELEASE_PASSPHRASE. The key secret must be the WHOLE key file (every line, from -----BEGIN ... PRIVATE KEY----- to -----END ... PRIVATE KEY-----), the passphrase secret only the passphrase."
               ssh-keygen -y -P '' -f "$W/release-key" > /dev/null 2>&1 < /dev/null \
                   && fail "the key in FLINT_RELEASE_KEY has no passphrase"
-              [ "$(cut -d' ' -f1,2 "$W/release-key.pub")" = "$published" ] \
-                  || fail "FLINT_RELEASE_KEY is NOT the release key whose public half is in config/release-signers (the one people's checkers trust). Nothing was signed."
-              echo "the secrets open Flint's release key: $(ssh-keygen -lf "$W/release-key.pub" | cut -d' ' -f1,2)"
+              if [ "$(cut -d' ' -f1,2 "$W/release-key.pub")" != "$published" ]; then
+                  if echo "$keys" | grep -qxF "$(cut -d' ' -f1,2 "$W/release-key.pub")"; then
+                      fail "FLINT_RELEASE_KEY is an OLD release key, not the current one (the last key line of config/release-signers). Nothing was signed."
+                  fi
+                  fail "FLINT_RELEASE_KEY is NOT the current release key in config/release-signers (the one people's checkers trust). Nothing was signed. If a new key was just made, its line goes into config/release-signers first (tools/release/new-release-key.sh)."
+              fi
+              echo "the secrets open Flint's CURRENT release key (the fingerprint above): $(ssh-keygen -lf "$W/release-key.pub" | cut -d' ' -f1,2)"
               if [ "$MODE" = real ]; then
                   echo "KEY_KIND=real" >> "$GITHUB_ENV"
                   exit 0
@@ -432,7 +451,11 @@ jobs:
               shred -u "$W/release-key" "$W/release-key.pub" "$W/pass"
               echo "TEST MODE: the real key checks out; it was wiped again and signs nothing in a rehearsal"
           elif [ -n "$KEY_TEXT$KEY_PASSPHRASE" ]; then
-              fail "only one of the secrets FLINT_RELEASE_KEY and FLINT_RELEASE_PASSPHRASE is set; both are needed"
+              set=FLINT_RELEASE_KEY; missing=FLINT_RELEASE_PASSPHRASE
+              [ -n "$KEY_TEXT" ] || { set=FLINT_RELEASE_PASSPHRASE; missing=FLINT_RELEASE_KEY; }
+              unset KEY_TEXT KEY_PASSPHRASE
+              [ "$MODE" = test ] || fail "only the secret $set is set; $missing is missing too (Settings > Secrets and variables > Actions). Both are needed. Nothing was signed."
+              echo "::warning::TEST MODE: only the secret $set is set, $missing is not, so the real key can't be checked. Going on with a throw-away key. (A real release would stop here.)"
           elif [ "$MODE" = real ]; then
               fail "the repository secrets FLINT_RELEASE_KEY and FLINT_RELEASE_PASSPHRASE are missing (Settings > Secrets and variables > Actions); nothing was signed"
           fi
@@ -455,9 +478,14 @@ jobs:
           if [ "$KEY_KIND" = throwaway ]; then
               cp "$W/signers" "$RUNNER_TEMP/throwaway-signers"
           else
-              # The checkers must hold the published key, and nothing else.
-              grep -qF "$(sed -n 's/^\(flint-release .*ssh-rsa [^ ]*\).*/\1/p' config/release-signers)" \
-                  "out/release/$STEM/check-flint-image.sh"
+              # Signed by the current key (the last line), not just by any key there.
+              sed -n '/^[[:space:]]*#/d; /^flint-release[[:space:]].*ssh-rsa /p' config/release-signers | tail -n 1 > "$W/current"
+              ssh-keygen -Y verify -f "$W/current" -I flint-release -n flint-image -s "$M.sig" < "$M"
+              # The checkers must hold every published key.
+              sed -n '/^[[:space:]]*#/d; s/^\(flint-release .*ssh-rsa [^ ]*\).*/\1/p' config/release-signers | while read -r key; do
+                  grep -qF "$key" "out/release/$STEM/check-flint-image.sh" && grep -qF "$key" "out/release/$STEM/Check Flint image.cmd" \
+                      || { echo "::error::the checkers don't hold every key of config/release-signers"; exit 1; }
+              done
           fi
 
       - name: Wipe the key

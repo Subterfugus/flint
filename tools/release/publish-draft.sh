@@ -20,8 +20,10 @@
 #                 without changing anything on GitHub, and say what would be
 #                 uploaded
 #
-#  Steps: the manifest's signature against the signers; every file the page
-#  gets is there; check-flint-image.sh says "Good" on the folder; no release
+#  Steps: the manifest's signature against the CURRENT key of the signers (the
+#  last key line: a new release is signed with it and no other; an older line is
+#  a lost or retired key that only vouches for old releases); every file the page
+#  gets is there; the checkers hold every key of the signers; check-flint-image.sh says "Good" on the folder; no release
 #  or tag of that name exists yet. Then: a draft release (tag image-<version>
 #  on --commit, not yet made), each file uploaded (the Windows checker as
 #  Check.Flint.image.cmd, as GitHub names it), the draft read back (still a
@@ -70,9 +72,21 @@ VERSION=$(value version)
 [ "$STEM" = "flint-$VERSION" ] && [ "$(value channel)" = release ] || die "$STEM is not a release"
 case "$COMMIT" in "$(value git)"*) ;; *) die "the image was built from $(value git), not from $COMMIT" ;; esac
 TAG=image-$VERSION
-ssh-keygen -Y verify -f "$SIGNERS" -I flint-release -n flint-image -s "$M.sig" < "$M" >/dev/null \
-    || die "$STEM.manifest.sig is not a signature by the key in $SIGNERS"
-say "$STEM: signed by the key in ${SIGNERS#"$FLINT"/}; built from $COMMIT"
+KEYS=$(sed -n '/^[[:space:]]*#/d; s/^\(flint-release[[:space:]].*ssh-rsa [A-Za-z0-9+\/=]*\).*/\1/p' "$SIGNERS")
+[ -n "$KEYS" ] || die "$SIGNERS holds no key"
+CURRENT=$(tail -n 1 <<<"$KEYS")
+CURRENT_FILE=$(mktemp)
+printf '%s\n' "$CURRENT" > "$CURRENT_FILE"
+signed_by_current=1
+ssh-keygen -Y verify -f "$CURRENT_FILE" -I flint-release -n flint-image -s "$M.sig" < "$M" >/dev/null || signed_by_current=0
+rm -f -- "$CURRENT_FILE"
+if [ "$signed_by_current" = 0 ]; then
+    ssh-keygen -Y verify -f "$SIGNERS" -I flint-release -n flint-image -s "$M.sig" < "$M" >/dev/null 2>&1 \
+        && die "$STEM.manifest.sig is signed by an OLD key in $SIGNERS, not by the current one (its last key line). A new release is signed with the current key only."
+    die "$STEM.manifest.sig is not a signature by the current key in $SIGNERS"
+fi
+fpr=$(sed 's/.*ssh-rsa //' <<<"$CURRENT" | base64 -d | sha256sum | cut -c1-64 | tr a-f A-F | sed 's/..../& /g; s/ $//')
+say "$STEM: signed by the current key in ${SIGNERS#"$FLINT"/} (fingerprint ${fpr:0:39} / ${fpr:40:39}); built from $COMMIT"
 # name on disk -> name on the page
 declare -a FILES=() NAMES=()
 while read -r part _; do FILES+=("$part"); NAMES+=("$part"); done < <(sed -n 's/^part=//p' "$M")
@@ -89,8 +103,11 @@ if [ "$DRY" = 1 ]; then
 else
     [ -z "$missing" ] || die "missing from $FOLDER:$missing"
 fi
-grep -qF -- "$(sed -n 's/^\(flint-release .*ssh-rsa [^ ]*\).*/\1/p' "$SIGNERS" | head -n 1)" "$FOLDER/check-flint-image.sh" \
-    || die "check-flint-image.sh doesn't hold the key in $SIGNERS"
+while read -r key; do
+    for f in check-flint-image.sh "$CHECKER"; do
+        grep -qF -- "$key" "$FOLDER/$f" || die "$f doesn't hold every key in $SIGNERS"
+    done
+done <<<"$KEYS"
 
 # Is it the newest? GitHub's "latest" shows the newest published release; a newer
 # version than every other one keeps that order.

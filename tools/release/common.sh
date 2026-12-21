@@ -55,17 +55,24 @@ sha()  { sha256sum -- "$1" | cut -d' ' -f1; }
 size() { stat -c %s -- "$1"; }
 
 # The key lines of config/release-signers (nothing while there is no key).
+# During a change of keys there are two: the LAST line is the current key, the one
+# that signs every new release; a line before it is an old key, kept so that the
+# checkers and Make a Flint stick still accept the releases it signed.
 signer_lines() { sed -n '/^[[:space:]]*#/d; /^flint-release[[:space:]].*ssh-rsa /p' "$SIGNERS" 2>/dev/null || true; }
+current_line() { signer_lines | tail -n 1; }
 
-# The fingerprints of those keys, as the checkers show them: the SHA-256 of the public
-# key, in two rows of eight groups.
-fingerprints() {
+# The fingerprint of a key line (or of every line on standard input), as the
+# checkers show it: the SHA-256 of the public key, in two rows of eight groups.
+fingerprint_of() {
     local key hex
-    signer_lines | sed 's/.*ssh-rsa //; s/ .*//' | while read -r key; do
+    sed 's/.*ssh-rsa //; s/ .*//' | while read -r key; do
         hex=$(base64 -d <<<"$key" | sha256sum | cut -c1-64 | tr a-f A-F | sed 's/..../& /g')
         printf '%s\n%s\n' "${hex:0:39}" "${hex:40:39}"
     done
 }
+# The fingerprints of every key in config/release-signers, and of the current one.
+fingerprints() { signer_lines | fingerprint_of; }
+current_fingerprint() { current_line | fingerprint_of; }
 
 # A value from a manifest: manifest_value FILE NAME
 manifest_value() { sed -n "s/^$2=//p" "$1" | head -n 1; }
@@ -83,10 +90,11 @@ put_checkers() {
     chmod 0755 "$dir/check-flint-image.sh"
 }
 
-# The card to print, with the fingerprint of Flint's key on it.
+# The card to print, with the fingerprint of Flint's current key on it (the key
+# that signs this release).
 put_card() {
     local card shown
-    shown=$(fingerprints | sed 's/$/<br>/')
+    shown=$(current_fingerprint | sed 's/$/<br>/')
     [ -n "$shown" ] || shown="(Flint's release key isn't made yet)"
     card=$(cat "$FLINT_DIR/tools/release/flint-card.html")
     [[ $card == *@RELEASE-FINGERPRINT@* ]] || die "tools/release/flint-card.html has no place for the fingerprint"
@@ -186,13 +194,21 @@ verify_list() {
 }
 manifest_value_all() { sed -n "s/^$2=//p" "$1"; }
 
-# Is release folder $1 signed by a key in config/release-signers?
+# Is release folder $1 signed by a key in config/release-signers (any of them)?
+#   is_signed DIR [current]   with "current": by the current key, the last line
 is_signed() {
-    local manifest
+    local manifest signers=$SIGNERS ok
     manifest=$1/$(basename "$1").manifest
     [ -f "$manifest.sig" ] || return 1
-    ssh-keygen -Y verify -f "$SIGNERS" -I "$IDENTITY" -n "$NAMESPACE" -s "$manifest.sig" \
-        < "$manifest" >/dev/null 2>&1
+    if [ "${2:-}" = current ]; then
+        signers=$(mktemp)
+        current_line > "$signers"
+    fi
+    ok=0
+    ssh-keygen -Y verify -f "$signers" -I "$IDENTITY" -n "$NAMESPACE" -s "$manifest.sig" \
+        < "$manifest" >/dev/null 2>&1 || ok=1
+    [ "$signers" = "$SIGNERS" ] || rm -f -- "$signers"
+    return "$ok"
 }
 
 # The release folder meant by $1 (a version, a name or a path; empty = the newest).
