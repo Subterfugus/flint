@@ -666,6 +666,23 @@ class Words(unittest.TestCase):
         self.assertNotIn("Paths.", code.replace("fs.Paths.work", ""))
         self.assertNotIn("Places.", code)
 
+    def test_files_never_opens_a_new_stick(self):
+        """The parts of a freshly written stick carry the names build.sh gives
+        them; 91-flint-backup.rules must hide exactly those from Files, so
+        nothing opens or mounts the new stick after it is written."""
+        with open(os.path.join(ROOT, "build.sh"), encoding="utf-8") as f:
+            build = f.read()
+        made = set(re.findall(r'^mkfs\.vfat .*-n (\S+)', build, re.M))
+        made |= set(re.findall(r'^mkfs\.ext4 .*-L (\S+)', build, re.M))
+        made |= set(re.findall(r'--label (\S+) ', build))
+        self.assertEqual(made, {"FLINT-EFI", "flint-boot", "flint-root"})
+        with open(os.path.join(ROOT, "packages/flint-backup/root/usr/lib/udev/rules.d/91-flint-backup.rules"),
+                  encoding="utf-8") as f:
+            rules = f.read().replace("\\\n", " ")
+        hidden = re.search(r'ENV\{ID_FS_LABEL\}=="([^"]+)", ENV\{UDISKS_IGNORE\}="1"', rules)
+        self.assertIsNotNone(hidden, "91-flint-backup.rules no longer hides other Flint sticks from Files")
+        self.assertEqual(set(hidden.group(1).split("|")), made)
+
 
 if __name__ == "__main__":
     unittest.main()
