@@ -4,8 +4,9 @@
 #   quick:  the quick tests, the packages, and a dry run of the repository
 #   image:  the Plymouth packages, a dev image (SKIP_COMPRESS=1) built in a
 #           Debian 13 system (tools/release/debian13.sh, so Flint's packages
-#           in it are compiled with Debian's gcc, as the update source's), and
-#           a short boot test of it in a VM
+#           in it are compiled with Debian's gcc, as the update source's), a
+#           short boot test of it in a VM, and Make a Flint stick in a VM with
+#           a second USB stick (check 47-make-stick)
 #
 # The build log, the build's own test outputs and the VM's screenshots and logs
 # are kept as an artifact. The image itself (several GB) is not.
@@ -194,6 +195,40 @@ jobs:
               --only 32-kernel-cmdline --only 40-secure-boot --only 50-usb-stick \
               --only 60-zram --only 70-packages-present --only 91-firewall \
               --only 94-system-policy
+
+      - name: Make a Flint stick in a VM
+        # Check 47-make-stick (stage 2: it needs a second USB stick, and runs
+        # alone): flint-make-stickd as it runs on a stick, in its systemd
+        # sandbox, writes a small signed release to an empty 1 GB USB stick,
+        # and refuses, stops and wipes where it must. The stick is a sparse
+        # file; the VM writes to a snapshot of it.
+        run: |
+          mkdir -p out/test-disks
+          rm -f out/test-disks/make-stick.img
+          truncate -s 1G out/test-disks/make-stick.img
+          tools/test/smoke.py --modes uefi-sb --apps cache --stage 2 \
+              --boot-timeout 900 --desktop-timeout 600 \
+              --only 47-make-stick --disk out/test-disks/make-stick.img:usb \
+              --out "$PWD/out/test/make-stick"
+          # (A check that can't run says SKIP, which smoke.py lets pass: here it
+          # must really have run, to its end.)
+          grep -q '^Make a Flint stick: refuses, wipes and writes as it should' \
+              out/test/make-stick/uefi-sb/checks/47-make-stick.py.log \
+              || { echo "::error::check 47-make-stick didn't run to its end"; exit 1; }
+
+      - name: What check 47 printed
+        # (The artifact keeps it too; this shows it in the job's log.)
+        if: always()
+        run: |
+          for log in out/test/make-stick/*/checks/47-make-stick.py.log; do
+              [ -f "$log" ] || continue
+              echo "== $log"
+              cat "$log"
+          done
+          if [ -f out/test/make-stick/uefi-sb/journal.txt ]; then
+              echo "== the service in the VM's log"
+              grep -E 'make-stick|MakeStick|polkit' out/test/make-stick/uefi-sb/journal.txt | tail -n 150 || true
+          fi
 
       - name: Stop any VM left running
         if: always()

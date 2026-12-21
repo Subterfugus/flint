@@ -9,20 +9,26 @@ made here and signed with a key made here (bind-mounted over the stick's
 in the VM; the service itself takes no key, file or address from its caller).
 
     truncate -s 1G out/test-disks/stick.img
-    tools/test/smoke.py --run 2 --only make-stick --disk out/test-disks/stick.img:usb --disk host.img:nvme
+    tools/test/smoke.py --stage 2 --modes uefi-sb --only 47-make-stick --disk out/test-disks/stick.img:usb
 
-It looks at
+(.github/workflows/build.yml runs it so on every dev image it builds.) It looks at
   - which sticks are offered: never this PC's own disks, never Flint's own stick
   - what is refused before anything is written: a made-up token, a list that
-    isn't signed by Flint, a list older than one already seen
+    isn't signed by Flint, a list older than one already seen, a data handle
+    that isn't a pipe
   - a damaged download: stopped, and the stick's start and end wiped
+  - the window (its end of the pipe) going away halfway: stopped ("short"), wiped
+  - Cancel while it writes: stopped, wiped
   - a good one: the stick holds exactly the image, read back from the stick
   - then, as udev sees a stick like a fresh Flint stick (same labels; its /boot
     and EFI part even with this stick's own IDs): its parts are hidden from Files
     (UDISKS_IGNORE), nothing of it is mounted, and this stick's /dev/disk/by-uuid
     links still lead to this stick (flint-hostguard's link_priority).
 udisks is stopped meanwhile (as in 48), so the new stick isn't switched off and
-the checks after this one still see it."""
+the checks after this one still see it.
+
+The service runs as it does on a stick: its systemd sandbox, the pipe handed
+over the system bus, zstd started through setpriv as "nobody"."""
 import hashlib
 import json
 import os
@@ -86,12 +92,20 @@ def sticks(seq):
         time.sleep(1)
 
 
-def make(stick, manifest, signature, feed):
-    """Start, hand over the download (feed(write)), wait for the end. -> (result, error)"""
+def make(stick, manifest, signature, feed, writing=None, handle=None):
+    """Start, hand over the download (feed(write)), wait for the end. -> (result, error)
+    writing(): called once, when the job writes. handle: what to hand over instead
+    of a pipe's reading end."""
     r, w = os.pipe()
-    number = int(service().Start(stick["id"], stick["token"], dbus.ByteArray(manifest), dbus.ByteArray(signature),
-                                 dbus.types.UnixFd(r), signature="ssayayh", timeout=120))
-    os.close(r)
+    try:
+        number = int(service().Start(stick["id"], stick["token"], dbus.ByteArray(manifest),
+                                     dbus.ByteArray(signature), dbus.types.UnixFd(r if handle is None else handle),
+                                     signature="ssayayh", timeout=120))
+    except dbus.DBusException as e:
+        os.close(w)
+        return None, {"code": e.get_dbus_name().rpartition(".")[2], "text": e.get_dbus_message()}
+    finally:
+        os.close(r)
 
     def download():
         try:
@@ -109,7 +123,10 @@ def make(stick, manifest, signature, feed):
         if not job["running"]:
             service().Dismiss(number)
             return job["result"], job["error"]
-        time.sleep(1)
+        if writing and job["stage"] == "write":
+            writing, call = None, writing
+            call()
+        time.sleep(0.5)
     service().Cancel()
     return None, {"code": "slow", "text": "took too long"}
 
@@ -167,15 +184,37 @@ def build_release(work, own):
     return image, parts, manifest, signature
 
 
-def feeder(parts, damage=None):
+def feeder(parts, damage=None, stop_at=None, wait=None):
+    """The window's download. stop_at: the pipe is closed after this many bytes
+    (the window went away). wait: an Event waited for after half of the first
+    part (at most 120 s)."""
     def feed(write):
+        sent = 0
         for n, part in enumerate(parts):
             if n == damage:
                 part = part[:1000] + bytes([part[1000] ^ 1]) + part[1001:]
             view = memoryview(part)
+            if n == 0 and wait is not None:
+                half = len(view) // 2
+                while sent < half:
+                    sent += write(view[sent:half])
+                view = view[half:]
+                wait.wait(120)
             while len(view):
-                view = view[write(view):]
+                chunk = view
+                if stop_at is not None:
+                    if sent >= stop_at:
+                        return
+                    chunk = view[:stop_at - sent]
+                k = write(chunk)
+                sent += k
+                view = view[k:]
     return feed
+
+
+def wiped(what):
+    if read(target.path, 0, MiB) != bytes(MiB) or read(target.path, target.size - MiB, MiB) != bytes(MiB):
+        note(f"{what}: the stick's start or end wasn't wiped")
 
 
 kinds = extra_disks()
@@ -210,30 +249,63 @@ try:
     before = read(target.path, 0, MiB) + read(target.path, target.size - MiB, MiB)
 
     # Refused before anything is written.
+    refusals = []
     for what, (s, m, sig) in {
             "a made-up token": (dict(stick, token="0" * 64), manifest, signature),
             "a list that isn't signed by Flint": (stick, manifest.replace(b"channel=release", b"channel=release "),
                                                   signature),
     }.items():
         _, error = make(s, m, sig, feeder(parts))
+        refusals.append(error and error["code"])
         if not error or error["code"] not in ("changed", "not-genuine"):
             note(f"{what}: not refused ({error})")
     os.makedirs(os.path.dirname(SEEN), exist_ok=True)
     with open(SEEN, "w", encoding="utf-8") as f:
         f.write("29990101-000000\n")
     _, error = make(stick, manifest, signature, feeder(parts))
+    refusals.append(error and error["code"])
     if not error or error["code"] != "older":
         note(f"an older release than one already seen: not refused ({error})")
     os.unlink(SEEN)
+    # Anything but the reading end of a pipe is refused.
+    with open(os.devnull, "rb") as nothing:
+        _, error = make(stick, manifest, signature, feeder(parts), handle=nothing.fileno())
+    refusals.append(error and error["code"])
+    if not error or error["code"] != "Failed":
+        note(f"a data handle that isn't a pipe: not refused ({error})")
     if read(target.path, 0, MiB) + read(target.path, target.size - MiB, MiB) != before:
         note("a refused stick was written to")
+    print(f"refused before writing: {refusals}", flush=True)
 
     # A damaged download: stopped, and wiped.
     _, error = make(stick, manifest, signature, feeder(parts, damage=len(parts) - 1))
-    if not error or error["code"] != "damaged":
+    if not error or error["code"] != "damaged" or error.get("left") != "wiped":
         note(f"a damaged download: {error}")
-    if read(target.path, 0, MiB) != bytes(MiB) or read(target.path, target.size - MiB, MiB) != bytes(MiB):
-        note("after a damaged download the stick's start or end wasn't wiped")
+    wiped("after a damaged download")
+    print(f"damaged download: {error and error['code']}, the stick {error and error.get('left')}", flush=True)
+
+    # The window goes away halfway (its end of the pipe closes).
+    stick = {s["id"]: s for s in sticks(target.seq)}[target.seq]
+    _, error = make(stick, manifest, signature, feeder(parts, stop_at=sum(map(len, parts)) // 2))
+    if not error or error["code"] != "short" or error.get("left") != "wiped":
+        note(f"the window going away halfway: {error}")
+    wiped("after the window went away")
+    print(f"window gone halfway: {error and error['code']}, the stick {error and error.get('left')}", flush=True)
+
+    # Cancel while it writes.
+    stick = {s["id"]: s for s in sticks(target.seq)}[target.seq]
+    go_on = threading.Event()
+    cancelled = []
+
+    def cancel():
+        cancelled.append(bool(service().Cancel()))
+        go_on.set()
+    _, error = make(stick, manifest, signature, feeder(parts, wait=go_on), writing=cancel)
+    go_on.set()
+    if cancelled != [True] or not error or error["code"] != "cancelled" or error.get("left") != "wiped":
+        note(f"Cancel while writing: Cancel said {cancelled}, the end was {error}")
+    wiped("after Cancel")
+    print(f"Cancel while writing: {error and error['code']}, the stick {error and error.get('left')}", flush=True)
 
     # A good one.
     stick = {s["id"]: s for s in sticks(target.seq)}[target.seq]
