@@ -13,17 +13,24 @@ wiping and read-back run on them.
     python3 -B -m unittest tools/test/test_make_stick.py
 """
 import contextlib
+import errno
+import fcntl
 import hashlib
 import http.server
+import importlib.machinery
+import importlib.util
 import io
 import json
+import mmap
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import zlib
@@ -120,7 +127,10 @@ class GitHub:
         self.fail = {}          # name -> byte from which every answer fails
         self.corrupt = set()    # names whose bytes come out changed
         self.redirect = None    # where /download/ sends to, if not to our own file host
+        self.api_answer = None  # (status, headers): the API answers that instead
+        self.no_range = set()   # names whose file host ignores Range and sends it all (200)
         self.requests = []
+        self.answers = []       # (path, status) of every file the file host sent
         server = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -132,6 +142,15 @@ class GitHub:
             def do_GET(self):
                 server.requests.append((self.path, self.headers.get("Range"), self.headers.get("User-Agent")))
                 if self.path == "/api/latest":
+                    if server.api_answer:
+                        status, headers = server.api_answer
+                        self.send_response(status)
+                        for key, value in headers.items():
+                            self.send_header(key, value)
+                        self.send_header("Content-Length", "2")
+                        self.end_headers()
+                        self.wfile.write(b"no")
+                        return None
                     return self.send(200, json.dumps(server.api()).encode(), "application/json")
                 m = re.fullmatch(r"/download/([^/]+)/([^/?]+)", self.path)
                 if m:
@@ -159,8 +178,11 @@ class GitHub:
                     data = data[:100] + bytes([data[100] ^ 1]) + data[101:]
                 start = 0
                 wanted = self.headers.get("Range")
+                if wanted and name in server.no_range:
+                    wanted = None       # (a server that doesn't do Range: all of it, from byte 0)
                 if wanted:
                     start = int(re.fullmatch(r"bytes=(\d+)-", wanted).group(1))
+                server.answers.append((name, 206 if wanted else 200))
                 if name in server.fail and start >= server.fail[name]:
                     return self.send(500, b"broken")
                 body = data[start:]
@@ -202,17 +224,42 @@ class GitHub:
 
 # --- The stick, played by a file -----------------------------------------------------------------------
 
+def direct_io_works():
+    """Can files here be opened with O_DIRECT (as the real Target opens a stick)?
+    ext4 and btrfs can; tmpfs only since Linux 6.6."""
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(bytes(4096))
+        f.flush()
+        try:
+            os.close(os.open(f.name, os.O_RDONLY | os.O_DIRECT))
+            return True
+        except OSError:
+            return False
+
+
+DIRECT = direct_io_works()
+
+
 class FileStick(msk.Target if TOOLS else object):
-    def __init__(self, path, size):
+    """The real Target (its opening, writing straight to the "stick", flushing and
+    reading back), on a plain file: only what needs a real disk (its number from
+    the kernel, flint_sticks' checks) is played here."""
+    if TOOLS and not DIRECT:
+        WRITE, READ = msk.Target.WRITE & ~os.O_DIRECT, msk.Target.READ & ~os.O_DIRECT
+
+    def __init__(self, path, size, sector=512):
         with open(path, "wb") as f:
             f.write(FILL * size)
-        self.path, self.size, self.sector = path, size, 512
-        self.fd = self.reader = None
-        self.disk = types.SimpleNamespace(name="filestick")
-        self.writes = []
+        super().__init__(types.SimpleNamespace(name="filestick", path=path, size=size, sector=sector,
+                                               sys="/nonexistent/filestick"))
+        self.path = path
+        self.writes = []            # every write Flint tried, even one refused
         self.swap_after = None      # bytes written, after which "another stick" is there
         self.swapped = False
+        self.swapped_at = None
         self.lies = False           # gives back other data than was written
+        self.wrap = None            # a fake stick: really holds only this much, and goes round
+        self.on_write = None        # called with (offset, data) before each write
 
     def contents(self):
         with open(self.path, "rb") as f:
@@ -221,26 +268,33 @@ class FileStick(msk.Target if TOOLS else object):
     def check(self):
         self.quick()
 
-    def open(self):
-        self.check()
-        self.fd = os.open(self.path, os.O_WRONLY)
-        self.reader = os.open(self.path, os.O_RDONLY)
+    def ours(self, fd):
+        pass                        # (a file has no number from the kernel)
 
     def quick(self):
         if self.swapped:
-            raise fs.Problem("gone", "The stick was unplugged or changed. Nothing more was written to it.")
+            raise fs.Problem("gone", msk.GONE)
 
     def write(self, offset, data):
+        self.writes.append((offset, len(data)))     # (recorded before anything is checked)
+        if self.on_write:
+            self.on_write(offset, data)
         self.quick()
-        self.writes.append((offset, len(data)))
-        super().write(offset, data)
+        if self.wrap:
+            view = memoryview(data)
+            while len(view):
+                at = offset % self.wrap
+                n = min(len(view), self.wrap - at)
+                super().write(at, view[:n])
+                offset, view = offset + n, view[n:]
+        else:
+            super().write(offset, data)
         if self.swap_after is not None and sum(n for _, n in self.writes) >= self.swap_after and not self.swapped:
             self.swapped, self.swapped_at = True, len(self.writes)
 
-    def flush(self):
-        os.fsync(self.fd)
-
     def read_into(self, offset, buf, length):
+        if self.wrap:
+            offset %= self.wrap
         n = super().read_into(offset, buf, length)
         if self.lies and offset <= 3 * MiB < offset + n:
             buf[3 * MiB - offset] ^= 0x40
@@ -303,15 +357,18 @@ class Base(unittest.TestCase):
     def stick(self, size=16 * MiB):
         return FileStick(os.path.join(self.work, "stick.img"), size)
 
-    def make(self, stick, raw=None, signature=None, release=None):
+    def make(self, stick, raw=None, signature=None, release=None, job=None, before=None):
         """The window's download and the service's writing, joined by a pipe as on
-        a stick. Returns (what make() returned or raised, what the download raised)."""
+        a stick. Returns (what make() returned or raised, what the download raised).
+        before(): called in the download's thread before its first byte."""
         release = release or fr.find_release()
         r, w = os.pipe()
         result = {}
 
         def download():
             try:
+                if before:
+                    before()
                 fr.Download(release, fr.writer(w)).run()
             except BaseException as e:      # noqa: B036 (reported to the test)
                 result["download"] = e
@@ -320,7 +377,7 @@ class Base(unittest.TestCase):
         thread = threading.Thread(target=download)
         thread.start()
         try:
-            out = msk.make(fs.Job(), stick, release.manifest.raw if raw is None else raw,
+            out = msk.make(job or fs.Job(), stick, release.manifest.raw if raw is None else raw,
                            release.signature if signature is None else signature, r)
         except Exception as e:              # noqa: BLE001
             out = e
@@ -584,9 +641,13 @@ class Failures(Base):
     def test_stick_swapped_right_before_a_write(self):
         stick = self.stick()
         stick.swap_after = 3 * msk.HEAD + 4096 + 2 * MiB    # (the first wipe and the mark: 3 MiB and 4 KiB)
-        out, _ = self.make(stick)
+        with mock.patch.object(msk.Writer, "wipe", autospec=True, side_effect=msk.Writer.wipe) as wipe:
+            out, _ = self.make(stick)
         self.assertEqual(getattr(out, "code", None), "gone")
-        # Not one write after the swap, not even the wipe: it may be another stick now.
+        self.assertEqual(out.left, "unusable")
+        # Not one write even tried after the swap, and no wipe: it may be another stick now.
+        wipe.assert_not_called()
+        self.assertIsNotNone(stick.swapped_at)
         self.assertEqual(len(stick.writes), stick.swapped_at)
         data = stick.contents()
         image_bytes = len(self.release.image)
@@ -600,6 +661,25 @@ class Failures(Base):
         stick.lies = True
         out, _ = self.make(stick)
         self.assertEqual(getattr(out, "code", None), "bad-stick")
+        self.assertWiped(stick, len(self.release.image))
+        self.assertEqual(out.left, "wiped")
+
+    def test_fake_stick_that_goes_round_is_caught(self):
+        """A fake stick that holds 12 MiB but says 16: the random block written
+        behind the image lands inside it and is written over. The image itself
+        reads back fine; the block doesn't (review, minor 7)."""
+        stick = self.stick()
+        stick.wrap = 12 * MiB
+        out, _ = self.make(stick)
+        self.assertEqual(getattr(out, "code", None), "bad-stick")
+        self.assertEqual(stick.contents()[:msk.HEAD], bytes(msk.HEAD), "the fake stick's start wasn't wiped")
+
+    def test_zstd_that_cannot_run_is_not_a_damaged_download(self):
+        with mock.patch.object(msk.Paths, "zstd", ["sh", "-c", "echo 'setpriv: setresuid failed' >&2; exit 127"]):
+            stick = self.stick()
+            out, _ = self.make(stick)
+        self.assertEqual(getattr(out, "code", None), "unpack-failed")
+        self.assertEqual(out.left, "wiped")
         self.assertWiped(stick, len(self.release.image))
 
     def test_cancel_wipes(self):
@@ -622,12 +702,682 @@ class Failures(Base):
         thread = threading.Thread(target=download)
         thread.start()
         try:
-            with self.assertRaises(fs.Cancelled):
+            with self.assertRaises(fs.Cancelled) as e:
                 msk.make(job, stick, release.manifest.raw, release.signature, r)
         finally:
             os.close(r)
             thread.join(30)
         self.assertWiped(stick, len(self.release.image))
+        self.assertEqual(e.exception.left, "wiped")
+
+
+class Sleep(Base):
+    """A stick swapped while the PC sleeps must never be written to (review S1, S2)."""
+
+    def test_sleep_while_waiting_for_the_download_stops_before_any_write(self):
+        job = fs.Job()
+
+        def sleep():
+            job.before_sleep()
+            time.sleep(0.3)
+            job.after_wake()
+            time.sleep(1.2)         # (the stick's side has looked at least once meanwhile)
+        stick = self.stick()
+        out, _ = self.make(stick, job=job, before=sleep)
+        self.assertEqual(getattr(out, "code", None), "slept")
+        self.assertEqual(out.left, "untouched")
+        self.assertUntouched(stick)
+
+    def test_sleep_nobody_announced_is_noticed_too(self):
+        clock = [0.0]
+        with mock.patch.object(fs.Job, "sleep_seconds", staticmethod(lambda: clock[0])):
+            job = fs.Job()
+
+            def sleep():
+                clock[0] = 45.0     # (CLOCK_BOOTTIME moved on, CLOCK_MONOTONIC didn't)
+                time.sleep(1.2)
+            stick = self.stick()
+            out, _ = self.make(stick, job=job, before=sleep)
+        self.assertEqual(getattr(out, "code", None), "slept")
+        self.assertUntouched(stick)
+
+    def test_sleep_while_a_backup_goes_first(self):
+        clock, answers = [0.0], ["backup"] * 3
+
+        def busy():
+            if answers:
+                answers.pop()
+                clock[0] = 30.0
+                return "backup"
+            return ""
+        with mock.patch.object(fs.Job, "sleep_seconds", staticmethod(lambda: clock[0])), \
+                mock.patch.object(msk, "busy", busy):
+            job = fs.Job()
+            stick = self.stick()
+            out, _ = self.make(stick, job=job)
+        self.assertEqual(getattr(out, "code", None), "slept")
+        self.assertUntouched(stick)
+
+    def sleep_while_writing(self, swap):
+        """Sleep once 400 kB of the download went through: the same stick, or
+        (swap) one whose random block isn't Flint's."""
+        job, stick, release = fs.Job(), self.stick(), fr.find_release()
+        r, w = os.pipe()
+        sent, seen = [], {}
+
+        def write(block):
+            sent.append(len(block))
+            if sum(sent) > 400_000 and "writes" not in seen:
+                job.before_sleep()
+                self.assertIsInstance(job.watch, msk.Marker)
+                if swap:
+                    with open(stick.path, "r+b") as f:
+                        f.seek(job.watch.at)
+                        f.write(os.urandom(4096))
+                job.after_wake()
+                seen["writes"] = len(stick.writes)
+            fr.writer(w)(block)
+
+        def download():
+            with contextlib.suppress(BaseException):
+                fr.Download(release, write).run()
+            os.close(w)
+        thread = threading.Thread(target=download)
+        thread.start()
+        try:
+            try:
+                out = msk.make(job, stick, release.manifest.raw, release.signature, r)
+            except Exception as e:      # noqa: BLE001
+                out = e
+        finally:
+            os.close(r)
+            thread.join(30)
+        return out, stick, seen["writes"]
+
+    def test_sleep_while_writing_the_same_stick_goes_on(self):
+        out, stick, _ = self.sleep_while_writing(swap=False)
+        self.assertEqual(out["version"], VERSION)
+        self.assertEqual(stick.contents()[:len(self.release.image)], self.release.image)
+
+    def test_sleep_while_writing_another_stick_gets_nothing_more(self):
+        with mock.patch.object(msk.Writer, "wipe", autospec=True, side_effect=msk.Writer.wipe) as wipe:
+            out, stick, writes = self.sleep_while_writing(swap=True)
+        self.assertEqual(getattr(out, "code", None), "slept")
+        self.assertEqual(out.left, "unusable")
+        self.assertEqual(len(stick.writes), writes, "something was written after waking")
+        wipe.assert_not_called()
+
+    def test_a_write_unfinished_at_sleep_means_no_trust_after_it(self):
+        stick = self.stick()
+        stick.open()
+        self.addCleanup(stick.close)
+        marker = msk.Marker(stick, stick.size - msk.HEAD)
+        stick.write(marker.at, marker.value)
+        self.assertTrue(marker.same())
+        marker.freeze(sure=True)
+        self.assertTrue(marker.thaw())
+        marker.freeze(sure=False)      # (a write didn't end within before_sleep's time)
+        self.assertFalse(marker.same(), "the block still matches, but Flint can't vouch for the stick")
+        began = time.monotonic()
+        self.assertFalse(marker.thaw())
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_no_room_for_the_block_means_a_sleep_stops_it(self):
+        stick = self.stick()
+        marker = msk.Marker(stick, None)
+        self.assertFalse(marker.same())
+
+
+class Ending(Base):
+    """What the stick is like when it ends, and that the window is told so (minor 5)."""
+
+    def test_cancel_once_everything_was_checked_is_too_late(self):
+        stick, job, answers = self.stick(), fs.Job(), []
+
+        def write(offset, data):
+            # The random block behind the image being zeroed: the last write of all.
+            if offset == stick.size - msk.HEAD and data == bytes(4096):
+                answers.append(job.cancel())
+        stick.on_write = write
+        out, _ = self.make(stick, job=job)
+        self.assertEqual(answers, [False], "Cancel was taken after the stick was checked")
+        self.assertEqual(out["version"], VERSION)
+        self.assertEqual(stick.contents()[:len(self.release.image)], self.release.image)
+
+    def test_unplugged_while_checking_leaves_a_whole_but_unchecked_stick(self):
+        stick, real = self.stick(), FileStick.read_into
+
+        def read_into(this, offset, buf, length):
+            if offset >= 2 * MiB:
+                this.swapped = True
+            return real(this, offset, buf, length)
+        with mock.patch.object(FileStick, "read_into", read_into), \
+                mock.patch.object(msk.Writer, "wipe", autospec=True, side_effect=msk.Writer.wipe) as wipe:
+            out, _ = self.make(stick)
+        self.assertEqual(getattr(out, "code", None), "gone")
+        self.assertEqual(out.left, "unchecked")
+        wipe.assert_not_called()
+
+    def test_stick_taken_by_another_program_just_before(self):
+        """O_EXCL fails: nothing was written, and it says so (minor 1)."""
+        real, stick = os.open, self.stick()
+
+        def opening(path, flags, *args, **kwargs):
+            if path == stick.path and flags & os.O_WRONLY:
+                raise OSError(errno.EBUSY, "busy")
+            return real(path, flags, *args, **kwargs)
+        with mock.patch("os.open", opening):
+            out, _ = self.make(stick)
+        self.assertEqual(getattr(out, "code", None), "in-use")
+        self.assertEqual(out.left, "untouched")
+        self.assertUntouched(stick)
+
+    def test_nothing_is_left_open_when_opening_fails_halfway(self):
+        stick, calls = self.stick(), []
+
+        def ours(fd):
+            calls.append(fd)
+            if len(calls) == 2:
+                raise OSError(errno.EIO, "the reading end failed")
+        stick.ours = ours
+        before = len(os.listdir("/proc/self/fd"))
+        out, _ = self.make(stick)
+        self.assertEqual(getattr(out, "code", None), "write-failed")
+        self.assertEqual(out.left, "untouched")
+        self.assertIsNone(stick.fd)
+        self.assertIsNone(stick.reader)
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+        self.assertUntouched(stick)
+
+    def test_drive_with_4096_byte_sectors_is_refused(self):
+        stick = FileStick(os.path.join(self.work, "stick.img"), 16 * MiB, sector=4096)
+        out, _ = self.make(stick)
+        self.assertEqual(getattr(out, "code", None), "sectors")
+        self.assertIn("can't hold Flint", str(out))
+        self.assertUntouched(stick)
+
+
+class TheRealTarget(Base):
+    """msk.Target itself, on a plain file where a stick can't be had."""
+
+    def target(self, size=4 * MiB):
+        path = os.path.join(self.work, "plain.img")
+        with open(path, "wb") as f:
+            f.write(FILL * size)
+        sysdir = os.path.join(self.work, "sys")
+        os.makedirs(sysdir, exist_ok=True)
+        with open(os.path.join(sysdir, "diskseq"), "w", encoding="ascii") as f:
+            f.write("7\n")
+        disk = types.SimpleNamespace(name="plain", path=path, size=size, sector=512, sys=sysdir, seq="7",
+                                     check=lambda free=True: None)
+        t = msk.Target(disk)
+        t.ours = lambda fd: None    # (a file has no number from the kernel)
+        if not DIRECT:
+            t.WRITE, t.READ = msk.Target.WRITE & ~os.O_DIRECT, msk.Target.READ & ~os.O_DIRECT
+        self.addCleanup(t.close)
+        return t, path
+
+    def test_writes_and_reads_go_straight_to_the_stick(self):
+        self.assertTrue(msk.Target.WRITE & os.O_DIRECT and msk.Target.READ & os.O_DIRECT)
+        self.assertTrue(msk.Target.WRITE & os.O_EXCL)
+        if not DIRECT:
+            self.skipTest("this file system can't open files with O_DIRECT")
+        t, _ = self.target()
+        t.open()
+        for fd in (t.fd, t.reader):
+            self.assertTrue(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_DIRECT)
+
+    def test_write_takes_any_buffer_in_whole_sectors(self):
+        t, path = self.target()
+        t.open()
+        data = os.urandom(3 * msk.BLOCK // 4 + 512) * 2      # (more than one bounce buffer, not aligned)
+        t.write(512, data)
+        t.flush()
+        with open(path, "rb") as f:
+            whole = f.read()
+        self.assertEqual(whole[512:512 + len(data)], data)
+        self.assertEqual(whole[:512], FILL * 512)
+        with self.assertRaises(OSError) as e:
+            t.write(0, b"x" * 1000)
+        self.assertEqual(e.exception.errno, errno.EINVAL)
+        buf = mmap.mmap(-1, 4096)
+        self.addCleanup(buf.close)
+        self.assertEqual(t.read_into(512, buf, 4096), 4096)
+        self.assertEqual(bytes(buf), data[:4096])
+
+    def test_quick_check_asks_only_the_disk_number(self):
+        t, _ = self.target()
+        t.quick()                   # (not opened yet: no file to ask)
+        t.open()
+        t.quick()
+        self.assertTrue(t.still())
+        with open(os.path.join(t.disk.sys, "diskseq"), "w", encoding="ascii") as f:
+            f.write("8\n")
+        with self.assertRaises(fs.Problem) as e:
+            t.quick()
+        self.assertEqual(e.exception.code, "gone")
+        self.assertFalse(t.still())
+
+    def test_close_lets_go_of_everything(self):
+        t, _ = self.target()
+        t.open()
+        t.write(0, bytes(4096))
+        t.close()
+        self.assertIsNone(t.fd)
+        self.assertIsNone(t.reader)
+        self.assertIsNone(t.bounce)
+
+
+class Network(Base):
+    def test_server_that_ignores_range_still_gives_the_same_stick(self):
+        name = self.release.parts[1][0]
+        self.gh.cut[name] = 70_001
+        self.gh.no_range.add(name)
+        stick = self.stick()
+        out, download = self.make(stick)
+        self.assertIsNone(download)
+        self.assertEqual(out["version"], VERSION)
+        self.assertEqual(stick.contents()[:len(self.release.image)], self.release.image)
+        asked = [rng for path, rng, _ in self.gh.requests if path.startswith(f"/blob/{name}")]
+        self.assertIn("bytes=70001-", asked)
+        self.assertEqual([status for n, status in self.gh.answers if n == name], [200, 200])
+
+    def test_too_many_requests_is_not_a_connection_problem(self):
+        for status, headers in ((403, {"X-RateLimit-Remaining": "0"}), (429, {"Retry-After": "60"}),
+                                (403, {"Retry-After": "30"})):
+            self.gh.api_answer = (status, headers)
+            self.gh.requests.clear()
+            with self.assertRaises(fr.Refused) as e:
+                fr.find_release()
+            self.assertEqual(e.exception.code, "limited", status)
+            self.assertIn("Try again in an hour", str(e.exception))
+            self.assertNotIn("internet connection", str(e.exception).replace("this internet connection", ""))
+            self.assertEqual(len(self.gh.requests), 1, "asked again at once")
+        self.gh.api_answer = (403, {})          # (a plain 403 is something else)
+        with self.assertRaises(fr.Refused) as e:
+            fr.find_release()
+        self.assertEqual(e.exception.code, "offline")
+
+
+# --- flint-make-stickd, without a system bus -------------------------------------------------------
+
+def load_daemon():
+    """flint-make-stickd, with stand-ins for dbus and GLib (none is needed for
+    what is tested here, and dbus-python may be missing)."""
+    class DBusException(Exception):
+        def get_dbus_message(self):
+            return str(self)
+
+    dbus = types.ModuleType("dbus")
+    dbus.DBusException = DBusException
+    dbus.exceptions = types.SimpleNamespace(NameExistsException=type("NameExistsException", (Exception,), {}))
+    dbus.String = lambda value, **_: value
+    dbus.UInt32 = int
+    dbus.Dictionary = lambda value, **_: dict(value)
+    service = types.ModuleType("dbus.service")
+    service.Object = object
+    service.BusName = lambda *_, **__: None
+    service.method = lambda *_, **__: (lambda f: f)
+    dbus.service = service
+    mainloop = types.ModuleType("dbus.mainloop")
+    mainloop.glib = types.ModuleType("dbus.mainloop.glib")
+    dbus.mainloop = mainloop
+    gi = types.ModuleType("gi")
+    gi.repository = types.ModuleType("gi.repository")
+    gi.repository.GLib = types.SimpleNamespace(idle_add=lambda f, *a: f(*a), timeout_add_seconds=lambda *_: None)
+    stubs = {"dbus": dbus, "dbus.service": service, "dbus.mainloop": mainloop,
+             "dbus.mainloop.glib": mainloop.glib, "gi": gi, "gi.repository": gi.repository}
+    path = os.path.join(LIB, "flint-make-stickd")
+    with mock.patch.dict(sys.modules, stubs):
+        loader = importlib.machinery.SourceFileLoader("flint_make_stickd", path)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+    return module
+
+
+@unittest.skipUnless(TOOLS, "needs ssh-keygen and zstd")
+class Daemon(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = load_daemon()
+
+    def setUp(self):
+        svc = object.__new__(self.d.Service)
+        svc.secret, svc.sticks, svc.job, svc.thread, svc.looker = os.urandom(32), [], None, None, None
+        svc.number, svc.about, svc.last_use, svc.sticks_at = 0, None, 0, 0
+        svc.inhibit = svc.uninhibit = lambda *_: None
+        svc.allowed = lambda sender: None
+        self.svc = svc
+        self.disk = self.fake_disk("7")
+
+    @staticmethod
+    def fake_disk(seq, model="SanDisk Ultra", sector=512):
+        return types.SimpleNamespace(name=f"sd{seq}", seq=seq, model=model, size=32_000_000_000, sector=sector,
+                                     title=model, identity=(f"sd{seq}", seq, "8:16", 32_000_000_000, "x", "usb"))
+
+    def patched(self, disks, closed=None, by_seq=None):
+        closed = [] if closed is None else closed
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.object(fs, "candidates", lambda: [(d, None) for d in disks]))
+        stack.enter_context(mock.patch.object(msk, "volumes", lambda disk: ["BACKUP"]))
+        stack.enter_context(mock.patch.object(fs, "close_in_files", closed.append))
+        stack.enter_context(mock.patch.object(fs, "by_seq", by_seq or (lambda seq: next(d for d in disks
+                                                                                       if d.seq == seq))))
+        made = []
+        stack.enter_context(mock.patch.object(msk, "make", lambda *a: made.append(a) or {"version": VERSION}))
+        return made
+
+    def token(self, disk=None, **kwargs):
+        disk = disk or self.disk
+        return self.svc.seal(disk, msk.describe(disk, ["BACKUP"]), **kwargs)
+
+    def test_good_token_goes_on(self):
+        made = self.patched([self.disk])
+        self.assertEqual(self.svc.work(fs.Job(), "7", self.token(), b"", b"", 0), {"version": VERSION})
+        self.assertEqual(len(made), 1)
+
+    def test_token_runs_out(self):
+        self.patched([self.disk])
+        with self.assertRaises(fs.Problem) as e:
+            self.svc.chosen("7", self.token(until=int(time.monotonic()) - 1))
+        self.assertEqual(e.exception.code, "changed")
+        self.svc.chosen("7", self.token(until=int(time.monotonic()) + 60))
+
+    def test_token_from_before_a_sleep_is_refused(self):
+        self.patched([self.disk])
+        token = self.token(asleep=0)
+        with mock.patch.object(fs.Job, "sleep_seconds", staticmethod(lambda: 1.5)):
+            self.svc.chosen("7", token)         # (rounding, not a sleep)
+        with mock.patch.object(fs.Job, "sleep_seconds", staticmethod(lambda: 40.0)):
+            with self.assertRaises(fs.Problem) as e:
+                self.svc.chosen("7", token)
+        self.assertEqual(e.exception.code, "changed")
+        self.assertIn("went to sleep", str(e.exception))
+
+    def test_token_cannot_be_changed(self):
+        self.patched([self.disk])
+        until, asleep, mac = self.token().split(":")
+        for token in (f"{int(until) + 600}:{asleep}:{mac}", f"{until}:{int(asleep) + 50}:{mac}", "0" * 64, "", "a:b:c"):
+            with self.assertRaises(fs.Problem, msg=token):
+                self.svc.chosen("7", token)
+        other = self.fake_disk("7", model="Kingston DataTraveler")
+        with self.assertRaises(fs.Problem):
+            self.svc.chosen("7", self.token(disk=other))
+
+    def test_a_wrong_token_closes_nothing_in_files(self):
+        closed = []
+        made = self.patched([self.disk], closed=closed)
+        with self.assertRaises(fs.Problem) as e:
+            self.svc.work(fs.Job(), "7", "0" * 64, b"", b"", 0)
+        self.assertEqual(e.exception.code, "changed")
+        self.assertEqual(closed, [], "a stale or wrong token still closed the stick in Files")
+        self.assertEqual(made, [])
+        self.svc.work(fs.Job(), "7", self.token(), b"", b"", 0)
+        self.assertEqual(closed, ["7"])
+
+    def test_still_open_in_files_says_so(self):
+        def by_seq(seq):
+            raise fs.Problem("mounted", "Open in Files. Flint closes it there first.")
+        self.patched([self.disk], by_seq=by_seq)
+        with self.assertRaises(fs.Problem) as e:
+            self.svc.work(fs.Job(), "7", self.token(), b"", b"", 0)
+        self.assertEqual(e.exception.code, "mounted")
+        self.assertNotIn("Flint closes it there first", str(e.exception))
+        self.assertIn("still open in Files", str(e.exception))
+
+    def test_two_sticks_alike_stop_it(self):
+        made = self.patched([self.disk, self.fake_disk("9")])
+        with self.assertRaises(fs.Problem) as e:
+            self.svc.work(fs.Job(), "7", self.token(), b"", b"", 0)
+        self.assertEqual(e.exception.code, "alike")
+        self.assertEqual(made, [])
+
+    def test_list_marks_a_drive_with_4096_byte_sectors(self):
+        self.patched([])
+        items = self.svc.describe_all([(self.disk, None), (self.fake_disk("9", "Big Disk", sector=4096), None)])
+        self.assertTrue(items[0]["usable"])
+        self.assertFalse(items[1]["usable"])
+        self.assertIn("can't hold Flint", items[1]["note"])
+
+    def test_only_a_pipe_is_taken(self):
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        self.assertTrue(self.d.pipe_ok(r))
+        self.assertFalse(self.d.pipe_ok(w), "the writing end")
+        with tempfile.TemporaryFile() as f:
+            self.assertFalse(self.d.pipe_ok(f.fileno()))
+        a, b = socket.socketpair()
+        with a, b:
+            self.assertFalse(self.d.pipe_ok(a.fileno()))
+        self.assertFalse(self.d.pipe_ok(9999))
+
+    def start(self, data_fd, running=False):
+        """Start() as D-Bus calls it. -> (errors, polkit questions)"""
+        errors, asked = [], []
+        self.svc.running = lambda: running
+        self.svc.ask_polkit = lambda *a, **k: asked.append((a, k))
+        self.svc.Start("7", self.token(), b"m", b"s", types.SimpleNamespace(take=lambda: data_fd), ":1.5",
+                       lambda n: None, errors.append)
+        return errors, asked
+
+    @staticmethod
+    def is_open(fd):
+        try:
+            os.fstat(fd)
+            return True
+        except OSError:
+            return False
+
+    def test_start_refuses_what_isnt_a_pipe(self):
+        f = tempfile.TemporaryFile()
+        self.addCleanup(f.close)
+        fd = os.dup(f.fileno())
+        errors, asked = self.start(fd)
+        self.assertEqual([e._dbus_error_name for e in errors], ["org.flint.MakeStick1.Error.Failed"])
+        self.assertEqual(asked, [])
+        self.assertFalse(self.is_open(fd))
+
+    def test_start_while_busy(self):
+        self.svc.sticks = [{"id": "7", "words": "x"}]
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        errors, asked = self.start(r, running=True)
+        self.assertEqual([e._dbus_error_name for e in errors], ["org.flint.MakeStick1.Error.Busy"])
+        self.assertEqual(asked, [])
+        self.assertFalse(self.is_open(r))
+
+    def test_password_question_names_the_stick_in_the_services_own_words(self):
+        self.svc.sticks = [{"id": "7", "words": "“<b>BACKUP</b>” – SanDisk Ultra, 32 GB USB stick"}]
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        errors, asked = self.start(r)
+        self.assertEqual(errors, [])
+        (args, kwargs), = asked
+        self.assertEqual(args[1], self.d.WRITE)
+        self.assertEqual(kwargs["details"], {"stick": "“‹b›BACKUP‹/b›” – SanDisk Ultra, 32 GB USB stick"})
+        os.close(r)
+        with open(os.path.join(ROOT, "packages/flint-backup/root/usr/share/polkit-1/actions/"
+                               "org.flint.make-stick.policy"), encoding="utf-8") as f:
+            policy = f.read()
+        self.assertRegex(policy, r"<message>[^<]*\$\(stick\)[^<]*</message>")
+
+    def test_start_for_a_stick_not_shown(self):
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        errors, asked = self.start(r)
+        self.assertEqual([e._dbus_error_name for e in errors], ["org.flint.MakeStick1.Error.Changed"])
+        self.assertEqual(asked, [])
+        self.assertFalse(self.is_open(r))
+
+    def test_whatever_goes_wrong_the_window_hears_once_what_to_do(self):
+        def work(*_):
+            raise RuntimeError("a bug")
+        self.svc.work = work
+        self.enterContext(mock.patch.object(self.d, "log", lambda *_: None))
+        self.svc.begin(":1.5", "7", "t", b"", b"", os.open(os.devnull, os.O_RDONLY))
+        self.svc.thread.join(10)
+        self.assertEqual(self.svc.about["error"], {"code": "failed", "text": "Something went wrong.", "left": None})
+
+
+# --- The window, with a stand-in for Qt -------------------------------------------------------------
+
+class _AnyClass(type):
+    def __getattr__(cls, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _Anything()
+
+
+class _Anything(metaclass=_AnyClass):
+    """Stands in for every Qt class and value: takes any call, has every
+    attribute, and can be combined (Qt.A | Qt.B, size * 1.5)."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _Anything()
+
+    def __call__(self, *args, **kwargs):
+        return _Anything()
+
+    def __or__(self, other):
+        return self
+
+    __ror__ = __and__ = __rand__ = __mul__ = __rmul__ = __add__ = __radd__ = __or__
+
+    def __invert__(self):
+        return self
+
+    def __bool__(self):
+        return False
+
+    def __iter__(self):
+        return iter(())
+
+
+class _QtModule(types.ModuleType):
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _Anything
+
+
+def load_window():
+    stubs = {"PySide6": types.ModuleType("PySide6")}
+    for name in ("QtCore", "QtGui", "QtWidgets"):
+        stubs[f"PySide6.{name}"] = _QtModule(f"PySide6.{name}")
+    stubs["PySide6.QtCore"].Signal = lambda *_: _Anything()
+    stubs["PySide6.QtCore"].QThread = type("QThread", (_Anything,), {})
+    stubs["dbus"] = types.ModuleType("dbus")
+    path = os.path.join(ROOT, "packages/flint-backup/root/usr/bin/flint-make-stick")
+    with mock.patch.dict(sys.modules, stubs):
+        loader = importlib.machinery.SourceFileLoader("flint_make_stick_window", path)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+    return module
+
+
+@unittest.skipUnless(TOOLS, "needs ssh-keygen and zstd")
+class Window(unittest.TestCase):
+    """The window's words and its closing, as far as they go without a screen."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = load_window()
+
+    def setUp(self):
+        self.pages = []
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.object(self.w, "MessagePage",
+                                              lambda _win, headline, words, *_, **__: self.pages.append(words)))
+        self.quits = []
+        stack.enter_context(mock.patch.object(self.w, "QApplication",
+                                              types.SimpleNamespace(quit=lambda: self.quits.append(True))))
+        self.timers = []
+        stack.enter_context(mock.patch.object(self.w, "QTimer", types.SimpleNamespace(
+            singleShot=lambda ms, f: self.timers.append(f))))
+        win = object.__new__(self.w.Window)
+        win.waiting, win.downloader, win.leaving, win.timer = None, None, False, _Anything()
+        win.show_page = lambda page: None
+        win.home = lambda: self.pages.append("home")
+        win.tell = lambda *_: None
+        win.hide = lambda: None
+        self.win = win
+
+    def said(self, error):
+        self.win.waiting = 3
+        self.win.finished(None, error)
+        return self.pages[-1]
+
+    def test_a_whole_stick_is_not_called_unable_to_start(self):
+        words = self.said({"code": "gone", "text": "The stick was unplugged or changed.", "left": "unchecked"})
+        self.assertIn("All of the new Flint was written", words)
+        self.assertNotIn("can't start a PC", words)
+
+    def test_nothing_written_says_nothing_about_the_stick(self):
+        words = self.said({"code": "slept", "text": "Nothing was written to it.", "left": "untouched"})
+        self.assertNotIn("can't start a PC", words)
+        self.assertNotIn("Format drive", words)
+
+    def test_wiped_and_half_written(self):
+        self.assertIn("erased the start of the stick again", self.said({"code": "damaged", "text": "x.",
+                                                                       "left": "wiped"}))
+        self.assertIn("can't start a PC", self.said({"code": "gone", "text": "x.", "left": "unusable"}))
+
+    def test_something_went_wrong_names_format_drive_once(self):
+        words = self.said({"code": "failed", "text": "Something went wrong.", "left": None})
+        self.assertEqual(words.count("Format drive"), 1, words)
+        self.assertIn("may not be usable", words)
+
+    def test_cancel_goes_home_only_if_the_stick_is_as_asked(self):
+        self.win.waiting = 3
+        self.win.finished(None, {"code": "cancelled", "text": "", "left": "wiped"})
+        self.assertEqual(self.pages, ["home"])
+        words = self.said({"code": "cancelled", "text": "", "left": "unusable"})
+        self.assertIn("can't start a PC", words)
+
+    def test_closing_while_the_password_is_asked_waits_for_the_question(self):
+        busy = [object()]
+        self.win.busy_threads = lambda: busy
+        event = mock.Mock()
+        self.win.closeEvent(event)
+        event.ignore.assert_called_once()
+        self.assertTrue(self.win.leaving)
+        self.assertEqual(self.quits, [], "quit while a thread still runs (Qt aborts)")
+        self.assertEqual(len(self.timers), 1)
+        busy.clear()
+        self.timers.pop()()
+        self.assertEqual(self.quits, [True])
+
+    def test_reopened_before_it_ended(self):
+        self.win.busy_threads = lambda: [object()]
+        self.win.closeEvent(mock.Mock())
+        self.win.show = self.win.raise_ = self.win.activateWindow = lambda: None
+        self.win.setWindowState = self.win.windowState = lambda *_: 0
+        self.win.come_back()
+        self.assertFalse(self.win.leaving)
+        self.timers.pop()()
+        self.assertEqual(self.quits, [])
+
+    def test_list_keeps_the_choice_when_only_tokens_change(self):
+        lst = object.__new__(self.w.StickList)
+        items = []
+        lst.shown, lst.chosen = None, lambda: None
+        lst.clear = items.clear
+        lst.addItem = items.append
+        lst.item = lambda row: items[row]
+        stick = {"id": "7", "words": "Empty – 32 GB USB stick", "usable": True, "alike": False, "note": "",
+                 "small": False, "closable": False, "size": 32_000_000_000, "token": "a"}
+        lst.fill([stick], True, None)
+        first = list(items)
+        lst.fill([dict(stick, token="b")], True, None)
+        self.assertEqual(items, first, "the list was made anew for a new token")
 
 
 @unittest.skipUnless(TOOLS, "needs ssh-keygen and zstd")
