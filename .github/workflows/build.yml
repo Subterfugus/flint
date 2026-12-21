@@ -6,7 +6,9 @@
 #           Debian 13 system (tools/release/debian13.sh, so Flint's packages
 #           in it are compiled with Debian's gcc, as the update source's), a
 #           short boot test of it in a VM, and Make a Flint stick in a VM with
-#           a second USB stick (check 47-make-stick)
+#           a second USB stick (check 47-make-stick), then its window on the
+#           VM's real desktop, with polkit's real password window and the
+#           newest release from GitHub (check 47-make-stick-window)
 #
 # The build log, the build's own test outputs and the VM's screenshots and logs
 # are kept as an artifact. The image itself (several GB) is not.
@@ -198,7 +200,7 @@ jobs:
 
       - name: Make a Flint stick in a VM
         # Check 47-make-stick (stage 2: it needs a second USB stick, and runs
-        # alone): flint-make-stickd as it runs on a stick, in its systemd
+        # alone; 47-make-stick-window follows it in the same VM): flint-make-stickd as it runs on a stick, in its systemd
         # sandbox, writes a small signed release to an empty 1 GB USB stick,
         # and refuses, stops and wipes where it must. The stick is a sparse
         # file; the VM writes to a snapshot of it.
@@ -215,12 +217,18 @@ jobs:
           grep -q '^Make a Flint stick: refuses, wipes and writes as it should' \
               out/test/make-stick/uefi-sb/checks/47-make-stick.py.log \
               || { echo "::error::check 47-make-stick didn't run to its end"; exit 1; }
+          # Then, in the same VM (its name has "47-make-stick" too), the window.
+          grep -q "^Make a Flint stick's window on the real desktop" \
+              out/test/make-stick/uefi-sb/checks/47-make-stick-window.last.host.py.log \
+              || { echo "::error::check 47-make-stick-window didn't run to its end"; exit 1; }
 
       - name: What check 47 printed
         # (The artifact keeps it too; this shows it in the job's log.)
         if: always()
         run: |
-          for log in out/test/make-stick/*/checks/47-make-stick.py.log; do
+          # (The window check's log has its pictures, as base64 between
+          # "---- begin" and "---- end" lines.)
+          for log in out/test/make-stick/*/checks/47-make-stick*.log; do
               [ -f "$log" ] || continue
               echo "== $log"
               cat "$log"
