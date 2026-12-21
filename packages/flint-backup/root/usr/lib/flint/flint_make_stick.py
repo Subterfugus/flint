@@ -23,8 +23,8 @@ believes nothing the window says:
     and compared with the signed list, and so is a random block written behind the
     image (Marker). That catches sticks that are worn out or damaged, and fake ones
     that hold less than the image or write its end over its start. It is not the
-    full check for fake sticks: the new stick's own first setup does that, over
-    the whole stick (flint-grow's capacity probe).
+    whole check for fake sticks: the new stick's own first setup looks at samples
+    all over it before it grows Flint to fill it (capacity-probe, decision B9).
 
 Sleep follows Back up Flint's rule (flint_sticks.Job): writing stops before the
 PC sleeps, and after waking the stick must still hold the random block (Marker)

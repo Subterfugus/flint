@@ -175,7 +175,7 @@ design before the code was written.
 | Pull triggers B and C, the after-sleep stick check | **Built** (W1.7), tested in VM (sleep, a swapped stick, a dead stick) | `packages/flint-unplugd` |
 | Read-only Windows disks after hibernation or Fast Startup | **Built** (W1.10), tested in VM; real Windows disks in W5.1 | `packages/flint-hostguard` |
 | Making and checking sticks (Raspberry Pi Imager, signed manifests, Windows checker, guide, printed card) | **Built** (W4.2), its own test passes; no release key yet | `tools/export-image.sh`, `tools/sign-release.sh`, `tools/release/`, `tools/windows/`, `docs/how-to-start-flint.md` |
-| Make a Flint stick from inside Flint (decision N11): newest signed release, downloaded and written as one stream, read back | **Built 2026-12-21**, unit-tested with a local test release (`tools/test/test_make_stick.py`); VM check 47-make-stick written, not yet run; no real stick yet | `packages/flint-backup` (`flint-make-stick`, `flint-make-stickd`, `flint_release.py`, `flint_make_stick.py`) |
+| Make a Flint stick from inside Flint (decision N11): newest signed release, downloaded and written as one stream, read back | **Built 2026-12-21**, unit-tested with a local test release (`tools/test/test_make_stick.py`); VM check 47-make-stick runs in `build.yml` on every dev image; no real stick yet | `packages/flint-backup` (`flint-make-stick`, `flint-make-stickd`, `flint_release.py`, `flint_make_stick.py`) |
 | Flint apt repository | **Designed**; owner answered O1/O2 (public on GitHub; key on the owner's PC); not live | `docs/design/flint-apt-repo.md` |
 | Desktop ease-of-use fixes (hidden pages and launchers, default apps, Format drive, `.exe` explainer, Help) | **Built** (W1.4, W1.11), tested in VM | `packages/flint-desktop` |
 | Host guard follow-ups: own stick hidden, `ntfs-3g` not setuid | **Built** (W1.6), tested in VM | `packages/flint-hostguard` |
@@ -1236,17 +1236,32 @@ release key yet.
   - **Anything wrong** (a part, the whole, the image, a download that gives up,
     Cancel, closing the window): it stops and wipes the stick's start and end.
     It never writes again to a stick that was unplugged or may have been
-    swapped while the PC slept.
+    swapped while the PC slept, and if the PC slept after the stick was chosen
+    but before the first write, nothing is written at all (choose it again).
+    The stick's choice (a token) is good for ten minutes and not across a
+    sleep. Every write goes straight to the stick (`O_DIRECT`), so nothing
+    waits in the PC's memory across a sleep; a write that hadn't finished
+    when the PC slept means it stops after waking. The window says what the
+    stick is like afterwards: untouched, erased again, half-written, or whole
+    but not checked to the end.
   - **Checked at the end.** The whole image is read back from the stick past
-    every cache and compared with the manifest: that catches bad and fake
-    sticks. Then the stick is switched off.
+    every cache and compared with the manifest, and a random block written
+    behind the image must still be there. That catches worn-out and damaged
+    sticks, and fake ones that hold less than the image or write its end over
+    its start; the new stick's own first setup checks for fakes with samples
+    all over the stick before it grows Flint to fill it (B9). Once everything was checked, Cancel is too late
+    ("it's finishing"). Then the stick is switched off.
+  - **Drives it can't use:** a drive with 4096-byte sectors (some USB cases for
+    SATA disks) is listed but can't be chosen: the image's partition tables are
+    made for 512-byte sectors, so no PC would start from it.
   - **Choosing the stick** follows Back up Flint and Format drive: USB sticks
     and SD cards only, never Flint's own or the PC's disks; held by its diskseq
     and checked before every write; the question names make, model, size and
     every name on it; two sticks described alike stop it; nothing is chosen for
     the person. Too small is refused with the size needed; under 32 GB a note says
     that 32 GB is the minimum to use Flint. "Erase this stick?" needs a tick,
-    then the Flint password (polkit `org.flint.make-stick.write`, every time).
+    then the Flint password (polkit `org.flint.make-stick.write`, every time; the
+    question names the stick as the service itself describes it).
   - **While it runs.** "Downloading and writing: X of Y GB", then "Checking the
     new stick", with the time left; "You can keep working. Don't unplug either
     stick." Idle sleep is held off, never the lid; around sleep it stops
@@ -1469,7 +1484,7 @@ Everything Flint makes is a small Debian package built from
 | `flint-firstboot` | setup kiosk, `flint-setupd`, handover engine, using the whole stick | built |
 | `flint-welcome` | first-desktop tour | built |
 | `flint-updates` | offline-update drop-in, preflight, repair, Undo | built |
-| `flint-backup` | Back up Flint app and helper, rescue; Make a Flint stick (window `flint-make-stick`, root service `flint-make-stickd`) | built; Make a Flint stick built 2026-12-21, unit-tested, not yet run in a VM or on a real stick |
+| `flint-backup` | Back up Flint app and helper, rescue; Make a Flint stick (window `flint-make-stick`, root service `flint-make-stickd`) | built; Make a Flint stick built 2026-12-21, unit-tested and checked in a VM (check 47), not yet on a real stick |
 | `flint-archive-keyring` | trust in Flint's repository | ready in `tools/repo/keyring-package/`, inactive until the repository is live (W4.3) |
 
 - **Versions** are `BASE+YYYYMMDD.HHMMSS.gHASH`.

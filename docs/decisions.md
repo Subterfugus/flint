@@ -2084,7 +2084,9 @@ number.
       tools write them, nothing downloaded that the signed manifest doesn't name.
       Never an older release than the newest this stick has already seen checked
       (`/var/lib/flint/make-stick/newest-release`) or than the image it was made
-      from (`FLINT_BUILD` in `/etc/flint/build-info`); the same one is fine.
+      from (`FLINT_BUILD` in `/etc/flint/build-info`); the same one is fine. So a
+      dev or test stick built after the newest release can't make a stick until a
+      newer release is published; the window says exactly that.
     - Download and writing are one stream: nothing of the 4.5 GB is stored on
       the running stick (no wear, no 10 GB free needed). Every part is compared
       with the signed manifest at its end, then the whole download, then the
@@ -2094,7 +2096,21 @@ number.
       Cancel wipe the stick's start and end again; a dropped connection goes on
       from the exact byte it reached (HTTP Range), a few times, with pauses.
       At the end the whole image is read back from the stick past every cache
-      and compared again, which catches bad and fake sticks, as F7 does.
+      and compared again, and a random block written behind the image must still
+      be there. That catches worn-out and damaged sticks, and fake ones that hold
+      less than the image or write its end over its start; not every fake: the
+      new stick's own first setup looks for fakes all over it (B9). Once all of
+      it was checked, Cancel is too late.
+    - Sleep (review of 2026-12-21): writes go straight to the stick (`O_DIRECT`),
+      so nothing meant for it waits in the PC's memory across a sleep. After
+      waking, a random block behind the image must still be there before
+      anything more is written; if a write hadn't finished when the PC slept, or
+      the PC slept after the stick was chosen but before the first write, it
+      stops (nothing tells that stick from one swapped in meanwhile). The choice
+      (a token from the service) is good for ten minutes and not across a sleep.
+    - A drive with 4096-byte sectors is listed but can't be chosen ("this drive
+      can't hold Flint"): the image's partition tables are made for 512-byte
+      sectors, so no PC would start from it. The service refuses it again.
     - Choosing the stick follows Back up Flint and Format drive: only USB sticks
       and SD cards, never Flint's own stick or the PC's disks, held by the
       kernel's diskseq and checked again before every write; the question
@@ -2102,7 +2118,8 @@ number.
       alike stop it; nothing is chosen for the person; too small is refused with
       the size needed, and under 32 GB a note says that 32 GB is the minimum to
       use Flint (O5). "Erase this stick?" needs a tick, then the Flint password
-      (polkit, every time).
+      (polkit, every time; its question names the stick as the service itself
+      describes it).
     - Where it lives: in `flint-backup`, as its own window
       (`/usr/bin/flint-make-stick`) and its own small root service
       (`flint-make-stickd`, `org.flint.MakeStick1`), not inside Back up
