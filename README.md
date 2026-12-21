@@ -72,6 +72,9 @@ free space. A USB 3 stick of 64 to 128 GB from a known brand works best.
    [How to start Flint on a PC](docs/how-to-start-flint.md) has the key for each maker, and
    help if the stick doesn't start.
 
+Someone who already has Flint can make a new, blank Flint stick for you without a PC of
+their own: **Start > Make a Flint stick** downloads, checks and writes the newest release.
+
 > [!IMPORTANT]
 > If the PC uses BitLocker, have its recovery key ready before you start. For a personal
 > Microsoft account it's at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey).

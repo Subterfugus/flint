@@ -2069,6 +2069,62 @@ number.
   - **Not run:** `tools/release/test-tools.sh` (UC-3) is for the integration
     task. **Changed 2026-12-12**: run; all 43 cases pass.
 
+- **N11. Q:** Can someone who already has Flint make a new Flint stick from
+  inside Flint? (The owner, 2026-12-21: "easily making a new flint stick from
+  inside flint".)
+  - **Decided:**
+    - Yes: **Make a Flint stick** in the Start menu puts a new, **blank** Flint on
+      a second USB stick or SD card, for a friend or a fresh one for yourself.
+      It is not a copy of the person's stick (that is Back up Flint, F1), and the
+      window says so. Whoever starts the new stick first goes through first setup.
+    - It writes the newest public release from the GitHub release page (N3, N9),
+      checked like `check-flint-image.sh` does: the manifest's signature against
+      the release key in `config/release-signers` (copied into `flint-backup`
+      when it is built), `channel=release` only, the names exactly as the release
+      tools write them, nothing downloaded that the signed manifest doesn't name.
+      Never an older release than the newest this stick has already seen checked
+      (`/var/lib/flint/make-stick/newest-release`) or than the image it was made
+      from (`FLINT_BUILD` in `/etc/flint/build-info`); the same one is fine.
+    - Download and writing are one stream: nothing of the 4.5 GB is stored on
+      the running stick (no wear, no 10 GB free needed). Every part is compared
+      with the signed manifest at its end, then the whole download, then the
+      unpacked image's size and SHA-256. The image's first MiB (partition tables
+      and start-up code) is held in memory and written last, so a stick cut off
+      halfway can't start a PC. Any failed check, a download that gives up, and
+      Cancel wipe the stick's start and end again; a dropped connection goes on
+      from the exact byte it reached (HTTP Range), a few times, with pauses.
+      At the end the whole image is read back from the stick past every cache
+      and compared again, which catches bad and fake sticks, as F7 does.
+    - Choosing the stick follows Back up Flint and Format drive: only USB sticks
+      and SD cards, never Flint's own stick or the PC's disks, held by the
+      kernel's diskseq and checked again before every write; the question
+      names the make and model, size and every name on it; two sticks described
+      alike stop it; nothing is chosen for the person; too small is refused with
+      the size needed, and under 32 GB a note says that 32 GB is the minimum to
+      use Flint (O5). "Erase this stick?" needs a tick, then the Flint password
+      (polkit, every time).
+    - Where it lives: in `flint-backup`, as its own window
+      (`/usr/bin/flint-make-stick`) and its own small root service
+      (`flint-make-stickd`, `org.flint.MakeStick1`), not inside Back up
+      Flint's service. The window downloads; the service has no network and
+      checks everything again itself. Sticks already in use get it with their
+      next update, with no new package (new dependencies: `openssh-client`,
+      `zstd`, `ca-certificates`, already in every image).
+  - **Why:** the owner asked for it. Raspberry Pi Imager on a Windows or Mac PC
+    stays the way to make a stick without Flint: **N1 stands** (Flint makes no
+    creator app for Windows or Mac). Writing as one stream with the start held
+    back makes an interrupted stick harmless without keeping 10 GB on a flash
+    drive; checking every byte against the signed manifest gives the same
+    guarantee as the Windows checker.
+  - **You'll notice:** Start > Make a Flint stick: plug in a stick, choose it,
+    tick "Erase everything on this stick", type your password. It shows what it
+    is doing, how much is left and about how long; you can keep working, and the
+    PC doesn't sleep on its own meanwhile (the lid still works). On a connection
+    that may charge for data it asks before downloading about 4.5 GB. When it
+    is done the new stick is switched off and can be unplugged. Opening the
+    window asks GitHub which release is newest (nothing about you or the stick
+    is sent).
+
 ## P. Packaging and the Flint repository
 
 - **P1. Q:** How are Flint's packages versioned?
@@ -2233,7 +2289,7 @@ What the builders did:
 ## Count
 
 - **Owner-only:** 8. O1–O7 answered by the owner on 2026-12-11; O8 on 2026-12-12.
-- **Decided:** 153 entries (L8 and N3 record owner answers), plus the 35
+- **Decided:** 154 entries (L8 and N3 record owner answers), plus the 35
   gap-analysis verdicts in section R, as follows.
 
 | Group | Topic | Count |
@@ -2251,7 +2307,7 @@ What the builders did:
 | K | Desktop | 8 |
 | L | Languages and accessibility | 9 |
 | M | Hardware | 7 |
-| N | Making sticks | 10 |
+| N | Making sticks | 11 |
 | P | Packaging and the Flint repository | 5 |
 | Q | Build and test | 5 |
 | R | Gap analysis verdicts | 35 |

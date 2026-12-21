@@ -17,6 +17,7 @@
 #      updates   updates finish at restart; Undo          (flint-updates, W3.2)
 #      backup    Back up Flint and the spare stick         (flint-backup, W4.1)
 #      rescue    the spare can check and repair a stick    (flint-backup, W4.4)
+#      make-stick  Make a Flint stick for someone          (flint-backup, N11)
 #
 #  The result is /usr/share/flint/help/index.html. dpkg runs this (through
 #  flint-desktop's postinst) when flint-desktop is installed and whenever a

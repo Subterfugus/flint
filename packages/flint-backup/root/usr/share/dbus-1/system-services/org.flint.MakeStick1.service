@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.flint.MakeStick1
+Exec=/usr/lib/flint/flint-make-stickd
+User=root
+SystemdService=flint-make-stickd.service

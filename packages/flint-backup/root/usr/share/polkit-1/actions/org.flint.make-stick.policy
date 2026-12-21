@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Flint</vendor>
+  <!-- Seeing which USB sticks are plugged in (their make, size and names), as
+       Back up Flint shows them. Only the person at this PC. -->
+  <action id="org.flint.make-stick.look">
+    <description>See the USB sticks that are plugged in</description>
+    <message>Seeing the USB sticks needs permission</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <!-- Erasing a USB stick and writing a new Flint onto it. Always with the
+       person's password, every time: otherwise any program could erase a stick.
+       Whatever is allowed here, the service itself writes only to a USB stick or
+       SD card, never to the stick Flint runs from or a disk of the PC. -->
+  <action id="org.flint.make-stick.write">
+    <description>Erase a USB stick and make a Flint stick on it</description>
+    <message>Type your Flint password to erase the stick and make a Flint stick on it</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

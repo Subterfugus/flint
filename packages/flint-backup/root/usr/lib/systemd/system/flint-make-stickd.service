@@ -1,0 +1,34 @@
+[Unit]
+Description=Flint: Make a Flint stick
+Documentation=file:///usr/lib/flint/flint-make-stickd
+
+[Service]
+Type=dbus
+BusName=org.flint.MakeStick1
+ExecStart=/usr/lib/flint/flint-make-stickd
+PrivateTmp=yes
+LimitCORE=0
+LockPersonality=yes
+# It never downloads: the window does, and hands the bytes over through a pipe.
+# What it never needs: the network, more rights through setuid programs, other
+# namespaces, the people's Home folders, changing the system's own files. (It
+# can't do without its rights as root and the disks.) zstd runs as "nobody"
+# (setpriv in flint_make_stick.Paths): it unpacks what came from the internet
+# before its checksum is known.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectSystem=full
+# You keep working while it writes: whatever else wants Flint's own stick goes
+# first. (The new stick has its own queue.)
+Nice=10
+IOSchedulingClass=idle
+# Shutting down: it stops, and wipes the new stick's start again (a second).
+KillMode=mixed
+TimeoutStopSec=30

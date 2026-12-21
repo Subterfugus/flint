@@ -151,7 +151,9 @@ python3-pyside6.qtwidgets
 # flint-backup (packages/flint-backup): makes a spare stick (rsync for /boot,
 # dosfstools, gdisk and e2fsprogs to prepare it) and switches it off when it's
 # done (udisks2); sysctl (procps) while repairing another stick; xdg-open to
-# show files. The rest is in 20-boot.list and above.
+# show files. The rest is in 20-boot.list and above. Make a Flint stick (in
+# flint-backup too) checks a release's signature (ssh-keygen), unpacks it (zstd)
+# and downloads it over HTTPS (ca-certificates); also in 10-base and 60-tools.
 rsync
 gdisk
 dosfstools
@@ -159,6 +161,9 @@ e2fsprogs
 udisks2
 procps
 xdg-utils
+openssh-client
+zstd
+ca-certificates
 
 # flint-apps: the stand-in windows of the apps that arrive the first time a
 # stick is online, and the plain page window for a Wi-Fi's sign-in page,
