@@ -156,6 +156,36 @@ verify_files() {
         = "$(manifest_value "$manifest" zst_sha256)" ] || die "the parts don't add up to the whole image"
 }
 
+# The same for a folder that has the list but not the parts (tools/sign-release.sh
+# --no-parts): the list must be whole and well-formed, and the bill of materials
+# beside it unchanged. The parts are checked later, against the signed list.
+verify_list() {
+    local dir=$1 manifest stem name bytes sum n=0 total=0
+    stem=$(basename "$dir")
+    manifest=$dir/$stem.manifest
+    [ "$(head -n 1 "$manifest")" = "flint-image-manifest 1" ] || die "$manifest isn't a Flint manifest"
+    [ "$(manifest_value "$manifest" file)" = "$stem.img.zst" ] || die "$manifest is not the list of $stem"
+    [ "flint-$(manifest_value "$manifest" version)" = "$stem" ] || die "$manifest names another version"
+    while read -r name bytes sum; do
+        n=$((n + 1))
+        [ "$name" = "$(printf '%s.img.zst.%03d' "$stem" "$n")" ] && [[ $bytes =~ ^[1-9][0-9]*$ ]] \
+            && [[ $sum =~ ^[0-9a-f]{64}$ ]] || die "part $n in $manifest is not a part of $stem.img.zst"
+        [ "$bytes" -lt $((2 * 1024 * 1024 * 1024)) ] || die "$name is too big for GitHub"
+        total=$((total + bytes))
+        say "  $name: listed, $bytes bytes (part; not here, checked after upload)"
+    done < <(manifest_value_all "$manifest" part)
+    [ "$n" -gt 0 ] || die "$manifest lists no parts"
+    [ "$total" = "$(manifest_value "$manifest" zst_bytes)" ] || die "the parts in $manifest don't add up to the whole image"
+    [[ $(manifest_value "$manifest" zst_sha256) =~ ^[0-9a-f]{64}$ ]] \
+        && [[ $(manifest_value "$manifest" img_sha256) =~ ^[0-9a-f]{64}$ ]] || die "$manifest has no checksum of the whole image"
+    read -r name bytes sum <<<"$(manifest_value "$manifest" bom)"
+    [ "$name" = "$stem.bom.tsv" ] && [ -f "$dir/$name" ] || die "$stem.bom.tsv is missing from $dir"
+    [ "$(size "$dir/$name")" = "$bytes" ] && [ "$(sha "$dir/$name")" = "$sum" ] \
+        || die "$name has changed since tools/export-image.sh made it."
+    say "  $name: good (bom)"
+}
+manifest_value_all() { sed -n "s/^$2=//p" "$1"; }
+
 # Is release folder $1 signed by a key in config/release-signers?
 is_signed() {
     local manifest

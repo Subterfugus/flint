@@ -3,26 +3,42 @@
 #  tools/sign-release.sh: signs a release with the owner's release key, so that
 #  anyone can check that it really is Flint. It uploads nothing.
 #
-#  Usage (in WSL, from the Flint folder, as yourself, NOT with sudo):
+#  Releases are normally made in the cloud now, by .github/workflows/release.yml
+#  ("Build a Flint image release"), which runs this script for you. By hand, on
+#  a Linux PC, from the Flint folder, as yourself, NOT with sudo:
 #    tools/sign-release.sh [VERSION]
 #        Signs the release that tools/export-image.sh made (default: the
 #        newest). Asks for the key's passphrase (it's in Proton Pass).
+#    tools/sign-release.sh --no-parts [VERSION]
+#        The same, for a release whose image parts are on another machine:
+#        only the list (and the bill of materials beside it) is here. Every
+#        part is listed with its size and checksum, so the parts can't be
+#        swapped afterwards; whoever has them checks them against the signed
+#        list with check-flint-image.sh before they are published (the
+#        workflow does, on the uploaded files).
 #    tools/sign-release.sh --new-key
 #        Once, before the first release: makes the key. The secret half stays in
-#        your home folder in WSL (~/.config/flint/release-key), locked with a
+#        your home folder (~/.config/flint/release-key), locked with a
 #        passphrase you choose. The public half goes into config/release-signers.
+#
+#  Without a keyboard (the workflow): ssh-keygen asks a helper instead, which
+#  reads the passphrase from a file in memory:
+#    SSH_ASKPASS=tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force \
+#    FLINT_PASSPHRASE_FILE=/dev/shm/.../pass FLINT_RELEASE_KEY=/dev/shm/.../release-key \
+#        tools/sign-release.sh --no-parts VERSION
 #
 #  What is signed is the list ("manifest"): the names, sizes and checksums of
 #  everything in the release. Before signing, every file is checked against it.
 #
 #  Why not as root: build.sh runs other people's package scripts as root. The key
-#  must never be where those could read it, so signing is a step of its own.
+#  must never be where those could read it, so signing is a step of its own (in
+#  the workflow: a job of its own, on another machine than the build).
 #
 #  The key is an RSA key of 4096 bits, not Ed25519: every Windows 10 and 11 PC can
 #  check an RSA signature with what it has, without its optional OpenSSH part.
 #
 #  Other settings: FLINT_RELEASE_KEY (where the secret key is), FLINT_OUT and
-#  FLINT_SIGNERS (tests use them).
+#  FLINT_SIGNERS (tests and the workflow's rehearsals use them).
 # =============================================================================
 set -euo pipefail
 umask 022
@@ -31,19 +47,25 @@ source "$(dirname "${BASH_SOURCE[0]}")/release/common.sh"
 
 WHAT=""
 NEW_KEY=0
-case "${1:-}" in
-    --new-key) NEW_KEY=1 ;;
-    -h|--help) sed -n '3,/^# ====/p' "$0" | sed 's/^# \{0,1\}//; /^====/d'; exit 0 ;;
-    -*)        echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
-    *)         WHAT=${1:-} ;;
-esac
-[ $# -le 1 ] || { echo "too many words (see --help)" >&2; exit 2; }
+NO_PARTS=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --new-key)  NEW_KEY=1 ;;
+        --no-parts) NO_PARTS=1 ;;
+        -h|--help)  sed -n '3,/^# ====/p' "$0" | sed 's/^# \{0,1\}//; /^====/d'; exit 0 ;;
+        -*)         echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+        *)          [ -z "$WHAT" ] || { echo "too many words (see --help)" >&2; exit 2; }
+                    WHAT=$1 ;;
+    esac
+    shift
+done
+[ "$NEW_KEY" = 0 ] || { [ -z "$WHAT" ] && [ "$NO_PARTS" = 0 ]; } || { echo "--new-key goes alone (see --help)" >&2; exit 2; }
 [ "$(id -u)" -ne 0 ] || die "run this as yourself, without sudo: the release key must never be used as root."
 need ssh-keygen sha256sum
 
 # The secret key must not end up where Windows programs or git see it.
 case "$PRIVATE_KEY" in
-    /mnt/*)         die "the key must not be on a Windows drive ($PRIVATE_KEY). Keep it in your home folder in WSL." ;;
+    /mnt/*)         die "the key must not be on a Windows drive ($PRIVATE_KEY). Keep it in your Linux home folder." ;;
     "$FLINT_DIR"/*) die "the key must not be inside the Flint folder ($PRIVATE_KEY): it could get published." ;;
 esac
 
@@ -164,7 +186,7 @@ if is_signed "$DIR"; then
 fi
 
 step "Checking the files of $STEM"
-verify_files "$DIR"
+if [ "$NO_PARTS" = 1 ]; then verify_list "$DIR"; else verify_files "$DIR"; fi
 put_checkers "$DIR"        # with the key as config/release-signers has it now
 
 step "Signing $STEM"
@@ -181,6 +203,11 @@ ssh-keygen -Y verify -f "$SIGNERS" -I "$IDENTITY" -n "$NAMESPACE" -s "$TMP/manif
 install -m 0644 "$TMP/manifest.sig" "$MANIFEST.sig"
 
 step "Signed"
+if [ "$NO_PARTS" = 1 ]; then
+    say "Next: put the parts beside these files and check them all with check-flint-image.sh
+  before they are published (.github/workflows/release.yml does)."
+    exit 0
+fi
 say "Next:
   To make sticks at home:   tools/export-image.sh --to-windows
   To publish: on GitHub, make

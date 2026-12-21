@@ -1,7 +1,9 @@
 #!/bin/bash
 # =============================================================================
 #  tools/release/test-tools.sh: tries out the release tools and both checkers
-#  on small made-up releases. Run it in WSL on a Windows 10 or 11 PC:
+#  on small made-up releases. The cloud release workflow runs it before every
+#  release. Run it on a Linux PC, or in WSL on a Windows 10 or 11 PC, where the
+#  Windows checker is tried too:
 #
 #    tools/release/test-tools.sh          about two minutes
 #    tools/release/test-tools.sh --big    also a joined file of more than 4 GB, as
@@ -99,10 +101,12 @@ SIGN=$FLINT_DIR/tools/sign-release.sh
 
 # --- Signing ------------------------------------------------------------------------
 expect "signing without a key says what to do" 1 "there is no release key yet" "$SIGN"
-printf '#!/bin/sh\necho throw-away\n' > "$WORK/askpass"
-chmod 700 "$WORK/askpass"
-# ("force": ssh-keygen asks that program instead of the keyboard.)
-typed() { SSH_ASKPASS=$WORK/askpass SSH_ASKPASS_REQUIRE=force setsid -w "$@" </dev/null; }
+# The passphrase comes from a file through tools/release/askpass.sh, as in the cloud
+# workflow. ("force": ssh-keygen asks that program instead of the keyboard.)
+printf 'throw-away\n' > "$WORK/key/passphrase"
+chmod 600 "$WORK/key/passphrase"
+typed() { SSH_ASKPASS=$HERE/askpass.sh SSH_ASKPASS_REQUIRE=force FLINT_PASSPHRASE_FILE=$WORK/key/passphrase \
+              setsid -w "$@" </dev/null; }
 expect "making a key" 0 "Commit config/release-signers" typed "$SIGN" --new-key
 [ "$(signer_lines | wc -l)" = 1 ] && ! grep -q "NO KEY YET" "$SIGNERS" && ok "the public half is in release-signers" \
     || { cp "$SIGNERS" "$WORK/said"; bad "the public half is in release-signers"; }
@@ -120,6 +124,26 @@ fingerprint_card() { put_card "$RELEASES/$STEM"; grep -q "$ROW1<br>" "$RELEASES/
 expect "the fingerprint is on the card" 0 filled fingerprint_card
 expect "signing" 0 "Signed" typed "$SIGN"
 expect "signing twice" 0 "already signed" typed "$SIGN"
+
+# --- Signing the list alone: the cloud workflow signs on another machine than the build ---
+RELEASE=$STEM
+make_image 20300102-030406 4000000
+mkdir "$WORK/parts" && mv "$RELEASES/$STEM/$STEM".img.zst.[0-9][0-9][0-9] "$WORK/parts/"
+expect "without the parts, signing needs --no-parts" 1 "is missing" typed "$SIGN" "$STEM"
+cp "$RELEASES/$STEM/$STEM.bom.tsv" "$WORK/bom"; echo changed >> "$RELEASES/$STEM/$STEM.bom.tsv"
+expect "--no-parts: a changed bill of materials is refused" 1 "has changed" typed "$SIGN" --no-parts "$STEM"
+cp "$WORK/bom" "$RELEASES/$STEM/$STEM.bom.tsv"
+cp "$RELEASES/$STEM/$STEM.manifest" "$WORK/list"; sed -i 's/^zst_bytes=.*/zst_bytes=1/' "$RELEASES/$STEM/$STEM.manifest"
+expect "--no-parts: a list whose parts don't add up is refused" 1 "don't add up" typed "$SIGN" --no-parts "$STEM"
+cp "$WORK/list" "$RELEASES/$STEM/$STEM.manifest"
+expect "--no-parts: signing the list alone" 0 "Signed" typed "$SIGN" --no-parts "$STEM"
+mv "$WORK/parts"/* "$RELEASES/$STEM/"; rmdir "$WORK/parts"
+fill
+check "the parts beside a list signed without them" 0 "Good: signed Flint release 20300102-030406" "Good: signed Flint release 20300102-030406"
+fill; damage "$STEM.img.zst.002"
+check "a damaged part beside a list signed without the parts" 21 "    $STEM.img.zst.002" "$STEM.img.zst.002 is damaged"
+rm -rf --one-file-system -- "${RELEASES:?}/${STEM:?}" "${OUT:?}/${STEM:?}".img*
+STEM=$RELEASE
 
 # --- Good files -----------------------------------------------------------------------
 fill
