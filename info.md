@@ -5,7 +5,7 @@
 > Flint is; this file describes *where the work stands* and *how to keep going*.
 > **Update this file at the end of every work session.**
 
-_Last updated 2026-12-20. **Both private keys were lost (update signing and release). A new update key signs the update source since 2026-12-20, and sticks from the 2026-12-16 image need a one-time command** (see "Where things stand"). The update published on 2026-12-18 is still live and valid. The public download remains image `20261216-020946`._
+_Last updated 2026-12-21. **Both private keys were lost (update signing and release). A new update key signs the update source since 2026-12-20, and sticks from the 2026-12-16 image need a one-time command. A new release key is being made in the cloud** (see "Where things stand"). **New: "Make a Flint stick" in the Start menu, and image releases built on GitHub's machines.** The public download remains image `20261216-020946`._
 
 ---
 
@@ -79,6 +79,8 @@ _Last updated 2026-12-20. **Both private keys were lost (update signing and rele
 | 8. Release tooling (writing sticks, signing) | ✅ First public download 2026-12-16. Signed update published and checked online 2026-12-18. |
 | First-use review | [16 findings, two additional update issues and six features](docs/first-use-review.md) included in the combined update. All 15 packages built, 305 Debian unit tests and seven packaged checks passed. |
 | Startup password screen | [Obsidian](docs/images/obsidian.jpg) and [Afterglow](docs/images/afterglow.jpg) built and tested offscreen. Choose during setup or in Settings. Physical boot and unlock still need testing. |
+| Make a Flint stick (decision N11) | Built 2026-12-21, in `flint-backup`. 378 unit tests pass. In a virtual PC on GitHub (checks `47-make-stick` and `47-make-stick-window`): the service refuses bad downloads, wipes a half-written stick and writes a good one; the window was driven by keyboard on the real desktop through the password prompt and a cancelled write. Not yet done: a whole 4.5 GB download and read-back, a real USB stick. |
+| Image releases in the cloud | `.github/workflows/release.yml` builds a release image in Debian 13, runs the gates, walks first setup in a virtual PC, signs on a separate machine and makes a **draft** release. Rehearsed green (run 50747351431). A real run waits for the new release key. |
 
 **Two outside reviews on 2026-12-12** (`out/wave-reports/astra-review.md`,
 `security-review.md`): 19 reliability and 8 security findings, all fixed in
@@ -147,18 +149,42 @@ rebuild; the code is all in this repo.
   sets the source aside and reports it as failing only after 30 days.
   Nothing tells the person to run the command.
 - [ ] The owner runs the command on their own stick.
-- [ ] `flint-unplugd` is compiled with Debian's gcc for the feed but with the
-  runner's (Ubuntu) gcc in `build.yml`'s image; build the image's packages
-  in Debian too.
-- [ ] `docs/building.md` and the usage notes of the release scripts still
-  describe WSL.
-- [ ] Make a **new** release key before the next image
-  (`tools/sign-release.sh --new-key`, or a one-time workflow like
-  `make-signing-key.yml`). Add its line to `config/release-signers` (the old
-  line may stay, so new checkers still accept the 2026-12-16 image), change
-  the fingerprint in `README.md`, and store the key the same way as the new
-  update key. The lost key cannot vouch for its successor, so the README
-  must say plainly that the key changed and why.
+- [x] The images' packages are built in Debian 13 too (`tools/release/debian13.sh`,
+  used by `build.yml` and `release.yml`), so `flint-unplugd` is the update
+  source's build. `release.yml` stops a real release if any Flint package
+  in the image differs from the live source.
+- [x] `docs/building.md` and the release scripts describe the cloud route.
+- [ ] **New release key** (the old one is lost, not stolen):
+  - [x] `.github/workflows/make-release-key.yml` makes it once on a GitHub
+    machine, as the update key was made (rehearsed: run 50741151218). It
+    uses the repository secret `FLINT_RELEASE_PASSPHRASE`, which is set.
+  - [ ] The owner runs it on `main`, saves the private file in their
+    password manager and adds it as the secret `FLINT_RELEASE_KEY`.
+  - [ ] Then: `tools/release/new-release-key.sh '<the line the run printed>'`
+    adds the key to `config/release-signers` (the old line stays, so the
+    2026-12-16 image still checks out) and writes the new fingerprint and
+    the "release key changed" texts into `README.md`,
+    `docs/how-to-start-flint.md` and the card. Commit, push `main`.
+  - [ ] Publish the updates again from that commit, BEFORE the image: sticks
+    learn the new release key through `flint-backup`
+    (`/usr/share/flint/release-signers`), which Make a Flint stick checks
+    releases with.
+  - [ ] A `release.yml` rehearsal on a `claude/**` branch must say "the
+    secrets open Flint's CURRENT release key". Then the real run on `main`
+    (Actions > "Build a Flint image release"), and the owner publishes the
+    draft. Steps: `docs/building.md`, "Make a release".
+- [ ] **Shutdown while the first apps are being installed.** In 2 of about 7
+  setup walks of a release image the virtual PC did not switch off within
+  5 minutes: the power key came while `first-apps` was installing an app.
+  It lets apt finish that app (`TimeoutStopSec=15min`); the screen stayed
+  black meanwhile. Not yet known whether this is only slow or a real hang.
+  A real release run that meets it stops before signing: run it again.
+- [ ] Make a Flint stick asks GitHub's API for the newest release, which
+  allows 60 questions an hour per internet address. On a shared address it
+  can say "Try again in an hour". Idea: fall back to
+  `github.com/.../releases/latest` (the signed list still covers every file).
+- [ ] Make a Flint stick on real hardware: a whole download, the read-back,
+  O_DIRECT writing speed on a slow stick.
 
 ### Before WSL was lost (2026-12-18)
 
@@ -2112,3 +2138,19 @@ git clone <repo-url> flint && cd flint
   The owner works in the cloud from now on. Added the session rules to
   `CLAUDE.md` and the recovery plan to "Where things stand". No code,
   package or publication changes.
+- **2026-12-21, Make a Flint stick and releases in the cloud.** The owner
+  asked for features in the spirit of the project (ten were proposed) and
+  chose "making a new Flint stick from inside Flint". Built by Opus 5.5
+  builders, reviewed by another, fixed and re-tested: `flint-backup` now has
+  **Make a Flint stick** (Start menu), which downloads the newest release,
+  checks its signature with the release key shipped in the package, writes
+  it to a second stick through a root service and reads it back (decision
+  N11). The review's findings are fixed (a stick swapped while the PC
+  sleeps before writing begins, drives with 4096-byte sectors, untrue
+  messages, a test that could not fail). New: `release.yml` (a release image
+  as a draft, built and walked in the cloud), `make-release-key.yml` (the
+  new release key, once), `tools/release/new-release-key.sh`, two-key
+  support in every checker, checks `47-make-stick` and
+  `47-make-stick-window`. The owner then found that the release key file is
+  lost too; the plan is under "Where things stand". Nothing was signed with
+  a release key and no image was published in this session.
