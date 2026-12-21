@@ -1,0 +1,572 @@
+# Builds a Flint image release on GitHub's machines, the way the owner's WSL
+# PC did it by hand (sudo FLINT_DEV=0 ./build.sh, tools/export-image.sh,
+# tools/sign-release.sh, upload as a draft, check), and leaves it as a DRAFT
+# release for the owner to look at and publish. It never publishes anything.
+#
+# THE OWNER'S BUTTON: Actions > "Build a Flint image release" > Run workflow
+# (branch main). About an hour and a half. Then: Releases > the new draft >
+# read it > "Publish release". Before that, publish Flint's updates from the
+# same commit (flint-apt: "Publish Flint's updates"); this checks that the
+# image's packages are the update source's.
+#
+# Two modes:
+#   real  started by hand (workflow_dispatch) on main. Needs the repository
+#         secrets FLINT_RELEASE_KEY (the release key file, the passphrase-
+#         protected OpenSSH private key, RSA 4096, pasted whole) and
+#         FLINT_RELEASE_PASSPHRASE. Every check below must pass, and the key
+#         must be the one in config/release-signers. Makes the DRAFT release
+#         image-<version> with the same files as every release, downloads
+#         them again and checks them with check-flint-image.sh.
+#   test  (a rehearsal) a push to a claude/** branch that changes this file,
+#         or a manual start on any other branch. Everything but the draft:
+#         nothing is uploaded except logs and pictures, never the image.
+#         Signs with a THROW-AWAY key made for the run; if the secrets are
+#         there, it also checks that they open the right key (without
+#         signing anything with it). Differences from the update source are
+#         reported, not fatal.
+#
+# Jobs, each on a fresh machine of its own:
+#   build    no secrets, read-only token. Builds the release image as root in
+#            a Debian 13 system (tools/release/debian13.sh; packages compiled
+#            with Debian's gcc, as the update source's), runs the release
+#            checks, makes the release folder (tools/export-image.sh), checks
+#            it, and starts the image in virtual PCs: the whole of first setup
+#            in UEFI with Secure Boot (tools/test/release-check.py), setup's
+#            first screen in BIOS (tools/release/boot-test.py).
+#   sign     the release key, non-root, on a machine where no package script
+#            ever ran. Gets only the small files (the list, the bill of
+#            materials, the checkers): tools/sign-release.sh --no-parts signs
+#            the list, which names every part with its checksum.
+#   publish  (real) contents: write. Gets the parts and the signed list, checks
+#            them, makes the draft (tools/release/publish-draft.sh).
+#   rehearse (test) the same script with --dry-run: no parts, no changes.
+#   cleanup  (real) deletes the parts' hand-over artifact, which anyone could
+#            download while it exists (public repository).
+# The parts (about 4.5 GB) go from build to publish as an artifact that lives
+# at most a day, and only in real mode.
+name: Build a Flint image release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MODE: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'real' || 'test' }}
+
+jobs:
+  build:
+    name: Build, check and boot the release image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    outputs:
+      stem: ${{ steps.export.outputs.stem }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # build-debs.sh refuses shallow clones
+
+      - name: Mode
+        run: |
+          set -euo pipefail
+          echo "mode: $MODE, commit $GITHUB_SHA ($GITHUB_REF_NAME)"
+          if [ "$MODE" = real ]; then
+              git fetch -q origin main
+              [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
+                  || { echo "::error::main moved on while this started; start it again"; exit 1; }
+          else
+              echo "::warning::REHEARSAL (test mode): no release is made, nothing is uploaded but logs and pictures, and the signature is made with a throw-away key."
+          fi
+          [ -z "$(git status --porcelain)" ] || { echo "::error::the checkout isn't clean"; exit 1; }
+
+      - name: Room on the disk
+        # About 50 GB: the build (40), the release folder (5) and the setup walk's
+        # stick (10). out/ goes on the big second disk if there is one (a bind
+        # mount: build.sh refuses a Flint folder under /mnt, not out/ on an
+        # ordinary ext4 disk).
+        run: |
+          set -euo pipefail
+          df -h / /mnt || true
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -d ' ')
+          if [ "$free" -lt 50 ]; then
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                  /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+                  /usr/local/share/powershell /usr/local/julia* /opt/microsoft /opt/google \
+                  /usr/local/share/chromium /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy
+              sudo docker image prune --all --force > /dev/null || true
+          fi
+          mkdir -p out
+          avail=$(df --output=avail -B1G /mnt 2>/dev/null | tail -n 1 | tr -d ' ' || echo 0)
+          if mountpoint -q /mnt && [ "${avail:-0}" -gt 45 ]; then
+              sudo mkdir -p /mnt/flint-out
+              sudo chown "$(id -u):$(id -g)" /mnt/flint-out
+              sudo mount --bind /mnt/flint-out out
+              echo "out/ is on /mnt"
+          fi
+          df -h / out
+
+      - name: Tools on this machine
+        # For looking into the image, the release tools and the virtual PCs.
+        # The build itself uses Debian 13's tools (next steps).
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cryptsetup btrfs-progs gdisk zstd \
+              sbsigntool qemu-system-x86 qemu-utils ovmf apt-utils gpgv jq
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Quick tests and the release tools' own tests
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools/test -p 'test_*.py'
+          bash tools/release/test-tools.sh
+
+      - name: A Debian 13 system to build in
+        run: sudo tools/release/debian13.sh setup "$RUNNER_TEMP/debian13"
+
+      - name: The Plymouth packages, from the update source
+        # The very files sticks get as updates (checked by apt against the
+        # signed index). If the source doesn't have this version yet, a
+        # rehearsal builds them (tools/build-plymouth.sh); a release stops.
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^FLINT_VERSION=//p' tools/build-plymouth.sh)
+          mkdir -p out/plymouth
+          if tools/release/feed.sh fetch out/plymouth libplymouth5="$v" plymouth="$v" \
+                  plymouth-label="$v" plymouth-themes="$v"; then
+              exit 0
+          fi
+          if [ "$MODE" = real ]; then
+              echo "::error::the update source doesn't serve Plymouth $v. Publish the updates first (flint-apt: Publish Flint's updates) with these packages, then run this again."
+              exit 1
+          fi
+          echo "::warning::TEST MODE: Plymouth $v isn't in the update source; building it here"
+          rm -rf out/plymouth/*
+          sudo bash tools/build-plymouth.sh
+          cp /tmp/flint-plymouth/out/*.deb /tmp/flint-plymouth/out/SHA256SUMS out/plymouth/
+
+      - name: Build the release image (FLINT_DEV=0, in Debian 13)
+        # build.sh's own checks stop it on anything dev-like, a vendor key that
+        # expires within 45 days, a shim without Microsoft's 2011 signature, ...
+        run: |
+          set -euo pipefail
+          sudo tools/release/debian13.sh run "$RUNNER_TEMP/debian13" FLINT_DEV=0 ./build.sh
+          ls -l out/
+          df -h / out
+
+      - name: Make the release folder (tools/export-image.sh)
+        # It opens the image read-only and refuses one that isn't a clean,
+        # unused first-setup image from a clean commit, or lacks what was
+        # decided (tools/release/decisions-gate.py).
+        id: export
+        run: |
+          set -euo pipefail
+          img=$(find out -maxdepth 1 -name 'flint-[0-9]*.img' | sort | tail -n 1)
+          [ -n "$img" ] || { echo "::error::no release image in out/"; exit 1; }
+          tools/export-image.sh "$img"
+          stem=$(basename "$img" .img)
+          [ -f "out/release/$stem/$stem.manifest" ] || { echo "::error::no release folder"; exit 1; }
+          cat "out/release/$stem/$stem.manifest"
+          echo "stem=$stem" >> "$GITHUB_OUTPUT"
+          echo "STEM=$stem" >> "$GITHUB_ENV"
+          echo "IMG=$PWD/$img" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/info"
+
+      - name: "Check: no maker's programs in the image (decision O8)"
+        run: |
+          set -euo pipefail
+          bom=out/release/$STEM/$STEM.bom.tsv
+          found=$(awk -F'\t' 'NR > 1 && $6 == "yes" && $2 !~ /^fetched/ { print $1 }' "$bom")
+          [ -z "$found" ] && { echo "none: only Debian's and Flint's programs"; exit 0; }
+          echo "programs not from Debian or Flint: $found"
+          [ "$MODE" = test ] && { echo "::warning::TEST MODE: the image holds programs not from Debian or Flint"; exit 0; }
+          echo "::error::the image holds programs not from Debian or Flint; find out why before releasing"
+          exit 1
+
+      - name: "Check: the image's packages are the update source's"
+        run: |
+          set -euo pipefail
+          sudo bash tools/release/read-image.sh "$IMG" "$RUNNER_TEMP/facts" "$RUNNER_TEMP/bom" release \
+              "$RUNNER_TEMP/info/image-packages.tsv"
+          set +e
+          tools/release/feed.sh compare "$RUNNER_TEMP/info/image-packages.tsv" out/debs out/plymouth \
+              | tee "$RUNNER_TEMP/info/same-as-update-source.txt"
+          status=${PIPESTATUS[0]}
+          set -e
+          { echo '## Same packages as the update source?'; echo '```'; cat "$RUNNER_TEMP/info/same-as-update-source.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" != 0 ] || exit 0
+          if [ "$MODE" = test ]; then
+              echo "::warning::TEST MODE: the image's packages differ from the update source's (see above); a real release would stop here"
+              exit 0
+          fi
+          echo "::error::the image's packages differ from the update source's (see above)"
+          exit 1
+
+      - name: Facts of this image, for later update files
+        # tools/release/images/<version>.facts.gz (make-update.sh --facts): commit
+        # it once the release is public. It is printed here (gzip, base64)
+        # between two marks, so it can be taken from this log.
+        run: |
+          set -euo pipefail
+          v=${STEM#flint-}
+          sudo btrfs device scan --forget || true     # (the image was opened before)
+          sudo tools/release/make-update.sh --facts "$IMG"
+          mv "tools/release/images/$v.facts.gz" "$RUNNER_TEMP/info/"
+          git status --porcelain
+          echo "---- begin $v.facts.gz (base64)"
+          base64 -w 120 "$RUNNER_TEMP/info/$v.facts.gz"
+          echo "---- end $v.facts.gz"
+
+      - name: "Check: the release signs and checks out (throw-away key)"
+        # The whole manual path on the real parts: tools/sign-release.sh with
+        # every part, then check-flint-image.sh, which joins them. On a copy,
+        # with a key made for this step only; the release folder is untouched.
+        run: |
+          set -euo pipefail
+          umask 077
+          T=$(mktemp -d "$PWD/out/selfcheck.XXXXXX")
+          mkdir -p "$T/key" "$T/out/release/$STEM" "$T/look"
+          head -c 32 /dev/urandom | base64 > "$T/key/pass"
+          export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force FLINT_PASSPHRASE_FILE=$T/key/pass
+          ssh-keygen -q -t rsa -b 4096 -C "throw-away (release.yml self-check)" -f "$T/key/k" < /dev/null
+          printf 'flint-release namespaces="flint-image" %s\n' "$(cut -d' ' -f1,2 "$T/key/k.pub")" > "$T/signers"
+          R=out/release/$STEM
+          for f in "$R"/*; do
+              case $f in *.img.zst.[0-9][0-9][0-9]) ln "$f" "$T/out/release/$STEM/" ;; *) cp "$f" "$T/out/release/$STEM/" ;; esac
+          done
+          FLINT_OUT=$T/out FLINT_SIGNERS=$T/signers FLINT_RELEASE_KEY=$T/key/k tools/sign-release.sh "$STEM"
+          for f in "$T/out/release/$STEM"/*; do
+              case $f in *.img.zst.[0-9][0-9][0-9]) ln "$f" "$T/look/" ;; *) cp "$f" "$T/look/" ;; esac
+          done
+          (cd "$T/look" && bash ./check-flint-image.sh) | tee "$T/said"
+          grep -q "Good: signed Flint release ${STEM#flint-}" "$T/said" || { echo "::error::check-flint-image.sh didn't say Good"; exit 1; }
+          cmp -s "$T/look/$STEM.img.zst" "out/$STEM.img.zst" || { echo "::error::the joined parts are not the image"; exit 1; }
+          shred -u "$T/key/k" "$T/key/pass"
+          rm -rf --one-file-system "$T" "out/$STEM.img.zst"     # (the parts hold it)
+          df -h out
+
+      - name: "Virtual PC: the whole of first setup (UEFI with Secure Boot)"
+        # tools/test/release-check.py: setup by keyboard through its real
+        # screens, the password at the real prompt, the desktop for a few
+        # minutes, switched off, started again with the password, and the
+        # stick opened with that password to read Flint's own log.
+        run: |
+          set -euo pipefail
+          free -m
+          set +e
+          python3 -u tools/test/release-check.py --image "$IMG" --mode uefi-sb --stick off --minutes 3
+          status=$?
+          set -e
+          walk=$(ls -d out/test/release-* 2>/dev/null | sort | tail -n 1)
+          echo "WALK=$walk" >> "$GITHUB_ENV"
+          [ -n "$walk" ] && { echo '## First setup in a virtual PC (UEFI, Secure Boot)'; echo '```'; cat "$walk/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: "Virtual PC: setup's first screen (BIOS)"
+        if: ${{ !cancelled() && steps.export.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -u tools/release/boot-test.py --image "$IMG" --mode bios \
+              --reference "${WALK:-none}/01-language.png" --results out/test/boot-bios
+          { echo '## Setup'"'"'s first screen in a virtual PC (BIOS)'; echo '```'; cat out/test/boot-bios/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The release page's text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          since=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          old=${since#image-}
+          curl -fsSL -o "$RUNNER_TEMP/old.bom.tsv" \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$since/flint-$old.bom.tsv"
+          strict=(); [ "$MODE" = test ] || strict=(--strict)
+          tools/release/release-notes.py --release "out/release/$STEM" --since "$since" \
+              --old-bom "$RUNNER_TEMP/old.bom.tsv" --walk "$WALK/summary.txt" \
+              --boot out/test/boot-bios/summary.txt --run-url "$RUN_URL" \
+              --title-file "$RUNNER_TEMP/info/title.txt" "${strict[@]}" > "$RUNNER_TEMP/info/notes.md"
+          cp "$WALK/summary.txt" "$RUNNER_TEMP/info/walk-summary.txt"
+          cp out/test/boot-bios/summary.txt "$RUNNER_TEMP/info/boot-bios-summary.txt"
+          { echo "## The draft's text: $(cat "$RUNNER_TEMP/info/title.txt")"; echo; cat "$RUNNER_TEMP/info/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/info/notes.md"
+
+      - name: Hand over the small files (to sign)
+        # The list, the bill of materials, the checkers and the card: kilobytes.
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-small
+          path: |
+            out/release/${{ env.STEM }}/
+            !out/release/${{ env.STEM }}/*.img.zst.*
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Hand over the release's text and test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-info
+          path: ${{ runner.temp }}/info/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Hand over the image's parts (real mode only)
+        if: env.MODE == 'real'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-parts
+          path: out/release/${{ env.STEM }}/*.img.zst.*
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Show the pictures in this log (rehearsals)
+        # Artifacts can't always be looked at; small copies of the pictures,
+        # as text, can. (Of a fresh test stick; nothing private.)
+        if: always() && env.MODE == 'test'
+        run: |
+          pics=$(ls out/test/release-*/*.png out/test/boot-bios/*.png 2>/dev/null || true)
+          [ -z "$pics" ] || python3 tools/release/boot-test.py --show $pics
+
+      - name: Stop any virtual PC left running
+        if: always()
+        run: |
+          for m in uefi-sb uefi bios; do tools/vm-ctl.py "$m" quit 2>/dev/null || true; done
+
+      - name: Keep the logs and pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-build-logs
+          path: |
+            out/build-*.log
+            out/wrong-password-*.txt
+            out/installer-sources-allow-*.txt
+            out/test/
+            out/vm/*serial.log
+            !out/test/**/*.qcow2
+            !out/test/**/*.raw
+            !out/test/**/now.ppm
+          if-no-files-found: ignore
+
+  sign:
+    name: Sign the release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STEM: ${{ needs.build.outputs.stem }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The small files
+        uses: actions/download-artifact@v4
+        with:
+          name: release-small
+          path: out/release/${{ needs.build.outputs.stem }}
+
+      - name: The release key (into memory only)
+        env:
+          KEY_TEXT: ${{ secrets.FLINT_RELEASE_KEY }}
+          KEY_PASSPHRASE: ${{ secrets.FLINT_RELEASE_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$(id -u)" != 0 ] || fail "signing must not run as root"
+          W=$(mktemp -d /dev/shm/flint-release.XXXXXX)
+          echo "W=$W" >> "$GITHUB_ENV"
+          export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force FLINT_PASSPHRASE_FILE=$W/pass
+          published=$(sed -n '/^[[:space:]]*#/d; s/^flint-release[[:space:]].*\(ssh-rsa [A-Za-z0-9+\/=]*\).*/\1/p' config/release-signers)
+          [ "$(echo "$published" | grep -c .)" = 1 ] || fail "config/release-signers should hold exactly one key"
+          if [ -n "$KEY_TEXT" ] && [ -n "$KEY_PASSPHRASE" ]; then
+              # printf is a shell builtin: the secrets are on no command line.
+              printf '%s\n' "$KEY_TEXT" | tr -d '\r' > "$W/release-key"
+              p=${KEY_PASSPHRASE%$'\n'}; p=${p%$'\r'}
+              printf '%s\n' "$p" > "$W/pass"
+              unset p KEY_TEXT KEY_PASSPHRASE
+              ssh-keygen -y -f "$W/release-key" > "$W/release-key.pub" 2>/dev/null < /dev/null \
+                  || fail "FLINT_RELEASE_KEY can't be opened with FLINT_RELEASE_PASSPHRASE. The key secret must be the WHOLE key file (every line, from -----BEGIN ... PRIVATE KEY----- to -----END ... PRIVATE KEY-----), the passphrase secret only the passphrase."
+              ssh-keygen -y -P '' -f "$W/release-key" > /dev/null 2>&1 < /dev/null \
+                  && fail "the key in FLINT_RELEASE_KEY has no passphrase"
+              [ "$(cut -d' ' -f1,2 "$W/release-key.pub")" = "$published" ] \
+                  || fail "FLINT_RELEASE_KEY is NOT the release key whose public half is in config/release-signers (the one people's checkers trust). Nothing was signed."
+              echo "the secrets open Flint's release key: $(ssh-keygen -lf "$W/release-key.pub" | cut -d' ' -f1,2)"
+              if [ "$MODE" = real ]; then
+                  echo "KEY_KIND=real" >> "$GITHUB_ENV"
+                  exit 0
+              fi
+              # A rehearsal signs nothing with the real key.
+              shred -u "$W/release-key" "$W/release-key.pub" "$W/pass"
+              echo "TEST MODE: the real key checks out; it was wiped again and signs nothing in a rehearsal"
+          elif [ -n "$KEY_TEXT$KEY_PASSPHRASE" ]; then
+              fail "only one of the secrets FLINT_RELEASE_KEY and FLINT_RELEASE_PASSPHRASE is set; both are needed"
+          elif [ "$MODE" = real ]; then
+              fail "the repository secrets FLINT_RELEASE_KEY and FLINT_RELEASE_PASSPHRASE are missing (Settings > Secrets and variables > Actions); nothing was signed"
+          fi
+          head -c 32 /dev/urandom | base64 > "$W/pass"
+          ssh-keygen -q -t rsa -b 4096 -C "Flint THROW-AWAY test key (not Flint's key)" -f "$W/release-key" < /dev/null
+          printf 'flint-release namespaces="flint-image" %s\n' "$(cut -d' ' -f1,2 "$W/release-key.pub")" > "$W/signers"
+          echo "KEY_KIND=throwaway" >> "$GITHUB_ENV"
+          echo "::warning::TEST MODE: signing with a THROW-AWAY key made for this run ($(ssh-keygen -lf "$W/release-key.pub" | cut -d' ' -f2)), NOT Flint's release key."
+
+      - name: Sign (tools/sign-release.sh, not root)
+        run: |
+          set -euo pipefail
+          export SSH_ASKPASS=$PWD/tools/release/askpass.sh SSH_ASKPASS_REQUIRE=force \
+              FLINT_PASSPHRASE_FILE=$W/pass FLINT_RELEASE_KEY=$W/release-key
+          signers=config/release-signers
+          if [ "$KEY_KIND" = throwaway ]; then signers=$W/signers; export FLINT_SIGNERS=$signers; fi
+          tools/sign-release.sh --no-parts "$STEM"
+          M=out/release/$STEM/$STEM.manifest
+          ssh-keygen -Y verify -f "$signers" -I flint-release -n flint-image -s "$M.sig" < "$M"
+          if [ "$KEY_KIND" = throwaway ]; then
+              cp "$W/signers" "$RUNNER_TEMP/throwaway-signers"
+          else
+              # The checkers must hold the published key, and nothing else.
+              grep -qF "$(sed -n 's/^\(flint-release .*ssh-rsa [^ ]*\).*/\1/p' config/release-signers)" \
+                  "out/release/$STEM/check-flint-image.sh"
+          fi
+
+      - name: Wipe the key
+        if: always()
+        run: |
+          for d in /dev/shm/flint-release.*; do
+              [ -d "$d" ] || continue
+              find "$d" -type f -exec shred -u {} + 2>/dev/null || true
+              rm -rf "$d"
+          done
+          if ls -d /dev/shm/flint-release.* > /dev/null 2>&1; then
+              echo "::error::something was left behind"
+              exit 1
+          fi
+          echo "wiped"
+
+      - name: Hand over the signed small files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-signed
+          path: |
+            out/release/${{ needs.build.outputs.stem }}/
+            ${{ runner.temp }}/throwaway-signers
+          retention-days: 7
+          if-no-files-found: error
+
+  rehearse:
+    name: Rehearse the draft (test mode, changes nothing)
+    needs: [build, sign]
+    if: (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      STEM: ${{ needs.build.outputs.stem }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-signed
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-info
+          path: ${{ runner.temp }}/info
+      - name: What a real run would make (publish-draft.sh --dry-run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          find "$RUNNER_TEMP/signed" -maxdepth 3 | sort
+          folder=$(find "$RUNNER_TEMP/signed" -type d -name "$STEM" | head -n 1)
+          signers=$(find "$RUNNER_TEMP/signed" -name throwaway-signers | head -n 1)
+          tools/release/publish-draft.sh --dry-run --folder "$folder" --notes "$RUNNER_TEMP/info/notes.md" \
+              --title "$(cat "$RUNNER_TEMP/info/title.txt")" --commit "$GITHUB_SHA" --signers "$signers"
+          echo "REHEARSAL: done. A real run (Run workflow on main, with the secrets) makes the draft."
+
+  publish:
+    name: Make the DRAFT release
+    needs: [build, sign]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write       # the draft release and its files; nothing else
+    env:
+      STEM: ${{ needs.build.outputs.stem }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room on the disk
+        run: |
+          set -euo pipefail
+          base=$RUNNER_TEMP/publish
+          avail=$(df --output=avail -B1G /mnt 2>/dev/null | tail -n 1 | tr -d ' ' || echo 0)
+          if mountpoint -q /mnt && [ "${avail:-0}" -ge 25 ]; then
+              sudo mkdir -p /mnt/flint-publish && sudo chown "$(id -u):$(id -g)" /mnt/flint-publish
+              base=/mnt/flint-publish
+          fi
+          mkdir -p "$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          df -h "$base"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-parts
+          path: ${{ env.BASE }}/${{ needs.build.outputs.stem }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-signed
+          path: ${{ env.BASE }}/signed
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-info
+          path: ${{ env.BASE }}/info
+      - name: Make the draft, download it again and check it
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          signed=$(find "$BASE/signed" -type d -name "$STEM" | head -n 1)
+          [ -n "$signed" ] || { echo "::error::the signed files are missing"; exit 1; }
+          cp "$signed"/* "$BASE/$STEM/"
+          ls -l "$BASE/$STEM"
+          tools/release/publish-draft.sh --folder "$BASE/$STEM" --notes "$BASE/info/notes.md" \
+              --title "$(cat "$BASE/info/title.txt")" --commit "$GITHUB_SHA"
+      - name: What the owner does now
+        env:
+          URL: ${{ steps.draft.outputs.DRAFT_URL }}
+        run: |
+          {
+              echo "## A DRAFT release is ready: $URL"
+              echo
+              echo "It is not public. Open it, read the text, and if all is well press **Publish release**."
+              echo "Publishing makes the tag image-${STEM#flint-} on commit $GITHUB_SHA."
+              echo "Afterwards: commit tools/release/images/${STEM#flint-}.facts.gz (artifact release-info, or the build job's log)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    name: Delete the parts' hand-over
+    needs: [build, publish]
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write        # to delete this run's artifact
+    steps:
+      - name: Delete release-parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq '.artifacts[] | select(.name == "release-parts") | .id')
+          for id in $ids; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; echo "deleted artifact $id"; done
+          [ -n "$ids" ] || echo "no parts were handed over"
