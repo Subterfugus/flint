@@ -1,14 +1,18 @@
 #!/bin/bash
 # =============================================================================
 #  tools/export-image.sh: turns a built image into a release, and copies a
-#  signed release to Windows. It uploads nothing: the owner does that.
+#  signed release to Windows. It uploads nothing.
 #
-#  The order (in WSL, from the Flint folder):
+#  Releases are normally made in the cloud now: .github/workflows/release.yml
+#  ("Build a Flint image release") runs steps 1 to 3 on GitHub's machines and
+#  leaves a draft release for the owner to publish (docs/building.md).
+#  By hand, on a Linux PC (or in WSL), from the Flint folder:
 #    1. sudo FLINT_DEV=0 ./build.sh           build the image
 #    2. tools/export-image.sh                 make the release from it
 #    3. tools/sign-release.sh                 sign it (asks for the passphrase)
 #    4. tools/export-image.sh --to-windows    copy it to Documents\Flint images,
 #                                             ready for Raspberry Pi Imager
+#                                             (WSL only; or --to DIR)
 #
 #  Usage:
 #    tools/export-image.sh [IMAGE]

@@ -3,7 +3,7 @@
 #  tools/release/make-update.sh: makes the ONE file that brings Flint's own fixes
 #  to a stick already in use (docs/design/flint-apt-repo.md, section 10).
 #
-#  Usage (in WSL, from the Flint folder, after the new image was built):
+#  Usage (on a Linux PC, from the Flint folder, after the new image was built):
 #    sudo tools/release/make-update.sh --new out/flint-DATE-TIME.img
 #         -> out/flint-update-DATE.run  and  out/flint-update-DATE.run.sha256
 #            (DATE is like 20261214-0930, so a second file on the same day has a name
