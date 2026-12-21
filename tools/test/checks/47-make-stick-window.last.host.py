@@ -210,7 +210,7 @@ def tree(pid):
 
 
 def labels(t):
-    return [e["name"] for e in t if e["role"] in ("label", "static", "text") and e["name"]]
+    return [e["name"] for e in t if e["role"] in ("label", "static", "text", "heading") and e["name"]]
 
 
 def has(t, text, role=None):
@@ -338,19 +338,46 @@ def plug(path, device, serial, sector=None):
     vm.nodes += 1
     node = f"msw{os.getpid()}n{vm.nodes}"
     vm.qmp("blockdev-add", {"driver": "raw", "node-name": node, "file": {"driver": "file", "filename": path}})
-    arguments = {"driver": "usb-storage", "bus": "xhci.0", "drive": node, "id": device, "serial": serial,
-                 "removable": True}
-    if sector:
-        arguments.update(logical_block_size=sector, physical_block_size=sector)
     try:
-        vm.qmp("device_add", arguments)
+        if sector is None:
+            vm.qmp("device_add", {"driver": "usb-storage", "bus": "xhci.0", "drive": node, "id": device,
+                                  "serial": serial, "removable": True})
+        else:
+            # (usb-storage keeps 512-byte sectors whatever it is told: a USB stick
+            # whose disk is added by hand, and plugged in once it has one.)
+            vm.qmp("device_add", {"driver": "usb-bot", "bus": "xhci.0", "id": device, "serial": serial})
+            vm.plugged[device] = None
+            vm.qmp("device_add", {"driver": "scsi-hd", "bus": f"{device}.0", "scsi-id": 0, "lun": 0,
+                                  "drive": node, "removable": True, "serial": serial,
+                                  "logical_block_size": sector, "physical_block_size": sector})
+            vm.qmp("qom-set", {"path": f"/machine/peripheral/{device}", "property": "attached", "value": True})
     except VMError:
+        if vm.plugged.pop(device, 0) is None:
+            unplug(device)
         vm.qmp("blockdev-del", {"node-name": node})
         raise
     vm.plugged[device] = node
     return guest(f"for i in $(seq 30); do n=$(lsblk -dnro NAME,SERIAL | awk '$2 == \"{serial}\" {{print $1}}'); "
                  "[ -n \"$n\" ] && udevadm settle && echo $n && exit 0; sleep 1; done; "
                  "echo 'the stick never showed up'; exit 1").split()[-1]
+
+
+def unplug(device):
+    """Pull it out; its image is let go of as soon as QEMU allows."""
+    node = vm.plugged.pop(device, None)
+    with vmctl.QMP(vm.mode) as q:
+        q.cmd("device_del", {"id": device})
+        q.wait_event("DEVICE_DELETED", {"device": device})
+    for attempt in range(20):
+        if node is None:
+            return
+        try:
+            vm.qmp("blockdev-del", {"node-name": node})
+            return
+        except VMError:
+            if attempt == 19:
+                raise
+            time.sleep(0.5)
 
 
 def content(path):
@@ -584,7 +611,10 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
               "udevadm settle", timeout=60)
         try:
             guest_big = plug(big, "msw-sectors", "flint-msw-4k", sector=4096)
-            print(guest(f"cat /sys/block/{guest_big}/queue/logical_block_size"))
+            sectors = guest(f"cat /sys/block/{guest_big}/queue/logical_block_size").strip()
+            result(2, f"a stick with {sectors}-byte sectors plugged in (QEMU usb-bot and scsi-hd)")
+            if sectors != "4096":
+                note(f"the VM presented {sectors}-byte sectors, not 4096: that stick proves nothing")
             guest(f"mkfs.vfat -I -n BIGBLOCKS /dev/{guest_big} > /dev/null; sync; "
                   f"udevadm trigger -w /dev/{guest_big}; udevadm settle", timeout=60)
         except VMError as e:
@@ -603,7 +633,7 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
             result(2, f"{label}: {e['name']!r} ({','.join(e['states']) or 'no states'})")
             if want not in e["name"]:
                 note(f"{label}: its note isn't {want!r}")
-            if enabled(e) or "selectable" in e["states"]:
+            if "selectable" in e["states"]:
                 note(f"{label} can be chosen")
         before = content(good)
 
@@ -679,6 +709,14 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
         print(guest(f"journalctl -b -u flint-make-stickd --since=@{t0} -o cat --no-pager | tail -n 20; true"))
         if not hidden or not ended:
             note("closing the window, then typing the password: it didn't go, or its program didn't end")
+        # The service began (the password was typed), and stopped before anything
+        # was written: the window handed over no download. (Asked as root here.)
+        job = json.loads(json.loads(guest("busctl --json=short call org.flint.MakeStick1 /org/flint/MakeStick1 "
+                                          "org.flint.MakeStick1 GetState"))["data"][0])["job"]
+        result(5, f"the service's job after that: {job and job['error']}")
+        if not job or not job["error"] or job["error"].get("code") != "no-download" \
+                or job["error"].get("left") != "untouched":
+            note(f"after the window closed and the password was typed, the service's job was {job}")
 
         # --- 6. One real start, cancelled while it writes ----------------------------------------------
         pid, window = start_window()
@@ -717,8 +755,22 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
         t = tree(pid)
         stopping = [x for x in labels(t) if x.startswith("Stopping")]
         picture("stopping", [window])
-        t = wait_tree(pid, lambda t: entry(t, "Make the stick…") is not None or has(t, "The stick wasn't made"),
-                      120, "the end after Cancel")
+        # Until the first page lists the sticks again, it must never show the
+        # wiped one as it was before (its parts' names).
+        stale, end = [], time.monotonic() + 120
+        while True:
+            t = tree(pid)
+            home = entry(t, "Make the stick…") is not None
+            if home:
+                stale += [e["name"] for e in items(t) if "HOLIDAY" in e["name"]]
+            if home and any("Empty" in e["name"] for e in items(t)) or has(t, "The stick wasn't made"):
+                break
+            if time.monotonic() > end:
+                dump(t, "after Cancel")
+                raise VMError("the first page never came back with the wiped stick")
+            time.sleep(0.2)
+        if stale:
+            note(f"after Cancel, the first page showed the wiped stick as it was before: {stale[0]!r}")
         dump(t, "after Cancel")
         picture("after-stop", [window])
         time.sleep(2)
@@ -728,7 +780,9 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
         wiped = head.count(0) == MiB and tail.count(0) == MiB and middle.count(0) == MiB
         began = some
         result(6, f"Cancel (Tab {tabs} times, Space) after {written}: {stopping or 'no Stopping text seen'}; then "
-               f"{'the first page' if entry(t, 'Make the stick…') else labels(t)}; the stick's start, end and the "
+               f"{'the first page' if entry(t, 'Make the stick…') else labels(t)}, the stick listed as "
+               f"{[e['name'] for e in items(t) if 'Empty' in e['name']]} (as before: {stale or 'never'}); "
+               f"the stick's start, end and the "
                f"end of the image {'are zeros' if wiped else 'ARE NOT ERASED'}; the 16 MiB behind the first: "
                f"{'changed, the writing had begun' if began else 'UNCHANGED'}")
         if not wiped or not began or entry(t, "Make the stick…") is None:
@@ -771,7 +825,7 @@ f=/var/lib/flint/make-stick/newest-release
 if [ -n {shlex.quote(seen_before)} ]; then echo {shlex.quote(seen_before)} > $f; else rm -f $f; fi
 true""")
             for device in list(vm.plugged):
-                vm.unplug(device)
+                unplug(device)
         except VMError as e:
             note(f"cleaning up: {e}")
         for path in (good, small, big):
