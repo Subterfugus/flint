@@ -1,0 +1,744 @@
+#!/usr/bin/python3
+# =============================================================================
+#  Make a Flint stick: the window. (docs/decisions.md N11)
+#
+#  Puts a new, blank Flint on a second USB stick, for a friend or a fresh one for
+#  yourself. It is not a copy of this stick: that is Back up Flint.
+#
+#  This window finds the newest release online and downloads it (flint_release);
+#  it never touches a stick. The part that runs as root, flint-make-stickd
+#  (D-Bus, org.flint.MakeStick1), lists the sticks, asks for the Flint password,
+#  checks the release's signature again with its own copy of Flint's key, and
+#  writes what this window hands it through a pipe, comparing every byte with the
+#  signed list. Nothing of the 4.5 GB download is stored on this stick.
+#
+#  Closing the window while a stick is being made stops it (after a question):
+#  the download lives here. The half-written stick is then wiped at its start
+#  and end, so that it can't start a PC and isn't taken for a Flint stick.
+# =============================================================================
+import html
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+
+import dbus
+from PySide6.QtCore import QSocketNotifier, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
+    QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+
+sys.path.insert(0, "/usr/lib/flint")
+import flint_release as fr       # noqa: E402
+
+NAME, PATH = "org.flint.MakeStick1", "/org/flint/MakeStick1"
+TITLE = "Make a Flint stick"
+STICK_ICON = "drive-removable-media-usb"
+HELP = "file:///usr/share/flint/help/index.html#make-stick"
+START_HELP = "file:///usr/share/flint/help/index.html#windows-starts"
+SIGN_IN = "/usr/lib/flint/wifi-signin"
+NM = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager")
+SIGNATURES = {"Start": "ssayayh", "Dismiss": "i"}
+
+INTRO = ("This puts a new, blank Flint on another USB stick: for a friend, or a fresh one for yourself. Whoever starts "
+         "a PC from it first chooses its language and password.")
+NOT_A_COPY = ("It doesn't copy this stick: your files, apps and settings stay here. To make a copy of your Flint, "
+              "use Back up Flint.")
+PLUG_IN = "Plug in the stick to use (32 GB or more). Everything on it will be erased."
+ALIKE = ("Two sticks that are plugged in look the same, so Flint can't be sure which one to erase. Unplug the one "
+         "you don't want to erase, then try again. Nothing was erased.")
+KEEP_WORKING = "You can keep working. Don't unplug either stick."
+NO_SLEEP = "Flint won't go to sleep on its own until this is finished."
+AFTER_FAILURE = ("The stick can't start a PC like this. Make it again, or open Format drive to use it for files "
+                 "again.")
+
+
+# --- Talking to the service, and to the internet, off the window's own thread ------------------------
+
+class Call(QThread):
+    """One question to the service."""
+    answered = Signal(object)
+    failed = Signal(str, str)           # error code, text to show
+
+    def __init__(self, parent, method, *args):
+        super().__init__(parent)
+        self.method, self.args = method, args
+        self.finished.connect(self.deleteLater)
+
+    def run(self):
+        bus = None
+        try:
+            # Its own connection: dbus-python connections don't like two threads.
+            bus = dbus.SystemBus(private=True)
+            service = dbus.Interface(bus.get_object(NAME, PATH, introspect=False), NAME)
+            self.answered.emit(getattr(service, self.method)(
+                *self.args, signature=SIGNATURES.get(self.method, ""),
+                timeout=660 if self.method == "Start" else 90))
+        except dbus.DBusException as e:
+            ours = (e.get_dbus_name() or "").startswith(NAME + ".Error.")
+            code = e.get_dbus_name().rpartition(".")[2] if ours else "Failed"
+            self.failed.emit(code, e.get_dbus_message() if ours else "Make a Flint stick isn't answering. Close "
+                             "this window and open it again.")
+        finally:
+            if bus is not None:
+                bus.close()
+
+
+def network():
+    """How this PC is connected, as NetworkManager says."""
+    bus = None
+    try:
+        bus = dbus.SystemBus(private=True)
+        props = dbus.Interface(bus.get_object(*NM, introspect=False), "org.freedesktop.DBus.Properties")
+        return fr.network_from_nm({k: int(v) for k, v in props.GetAll(NM[0]).items()
+                                   if k in ("Connectivity", "State", "Metered")})
+    except (dbus.DBusException, TypeError, ValueError):
+        return fr.network_from_nm(None)
+    finally:
+        if bus is not None:
+            bus.close()
+
+
+class Finder(QThread):
+    """The newest release, its signed list checked."""
+    found = Signal(object, object)      # release, network
+    failed = Signal(str, str, object)   # code, text, network
+
+    def run(self):
+        net = network()
+        if net["state"] == "offline":
+            self.failed.emit("offline", "This PC isn't connected to the internet. Connect to Wi-Fi or a cable, "
+                             "then try again.", net)
+            return
+        if net["state"] == "portal":
+            self.failed.emit("portal", "This Wi-Fi wants you to sign in on its page first.", net)
+            return
+        try:
+            release = fr.find_release()
+        except fr.Refused as e:
+            self.failed.emit(e.code, str(e), net)
+            return
+        why = fr.too_old(release.version)
+        if why:
+            self.failed.emit("older", why, net)
+            return
+        self.found.emit(release, net)
+
+
+class Downloader(QThread):
+    """The release's parts, into the pipe to the service."""
+    waiting = Signal(int)               # seconds until a new try; 0: going on again
+
+    def __init__(self, parent, release, fd):
+        super().__init__(parent)
+        self.release, self.fd, self.stop = release, fd, False
+        self.problem = None
+
+    def run(self):
+        try:
+            fr.Download(self.release, fr.writer(self.fd), stopped=lambda: self.stop,
+                        waiting=self.waiting.emit).run()
+        except fr.Refused as e:
+            self.problem = (e.code, str(e))
+        except fr.Stopped:
+            pass                        # (the service stopped reading, or Cancel: it says why)
+        except Exception as e:          # noqa: BLE001 (the window must hear of it)
+            print(f"flint-make-stick: {type(e).__name__}: {e}", file=sys.stderr)
+            self.problem = ("failed", "The download stopped. Try again.")
+        finally:
+            os.close(self.fd)
+
+
+# --- Words ------------------------------------------------------------------------------------------------
+
+def time_left(seconds):
+    if seconds < 90:
+        return "About a minute left."
+    if seconds < 5400:
+        return f"About {round(seconds / 60)} minutes left."
+    return f"About {round(seconds / 1800) / 2:g} hours left."
+
+
+def text(words, big=False, rich=False):
+    label = QLabel(words)
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByKeyboard
+                                  | Qt.TextInteractionFlag.TextSelectableByMouse)
+    if big:
+        font = label.font()
+        font.setPointSizeF(font.pointSizeF() * 1.5)
+        font.setWeight(QFont.Weight.DemiBold)
+        label.setFont(font)
+    return label
+
+
+def button(words, action, default=False):
+    b = QPushButton(words)
+    b.clicked.connect(lambda: action())
+    b.setAutoDefault(default)
+    b.setDefault(default)
+    return b
+
+
+def row(*widgets, right=True):
+    box = QHBoxLayout()
+    if right:
+        box.addStretch(1)
+    for w in widgets:
+        box.addWidget(w)
+    if not right:
+        box.addStretch(1)
+    return box
+
+
+def run_quietly(*command):
+    try:
+        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def stick_note(stick, release):
+    """What the list says under a stick, and whether it can be chosen."""
+    if release is not None and stick["size"] < release.manifest.img_bytes:
+        return (f"Too small: the new Flint needs {fr.gb(release.manifest.img_bytes)} just to be written. To use "
+                "Flint, a stick of at least 32 GB is needed."), False
+    if not stick["usable"]:
+        return stick["note"], False
+    if stick["alike"]:
+        return "Another stick that is plugged in looks just like this one.", True
+    words = "Everything on it will be erased."
+    if stick["closable"]:
+        words += " It's open in Files: Flint closes it there first."
+    if stick["small"]:
+        words += (" It holds less than 32 GB: the new Flint fits, but needs a stick of at least 32 GB to be used."
+                  if release is not None else " It holds less than 32 GB, and Flint needs at least 32 GB to be used.")
+    return words, True
+
+
+# --- Pages --------------------------------------------------------------------------------------------------
+
+class Page(QWidget):
+    def __init__(self, window):
+        super().__init__()
+        self.main = window
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(24, 24, 24, 24)
+        self.box.setSpacing(12)
+
+    def add(self, *items):
+        for item in items:
+            if isinstance(item, QWidget):
+                self.box.addWidget(item)
+            else:
+                self.box.addLayout(item)
+
+    def update_state(self, state):
+        """Called about once a second."""
+
+
+class MessagePage(Page):
+    def __init__(self, window, headline, words, *buttons, more=()):
+        super().__init__(window)
+        self.add(text(headline, big=True), text(words), *(text(w) for w in more))
+        self.box.addStretch(1)
+        self.add(row(*buttons))
+        if buttons:
+            QTimer.singleShot(0, buttons[-1].setFocus)
+
+
+class StickList(QListWidget):
+    """The sticks that are plugged in. Nothing is chosen for the person."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName("USB sticks")
+        self.setWordWrap(True)
+        self.setSpacing(2)
+        self.shown = None
+
+    def chosen(self):
+        items = self.selectedItems()
+        if not items or not items[0].flags() & Qt.ItemFlag.ItemIsSelectable:
+            return None
+        return items[0].data(Qt.ItemDataRole.UserRole)
+
+    def fill(self, sticks, looked, release):
+        now = [looked, release is not None] + [(s["id"], s["token"], s["usable"], s["alike"]) for s in sticks]
+        if now == self.shown:
+            return
+        chosen, self.shown = self.chosen(), now
+        self.clear()
+        for s in sticks:
+            note, pick = stick_note(s, release)
+            item = QListWidgetItem(QIcon.fromTheme(STICK_ICON), f"{s['words']}\n{note}")
+            item.setData(Qt.ItemDataRole.UserRole, s)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{s['words']}. {note}")
+            if not pick:
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(item)
+            if chosen and chosen["id"] == s["id"] and chosen["token"] == s["token"] and pick:
+                item.setSelected(True)
+                self.setCurrentItem(item)
+        if not sticks:
+            item = QListWidgetItem("No other USB stick is plugged in.\n(Is one plugged in that you ejected? Unplug it "
+                                   "and plug it in again.)" if looked else "Looking for USB sticks…")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(item)
+
+
+class HomePage(Page):
+    def __init__(self, window):
+        super().__init__(window)
+        self.release_line = text("")
+        self.sticks = StickList()
+        self.sticks.itemSelectionChanged.connect(self.choose)
+        self.sticks.itemActivated.connect(lambda _item: self.go())
+        self.problem = text("")
+        self.problem.hide()
+        self.again = button("Try again", window.find_release)
+        self.sign_in = button("Open the sign-in page", lambda: run_quietly(SIGN_IN))
+        self.next = button("Make the stick…", self.go, default=True)
+        self.next.setEnabled(False)
+        self.add(text(TITLE, big=True), text(INTRO), text(NOT_A_COPY), self.release_line,
+                 row(self.sign_in, self.again, right=False), text(PLUG_IN), self.problem, self.sticks)
+        self.add(row(button("Help", lambda: run_quietly("kde-open", HELP)), button("Close", window.close),
+                     self.next))
+        self.show_release()
+
+    def show_release(self):
+        m = self.main
+        self.again.setVisible(m.release_problem is not None)
+        self.sign_in.setVisible(bool(m.release_problem) and m.release_problem[0] == "portal"
+                                and os.access(SIGN_IN, os.X_OK))
+        if m.release is not None:
+            mf = m.release.manifest
+            self.release_line.setText(
+                f"The newest Flint is from {fr.day(mf.version)}. Flint downloads it ({fr.gb(mf.zst_bytes)}) and "
+                "writes it straight onto the stick, without storing it on this one.")
+        elif m.release_problem is not None:
+            self.release_line.setText(m.release_problem[1])
+        else:
+            self.release_line.setText("Looking for the newest Flint online…")
+        self.choose()
+
+    def update_state(self, state):
+        problem = state.get("problem")
+        self.problem.setVisible(bool(problem))
+        self.problem.setText(problem or "")
+        self.sticks.fill(state["sticks"], state.get("looked"), self.main.release)
+        self.choose()
+
+    def choose(self):
+        self.next.setEnabled(self.sticks.chosen() is not None and self.main.release is not None)
+
+    def go(self):
+        stick = self.sticks.chosen()
+        if stick is None or self.main.release is None:
+            return
+        self.main.ask_to_erase(stick)
+
+
+class ConfirmPage(Page):
+    """"Erase this stick?" Its button needs a tick first. Cancel is the default."""
+
+    def __init__(self, window, stick, busy):
+        super().__init__(window)
+        words = [f"Everything on this whole stick will be erased:<br><b>{html.escape(stick['words'])}</b>"]
+        count = stick["parts"]
+        if count > 1:
+            words.append(f"That is all {count} parts on it.")
+        words.append("It becomes a new, blank Flint stick. This can't be undone.")
+        if stick["small"]:
+            words.append("It holds less than 32 GB: the new Flint fits, but needs a stick of at least 32 GB to be "
+                         "used.")
+        if busy == "backup":
+            words.append("Back up Flint is making a backup now. Flint waits until it's done, then begins.")
+        elif busy == "installing":
+            words.append("Flint is installing something now. It waits until that's done, then begins.")
+        words.append("Flint asks for your password first.")
+        box = QCheckBox("Erase everything on this stick")
+        go = button("Erase and make the stick", lambda: window.start(stick))
+        go.setEnabled(False)
+        box.toggled.connect(go.setEnabled)
+        stop = button("Cancel", window.home, default=True)
+        self.add(text("Erase this stick?", big=True), *(text(w, rich=True) for w in words), box)
+        self.box.addStretch(1)
+        self.add(row(stop, go))
+        QTimer.singleShot(0, stop.setFocus)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.main.home()
+        else:
+            super().keyPressEvent(event)
+
+
+STAGES = {
+    "": "Starting…",
+    "waiting-backup": "Waiting for Back up Flint to finish its backup…",
+    "waiting-installing": "Waiting for an installation to finish…",
+    "prepare": "Preparing the stick…",
+    "write": "Downloading and writing the new Flint…",
+    "finish": "Finishing…",
+    "verify": "Checking the new stick: everything on it is read back once…",
+    "power-off": "Switching the new stick off…",
+}
+
+
+class ProgressPage(Page):
+    def __init__(self, window):
+        super().__init__(window)
+        self.what, self.net, self.bar = text(STAGES[""]), text(""), QProgressBar()
+        self.net.hide()
+        self.bar.setRange(0, 0)
+        self.bar.setAccessibleName("Progress")
+        self.add(text("Making a Flint stick", big=True), self.what, self.bar, self.net, text(KEEP_WORKING),
+                 text(NO_SLEEP))
+        self.box.addStretch(1)
+        self.stop = button("Cancel", window.cancel)
+        self.stopping = False
+        self.add(row(self.stop))
+
+    def waiting(self, seconds):
+        self.net.setVisible(seconds > 0)
+        self.net.setText(f"The connection dropped. Trying again in {seconds} seconds…" if seconds else "")
+
+    def update_state(self, state):
+        job = state.get("job")
+        if not job or self.stopping:
+            return
+        stage, done, total = job["stage"], job["done"], job["total"]
+        words = STAGES.get(stage, "Working…")
+        if stage == "write" and total:
+            words = f"Downloading and writing the new Flint: {fr.gb(done)} of {fr.gb(total)}."
+        elif stage == "verify" and total:
+            words = f"Checking the new stick: {fr.gb(done)} of {fr.gb(total)} read back."
+        if stage in ("write", "verify") and job["eta"] is not None:
+            words += " " + time_left(job["eta"])
+        self.what.setText(words)
+        if total and stage in ("write", "verify"):
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(min(1000, int(done * 1000 / total)))
+        else:
+            self.bar.setRange(0, 0)
+        self.stop.setEnabled(job["can_cancel"])
+
+    def stopping_now(self):
+        self.stopping = True
+        self.stop.setEnabled(False)
+        self.what.setText("Stopping… Flint erases the start of the stick again.")
+
+
+# --- The window ---------------------------------------------------------------------------------------------
+
+class Window(QStackedWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(TITLE)
+        self.setWindowIcon(QIcon.fromTheme(STICK_ICON))
+        self.resize(640, 620)
+        self.state, self.asking = None, False
+        self.release, self.release_problem, self.net = None, None, fr.network_from_nm(None)
+        self.finder = self.downloader = None
+        self.waiting = None             # the job's number while a stick is being made
+        self.missed = 0
+        self.leaving = False
+        self.other_window = False
+        self.show_page(MessagePage(self, TITLE, "One moment…"))
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(1000)
+        self.poll()
+        self.find_release()
+
+    def show_page(self, page):
+        old = self.currentWidget()
+        self.addWidget(page)
+        self.setCurrentWidget(page)
+        if old is not None:
+            self.removeWidget(old)
+            old.deleteLater()
+        if self.state is not None:
+            page.update_state(dict(self.state, job=None))
+
+    def home(self):
+        self.show_page(HomePage(self))
+
+    # The release
+
+    def find_release(self):
+        if self.finder is not None and self.finder.isRunning():
+            return
+        self.release, self.release_problem = None, None
+        self.refresh_home()
+        self.finder = Finder(self)
+        self.finder.found.connect(self.release_found)
+        self.finder.failed.connect(self.release_failed)
+        self.finder.start()
+
+    def release_found(self, release, net):
+        self.release, self.net = release, net
+        self.refresh_home()
+
+    def release_failed(self, code, words, net):
+        self.release_problem, self.net = (code, words), net
+        self.refresh_home()
+
+    def refresh_home(self):
+        page = self.currentWidget()
+        if isinstance(page, HomePage):
+            page.show_release()
+            if self.state is not None:
+                page.update_state(self.state)
+
+    # The service
+
+    def ask(self, method, *args, then=None, failed=None):
+        call = Call(self, method, *args)
+        if then:
+            call.answered.connect(then)
+        call.failed.connect(failed or (lambda _code, words: self.trouble(words)))
+        call.start()
+
+    def poll(self):
+        if not self.asking:
+            self.asking = True
+            self.ask("GetState", then=self.got_state, failed=self.no_state)
+
+    def no_state(self, code, words):
+        self.asking = False
+        if self.state is None or code == "NotAllowed":
+            self.timer.stop()
+            self.show_page(MessagePage(self, TITLE, words, button("Close", self.close, default=True)))
+
+    def got_state(self, answer):
+        self.asking = False
+        first, self.state = self.state is None, json.loads(str(answer))
+        job = self.state["job"]
+        if self.waiting is not None:
+            if not job or job["number"] != self.waiting:
+                self.missed += 1
+                if self.missed > 4:
+                    self.finished(None, {"code": "failed", "text": "Make a Flint stick was interrupted. "
+                                         + AFTER_FAILURE})
+                return
+            self.missed = 0
+            if not job["running"]:
+                self.ask("Dismiss", job["number"], failed=lambda *_: None)
+                self.finished(job["result"], job["error"])
+                return
+        elif first or self.other_window:
+            if job and job["running"]:
+                # (A window that was closed by force: its download is gone, so the stick
+                # can't be finished. The service sees that, stops and wipes it.)
+                if not self.other_window:
+                    self.other_window = True
+                    self.show_page(MessagePage(self, TITLE, "Flint is stopping a stick that was being made. One "
+                                               "moment…"))
+            else:
+                self.other_window = False
+                if job:
+                    self.ask("Dismiss", job["number"], failed=lambda *_: None)
+                self.home()
+            return
+        self.currentWidget().update_state(self.state)
+
+    def trouble(self, words):
+        QMessageBox.information(self, TITLE, words)
+
+    # Making the stick
+
+    def ask_to_erase(self, stick):
+        if stick["alike"]:
+            self.show_page(MessagePage(self, "Two sticks look the same", ALIKE, button("OK", self.home, default=True)))
+            return
+        self.net = network()
+        if self.net["state"] == "offline":
+            self.trouble("This PC isn't connected to the internet any more. Connect, then try again.")
+            return
+        if self.net["metered"]:
+            ask = QMessageBox(self)
+            ask.setWindowTitle(TITLE)
+            ask.setIcon(QMessageBox.Icon.Question)
+            ask.setTextFormat(Qt.TextFormat.PlainText)
+            ask.setText("This connection may charge for data.")
+            ask.setInformativeText(
+                f"Making a Flint stick downloads about {fr.gb(self.release.manifest.zst_bytes)}. On a phone's hotspot "
+                "or a mobile connection that can cost money or use up your data allowance. Download anyway?")
+            yes = ask.addButton("Download anyway", QMessageBox.ButtonRole.AcceptRole)
+            ask.setDefaultButton(ask.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
+            ask.exec()
+            if ask.clickedButton() is not yes:
+                return
+        self.show_page(ConfirmPage(self, stick, (self.state or {}).get("busy", "")))
+
+    def start(self, stick):
+        release = self.release
+        page = self.currentWidget()
+        page.setEnabled(False)          # (until the password was typed)
+        r, w = os.pipe()
+        handed = dbus.types.UnixFd(r)   # (a copy; ours is closed at once)
+        os.close(r)
+
+        def let_go_of_read_end():
+            # Only the service may hold the reading end: then the download notices
+            # at once when the service stops reading.
+            os.close(handed.take())
+
+        def started(number):
+            let_go_of_read_end()
+            self.waiting, self.missed = int(number), 0
+            self.show_page(ProgressPage(self))
+            self.downloader = Downloader(self, release, w)
+            self.downloader.waiting.connect(self.download_waiting)
+            self.downloader.start()
+
+        def refused(code, words):
+            let_go_of_read_end()
+            os.close(w)
+            if code == "Cancelled":     # (they closed the password window)
+                if self.currentWidget() is page:
+                    page.setEnabled(True)
+                return
+            self.show_page(MessagePage(self, "The stick wasn't made", words or "Something went wrong.",
+                                       button("OK", self.home, default=True)))
+        self.ask("Start", stick["id"], stick["token"], dbus.ByteArray(release.manifest.raw),
+                 dbus.ByteArray(release.signature), handed, then=started, failed=refused)
+
+    def download_waiting(self, seconds):
+        page = self.currentWidget()
+        if isinstance(page, ProgressPage):
+            page.waiting(seconds)
+
+    def cancel(self):
+        page = self.currentWidget()
+        if isinstance(page, ProgressPage):
+            page.stopping_now()
+        if self.downloader is not None:
+            self.downloader.stop = True
+        self.ask("Cancel", failed=lambda *_: None)
+
+    def finished(self, result, error):
+        number, self.waiting = self.waiting, None
+        downloader, self.downloader = self.downloader, None
+        if downloader is not None:
+            downloader.stop = True
+            downloader.wait(10_000)
+        if self.leaving:
+            QApplication.quit()
+            return
+        if result is not None and number is not None:
+            self.done(result)
+            return
+        error = error or {"code": "failed", "text": "Something went wrong."}
+        if error["code"] == "cancelled":
+            self.home()
+            return
+        words = error["text"]
+        # The service saw the download stop; the download knows why.
+        if error["code"] in ("short", "no-download") and downloader is not None and downloader.problem:
+            words = downloader.problem[1]
+        if error["code"] not in ("too-small", "older", "not-genuine", "not-release", "no-key", "alike", "changed",
+                                 "no-download", "own-stick", "not-allowed", "in-use", "mounted", "read-only"):
+            words += " " + AFTER_FAILURE
+        self.show_page(MessagePage(self, "The stick wasn't made", words, button("OK", self.home, default=True)))
+        self.tell("The stick wasn't made", words)
+
+    def done(self, result):
+        unplug = ("Flint checked everything on it and switched it off. You can unplug it now." if result.get("switched_off")
+                  else "Flint checked everything on it. You can unplug it now.")
+        self.show_page(MessagePage(
+            self, "The new Flint stick is ready", unplug,
+            button("How to start Flint on a PC", lambda: run_quietly("kde-open", START_HELP)),
+            button("Done", self.home, default=True),
+            more=("It is blank: whoever starts a PC from it first chooses its language and password, and it becomes "
+                  "their own Flint. Give it to them as it is.",
+                  "On most PCs, starting from a USB stick takes a key pressed at start-up. Help explains it, under "
+                  "\u201cIf Windows starts instead of Flint\u201d.")))
+        self.tell("The new Flint stick is ready", unplug)
+
+    def tell(self, headline, words):
+        """A notice, if the window isn't there to be seen."""
+        if not self.isVisible() or self.isMinimized() or not self.isActiveWindow():
+            run_quietly("notify-send", "--app-name=Flint", f"--icon={STICK_ICON}",
+                        "--hint=string:desktop-entry:flint-make-stick", headline, words)
+
+    def come_back(self):
+        self.show()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        if self.waiting is None:
+            event.accept()
+            QApplication.quit()
+            return
+        event.ignore()
+        if self.leaving:
+            return
+        ask = QMessageBox(self)
+        ask.setWindowTitle(TITLE)
+        ask.setIcon(QMessageBox.Icon.Question)
+        ask.setTextFormat(Qt.TextFormat.PlainText)
+        ask.setText("Stop making the stick?")
+        ask.setInformativeText("The download happens in this window, so closing it stops everything. The stick "
+                               "can't be used until it is made again.")
+        stop = ask.addButton("Stop", QMessageBox.ButtonRole.AcceptRole)
+        ask.setDefaultButton(ask.addButton("Keep going", QMessageBox.ButtonRole.RejectRole))
+        ask.exec()
+        if ask.clickedButton() is stop and self.waiting is not None:
+            self.leaving = True
+            self.cancel()
+            self.hide()
+            QTimer.singleShot(60_000, QApplication.quit)    # (the service goes on by itself)
+
+
+# --- One window at a time ------------------------------------------------------------------------------------
+
+def only_one():
+    name = f"\0flint-make-stick-{os.getuid()}"
+    here = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC | socket.SOCK_NONBLOCK)
+    try:
+        here.bind(name)
+        return here
+    except OSError:
+        pass
+    try:
+        here.sendto(b"show", name)
+    except OSError:
+        pass
+    here.close()
+    return None
+
+
+def main():
+    here = only_one()
+    if here is None:
+        return 0
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    app = QApplication(sys.argv)
+    app.setApplicationName("flint-make-stick")
+    app.setDesktopFileName("flint-make-stick")
+    app.setQuitOnLastWindowClosed(False)
+    window = Window()
+
+    def called():
+        try:
+            here.recv(16)
+        except OSError:
+            return
+        window.come_back()
+    notifier = QSocketNotifier(here.fileno(), QSocketNotifier.Type.Read)
+    notifier.activated.connect(called)
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

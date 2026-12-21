@@ -1,0 +1,15 @@
+[Desktop Entry]
+# Start > Make a Flint stick: puts a new, blank Flint on a second USB stick, for
+# a friend or a fresh one for yourself (docs/decisions.md N11). Not a copy of
+# this stick: that is Back up Flint.
+Type=Application
+Name=Make a Flint stick
+GenericName=New Flint stick
+Comment=Put a new, blank Flint on a USB stick, for a friend or for yourself
+Icon=drive-removable-media-usb
+Exec=/usr/bin/flint-make-stick
+Terminal=false
+Categories=System;Utility;
+Keywords=Flint;New;Stick;USB;Install;Installer;Friend;Gift;Fresh;Blank;Write;Image;Create;Make;
+StartupWMClass=flint-make-stick
+StartupNotify=true

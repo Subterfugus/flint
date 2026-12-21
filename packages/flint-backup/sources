@@ -1,0 +1,3 @@
+# Files outside packages/flint-backup that prepare.sh copies into the package.
+# A commit that changes one of them gives flint-backup a new version, too.
+config/release-signers
