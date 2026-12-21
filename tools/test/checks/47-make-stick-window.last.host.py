@@ -761,8 +761,9 @@ sync; blockdev --flushbufs /dev/{name}; udevadm trigger -w /dev/{name}; udevadm 
         job = json.loads(json.loads(guest("busctl --json=short call org.flint.MakeStick1 /org/flint/MakeStick1 "
                                           "org.flint.MakeStick1 GetState"))["data"][0])["job"]
         result(5, f"the service's job after that: {job and job['error']}")
+        # ("left" is only said once the stick was opened for writing: here it never was.)
         if not job or not job["error"] or job["error"].get("code") != "no-download" \
-                or job["error"].get("left") != "untouched":
+                or job["error"].get("left") not in (None, "untouched"):
             note(f"after the window closed and the password was typed, the service's job was {job}")
 
         # --- 6. One real start, cancelled while it writes ----------------------------------------------
