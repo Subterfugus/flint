@@ -70,6 +70,9 @@ setup)
     # The container image expects Docker to supply these.
     cp -L /etc/resolv.conf "$ROOT/etc/resolv.conf"
     printf '127.0.0.1 localhost\n::1 localhost\n' > "$ROOT/etc/hosts"
+    # The folder becomes a mount of its own: build.sh's private mount namespace
+    # (unshare --propagation private) needs "/" to be a mount point.
+    mount --bind "$ROOT" "$ROOT"
     mount -t proc proc "$ROOT/proc"
     mount --rbind /sys "$ROOT/sys" && mount --make-rslave "$ROOT/sys"
     mount --rbind /dev "$ROOT/dev" && mount --make-rslave "$ROOT/dev"
