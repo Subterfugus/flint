@@ -100,8 +100,22 @@ BF20 D524 7F75 3AF7 12F2 2FDE 1ED0 DFAE
 ```
 <!-- /release-fingerprint -->
 
+<!-- release-key-advice -->
 If you still have the checker from an earlier release, use that one rather than the
 new one: whoever changed a download could also have changed the checker next to it.
+<!-- /release-key-advice -->
+
+<!-- release-key-change -->
+## Flint's release key was lost (December 2026)
+
+In December 2026 the key that signs Flint's releases was lost together with the
+owner's old build machine. It was lost, not stolen: nobody else has a copy. The release
+of 16 December 2026 was signed with it and is still genuine; its checker and the
+fingerprint above are right for it.
+
+The next release will be signed with a new key. Once that key exists, this page will
+show its fingerprint and say what changes for you.
+<!-- /release-key-change -->
 
 ## Flint's update key changed (December 2026)
 

@@ -235,9 +235,11 @@ You need a USB stick of 32 GB or more and about 10 GB of free space on the PC.
 "Check Flint image", which comes with every release (`check-flint-image.sh` on a Mac
 or Linux PC), tells you whether the download is genuine.
 
+<!-- release-key-advice -->
 - **If you still have the checker from an earlier release, use that one.** It is
   worth more than a new one: whoever changed a download could also have changed the
   checker next to it.
+<!-- /release-key-advice -->
 - At the end it shows the release date. **Check that this is the newest release.**
 - It also shows a fingerprint. **Compare this fingerprint with the one on Flint's
   front page or your printed card.** If it is different, don't use the file.

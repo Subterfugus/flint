@@ -176,11 +176,14 @@
   </div>
 
   <h2>Making a new stick from a download</h2>
+  <!-- release-key-advice -->
   <p>"Check Flint image" tells you whether a download is genuine. <strong>If you still have
   that checker from an earlier release, use that one:</strong> whoever changed a download could
   also have changed the checker next to it. Check that the release is the newest, and compare
   the fingerprint it shows with this one:</p>
-  <!-- tools/export-image.sh puts the fingerprint of config/release-signers in here. -->
+  <!-- /release-key-advice -->
+  <!-- tools/export-image.sh puts the fingerprint of the current key in config/release-signers
+       (its last line, the key that signs this release) in here. -->
   <p class="key">@RELEASE-FINGERPRINT@</p>
   <p class="note">Your files on a lost stick stay locked without your password. The steps
   above stop the stick from still being signed in to your accounts.</p>
