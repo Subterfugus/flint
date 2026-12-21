@@ -241,10 +241,16 @@ def sign_in(what):
     raise VMError(f"{what}: no desktop within 15 minutes after the password")
 
 
+def changed_places(a, b):
+    if a is None or b is None or len(a) != len(b):
+        return -1
+    return sum(abs(x - y) > 12 for x, y in zip(a, b))
+
+
 def open_app(typed):
     """Windows key, type a name, Enter. How long until the first sign, and until the
     window stands still."""
-    before = look()
+    desktop = before = look()
     press("meta_l")
     menu = change(before, 30)
     if menu is None:
@@ -260,14 +266,22 @@ def open_app(typed):
     if change(before, 10, 60) is None:
         row(f"'{typed}' from the Start menu", False, "nothing happens after Enter")
         return
-    still(1, 10)                            # the menu has gone, the desktop is back
+    still(1, 10)                            # the menu has gone
     before = look()
-    opened = change(before, limits.LIMITS["any_window_s"], 150)
+    # A quick window (Files often) is there already while the menu closes: then
+    # the screen no longer looks like the desktop did before the menu opened.
+    # Otherwise, wait for one to come.
+    if differs(desktop, before, 150):
+        opened = time.monotonic() - start
+    else:
+        came = change(before, limits.LIMITS["any_window_s"], 150)
+        opened = None if came is None else time.monotonic() - start
     still(4, 60)
     picture(f"app-{typed}")
-    # (A window that is there before the menu is gone counts as at once.)
-    row(f"'{typed}' from the Start menu", opened is not None or differs(before, look(), 60),
-        f"a window after about {time.monotonic() - start - 4:.0f} s" if opened is not None
+    say(f"  ('{typed}': {changed_places(desktop, before)} of 2304 places changed by the time the menu had gone, "
+        f"{changed_places(before, look())} after that)")
+    row(f"'{typed}' from the Start menu", opened is not None,
+        f"a window after about {opened:.0f} s" if opened is not None
         else "no window was seen to open: look at the picture")
 
 
