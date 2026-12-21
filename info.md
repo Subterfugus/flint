@@ -136,6 +136,11 @@ rebuild; the code is all in this repo.
 - [x] **Published 2026-12-20 from `16d4b88`** with the new key (flint-apt
   `3a723c8`); live check OK, 23 packages. The tag `published` still points
   at `ba26751` (a tag can't be moved from a cloud session).
+- [x] **Published 2026-12-21 from `d7144aa`** (flint-apt `bb33856`):
+  `flint-backup` (Make a Flint stick) and `flint-desktop` (its Help page)
+  are new, the other 13 Flint packages unchanged; live check OK, 23
+  packages. The upgrade test from the 2026-12-16 image passed against it
+  (run 50752843954).
 - [x] One-time step for sticks that trust only the lost key:
   `tools/repo/trust-new-key.sh` prints the command; it is in both READMEs.
 - [x] Tested in the cloud (`tools/test/upgrade-from-public.sh`,
@@ -2152,5 +2157,7 @@ git clone <repo-url> flint && cd flint
   new release key, once), `tools/release/new-release-key.sh`, two-key
   support in every checker, checks `47-make-stick` and
   `47-make-stick-window`. The owner then found that the release key file is
-  lost too; the plan is under "Where things stand". Nothing was signed with
-  a release key and no image was published in this session.
+  lost too; the plan is under "Where things stand". `main` was moved to
+  this work and the updates were published from it (flint-apt `bb33856`).
+  Nothing was signed with a release key and no image was published in this
+  session.
