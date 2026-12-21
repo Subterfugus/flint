@@ -257,13 +257,6 @@ jobs:
           rm -rf --one-file-system "$K" "$T" "out/$STEM.img.zst"     # (the parts hold it)
           df -h out
 
-      - name: Ready the virtual PCs
-        # The build (its udev events) can leave /dev/kvm as root's only.
-        run: |
-          ls -l /dev/kvm
-          sudo chmod 0666 /dev/kvm
-          ls -l /dev/kvm
-
       - name: "Virtual PC: the whole of first setup (UEFI with Secure Boot)"
         # tools/test/release-check.py: setup by keyboard through its real
         # screens, the password at the real prompt, the desktop for a few
@@ -343,8 +336,8 @@ jobs:
         # as text, can. (Of a fresh test stick; nothing private.)
         if: always() && env.MODE == 'test'
         run: |
-          pics=$(ls out/test/release-*/*.png out/test/boot-bios/*.png 2>/dev/null || true)
-          [ -z "$pics" ] || python3 tools/release/boot-test.py --show $pics
+          find out/test -path 'out/test/release-*/*.png' -o -path 'out/test/boot-bios/*.png' 2>/dev/null \
+              | sort | tr '\n' '\0' | xargs -0 -r python3 tools/release/boot-test.py --show
 
       - name: Stop any virtual PC left running
         if: always()

@@ -75,14 +75,21 @@ setup)
     mount --bind "$ROOT" "$ROOT"
     mount -t proc proc "$ROOT/proc"
     mount --rbind /sys "$ROOT/sys" && mount --make-rslave "$ROOT/sys"
-    mount --rbind /dev "$ROOT/dev" && mount --make-rslave "$ROOT/dev"
-    # Packages first, while /run is still the folder's own: then no package
-    # script can talk to the PC's udev or systemd (they see a chroot and skip).
+    # Packages first, with a /dev and /run of the folder's own: then no package
+    # script can touch the PC's devices, udev or systemd (Debian's udev package,
+    # for one, sets /dev/kvm's owner and mode when it is installed).
+    mount -t tmpfs -o mode=0755 tmpfs "$ROOT/dev"
+    for node in null zero full random urandom tty; do
+        touch "$ROOT/dev/$node" && mount --bind "/dev/$node" "$ROOT/dev/$node"
+    done
     chroot "$ROOT" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
         DEBIAN_FRONTEND=noninteractive /bin/bash -euc "
             apt-get update -q
             apt-get install -y -q --no-install-recommends $(echo $TOOLS)
             git config --system --add safe.directory '*'"
+    umount -R "$ROOT/dev"
+    # Now the PC's devices: build.sh attaches loop devices and opens LUKS.
+    mount --rbind /dev "$ROOT/dev" && mount --make-rslave "$ROOT/dev"
     # Now the PC's udev, so that udevadm settle and cryptsetup wait for it as
     # build.sh expects. /run itself stays the chroot's own (build.sh's lock).
     mount -t tmpfs -o mode=0755 tmpfs "$ROOT/run"
